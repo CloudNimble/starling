@@ -1,4 +1,5 @@
 using Starling.Common.Image;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -78,6 +79,22 @@ public sealed record PopTransform : DisplayItem
 }
 
 /// <summary>
+/// Opens a group painted on a plane that <paramref name="Matrix"/> maps with
+/// perspective, so no 2D matrix can draw it. The backend renders the items up
+/// to the matching <see cref="PopPlane"/> flat into a layer covering
+/// <paramref name="Bounds"/> and the items' painted extent, then warps the
+/// layer onto the canvas through <c>current × Matrix</c>. Points behind the
+/// viewer paint nothing.
+/// </summary>
+public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem;
+
+/// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
+public sealed record PopPlane : DisplayItem
+{
+    public static PopPlane Instance { get; } = new();
+}
+
+/// <summary>
 /// Pushes an axis-aligned page-coordinate clip region onto the backend's
 /// clip stack. Subsequent draw items are masked to the intersection of every
 /// clip currently on the stack. Used by <see cref="DisplayListBuilder"/> to
@@ -106,15 +123,71 @@ public sealed record PopClip : DisplayItem
 }
 
 /// <summary>
-/// Fills <paramref name="Bounds"/> with a CSS <c>&lt;gradient&gt;</c>
-/// (<see href="https://www.w3.org/TR/css-images-3/#gradients">CSS Images 3 §3</see>).
-/// The backend maps the gradient's color stops onto an ImageSharp gradient
-/// brush (linear or radial) sized to <paramref name="Bounds"/>. Conic gradients
-/// have no ImageSharp brush; the backend rasterizes them per-pixel. When
-/// <paramref name="Radii"/> is non-zero the gradient fill is clipped to the
-/// rounded rectangle (CSS Backgrounds 3 §5 border-radius).
+/// One background image layer (CSS Backgrounds 3 §3): <see cref="Image"/>
+/// tiled per <see cref="Tiling"/> and painted inside
+/// <see cref="PaintingArea"/>, whose corners <see cref="Radii"/> round. The
+/// backend rasterizes one tile and fills the painting area in one pass, so the
+/// cost does not grow with the number of tiles. The layer composites onto
+/// what is already painted with source-over.
 /// </summary>
-public sealed record FillGradient(Rect Bounds, CssGradient Gradient, CornerRadii Radii = default) : DisplayItem;
+public sealed record DrawBackgroundLayer(Rect PaintingArea, CornerRadii Radii, BackgroundTileImage Image, BackgroundTiling Tiling) : DisplayItem;
+
+/// <summary>The image one background tile shows, stretched to the tile size.</summary>
+public abstract record BackgroundTileImage
+{
+    private BackgroundTileImage()
+    {
+    }
+
+    /// <summary>A decoded raster or SVG image.</summary>
+    public sealed record Raster(DecodedImage Source) : BackgroundTileImage;
+
+    /// <summary>A CSS <c>&lt;gradient&gt;</c> (CSS Images 3 §3) drawn into the tile box.</summary>
+    public sealed record Gradient(CssGradient Value) : BackgroundTileImage;
+}
+
+/// <summary>Where background tiles sit on both axes, in page CSS px.</summary>
+public readonly record struct BackgroundTiling(BackgroundTileAxis X, BackgroundTileAxis Y);
+
+/// <summary>
+/// The tiles along one axis: a tile of <see cref="Size"/> starts at
+/// <see cref="Origin"/>; when <see cref="Repeats"/> it repeats every
+/// <see cref="Step"/> in both directions, and a step longer than the tile
+/// leaves a transparent gap (<c>background-repeat: space</c>).
+/// </summary>
+public readonly record struct BackgroundTileAxis
+{
+    /// <summary>Tiles of <paramref name="size"/> from <paramref name="origin"/>, every <paramref name="step"/> when <paramref name="repeats"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is not positive, or <paramref name="step"/> is shorter than it.</exception>
+    public BackgroundTileAxis(double origin, double size, double step, bool repeats)
+    {
+        if (!(size > 0) || double.IsInfinity(size))
+        {
+            throw new ArgumentOutOfRangeException(nameof(size), size, "A tile needs a positive, finite size.");
+        }
+
+        if (!(step >= size) || double.IsInfinity(step))
+        {
+            throw new ArgumentOutOfRangeException(nameof(step), step, "A tile step cannot be shorter than the tile.");
+        }
+
+        Origin = origin;
+        Size = size;
+        Step = step;
+        Repeats = repeats;
+    }
+
+    public double Origin { get; }
+
+    public double Size { get; }
+
+    public double Step { get; }
+
+    public bool Repeats { get; }
+
+    /// <summary>One tile that does not repeat.</summary>
+    public static BackgroundTileAxis Single(double origin, double size) => new(origin, size, size, repeats: false);
+}
 // ---------------------------------------------------------------------------
 // wp:M5-css-14 — border-radius painting + box-shadow.
 // Appended at the end per the shared-paint-file etiquette (DisplayItem.cs is

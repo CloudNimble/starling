@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Immutable;
+using Starling.Common;
+using Starling.Common.Encoding;
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Net;
+using Starling.Net.Csp;
+using Starling.Net.Fetch;
+using Starling.Net.Http;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Engine;
+
+public sealed partial class StarlingEngine
+{
+    // Fetch §5.1 fetch step 12: the Accept value of a document request.
+    private const string DocumentAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+    private static readonly LocalFileGuard NoNavigationFiles = new(LocalFileReads.None.Instance, static _ => { });
+
+    /// <summary>Fetches the document of a top-level navigation: a <c>file:</c> URL reads the
+    /// file as HTML, and an HTTP(S) URL is a navigation request. The initiator
+    /// is the document that started the navigation, or null when the host did.</summary>
+    private static async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
+        StarlingUrl url, FormPost? post, NavigationInitiator? initiator, StarlingHttpClient http, CancellationToken ct)
+    {
+        if (post is not null && !url.IsHttp && !url.IsHttps)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"Cannot post to '{url.Scheme}' URLs."));
+        }
+
+        if (url.IsHttp || url.IsHttps)
+        {
+            return await FetchNavigationAsync(url, post, initiator, http, ct).ConfigureAwait(false);
+        }
+
+        if (!url.IsFile)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"Unsupported scheme '{url.Scheme}'."));
+        }
+
+        var path = url.ToFileSystemPath();
+        if (!File.Exists(path))
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"File not found: {path}"));
+        }
+
+        var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
+        if (file.IsErr)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError(file.Error));
+        }
+
+        return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
+            new FetchedDocument(new DocumentSource.Html(HtmlEncodingSniffer.Decode(contentType: null, file.Value)), url)
+            {
+                Status = null,
+                Security = null,
+                Timing = null,
+                Policies = [],
+                ReferrerPolicy = ReferrerPolicy.Unset,
+                Referrer = null,
+            }));
+    }
+
+    /// <summary>Why a navigation that kept the current document shows nothing.</summary>
+    private static string NoDocumentMessage(StarlingUrl url, NavigationResponse response) => response switch
+    {
+        NavigationResponse.NoContent noContent => $"HTTP {noContent.Status} from {url} has no content to display.",
+        NavigationResponse.Download download => $"{url} is a download ({download.Response.MimeType}), not a document.",
+        _ => throw new InvalidOperationException($"{response} is a document."),
+    };
+
+    /// <summary>
+    /// HTML "create navigation params by fetching": fetches <paramref name="url"/> as a
+    /// navigation request and sorts the response into the document it shows, no content,
+    /// or a download. Only a network error, a blocked request or a refused redirect fails.
+    /// </summary>
+    private static async Task<Result<NavigationResponse, RenderError>> FetchNavigationAsync(
+        StarlingUrl url, FormPost? post, NavigationInitiator? initiator, StarlingHttpClient http, CancellationToken ct)
+    {
+        var headers = new HttpHeaders();
+        headers.Set("Accept", DocumentAccept);
+        if (post is not null)
+        {
+            headers.Set("Content-Type", post.ContentType);
+        }
+
+        var origin = initiator?.Origin ?? Url.Origin.NewOpaque();
+        var request = new NetworkRequest
+        {
+            Method = post is null ? "GET" : "POST",
+            Url = url,
+            BlobUrlEntry = null,
+            Headers = headers,
+            Body = post?.Body,
+            Origin = origin,
+            Referrer = initiator?.Referrer,
+            ReferrerPolicy = initiator?.ReferrerPolicy ?? ReferrerPolicy.Unset,
+            Mode = RequestMode.Navigate,
+            Trigger = initiator switch
+            {
+                null => RequestTrigger.Host,
+                { UserActivation: true } => RequestTrigger.PageUserActivation,
+                _ => RequestTrigger.Page,
+            },
+            Credentials = RequestCredentials.Include,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.Default,
+            Integrity = "",
+            UnsafeRequest = false,
+            Metadata = RequestMetadata.ScriptApi(RequestDestination.Document),
+            // CSP governs no top-level document request.
+            Csp = new CspList(CspSelfOrigin.Of(origin, url), []),
+            LocalFiles = NoNavigationFiles,
+        };
+        var fetched = await http.FetchDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
+        return fetched.IsErr
+            ? Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {fetched.Error.Message}"))
+            : Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value));
+    }
+
+    /// <summary>HTML "attempt to populate the history entry's document" and "loading a document":
+    /// an attachment downloads, 204 and 205 keep the current document, and the computed MIME type
+    /// picks how the response becomes a document.</summary>
+    private static NavigationResponse Classify(DocumentResponse response)
+    {
+        var headers = response.Headers;
+        var contentType = headers.GetAll("Content-Type") is { Count: > 0 } values ? values[^1] : null;
+        var noSniff = FetchHeaderRules.ExtractListValues(headers, "X-Content-Type-Options") is [var first, ..]
+            && first.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
+        var type = MimeSniffing.ComputedType(contentType, noSniff, response.Body);
+        if (response.Status is 204 or 205)
+        {
+            return new NavigationResponse.NoContent(response.Status);
+        }
+
+        if (ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition")))
+        {
+            return Download(response, type);
+        }
+
+        DocumentSource? source = type switch
+        {
+            _ when MimeSniffing.IsHtml(type) => new DocumentSource.Html(HtmlEncodingSniffer.Decode(contentType, response.Body)),
+            _ when MimeSniffing.IsXml(type) => new DocumentSource.Xml(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
+            _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
+                => new DocumentSource.Text(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
+            _ when IsSupportedImage(type) => new DocumentSource.Image(response.Body, type.Essence),
+            _ => null,
+        };
+        if (source is null)
+        {
+            return Download(response, type);
+        }
+
+        return new NavigationResponse.Document(new FetchedDocument(source, response.Url)
+        {
+            Status = response.Status,
+            Security = response.Security,
+            Timing = response.Timing,
+            Policies = CspList.PoliciesOf(headers),
+            ReferrerPolicy = Referrers.ParseHeader(headers),
+            Referrer = response.Referrer,
+        });
+    }
+
+    // SVG is an XML MIME type, so it loads as an XML document before this check.
+    private static bool IsSupportedImage(MimeTypeRecord type) => ImageTypes.IsSupported(type.Essence);
+
+    private static NavigationResponse.Download Download(DocumentResponse response, MimeTypeRecord type) =>
+        new(new DownloadResponse(response.Url.ToString(), type.Essence,
+            ContentDisposition.Filename(response.Headers.GetFirst("Content-Disposition"), response.Url), response.Body));
+
+    /// <summary>HTML "loading a document": the document a response's body becomes.</summary>
+    private static Document CreateDocument(DocumentSource source, StarlingUrl url)
+    {
+        switch (source)
+        {
+            case DocumentSource.Html html:
+            {
+                // The engine runs page JavaScript, so HTML parsing uses the scripting
+                // flag (HTML §13.2): <noscript> contents parse as inert raw text.
+                var document = Html.HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled: true);
+                document.CharacterSet = html.Body.EncodingName;
+                return document;
+            }
+
+            case DocumentSource.Xml xml:
+            {
+                var document = Html.FrameDocumentParser.ParseXml(xml.Body.Text);
+                document.ContentType = xml.ContentType;
+                document.CharacterSet = xml.Body.EncodingName;
+                return document;
+            }
+
+            case DocumentSource.Text text:
+            {
+                // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
+                var document = Html.HtmlParser.Parse("<pre>", scriptingEnabled: true);
+                document.ContentType = text.ContentType;
+                document.CharacterSet = text.Body.EncodingName;
+                var pre = document.Body!.FirstElementChild!;
+                pre.AppendChild(document.CreateTextNode(text.Body.Text));
+                return document;
+            }
+
+            case DocumentSource.Image image:
+            {
+                // HTML §7.5.4: a body with one img whose src is the document's URL.
+                var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
+                document.ContentType = image.ContentType;
+                var img = document.CreateElement("img");
+                img.SetAttribute("src", url.ToString());
+                document.Body!.AppendChild(img);
+                return document;
+            }
+
+            default:
+                throw new InvalidOperationException($"Unknown document source {source}.");
+        }
+    }
+}
+
+/// <summary>What a top-level load produced.</summary>
+internal abstract record DocumentLoad
+{
+    private DocumentLoad()
+    {
+    }
+
+    /// <summary>The new document, laid out. The caller owns the page.</summary>
+    public sealed record Page(LaidOutPage Laid) : DocumentLoad;
+
+    /// <summary>A 204 or 205 response: the current document stays.</summary>
+    public sealed record NoContent(int Status) : DocumentLoad;
+
+    /// <summary>A download: the current document stays.</summary>
+    public sealed record Download(DownloadResponse Response) : DocumentLoad;
+}
+
+/// <summary>What a top-level navigation's response leads to.</summary>
+internal abstract record NavigationResponse
+{
+    private NavigationResponse()
+    {
+    }
+
+    /// <summary>The response becomes the new document.</summary>
+    public sealed record Document(FetchedDocument Fetched) : NavigationResponse;
+
+    /// <summary>A 204 or 205 response: the current document stays.</summary>
+    public sealed record NoContent(int Status) : NavigationResponse;
+
+    /// <summary>The response is a download: the current document stays.</summary>
+    public sealed record Download(DownloadResponse Response) : NavigationResponse;
+}
+
+/// <summary>The body of a response and the kind of document it becomes.</summary>
+internal abstract record DocumentSource
+{
+    private DocumentSource()
+    {
+    }
+
+    public sealed record Html(DecodedHtml Body) : DocumentSource;
+
+    public sealed record Xml(DecodedHtml Body, string ContentType) : DocumentSource;
+
+    public sealed record Text(DecodedHtml Body, string ContentType) : DocumentSource;
+
+    public sealed record Image(byte[] Body, string ContentType) : DocumentSource;
+}
+
+/// <summary>A fetched document response.</summary>
+/// <param name="Source">The body and the kind of document it becomes.</param>
+/// <param name="FinalUrl">The URL after redirects. Relative URLs in the document resolve against it.</param>
+internal sealed record FetchedDocument(DocumentSource Source, StarlingUrl FinalUrl)
+{
+    /// <summary>The HTTP status, or null for a document that did not come over HTTP, such as a file.</summary>
+    public required int? Status { get; init; }
+
+    /// <summary>The connection's security state, or null when no network carried the response.</summary>
+    public required ConnectionSecurity? Security { get; init; }
+
+    /// <summary>The fetch timing, or null for a file.</summary>
+    public required DocumentFetchTiming? Timing { get; init; }
+
+    /// <summary>The Content Security Policies of the response headers.</summary>
+    public required ImmutableArray<ContentSecurityPolicy> Policies { get; init; }
+
+    /// <summary>The policy of the <c>Referrer-Policy</c> header, or <see cref="Net.Fetch.ReferrerPolicy.Unset"/>.</summary>
+    public required ReferrerPolicy ReferrerPolicy { get; init; }
+
+    /// <summary>The <c>Referer</c> the last request sent, or null for none.</summary>
+    public required string? Referrer { get; init; }
+}
+
+/// <summary>RFC 6266 <c>Content-Disposition</c> for a navigation response.</summary>
+internal static class ContentDisposition
+{
+    public static bool IsAttachment(string? value)
+    {
+        if (value is null)
+        {
+            return false;
+        }
+
+        var semicolon = value.IndexOf(';', StringComparison.Ordinal);
+        var type = (semicolon < 0 ? value : value[..semicolon]).Trim();
+        return type.Equals("attachment", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The <c>filename*</c> or <c>filename</c> parameter, else the last segment of
+    /// <paramref name="url"/>'s path, else <c>download</c>. Path separators never survive.</summary>
+    public static string Filename(string? value, StarlingUrl url)
+    {
+        string? plain = null;
+        string? extended = null;
+        foreach (var part in (value ?? "").Split(';').Skip(1))
+        {
+            var equals = part.IndexOf('=', StringComparison.Ordinal);
+            if (equals < 0)
+            {
+                continue;
+            }
+
+            var name = part[..equals].Trim();
+            var raw = part[(equals + 1)..].Trim();
+            if (name.Equals("filename*", StringComparison.OrdinalIgnoreCase))
+            {
+                extended = DecodeExtended(raw);
+            }
+            else if (name.Equals("filename", StringComparison.OrdinalIgnoreCase))
+            {
+                plain = raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"' ? raw[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal) : raw;
+            }
+        }
+
+        var segment = url.Path.Split('/').LastOrDefault(static s => s.Length > 0);
+        var chosen = extended ?? plain ?? (segment is null ? null : Uri.UnescapeDataString(segment));
+        var safe = chosen is null ? "" : Path.GetFileName(chosen.Replace('\\', '/')).Trim();
+        return safe.Length == 0 ? "download" : safe;
+    }
+
+    // RFC 8187: charset'language'percent-encoded bytes. Only UTF-8 and ISO-8859-1 are required.
+    private static string? DecodeExtended(string raw)
+    {
+        var parts = raw.Split('\'', 3);
+        if (parts.Length != 3)
+        {
+            return null;
+        }
+
+        System.Text.Encoding? encoding = parts[0].ToUpperInvariant() switch
+        {
+            "UTF-8" => System.Text.Encoding.UTF8,
+            "ISO-8859-1" => System.Text.Encoding.Latin1,
+            _ => null,
+        };
+        if (encoding is null)
+        {
+            return null;
+        }
+
+        var bytes = new List<byte>(parts[2].Length);
+        for (var i = 0; i < parts[2].Length; i++)
+        {
+            var c = parts[2][i];
+            if (c == '%' && i + 2 < parts[2].Length
+                && byte.TryParse(parts[2].AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var b))
+            {
+                bytes.Add(b);
+                i += 2;
+            }
+            else
+            {
+                bytes.Add((byte)c);
+            }
+        }
+
+        return encoding.GetString([.. bytes]);
+    }
+}

@@ -13,8 +13,8 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// CSS Images 3 §3 — pixel-probe coverage for the <see cref="FillGradient"/>
-/// display item rasterized through <see cref="ImageSharpBackend"/>'s gradient
+/// CSS Images 3 §3 — pixel-probe coverage for gradient background layers
+/// (<see cref="DrawBackgroundLayer"/>) rasterized through <see cref="ImageSharpBackend"/>'s gradient
 /// brushes. The headline check: a left→right red→blue linear gradient must be
 /// red-dominant near the left edge and blue-dominant near the right edge.
 /// </summary>
@@ -36,7 +36,7 @@ public sealed class GradientPaintTests
             new CssColorStop(Blue));
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 40), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 40), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 40));
@@ -65,7 +65,7 @@ public sealed class GradientPaintTests
         var pill = CornerRadii.Uniform(5, 5, 5, 5); // >= height/2 for a 10px-tall bar
         var list = new PaintList();
         list.Add(new PushClip(new LayoutRect(0, 0, 100, 10), pill)); // overflow:hidden parent
-        list.Add(new FillGradient(new LayoutRect(0, 0, 80, 10), gradient, pill)); // rounded fill
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 80, 10), gradient, pill)); // rounded fill
         list.Add(new PopClip());
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
@@ -88,7 +88,7 @@ public sealed class GradientPaintTests
             new CssColorStop(Blue));
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 20), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 20), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 20));
@@ -109,7 +109,7 @@ public sealed class GradientPaintTests
             Position: CssGradientPosition.Center);
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 60, 60), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 60, 60), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(60, 60));
@@ -129,7 +129,7 @@ public sealed class GradientPaintTests
             new CssColorStop(Blue, new CssGradientStopPosition(100, IsPercent: true)));
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 20), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 20), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 20));
@@ -140,29 +140,23 @@ public sealed class GradientPaintTests
     }
 
     [TestMethod]
-    public void Css_background_gradient_emits_fill_gradient_through_layout()
+    public void Css_background_gradient_paints_through_layout()
     {
-        // End-to-end: CSS `background-image: linear-gradient(...)` must flow
-        // through the parser, layout, and EmitBackgroundImage to a FillGradient
-        // — no image resolver required.
-        var document = HtmlParser.Parse("""
+        // CSS `background-image: linear-gradient(...)` flows through the
+        // parser, layout and builder to pixels with no image resolver.
+        using var bmp = RenderDocument("""
             <body style="margin:0">
               <div style="width:100px; height:40px;
                           background-image: linear-gradient(90deg, red, blue)"></div>
             </body>
-            """);
-        var style = new StyleEngine();
-        var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
-        var root = engine.LayoutDocument(document, new Size(800, 600));
-        var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
+            """, 120, 60);
 
-        var fills = list.Items.OfType<FillGradient>().ToList();
-        fills.Should().NotBeEmpty("a CSS linear-gradient background must emit a FillGradient");
-        var fill = fills[0];
-        fill.Gradient.Kind.Should().Be(CssGradientKind.Linear);
-        fill.Gradient.Stops.Should().HaveCount(2);
-        fill.Bounds.Width.Should().BeApproximately(100, 0.5);
-        fill.Bounds.Height.Should().BeApproximately(40, 0.5);
+        var (lr, _, lb, _) = bmp.GetPixel(2, 20);
+        var (rr, _, rb, _) = bmp.GetPixel(97, 20);
+        lr.Should().BeGreaterThan(lb);
+        rb.Should().BeGreaterThan(rr);
+        bmp.GetPixel(105, 20).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "the gradient stops at the box edge");
+        bmp.GetPixel(50, 45).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "the gradient stops at the box edge");
     }
 
     [TestMethod]
@@ -177,7 +171,7 @@ public sealed class GradientPaintTests
             new[] { new CssColorStop(Red), new CssColorStop(Blue) });
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
@@ -190,25 +184,21 @@ public sealed class GradientPaintTests
     }
 
     [TestMethod]
-    public void Css_conic_gradient_emits_fill_gradient()
+    public void Css_conic_gradient_starts_at_its_from_angle()
     {
-        // conic-gradient is now painted (rasterized per-pixel in the backend),
-        // so the builder must emit a FillGradient carrying the conic value.
-        var document = HtmlParser.Parse("""
+        // `from 90deg`: the sweep starts pointing right, so just clockwise of
+        // the right edge is red and just counter-clockwise of it is blue.
+        using var bmp = RenderDocument("""
             <body style="margin:0">
               <div style="width:50px; height:50px;
                           background-image: conic-gradient(from 90deg at 50% 50%, red, blue)"></div>
             </body>
-            """);
-        var style = new StyleEngine();
-        var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
-        var root = engine.LayoutDocument(document, new Size(800, 600));
-        var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
+            """, 50, 50);
 
-        var fills = list.Items.OfType<FillGradient>().ToList();
-        fills.Should().NotBeEmpty("a CSS conic-gradient background must emit a FillGradient");
-        fills[0].Gradient.Kind.Should().Be(CssGradientKind.Conic);
-        fills[0].Gradient.Line!.AngleDegrees.Should().Be(90);
+        var (br, _, bb, _) = bmp.GetPixel(45, 28);
+        var (tr, _, tb, _) = bmp.GetPixel(45, 22);
+        br.Should().BeGreaterThan(bb);
+        tb.Should().BeGreaterThan(tr);
     }
 
     [TestMethod]
@@ -220,7 +210,7 @@ public sealed class GradientPaintTests
             new CssColorStop(Blue));
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 50, 50), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 50, 50), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(50, 50));
@@ -298,7 +288,7 @@ public sealed class GradientPaintTests
 
         var radii = CornerRadii.Uniform(50, 50, 50, 50); // 50px radius on a 100x100 box → circle
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
@@ -324,7 +314,7 @@ public sealed class GradientPaintTests
 
         var radii = CornerRadii.Uniform(50, 50, 50, 50);
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
@@ -339,23 +329,17 @@ public sealed class GradientPaintTests
     }
 
     [TestMethod]
-    public void Css_linear_gradient_with_border_radius_emits_radii_on_fill_gradient()
+    public void Css_linear_gradient_with_border_radius_clips_the_corners()
     {
-        // End-to-end: the builder must propagate border-radius onto FillGradient.
-        var document = Starling.Html.HtmlParser.Parse("""
+        using var bmp = RenderDocument("""
             <body style="margin:0">
               <div style="width:100px; height:100px; border-radius:50%;
                           background-image: linear-gradient(90deg, red, blue)"></div>
             </body>
-            """);
-        var style = new StyleEngine();
-        var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
-        var root = engine.LayoutDocument(document, new LayoutSize(800, 600));
-        var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
+            """, 100, 100);
 
-        var fills = list.Items.OfType<FillGradient>().ToList();
-        fills.Should().NotBeEmpty("gradient must be emitted");
-        fills[0].Radii.IsZero.Should().BeFalse("border-radius must be propagated to FillGradient");
+        bmp.GetPixel(3, 3).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "the rounded corner stays unpainted");
+        bmp.GetPixel(50, 50).Should().NotBe(((byte)255, (byte)255, (byte)255, (byte)255));
     }
 
     // -----------------------------------------------------------------------
@@ -372,7 +356,7 @@ public sealed class GradientPaintTests
             new[] { new CssColorStop(Red), new CssColorStop(Blue) });
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 60, 60), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 60, 60), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp1 = backend.Render(list, new LayoutSize(60, 60));
@@ -399,7 +383,7 @@ public sealed class GradientPaintTests
             });
 
         var list = new PaintList();
-        list.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradient));
+        list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
@@ -438,10 +422,10 @@ public sealed class GradientPaintTests
             Interpolation: new GradientInterpolationMethod(GradientColorSpace.Oklab));
 
         var listSrgb = new PaintList();
-        listSrgb.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradSrgb));
+        listSrgb.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradSrgb));
 
         var listOklab = new PaintList();
-        listOklab.Add(new FillGradient(new LayoutRect(0, 0, 100, 100), gradOklab));
+        listOklab.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradOklab));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmpSrgb = backend.Render(listSrgb, new LayoutSize(100, 100));
@@ -456,5 +440,16 @@ public sealed class GradientPaintTests
         // We can't rely on exact values across platforms so we just check they differ.
         BitmapPixels.PixelsEqual(bmpSrgb, bmpOklab)
             .Should().BeFalse("Oklab interpolation must produce different colors than sRGB");
+    }
+
+    private static Starling.Common.Image.RenderedBitmap RenderDocument(string html, int width, int height)
+    {
+        var document = HtmlParser.Parse(html);
+        var style = new StyleEngine();
+        var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
+        var root = engine.LayoutDocument(document, new LayoutSize(width, height));
+        var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new LayoutSize(width, height));
     }
 }

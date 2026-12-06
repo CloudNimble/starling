@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics.CodeAnalysis;
+using Starling.Css.Parser;
+using Starling.Css.Transforms;
+using Starling.Css.Values;
 
 namespace Starling.Css.Geometry;
 
@@ -45,10 +48,26 @@ public sealed class AbstractMatrix
     /// percentages, and for keywords other than <c>none</c>.</summary>
     public static bool TryParse(string transformList, [NotNullWhen(true)] out AbstractMatrix? matrix)
     {
-        matrix = TransformListParser.TryParse(transformList, out var elements, out bool is2D)
-            ? new AbstractMatrix(elements, is2D)
-            : null;
-        return matrix is not null;
+        matrix = null;
+        if (transformList.Length == 0)
+        {
+            transformList = "matrix(1, 0, 0, 1, 0, 0)";
+        }
+
+        var value = CssValueParser.Parse(new CssParser(transformList).ParseComponentValueList());
+        if (TransformParser.IsNone(value))
+        {
+            matrix = new AbstractMatrix(Matrix4.Identity(), true);
+            return true;
+        }
+
+        if (!TransformParser.TryParseList(value, out var list) || list.NeedsContext)
+        {
+            return false;
+        }
+
+        matrix = new AbstractMatrix(list.ToMatrix(TransformContext.Empty).ToArray(), list.Is2D);
+        return true;
     }
 
     // A copy of a matrix object keeps every element, such as a -0 m13 in a 2D matrix.

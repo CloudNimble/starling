@@ -12,6 +12,7 @@ using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Paint.Gradients;
 using Starling.Layout.Text;
@@ -67,6 +68,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
     private readonly BoxShadowRasterCache _boxShadowCache;
     private readonly ConicLayerCache _conicCache = new();
+    private readonly BackgroundTileCache _backgroundTiles = new();
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -361,6 +363,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return end;
         }
 
+        if (item is PushPlane pushPlane)
+        {
+            var end = MatchingPopPlane(items, idx);
+            ApplyPlaneGroup(canvas, items, idx + 1, end - 1, pushPlane, scale, pendingImageSources, transforms, target);
+            return end;
+        }
+
         if (item is PushBlendGroup pushBlendGroup)
         {
             var depth = 1;
@@ -385,6 +394,190 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         Apply(canvas, item, scale, pendingImageSources, transforms, target);
         return idx + 1;
+    }
+
+    /// <summary>The index past the <see cref="PopPlane"/> that closes the plane opened at <paramref name="start"/>.</summary>
+    private static int MatchingPopPlane(IReadOnlyList<DisplayItem> items, int start)
+    {
+        var depth = 1;
+        var end = start + 1;
+        while (end < items.Count && depth > 0)
+        {
+            if (items[end] is PushPlane)
+            {
+                depth++;
+            }
+            else if (items[end] is PopPlane)
+            {
+                depth--;
+            }
+
+            end++;
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// Renders the items of a <see cref="PushPlane"/> group upright into a
+    /// layer, then warps the layer onto the canvas through the plane's
+    /// perspective map with one bilinear pass over premultiplied pixels. Each
+    /// device pixel maps back onto the plane; pixels whose point lies behind
+    /// the viewer or off the layer stay untouched. The active clip still applies.
+    /// </summary>
+    private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
+        PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+    {
+        var bounds = UnionGroupBounds(items, start, end, pushPlane.Bounds);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        // Device space is scale × current × plane map.
+        var current = transforms.Peek();
+        var s = scale > 0 ? scale : 1f;
+        var toDevice = TransformMatrix.Scale(s, s, 1)
+            .Multiply(TransformMatrix.FromAffine(current))
+            .Multiply(pushPlane.Matrix);
+        var deviceTarget = ToDeviceTarget(target, scale);
+        if (!TryPlaneDeviceWindow(bounds, toDevice, deviceTarget, out var visible))
+        {
+            return;
+        }
+
+        // The layer resolution follows the device scale, reduced when the
+        // layer would exceed the pixel budget; a smaller layer still paints.
+        var layerScale = (double)s;
+        var area = bounds.Width * bounds.Height * layerScale * layerScale;
+        if (area > MaxLayerPixels)
+        {
+            layerScale *= Math.Sqrt(MaxLayerPixels / area);
+        }
+
+        var layerW = Math.Max(1, (int)Math.Ceiling(bounds.Width * layerScale));
+        var layerH = Math.Max(1, (int)Math.Ceiling(bounds.Height * layerScale));
+        using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
+        var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
+        var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
+        layer.Mutate(ctx => ctx.Paint(c =>
+        {
+            var layerTransforms = new Stack<Matrix2D>();
+            layerTransforms.Push(layerTransform);
+            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerTransform, scale) });
+            var i = start;
+            while (i < end)
+            {
+                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
+            }
+
+            c.Restore();
+        }));
+
+        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible);
+        pendingImageSources.Add(warped);
+        canvas.Save(new DrawingOptions());
+        try
+        {
+            canvas.DrawImage(warped, warped.Bounds, visible);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    /// <summary>
+    /// The device pixels the plane can cover inside <paramref name="deviceTarget"/>.
+    /// A layer corner behind the viewer leaves the projection unbounded, so
+    /// the whole target is searched.
+    /// </summary>
+    private static bool TryPlaneDeviceWindow(LayoutRect bounds, in TransformMatrix toDevice, Rectangle deviceTarget, out Rectangle visible)
+    {
+        visible = deviceTarget;
+        if (DisplayItemBounds.TryProjectBounds(bounds, toDevice, out var projected))
+        {
+            var left = (int)Math.Max(Math.Floor(projected.X) - 1, deviceTarget.Left);
+            var top = (int)Math.Max(Math.Floor(projected.Y) - 1, deviceTarget.Top);
+            var right = (int)Math.Min(Math.Ceiling(projected.Right) + 1, deviceTarget.Right);
+            var bottom = (int)Math.Min(Math.Ceiling(projected.Bottom) + 1, deviceTarget.Bottom);
+            visible = Rectangle.FromLTRB(left, top, right, bottom);
+        }
+
+        return visible.Width > 0 && visible.Height > 0;
+    }
+
+    /// <summary>
+    /// Inverse-maps each pixel centre of <paramref name="visible"/> onto the
+    /// plane and samples <paramref name="layer"/> bilinearly in premultiplied
+    /// alpha, so edges fade without dark fringes.
+    /// </summary>
+    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible)
+    {
+        var map = toDevice;
+        var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
+        var width = layer.Width;
+        var height = layer.Height;
+        layer.ProcessPixelRows(result, (source, target) =>
+        {
+            for (var y = 0; y < target.Height; y++)
+            {
+                var row = target.GetRowSpan(y);
+                var deviceY = visible.Top + y + 0.5;
+                for (var x = 0; x < row.Length; x++)
+                {
+                    if (!map.TryUnprojectPoint(visible.Left + x + 0.5, deviceY, out var lx, out var ly))
+                    {
+                        continue;
+                    }
+
+                    // Layer pixel centres sit at half-pixel offsets.
+                    var u = ((lx - bounds.X) * layerScale) - 0.5;
+                    var v = ((ly - bounds.Y) * layerScale) - 0.5;
+                    if (u <= -1 || v <= -1 || u >= width || v >= height)
+                    {
+                        continue;
+                    }
+
+                    var x0 = (int)Math.Floor(u);
+                    var y0 = (int)Math.Floor(v);
+                    var fx = u - x0;
+                    var fy = v - y0;
+                    double r = 0, g = 0, b = 0, a = 0;
+                    Accumulate(source, x0, y0, (1 - fx) * (1 - fy), width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0 + 1, y0, fx * (1 - fy), width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0, y0 + 1, (1 - fx) * fy, width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0 + 1, y0 + 1, fx * fy, width, height, ref r, ref g, ref b, ref a);
+                    if (a <= 0)
+                    {
+                        continue;
+                    }
+
+                    row[x] = new Rgba32(
+                        (byte)Math.Clamp(Math.Round(r / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(g / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(b / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(a), 0, 255));
+                }
+            }
+        });
+        return result;
+
+        static void Accumulate(PixelAccessor<Rgba32> source, int x, int y, double weight, int width, int height,
+            ref double r, ref double g, ref double b, ref double a)
+        {
+            if (weight <= 0 || x < 0 || y < 0 || x >= width || y >= height)
+            {
+                return;
+            }
+
+            var p = source.GetRowSpan(y)[x];
+            var wa = weight * p.A;
+            r += wa * p.R;
+            g += wa * p.G;
+            b += wa * p.B;
+            a += wa;
+        }
     }
 
     /// <summary>
@@ -631,8 +824,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case DrawImage img:
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
                 break;
-            case FillGradient grad:
-                FillGradient(canvas, grad, scale, transforms.Peek(), target, pendingImageSources);
+            case DrawBackgroundLayer layer:
+                DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case FillBackgroundTextClip clip:
                 FillBackgroundTextClip(canvas, clip, scale, transforms.Peek(), target, pendingImageSources);
@@ -652,6 +845,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case PopFilter:
             case PushBlendGroup:
             case PopBlendGroup:
+                break;
+            case PushPlane:
+            case PopPlane:
                 break;
             // backdrop-filter needs the pixels already painted UNDER the item,
             // which a recording DrawingCanvas cannot read back mid-replay. The
@@ -921,132 +1117,47 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     }
 
     /// <summary>
-    /// Rasterize a CSS Images 3/4 gradient sized to the fill box. Linear and
-    /// radial gradients (and their <c>repeating-</c> variants) map onto an
-    /// ImageSharp.Drawing gradient brush. ImageSharp has no conic/sweep brush,
-    /// so conic gradients are painted per-pixel into an offscreen layer and
-    /// blitted (see <see cref="FillConicGradient"/>). When the item carries
-    /// non-zero <see cref="FillGradient.Radii"/> the gradient is clipped to the
-    /// rounded rectangle (CSS Backgrounds 3 §5 border-radius).
+    /// Paints one background layer: fills its painting area with a brush that
+    /// tiles the layer image, so the work does not grow with the tile count.
+    /// [Spec] CSS Backgrounds 3 §3: the layer composites source-over onto the
+    /// layers and color already painted below it.
     /// </summary>
-    private void FillGradient(DrawingCanvas canvas, FillGradient item, float scale, Matrix2D current, LayoutRect target,
+    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, float scale, LayoutRect target,
         DisposableBag pendingImageSources)
     {
-        var bounds = item.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
+        var area = item.PaintingArea;
+        if (area.Width <= 0 || area.Height <= 0 || !Intersects(TransformedAabb(area, current), target))
         {
             return;
         }
 
-        if (item.Gradient.Kind == CssGradientKind.Conic)
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, _backgroundTiles, _resampler);
+        var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
+        if (!_useWebGpu)
         {
-            FillConicGradient(canvas, item, scale, current, target, pendingImageSources);
+            canvas.Fill(brush, path);
             return;
         }
 
-        // Linear/radial gradient: use an ImageSharp brush for the fill, then clip to
-        // rounded corners via an offscreen layer when border-radius is non-zero.
-        if (!item.Radii.IsZero)
-        {
-            FillGradientRounded(canvas, item, scale, pendingImageSources);
-            return;
-        }
-
-        var brush = BuildGradientBrush(item.Gradient, ToRectF(bounds));
-        if (brush is null)
+        // The WebGPU scene encoder accepts only its built-in brushes, so the
+        // layer fills an offscreen CPU raster of its visible window first.
+        if (!TryGetLayerWindow(area, scale, current, target, 0, out var pw, out var ph, out var window) || IsOversizedLayer(window))
         {
             return;
         }
 
-        canvas.Fill(brush, ToRectPath(bounds));
-    }
-
-    /// <summary>
-    /// Paint a linear/radial gradient clipped to a rounded rectangle. Renders the
-    /// gradient into an offscreen layer, applies the rounded-rect clip mask
-    /// via <see cref="ApplyClipMask"/>, then blits the result at the box origin.
-    /// Used when <see cref="FillGradient.Radii"/> is non-zero.
-    /// </summary>
-    private void FillGradientRounded(DrawingCanvas canvas, FillGradient item, float scale, DisposableBag pendingImageSources)
-    {
-        var bounds = item.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
+        var layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
+        pendingImageSources.Add(layer);
+        var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
+            * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
+            * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
+        layer.Mutate(ctx => ctx.Paint(c =>
         {
-            return;
-        }
-
-        // Fill the gradient brush straight into a rounded-rect path on the canvas
-        // — the same direct-fill path the solid FillRoundedRect uses. The brush
-        // supplies the colour, the rounded path the shape, so the corners are
-        // clipped without an offscreen layer. Filling on the canvas honours the
-        // active clip stack (e.g. an `overflow: hidden` ancestor); the old
-        // offscreen rasterize + DrawImage blit did NOT compose with that clip,
-        // so a rounded gradient inside a clipped box (the classic pill-shaped
-        // progress-bar fill) vanished.
-        var brush = BuildGradientBrush(item.Gradient, ToRectF(bounds));
-        if (brush is null)
-        {
-            return;
-        }
-
-        canvas.Fill(brush, BuildRoundedRectPath(bounds, item.Radii));
-    }
-
-    /// <summary>
-    /// Paint a CSS Images 4 conic (sweep) gradient. ImageSharp.Drawing has no
-    /// conic brush, so the gradient is rasterized per-pixel into a transparent
-    /// offscreen layer at device resolution, then blitted to the box through the
-    /// canvas transform (the same offscreen pattern <see cref="DrawBoxShadow"/>
-    /// and <see cref="FillBackgroundTextClip"/> use). The hue sweeps clockwise
-    /// from <c>from &lt;angle&gt;</c> (0deg = straight up) about the
-    /// <c>at &lt;position&gt;</c> center. The rasterized layer is cached by
-    /// (gradient identity, device width, height) so repeated frames reuse it
-    /// without re-rasterizing. When the item carries non-zero
-    /// <see cref="FillGradient.Radii"/> the layer is clipped to rounded corners.
-    /// </summary>
-    private void FillConicGradient(DrawingCanvas canvas, FillGradient item, float scale, Matrix2D current, LayoutRect target,
-        DisposableBag pendingImageSources)
-    {
-        var gradient = item.Gradient;
-        if (gradient.Stops.Count(s => !s.IsHint) < 2)
-        {
-            return;
-        }
-
-        var bounds = item.Bounds;
-        if (!TryGetLayerWindow(bounds, scale, current, target, 0, out var pw, out var ph, out var window)
-            || IsOversizedLayer(window))
-        {
-            return;
-        }
-
-        // Use the cache for the raw (unclipped) conic layer.
-        var cacheKey = new ConicCacheKey(gradient, pw, ph, window);
-        if (!_conicCache.TryGet(cacheKey, out var layer))
-        {
-            layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-            FillConicPixels(layer, gradient, pw, ph, window.Location);
-            _conicCache.Put(cacheKey, layer, pendingImageSources);
-        }
-
-        // When there are rounded corners, we must not mutate the cached layer —
-        // blit it into a fresh layer, apply the clip, and blit that.
-        if (!item.Radii.IsZero)
-        {
-            var clipped = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-            pendingImageSources.Add(clipped);
-            clipped.Mutate(ctx => ctx.DrawImage(layer, new Point(0, 0), 1f));
-            var deviceBounds = new LayoutRect(-window.X, -window.Y, pw, ph);
-            var scaledRadii = ScaleRadii(item.Radii, scale);
-            ApplyClipMask(clipped, BuildClipPath(deviceBounds, scaledRadii));
-            BlitLayerWindow(canvas, clipped, bounds, pw, ph, window, current, target, scale, pendingImageSources);
-            return;
-        }
-
-        // DrawImage records the blit and samples the layer when the canvas
-        // timeline executes, so the layer must outlive this call — it is kept
-        // alive by the cache.
-        BlitLayerWindow(canvas, layer, bounds, pw, ph, window, current, target, scale, pendingImageSources);
+            c.Save(new DrawingOptions { Transform = toLayer });
+            c.Fill(brush, path);
+            c.Restore();
+        }));
+        BlitLayerWindow(canvas, layer, area, pw, ph, window, current, target, scale, pendingImageSources);
     }
 
     /// <summary>
@@ -1361,9 +1472,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <summary>
     /// Build the ImageSharp gradient brush for <paramref name="gradient"/> sized
     /// to <paramref name="bounds"/> (CSS Images 3 §3). Returns null when the
-    /// gradient is degenerate (fewer than two stops, zero radius). Shared by the
-    /// plain <see cref="FillGradient"/> fill and the
-    /// <c>background-clip: text</c> path.
+    /// gradient is degenerate (fewer than two stops, zero radius). Used by the
+    /// masked and <c>background-clip: text</c> fills.
     /// </summary>
     private static Brush? BuildGradientBrush(CssGradient gradient, RectangleF bounds)
     {
@@ -3428,6 +3538,24 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     stack.Push(transform);
                     transform = transform.Multiply(p.Matrix);
                     continue;
+                case PushPlane plane:
+                    {
+                        // A plane's items are in its own coordinates; its
+                        // extent is the projection of their union.
+                        var close = MatchingPopPlane(items, i);
+                        var inner = UnionGroupBounds(items, i + 1, close - 1, plane.Bounds);
+                        if (DisplayItemBounds.TryProjectBounds(inner, plane.Matrix, out var projected))
+                        {
+                            var planeAabb = TransformedAabb(projected, transform);
+                            minX = Math.Min(minX, planeAabb.X);
+                            minY = Math.Min(minY, planeAabb.Y);
+                            maxX = Math.Max(maxX, planeAabb.Right);
+                            maxY = Math.Max(maxY, planeAabb.Bottom);
+                        }
+
+                        i = close - 1;
+                        continue;
+                    }
                 case DisplayList.PopTransform:
                     if (stack is { Count: > 0 })
                     {
@@ -3632,10 +3760,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             switch (items[i])
             {
-                case PushMask or PushFilter or PushBlendGroup:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopBlendGroup:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;
@@ -3692,10 +3820,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
             switch (items[i])
             {
-                case PushMask or PushFilter or PushBlendGroup:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopBlendGroup:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;

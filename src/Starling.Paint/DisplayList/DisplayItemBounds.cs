@@ -1,3 +1,4 @@
+using Starling.Css.Transforms;
 using Starling.Layout;
 
 namespace Starling.Paint.DisplayList;
@@ -16,7 +17,7 @@ internal static class DisplayItemBounds
         switch (item)
         {
             case FillRect f: bounds = f.Bounds; return true;
-            case FillGradient g: bounds = g.Bounds; return true;
+            case DrawBackgroundLayer layer: bounds = layer.PaintingArea; return true;
             // Strokes are drawn centre-line on the rect path, so the painted
             // ring overhangs Bounds by half the pen width on every side.
             case StrokeRect s: bounds = InflateByPen(s.Bounds, s.Width); return true;
@@ -77,6 +78,10 @@ internal static class DisplayItemBounds
                     pf.Bounds.Width + 2 * halo,
                     pf.Bounds.Height + 2 * halo);
                 return true;
+            case PushPlane plane:
+                // The projected border box. Bracketed content is unioned by
+                // callers that walk the items.
+                return TryProjectBounds(plane.Bounds, plane.Matrix, out bounds);
             case DrawBackdropFilter bf:
                 // The filtered backdrop patch is clipped to the border box.
                 bounds = bf.Bounds;
@@ -85,6 +90,36 @@ internal static class DisplayItemBounds
                 bounds = Rect.Empty;
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The screen AABB of <paramref name="rect"/> on the plane
+    /// <paramref name="matrix"/> maps. False when a corner lies behind the
+    /// viewer, since the projection then has no finite bound.
+    /// </summary>
+    public static bool TryProjectBounds(Rect rect, in TransformMatrix matrix, out Rect bounds)
+    {
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+        for (var corner = 0; corner < 4; corner++)
+        {
+            var x = (corner & 1) == 0 ? rect.X : rect.X + rect.Width;
+            var y = (corner & 2) == 0 ? rect.Y : rect.Y + rect.Height;
+            var (px, py, w) = matrix.ProjectPoint(x, y);
+            if (w <= 0 || !double.IsFinite(px) || !double.IsFinite(py))
+            {
+                bounds = Rect.Empty;
+                return false;
+            }
+
+            minX = Math.Min(minX, px);
+            minY = Math.Min(minY, py);
+            maxX = Math.Max(maxX, px);
+            maxY = Math.Max(maxY, py);
+        }
+
+        bounds = new Rect(minX, minY, maxX - minX, maxY - minY);
+        return true;
     }
 
     private static Rect InflateByPen(Rect r, double penWidth)

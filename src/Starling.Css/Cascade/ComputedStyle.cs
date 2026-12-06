@@ -1,6 +1,7 @@
 using System.Globalization;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Cascade;
@@ -10,6 +11,9 @@ public sealed class ComputedStyle
     // Indexed by PropertyId and holding every property. Thousands of styles
     // stay alive for a whole layout pass, so this is an array, not a map.
     private readonly CssValue[] _values;
+
+    // Parsed once per style: paint reads the layers of every box each frame.
+    private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
 
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
@@ -70,6 +74,10 @@ public sealed class ComputedStyle
     /// <summary>The px value of <c>1rem</c> for this element's descendants:
     /// the root element's computed font size.</summary>
     internal double RootFontSizePx { get; init; } = 16d;
+
+    /// <summary>The fonts, viewport and container that resolved this
+    /// element's relative lengths. Keyframe values compute against it.</summary>
+    internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
 
     public CssValue Get(PropertyId property) => _values[(int)property];
 
@@ -134,7 +142,7 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx };
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
     }
 
     /// <summary>
@@ -160,7 +168,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx };
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining
@@ -221,12 +229,28 @@ public sealed class ComputedStyle
     /// style of the element whose box contains this one, past any
     /// <c>display: contents</c> ancestors, or null at the root. An <c>auto</c>
     /// minimum size resolves to <c>0px</c> unless the box is a flex or grid
-    /// item (css-sizing-3 §5.2).
+    /// item (css-sizing-3 §5.2). <paramref name="transformBox"/> is the
+    /// reference box of the element's box, or null when it has no box;
+    /// <c>transform</c> then resolves to its computed function list.
     /// </summary>
-    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox)
+    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox, TransformContext? transformBox)
     {
-        if (!PropertyRegistry.TryGetPropertyId(name, out var property)
-            || property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
+        if (!PropertyRegistry.TryGetPropertyId(name, out var property))
+        {
+            return GetPropertyValue(name);
+        }
+
+        if (TryGetResolvedBackgroundValue(property) is { } background)
+        {
+            return background;
+        }
+
+        if (property == PropertyId.Transform)
+        {
+            return ResolvedTransform(transformBox);
+        }
+
+        if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
         {
             return GetPropertyValue(name);
         }
@@ -237,6 +261,52 @@ public sealed class ComputedStyle
             CssNumber { Value: 0 } => "0px",
             var value => ToCssText(value),
         };
+    }
+
+    // CSS Backgrounds 3 §3: each layered longhand computes to a list with one
+    // item per specified layer, keywords and edge offsets resolved.
+    private string? TryGetResolvedBackgroundValue(PropertyId property) => property switch
+    {
+        PropertyId.BackgroundImage => CssBackground.SerializeImages(Get(property)),
+        PropertyId.BackgroundPositionX => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsX(Get(property))),
+        PropertyId.BackgroundPositionY => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsY(Get(property))),
+        PropertyId.BackgroundSize => CssBackground.SerializeSizes(CssBackground.ParseSizes(Get(property))),
+        PropertyId.BackgroundRepeat => CssBackground.SerializeRepeats(CssBackground.ParseRepeats(Get(property))),
+        PropertyId.BackgroundAttachment => CssBackground.SerializeAttachments(CssBackground.ParseAttachments(Get(property))),
+        PropertyId.BackgroundOrigin => CssBackground.SerializeOrigins(CssBackground.ParseOrigins(Get(property))),
+        PropertyId.BackgroundClip => CssBackground.SerializeClips(CssBackground.ParseClips(Get(property))),
+        _ => null,
+    };
+
+    /// <summary>The painted background layers, top layer first; empty when
+    /// every <c>background-image</c> is <c>none</c>.</summary>
+    public IReadOnlyList<BackgroundLayer> BackgroundLayers
+        => _backgroundLayers ??= CssBackground.ResolveLayers(
+            Get(PropertyId.BackgroundImage),
+            Get(PropertyId.BackgroundPositionX),
+            Get(PropertyId.BackgroundPositionY),
+            Get(PropertyId.BackgroundSize),
+            Get(PropertyId.BackgroundRepeat),
+            Get(PropertyId.BackgroundAttachment),
+            Get(PropertyId.BackgroundOrigin),
+            Get(PropertyId.BackgroundClip));
+
+    // CSSOM resolved value and CSS Transforms 2: an element with a box resolves
+    // transform to the matrix of its function list; without one it keeps the
+    // list, unless the list needs no box to become a matrix.
+    private string ResolvedTransform(TransformContext? transformBox)
+    {
+        if (TransformParser.AsList(Get(PropertyId.Transform)) is not { } list)
+        {
+            return "none";
+        }
+
+        if (transformBox is { } box)
+        {
+            return list.ToMatrix(box).ToCssString();
+        }
+
+        return list.NeedsContext ? list.ToString() : list.ToMatrix(TransformContext.Empty).ToCssString();
     }
 
     private bool IsFlexOrGridItem(ComputedStyle? parentBox)
@@ -622,6 +692,29 @@ public sealed class ComputedStyle
         _ => string.Empty,
     };
 
+    // A top-level comma is stored as an empty keyword between components.
+    private static string ListToCssText(CssValueList list)
+    {
+        var builder = new System.Text.StringBuilder();
+        foreach (var item in list.Values)
+        {
+            if (item is CssKeyword { Name: "" })
+            {
+                builder.Append(',');
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(' ');
+            }
+
+            builder.Append(ToCssText(item));
+        }
+
+        return builder.ToString();
+    }
+
     public static string ToCssText(CssValue value)
         => value switch
         {
@@ -633,7 +726,7 @@ public sealed class ComputedStyle
             CssColor color => color.ToString(),
             CssString text => text.Value,
             CssUrl url => $"url({url.Value})",
-            CssValueList list => string.Join(" ", list.Values.Select(ToCssText)),
+            CssValueList list => ListToCssText(list),
             CssFunctionValue function => $"{function.Name}({string.Join(", ", function.Arguments.Select(ToCssText))})",
             CssVarReference var => var.Fallback is null
                 ? $"var({var.Name})"

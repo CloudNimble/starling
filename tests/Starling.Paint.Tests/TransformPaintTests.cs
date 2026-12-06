@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Common.Image;
+using Starling.Css.Cascade;
+using Starling.Html;
+using Starling.Layout;
+using Starling.Layout.Scroll;
+using Starling.Layout.Text;
+using Starling.Paint.Backend;
+using Starling.Paint.DisplayList;
+using Starling.Spec;
+using LayoutSize = Starling.Layout.Size;
+
+namespace Starling.Paint.Tests;
+
+/// <summary>
+/// CSS Transforms 1 and 2 painted through the CPU backend: individual
+/// transform properties, 3D functions, perspective and backface visibility.
+/// Every test probes painted pixels.
+/// </summary>
+[TestClass]
+[Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/")]
+public sealed class TransformPaintTests
+{
+    private const int View = 200;
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms")]
+    public void Translate_property_moves_the_painted_box()
+    {
+        using var bmp = Render("<div style=\"width:40px;height:40px;background-color:#ff0000;translate:50px 0\"></div>");
+
+        IsRed(bmp.GetPixel(70, 20)).Should().BeTrue("translate: 50px 0 paints the box at x 50..90");
+        IsRed(bmp.GetPixel(10, 20)).Should().BeFalse("the untranslated position is empty");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms")]
+    public void Rotate_and_scale_properties_paint()
+    {
+        using var scaled = Render(
+            "<div style=\"margin:50px;width:40px;height:40px;background-color:#ff0000;scale:2\"></div>");
+        IsRed(scaled.GetPixel(35, 35)).Should().BeTrue("scale: 2 about the centre grows the box to 30..110");
+        IsRed(scaled.GetPixel(105, 105)).Should().BeTrue("scale: 2 about the centre grows the box to 30..110");
+
+        using var rotated = Render(
+            "<div style=\"margin:50px;width:100px;height:20px;background-color:#ff0000;rotate:90deg\"></div>");
+        IsRed(rotated.GetPixel(100, 15)).Should().BeTrue("rotate: 90deg turns the bar upright about its centre");
+        IsRed(rotated.GetPixel(55, 60)).Should().BeFalse("the bar's unrotated left end is empty");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#ctm")]
+    public void Individual_properties_apply_before_the_transform_list()
+    {
+        // Order: translate, rotate, scale, then transform. The box spans 20..60;
+        // scale(2) about its centre gives 0..80, and translate: 100px, applied
+        // outside the scale, moves that to 100..180. Translating inside the
+        // scale would double the shift and start the box at 200.
+        using var bmp = Render(
+            "<div style=\"margin:20px;width:40px;height:40px;background-color:#ff0000;translate:100px;transform:scale(2)\"></div>");
+
+        IsRed(bmp.GetPixel(105, 40)).Should().BeTrue("the scaled box starts at x 100");
+        IsRed(bmp.GetPixel(95, 40)).Should().BeFalse("the scaled box starts at x 100");
+        IsRed(bmp.GetPixel(175, 40)).Should().BeTrue("the scaled box ends at x 180");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#funcdef-translate3d")]
+    public void Translate3d_percentages_centre_a_box()
+    {
+        using var bmp = Render(
+            "<div style=\"position:relative;width:200px;height:200px\">" +
+            "<div style=\"position:absolute;left:50%;top:50%;width:40px;height:40px;background-color:#ff0000;" +
+            "transform:translate3d(-50%, -50%, 0)\"></div></div>");
+
+        IsRed(bmp.GetPixel(100, 100)).Should().BeTrue("the centred box covers the container centre");
+        IsRed(bmp.GetPixel(82, 82)).Should().BeTrue("the box spans 80..120");
+        IsRed(bmp.GetPixel(118, 118)).Should().BeTrue("the box spans 80..120");
+        IsRed(bmp.GetPixel(125, 125)).Should().BeFalse("the untransformed box would reach 125");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#funcdef-translatez")]
+    public void TranslateZ_hint_keeps_the_rest_of_the_list()
+    {
+        using var bmp = Render(
+            "<div style=\"width:40px;height:40px;background-color:#ff0000;transform:translateX(60px) translateZ(0)\"></div>");
+
+        IsRed(bmp.GetPixel(80, 20)).Should().BeTrue("translateZ(0) leaves translateX(60px) in effect");
+        IsRed(bmp.GetPixel(20, 20)).Should().BeFalse("the box is not painted untransformed");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
+    public void Backface_hidden_box_turned_away_is_not_painted()
+    {
+        const string Box = "<div style=\"margin:50px;width:100px;height:100px;background-color:#ff0000;{0}\"></div>";
+
+        using var hidden = Render(string.Format(Box, "transform:rotateY(180deg);backface-visibility:hidden"));
+        BitmapPixels.Count(hidden, IsRed).Should().Be(0, "the back face of a hidden element is not drawn");
+
+        using var visible = Render(string.Format(Box, "transform:rotateY(180deg)"));
+        IsRed(visible.GetPixel(100, 100)).Should().BeTrue("a visible back face paints mirrored");
+
+        using var mirrored = Render(string.Format(Box, "transform:scaleX(-1);backface-visibility:hidden"));
+        IsRed(mirrored.GetPixel(100, 100)).Should().BeTrue("a 2D mirror still shows the front face");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-property")]
+    public void Perspective_projects_a_tilted_box_to_a_trapezoid()
+    {
+        // A 100x100 box at 50..150, rotateX(45deg) about its centre under a
+        // 200px perspective from (100,100). The top edge recedes to y 70 with
+        // half-width 42.5; the bottom edge nears to y 143 with half-width 60.7.
+        using var bmp = Render(
+            "<div style=\"display:flow-root;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"margin:50px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div></div>");
+
+        IsRed(bmp.GetPixel(100, 100)).Should().BeTrue("the centre stays put");
+        IsRed(bmp.GetPixel(100, 66)).Should().BeFalse("the receding top edge drops to y 70");
+        IsRed(bmp.GetPixel(100, 139)).Should().BeTrue("the near bottom edge reaches y 143");
+        IsRed(bmp.GetPixel(100, 147)).Should().BeFalse("the bottom edge stops at y 143");
+        IsRed(bmp.GetPixel(45, 138)).Should().BeTrue("the near edge is wider than the box");
+        IsRed(bmp.GetPixel(54, 74)).Should().BeFalse("the far edge is narrower than the box");
+        BitmapPixels.Count(bmp, IsRed).Should().BeInRange(7100, 8000, "the trapezoid covers about 7540 px");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-origin-property")]
+    public void Perspective_origin_is_the_border_box_centre_of_a_padded_parent()
+    {
+        // The same 100x100 box at 50..150, now placed by 20px of parent padding
+        // and a 30px margin. The vanishing point stays at the border-box centre.
+        using var bmp = Render(
+            "<div style=\"display:flow-root;padding:20px;width:160px;height:160px;perspective:200px\">" +
+            "<div style=\"margin:30px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div></div>");
+
+        IsRed(bmp.GetPixel(100, 66)).Should().BeFalse("the receding top edge drops to y 70");
+        IsRed(bmp.GetPixel(100, 139)).Should().BeTrue("the near bottom edge reaches y 143");
+        IsRed(bmp.GetPixel(45, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
+        IsRed(bmp.GetPixel(155, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-property")]
+    public void A_perspective_plane_composes_with_an_ancestor_transform()
+    {
+        using var bmp = Render(
+            "<div style=\"transform:translate(10px, 20px)\">" +
+            "<div style=\"display:flow-root;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"margin:50px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div></div></div>");
+
+        IsRed(bmp.GetPixel(110, 120)).Should().BeTrue("the centre moves with the ancestor");
+        IsRed(bmp.GetPixel(110, 86)).Should().BeFalse("the receding top edge drops to y 90");
+        IsRed(bmp.GetPixel(110, 159)).Should().BeTrue("the near bottom edge reaches y 163");
+        IsRed(bmp.GetPixel(110, 167)).Should().BeFalse("the bottom edge stops at y 163");
+        BitmapPixels.Count(bmp, IsRed).Should().BeInRange(7100, 8000, "the trapezoid keeps its area");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-origin-property")]
+    public void Perspective_origin_of_a_scrolled_container_stays_on_its_border_box()
+    {
+        // The scroller's vanishing point is its border-box centre (100, 100).
+        // Scrolled by 50, the tilted box paints at 50..150, as in the
+        // unscrolled trapezoid case, so the projection must match it.
+        var document = HtmlParser.Parse(
+            "<body style=\"margin:0\"><div id=\"sc\" style=\"overflow:auto;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"height:100px\"></div>" +
+            "<div style=\"margin-left:50px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div>" +
+            "<div style=\"height:200px\"></div></div></body>");
+        var store = new ScrollStateStore();
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store };
+        var root = engine.LayoutDocument(document, new LayoutSize(View, View));
+        store.Write(document.GetElementById("sc")!, 0, 50);
+        var list = new DisplayListBuilder().Build(
+            root, viewport: null, styleOverride: null, images: null,
+            scrollOffsets: store.GetOffset, canvasRect: null, stickyShifts: store.GetStickyShift);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(View, View));
+
+        IsRed(bmp.GetPixel(100, 66)).Should().BeFalse("the receding top edge drops to y 70");
+        IsRed(bmp.GetPixel(100, 139)).Should().BeTrue("the near bottom edge reaches y 143");
+        IsRed(bmp.GetPixel(45, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
+        IsRed(bmp.GetPixel(155, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
+    }
+
+    private static RenderedBitmap Render(string body)
+    {
+        var document = HtmlParser.Parse("<body style=\"margin:0\">" + body + "</body>");
+        return new Painter().RenderDocument(document, new LayoutSize(View, View), defaultFontSize: 16f);
+    }
+
+    private static bool IsRed((byte R, byte G, byte B, byte A) p) => p.R > 180 && p.G < 80 && p.B < 80;
+
+    private static bool IsRed(byte r, byte g, byte b, byte a) => r > 180 && g < 80 && b < 80;
+}

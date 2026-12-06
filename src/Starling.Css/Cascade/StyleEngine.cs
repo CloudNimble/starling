@@ -10,6 +10,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
 using Starling.Css.UserAgent;
 using Starling.Css.Values;
 using Starling.Dom;
@@ -1862,9 +1863,9 @@ public sealed class StyleEngine
             values[(int)property] = resolved;
         }
 
-        var rootFontPx = ResolveLengths(values, parentStyle, element);
+        var (rootFontPx, lengthContext) = ResolveLengths(values, parentStyle, element);
 
-        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx };
+        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx, LengthContext = lengthContext };
         if (t_containerRead is { } read)
         {
             t_containerRead = null;
@@ -1884,8 +1885,9 @@ public sealed class StyleEngine
     /// left symbolic — they resolve at layout time against the containing block.
     /// </summary>
     /// <returns>The px value <c>rem</c> resolves to in this element's
-    /// descendants: the root element's computed font size.</returns>
-    private double ResolveLengths(
+    /// descendants, which is the root element's computed font size, and the
+    /// context that resolved this element's lengths.</returns>
+    private (double RootFontPx, CssResolutionContext Context) ResolveLengths(
         CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
@@ -1928,7 +1930,26 @@ public sealed class StyleEngine
             values[(int)property] = CssCalcResolver.Resolve(values[(int)property], ctx);
         }
 
-        return rootFontPx;
+        ComputeTransforms(values);
+        return (rootFontPx, ctx);
+    }
+
+    private static readonly PropertyId[] TransformListProperties =
+        [PropertyId.Transform, PropertyId.Translate, PropertyId.Scale, PropertyId.Rotate];
+
+    // CSS Transforms 2: the transform properties compute to typed lists with
+    // absolute lengths. A value that substitution made invalid computes to the
+    // initial value, as an invalid-at-computed-value-time declaration does.
+    private static void ComputeTransforms(CssValue[] values)
+    {
+        foreach (var property in TransformListProperties)
+        {
+            if (values[(int)property] is { } value)
+            {
+                values[(int)property] = TransformParser.ToComputedValue(property, value)
+                    ?? PropertyRegistry.InitialValue(property);
+            }
+        }
     }
 
     private CssResolutionContext BuildResolutionContext(double fontPx, double rootFontPx, CssValue[] values, (double Width, double Height) container)

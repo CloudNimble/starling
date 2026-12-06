@@ -156,6 +156,9 @@ internal sealed partial class ImageFetcher
 
         /// <summary>The viewport, device scale or media changed: each image whose
         /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
+        /// <summary>Device pixels per CSS px of the page's display.</summary>
+        public double DeviceScale => _context.DeviceScale;
+
         public void EnvironmentChanged(ImageSourceContext context)
         {
             if (_detached)
@@ -208,7 +211,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _documentUrl : _documentUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._lifetime.Token)));
+                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._lifetime.Token)));
                     }
                 }
             }
@@ -244,7 +247,7 @@ internal sealed partial class ImageFetcher
             foreach (var (sheet, sheetBase) in _sheets())
             {
                 var urls = new HashSet<string>(StringComparer.Ordinal);
-                CollectBackgroundUrls(sheet, urls);
+                CollectBackgroundUrls(sheet, urls, _context.DeviceScale);
                 foreach (var raw in urls)
                 {
                     bases.TryAdd(raw, sheetBase);
@@ -317,7 +320,7 @@ internal sealed partial class ImageFetcher
         }
 
         private void Start(ImageUpdate.Fetch fetch) =>
-            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, _owner._lifetime.Token), fetch.Density));
+            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._lifetime.Token), fetch.Density));
 
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()

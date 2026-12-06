@@ -34,8 +34,6 @@ namespace Starling.Engine;
 /// </remarks>
 public sealed partial class StarlingEngine
 {
-    private const int MaxRedirects = 10;
-
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Painter _painter;
@@ -49,7 +47,7 @@ public sealed partial class StarlingEngine
 
     // A file document has no fetch timing: its page clock starts at zero when the
     // session opens, so local pages run on a deterministic timeline.
-    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, DocumentFetchTiming? fetchTiming)
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, Starling.Net.Http.DocumentFetchTiming? fetchTiming)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
@@ -71,16 +69,16 @@ public sealed partial class StarlingEngine
     // CSP §2.2.2 and HTML's Content Security Policy pragma: the response's
     // policies, then each meta policy of the parsed head. The top-level
     // document's local file reads follow the host's choice.
-    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState,
-        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies, LocalFileAccess localFiles)
+    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState, FetchedDocument fetched, LocalFileAccess localFiles)
     {
-        var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), policies);
+        var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), fetched.Policies);
         DocumentCsp.Set(doc, csp);
         DocumentCsp.ApplyParsedMetaPolicies(doc);
         InlineCsp.Enforce(doc);
         var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
         DocumentLocalFiles.Set(doc, guard);
-        return new FetchClient(url, windowState.Origin, csp, guard);
+        DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
+        return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc));
     }
 
     // Logs to the page console from any thread, as console.error does.
@@ -184,82 +182,50 @@ public sealed partial class StarlingEngine
         // re-doing DNS+TCP+TLS per request. Cheap to construct (no socket until
         // first use), so it is created even for file:// renders.
         using var http = _httpFactory();
-        DecodedHtml html;
         var navigationStart = Stopwatch.GetTimestamp();
-        DocumentFetchTiming? fetchTiming = null;
-        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies = [];
+        FetchedDocument fetched;
         try
         {
-            if (u.IsFile)
+            Result<NavigationResponse, RenderError> loaded;
+            using (StarlingTelemetry.Span("engine", "fetch_html"))
             {
-                var path = u.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    return Fail($"File not found: {path}");
-                }
-
-                using (StarlingTelemetry.Span("engine", "read_file"))
-                {
-                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
-                    if (file.IsErr)
-                    {
-                        return Fail(file.Error);
-                    }
-
-                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
-                    Activity.Current?.SetTag("file.path", path);
-                    Activity.Current?.SetTag("html.bytes", html.Text.Length);
-                }
+                loaded = await FetchTopLevelDocumentAsync(u, post: null, initiator: null, http, ct).ConfigureAwait(false);
             }
-            else if (u.IsHttp || u.IsHttps)
+
+            if (loaded.IsErr)
             {
-                Result<FetchedDocument, RenderError> fetched;
-                using (StarlingTelemetry.Span("engine", "fetch_html"))
-                {
-                    fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
-                }
-                if (fetched.IsErr)
-                {
-                    return Fail(fetched.Error.Message);
-                }
+                return Fail(loaded.Error.Message);
+            }
 
-                html = fetched.Value.Html;
-                fetchTiming = fetched.Value.Timing;
-                policies = fetched.Value.Policies;
-                // Resolve subsequent relative URLs (images, stylesheets, fonts)
-                // against the post-redirect host. Typing `https://google.com`
-                // 301s to `https://www.google.com/`, and the page's
-                // `<img src="/images/..."` only resolves on the www host.
-                u = fetched.Value.FinalUrl;
-            }
-            else
+            if (loaded.Value is not NavigationResponse.Document { Fetched: var document })
             {
-                return Fail($"Unsupported scheme '{u.Scheme}'.");
+                return Fail(NoDocumentMessage(u, loaded.Value));
             }
+
+            fetched = document;
         }
         catch (IOException ex)
         {
             return Fail(ex.Message);
         }
 
+        // Resolve relative URLs against the post-redirect URL: `https://google.com`
+        // redirects to `https://www.google.com/`, where its `/images/...` resolve.
+        u = fetched.FinalUrl;
+
         // Install the selected HTML parser backend (Starling by default, or
         // AngleSharp when STARLING_HTML_PARSER=anglesharp) before the first
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
+        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
-            Activity.Current?.SetTag("html.bytes", html.Text.Length);
-            // The engine runs page JavaScript, so HTML parsing uses the
-            // scripting flag ENABLED (WHATWG HTML §13.2). This makes
-            // <noscript> contents inert raw text instead of parsed elements.
-            doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
-            doc.CharacterSet = html.EncodingName;
+            doc = CreateDocument(fetched.Source, u);
         }
 
-        var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
+        var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
         if (roz.Checkpoint("post_parse_html") is { } parseErr)
         {
             return Fail(parseErr);
@@ -273,6 +239,10 @@ public sealed partial class StarlingEngine
         // RenderAsync rasters the page at one device pixel per CSS pixel.
         var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
         using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
+        if (fetched.Source is DocumentSource.Image imageDocument)
+        {
+            images.UseDocumentResponse(u, imageDocument.Body);
+        }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client);
 
@@ -351,7 +321,7 @@ public sealed partial class StarlingEngine
             // An event handler content attribute is script too: a page whose
             // only script is <body onload> still needs a realm. A frame's
             // document loads into a window, so a page with frames needs one too.
-            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0 || doc.HasEventHandlerAttributes || HasFrames(doc))
+            if (scripts.Scripts.Count > 0 || doc.HasEventHandlerAttributes || HasFrames(doc))
             {
                 // Lay out against the pre-script DOM so JS can call
                 // getBoundingClientRect / offsetWidth / getComputedStyle and
@@ -476,7 +446,7 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_backgrounds"))
         {
             await images
-                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                 .ConfigureAwait(false);
         }
         if (roz.Checkpoint("post_fetch_backgrounds") is { } bgErr)
@@ -567,7 +537,7 @@ public sealed partial class StarlingEngine
             StarlingEngineLog.RenderComplete(_log, outputPath, bitmap.Width, bitmap.Height, displayText.Length);
 
             return Result<RenderOutcome, RenderError>.Ok(
-                new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, displayText));
+                new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, displayText) { HttpStatus = fetched.Status });
         }
         finally
         {
@@ -598,34 +568,80 @@ public sealed partial class StarlingEngine
     // for this page load and bound to the returned LaidOutPage (disposed with it).
     //
     // onFirstPaint: optional progressive-render sink (interactive path). When
-    // supplied and the page has scripts, only render-blocking scripts run before
-    // first paint; the laid-out page is handed to this callback, then the async
-    // (deferred) scripts settle and — only if they mutated the DOM — a reflowed
+    // supplied and the page has scripts, only parser-blocking scripts run before
+    // first paint; the laid-out page is handed to this callback before
+    // DOMContentLoaded. Deferred, module and async scripts then run in HTML
+    // order, load fires, and — only if they mutated the DOM — a reflowed
     // successor page is returned. When null, all scripts run before the single
     // returned page (snapshot semantics, e.g. the headless/PNG callers).
     public Task<Result<LaidOutPage, RenderError>> LayoutPageAsync(
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => RecordInitialStylesAsync(LayoutDocumentAsync(url, post: null, options, ct, sharedHttp, onFirstPaint));
+        => PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator: null, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
     /// posting <paramref name="post"/> to an http or https <paramref name="url"/>,
     /// as a form submission does. A 301, 302 or 303 redirect continues with GET;
-    /// a 307 or 308 redirect posts the body again.
+    /// a 307 or 308 redirect posts the body again. The initiator is the page
+    /// that submitted the form. Its origin goes in the <c>Origin</c> header.
     /// </summary>
     public Task<Result<LaidOutPage, RenderError>> LayoutPostedPageAsync(
         string url,
         FormPost post,
+        NavigationInitiator initiator,
         RenderOptions options,
         StarlingHttpClient sharedHttp,
         Action<LaidOutPage>? onFirstPaint,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(post);
+        ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return RecordInitialStylesAsync(LayoutDocumentAsync(url, post, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    /// <summary>Same as <see cref="LayoutPageAsync"/>, for a GET navigation that a page started, so the
+    /// request carries the page's referrer.</summary>
+    internal Task<Result<LaidOutPage, RenderError>> LayoutFollowedPageAsync(
+        string url, NavigationInitiator initiator, RenderOptions options, StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(initiator);
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    /// <summary>Loads a top-level navigation for <see cref="PageSession"/>. A 204 or 205 response
+    /// and a download leave the current document, and the result says which happened. The
+    /// initiator is the document that started the navigation, or null when the host did.</summary>
+    internal Task<Result<DocumentLoad, RenderError>> NavigateDocumentAsync(
+        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint);
+    }
+
+    // The page APIs have no result for a navigation that keeps the current document.
+    private static async Task<Result<LaidOutPage, RenderError>> PageOnlyAsync(string url, Task<Result<DocumentLoad, RenderError>> load)
+    {
+        var result = await load.ConfigureAwait(false);
+        if (result.IsErr)
+        {
+            return Result<LaidOutPage, RenderError>.Err(result.Error);
+        }
+
+        return result.Value switch
+        {
+            DocumentLoad.Page page => Result<LaidOutPage, RenderError>.Ok(page.Laid),
+            DocumentLoad.NoContent noContent => Result<LaidOutPage, RenderError>.Err(
+                new RenderError($"HTTP {noContent.Status} from {url} has no content to display.")),
+            DocumentLoad.Download download => Result<LaidOutPage, RenderError>.Err(
+                new RenderError($"{download.Response.Url} is a download ({download.Response.MimeType}), not a document.")),
+            var other => throw new InvalidOperationException($"Unknown load {other}."),
+        };
     }
 
     // A load lays out without a frame clock, so nothing has told the compositor what
@@ -656,8 +672,8 @@ public sealed partial class StarlingEngine
         }
     }
 
-    private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
-        string url, FormPost? post, RenderOptions options, CancellationToken ct,
+    private async Task<Result<DocumentLoad, RenderError>> LoadDocumentAsync(
+        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, CancellationToken ct,
         StarlingHttpClient? sharedHttp,
         Action<LaidOutPage>? onFirstPaint)
     {
@@ -674,15 +690,13 @@ public sealed partial class StarlingEngine
         // each phase boundary so the structured-logs view shows where time
         // goes between request start and onFirstPaint without needing the
         // trace tree. All elapsed values are ms since this stopwatch started.
-        var pageSw = System.Diagnostics.Stopwatch.StartNew();
+        var pageSw = Stopwatch.StartNew();
 
         var parsed = UrlParser.Parse(url);
         if (parsed.IsErr)
         {
-            return Result<LaidOutPage, RenderError>.Err(new RenderError($"URL parse failed: {parsed.Error}"));
+            return Result<DocumentLoad, RenderError>.Err(new RenderError($"URL parse failed: {parsed.Error}"));
         }
-
-        var u = parsed.Value;
 
         // One HTTP client (one connection pool / H2 manager / DNS cache) for the
         // whole page load: the document fetch and every resource fetch
@@ -690,76 +704,72 @@ public sealed partial class StarlingEngine
         // HTTP/2 connection (or keep-alive H1 transport) instead of re-doing
         // DNS+TCP+TLS per resource. A caller-supplied sharedHttp (interactive
         // session) is reused across navigations and is NOT owned here; otherwise
-        // we mint a throwaway client, hand it to the returned LaidOutPage, and
-        // the finally below disposes it on every path that doesn't hand it over.
+        // we mint a throwaway client and hand it to the returned LaidOutPage.
         var http = sharedHttp ?? _httpFactory();
         var ownsHttp = sharedHttp is null;
+        var navigationStart = Stopwatch.GetTimestamp();
+        Result<NavigationResponse, RenderError> fetched;
+        try
+        {
+            fetched = await FetchTopLevelDocumentAsync(parsed.Value, post, initiator, http, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            fetched = Result<NavigationResponse, RenderError>.Err(new RenderError(ex.Message));
+        }
+        catch
+        {
+            if (ownsHttp)
+            {
+                http.Dispose();
+            }
+
+            throw;
+        }
+
+        if (fetched.IsOk && fetched.Value is NavigationResponse.Document { Fetched: var document })
+        {
+            StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
+            var laid = await RecordInitialStylesAsync(
+                LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, http, ownsHttp, onFirstPaint)).ConfigureAwait(false);
+            return laid.IsOk
+                ? Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.Page(laid.Value))
+                : Result<DocumentLoad, RenderError>.Err(laid.Error);
+        }
+
+        if (ownsHttp)
+        {
+            http.Dispose();
+        }
+
+        return fetched.IsErr
+            ? Result<DocumentLoad, RenderError>.Err(fetched.Error)
+            : fetched.Value switch
+            {
+                NavigationResponse.NoContent noContent => Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.NoContent(noContent.Status)),
+                NavigationResponse.Download download => Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.Download(download.Response)),
+                var other => throw new InvalidOperationException($"Unknown navigation response {other}."),
+            };
+    }
+
+    // Owns http when ownsHttp: it goes to the returned page or is disposed here.
+    // url is the requested URL, which the page reports.
+    private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
+        string url, FetchedDocument fetched, long navigationStart, Stopwatch pageSw, RenderOptions options, CancellationToken ct,
+        StarlingHttpClient http, bool ownsHttp,
+        Action<LaidOutPage>? onFirstPaint)
+    {
         var httpHandedToPage = false;
         try
         {
-            DecodedHtml html;
-            Starling.Net.Http.ConnectionSecurity? security = null;
-            var navigationStart = Stopwatch.GetTimestamp();
-            DocumentFetchTiming? fetchTiming = null;
-            System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies = [];
-            try
-            {
-                if (post is not null && !u.IsHttp && !u.IsHttps)
-                {
-                    return Result<LaidOutPage, RenderError>.Err(new RenderError($"Cannot post to '{u.Scheme}' URLs."));
-                }
+            var security = fetched.Security;
 
-                if (u.IsFile)
-                {
-                    var path = u.ToFileSystemPath();
-                    if (!File.Exists(path))
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
-                    }
-
-                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
-                    if (file.IsErr)
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(new RenderError(file.Error));
-                    }
-
-                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
-                }
-                else if (u.IsHttp || u.IsHttps)
-                {
-                    Result<FetchedDocument, RenderError> fetched;
-                    fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
-                    if (fetched.IsErr)
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(fetched.Error);
-                    }
-
-                    html = fetched.Value.Html;
-                    security = fetched.Value.Security;
-                    fetchTiming = fetched.Value.Timing;
-                    policies = fetched.Value.Policies;
-                    // Use the post-redirect URL as the base for relative resource
-                    // resolution. See FetchHtmlAsync docstring.
-                    u = fetched.Value.FinalUrl;
-                    StarlingEngineLog.PhaseTimestamp(_log, "fetch_html", pageSw.ElapsedMilliseconds, html.Text.Length);
-                }
-                else
-                {
-                    return Result<LaidOutPage, RenderError>.Err(new RenderError($"Unsupported scheme '{u.Scheme}'."));
-                }
-            }
-            catch (IOException ex)
-            {
-                return Result<LaidOutPage, RenderError>.Err(new RenderError(ex.Message));
-            }
-
-            // Scripting flag ENABLED — the engine executes page JS, so <noscript>
-            // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
+            // Relative resource URLs resolve against the post-redirect URL.
+            var u = fetched.FinalUrl;
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
-            var doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
-            doc.CharacterSet = html.EncodingName;
-            var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
+            var doc = CreateDocument(fetched.Source, u);
+            var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
             // Page resources outlive this method — the caller's LaidOutPage owns
@@ -769,6 +779,10 @@ public sealed partial class StarlingEngine
             // displayed page owns these resources — the catch must not free them.
             var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
             var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
+            if (fetched.Source is DocumentSource.Image imageDocument)
+            {
+                images.UseDocumentResponse(u, imageDocument.Body);
+            }
             var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -800,11 +814,11 @@ public sealed partial class StarlingEngine
 
             try
             {
-                // Snapshot callers keep the old all-resources-before-paint
+                // Snapshot callers keep the all-resources-before-paint
                 // semantics. Interactive callers split the critical path:
-                // blocking scripts and CSS/fonts can delay first paint, but
-                // images and defer/async/module scripts settle after the first
-                // visible frame.
+                // parser-blocking scripts and CSS/fonts can delay first paint,
+                // but images and defer/async/module scripts settle after the
+                // first visible frame. Every script fetch starts here either way.
                 // A session that follows page navigations needs the script session on every document: links, forms and
                 // refresh run their navigation steps there. A frame's document loads into a window, so frames need one too.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
@@ -901,7 +915,7 @@ public sealed partial class StarlingEngine
                             fetchSheets ? stylesheets.FetchAllAsync(doc, baseUrl: u, ct) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -938,13 +952,13 @@ public sealed partial class StarlingEngine
                         }
                         return new LaidOutPage(
                             root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
-                            options.FontSize, staticLayoutInputs, security, ownsHttp ? http : null,
+                            options.FontSize, staticLayoutInputs, fetched.Status, security, ownsHttp ? http : null,
                             scrollState: scrollState);
                     }
 
-                    // ---- Progressive path: run only render-blocking scripts, paint,
-                    // then settle deferred (async) scripts and reflow only if they
-                    // changed the DOM. Used by the interactive shell. ----
+                    // ---- Progressive path: run only parser-blocking scripts, paint,
+                    // then finish parsing and reflow only if the rest changed the
+                    // DOM. Used by the interactive shell. ----
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
@@ -956,12 +970,12 @@ public sealed partial class StarlingEngine
                             using (var critSpan = StarlingTelemetry.Span("engine", "run_scripts.critical"))
                             {
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
-                                Activity.Current?.SetTag("script.module_count", scripts.ModuleScripts.Count);
+                                Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                RunCriticalScripts(session, deferAsync: true, includeParserDeferred: false, ct);
+                                RunParserBlockingScripts(session, ct);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
-                                    scripts.Scripts.Count, scripts.ModuleScripts.Count,
+                                    scripts.Scripts.Count, ModuleScriptCount(scripts),
                                     progressiveHost.RelayoutCount, progressiveHost.FreshHits,
                                     progressiveHost.CascadeOnlyHits);
                             }
@@ -989,20 +1003,25 @@ public sealed partial class StarlingEngine
                             var sheetsAtPaint = stylesheets.LoadedCount;
                             onFirstPaint(page1);
 
+                            // Parsing finishes after first paint: deferred and module
+                            // scripts, DOMContentLoaded (which starts parser frame
+                            // loads) and async scripts. DOMContentLoaded does not wait
+                            // for images; load does.
+                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            {
+                                await FinishParsingAsync(session, ct).ConfigureAwait(false);
+                            }
+
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
-                            await Task.WhenAll(
-                                scripts.FetchDeferredAsync(doc, baseUrl: u, ct),
-                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
-                            ).ConfigureAwait(false);
+                            await images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
                             await images
-                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
-                            // Deferred scripts settle here, after first paint.
-                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
                             {
-                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
+                                await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -1069,7 +1088,7 @@ public sealed partial class StarlingEngine
                     {
                         DisposeScripts();
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -1383,7 +1402,7 @@ public sealed partial class StarlingEngine
             bitmap.Rgba, bitmap.Width, bitmap.Height);
         image.SaveAsPng(outputPath);
 
-        return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty);
+        return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty) { HttpStatus = page.HttpStatus };
     }
 
     /// <summary>
@@ -1413,19 +1432,18 @@ public sealed partial class StarlingEngine
         // dominant *non-network* cost, and without this span it shows up in
         // traces only as an unattributed gap between fetch_scripts and layout.
         //
-        // The PNG/headless path runs both phases back-to-back (deferAsync:false
-        // preserves the historical ordering — async classic scripts run before
-        // DOMContentLoaded). The interactive path splits the phases around first
-        // paint via the Begin/RunCritical/RunDeferred/End primitives below.
+        // A one-shot render runs the phases back to back. The interactive path
+        // paints between the parser-blocking scripts and the rest of parsing.
         using var span = StarlingTelemetry.Span("engine", "run_scripts");
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
-        Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
+        Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scriptFetcher));
 
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
         try
         {
-            RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
-            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
+            RunParserBlockingScripts(session, ct);
+            await FinishParsingAsync(session, ct).ConfigureAwait(false);
+            await SettleAndFireLoadAsync(session, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1500,7 +1518,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, localFiles, token),
+            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, scriptFetcher.Client.ReferrerPolicy.Value, localFiles, token),
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
@@ -1520,7 +1538,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles), inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1564,6 +1582,7 @@ public sealed partial class StarlingEngine
             if (node is Element element)
             {
                 DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
                 InlineCsp.ElementConnected(element);
             }
 
@@ -1575,83 +1594,139 @@ public sealed partial class StarlingEngine
 
         // The parser-inserted scripts run as if the parser were still at work.
         inner.SetDocumentReadiness(DocumentReadyState.Loading);
+        MarkParserScriptsStarted(session);
         return session;
     }
 
     /// <summary>
-    /// Render-blocking script phase: the ordered (non-async) classic scripts,
-    /// the module scripts, then <c>DOMContentLoaded</c> — everything that must
-    /// run before a correct first paint. With <paramref name="deferAsync"/> the
-    /// <c>async</c> classic scripts are held back for <see cref="RunDeferredScriptsAsync"/>
-    /// (so they no longer block first paint); otherwise they run here, preserving
-    /// the historical pre-DOMContentLoaded ordering.
+    /// The parser-blocking scripts in document order, then readiness <c>interactive</c> (HTML §13.2.7 "the end"
+    /// step 2). Their fetches have finished; the other scripts' fetches may still run.
     /// </summary>
-    private void RunCriticalScripts(
-        ScriptSession s,
-        bool deferAsync,
-        bool includeParserDeferred,
-        CancellationToken ct)
+    private void RunParserBlockingScripts(ScriptSession s, CancellationToken ct)
     {
-        // Ordered scripts (neither async nor defer, then defer) run in document
-        // order (HTML §4.12.1).
-        RunOrderedScripts(s, includeParserDeferred, ct);
-        if (!deferAsync)
+        foreach (var script in s.Fetcher.Scripts)
         {
-            RunAsyncScripts(s, ct);
+            if (script.Disposition == ScriptDisposition.None && script.Loaded.Result is { } loaded)
+            {
+                ExecuteScript(s, loaded, ct);
+            }
         }
 
-        // Module scripts run after the classic scripts, deferred and in document
-        // order, before DOMContentLoaded.
-        if (includeParserDeferred)
-        {
-            RunModuleScripts(s, ct);
-        }
-
-        // Mark every parser-batch script "already started" so a deferred loader's
-        // later `src` write never re-runs a script that already executed. The
-        // backend owns the started flag (HTML §4.12.1); the engine notifies it
-        // per element since the run entry points are element-agnostic.
-        MarkParserBatchScriptsStarted(s);
-
-        // DOMContentLoaded — synchronous handlers see the parsed DOM.
-        s.Session.FireDomContentLoaded();
-        HtmlFocus.RunAutofocus(s.Document);
+        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
     }
 
     /// <summary>
-    /// Deferred script phase, run after first paint on the interactive path: the
-    /// <c>async</c> classic scripts (when <paramref name="deferAsync"/>), then the
-    /// async-work pump (fetch/XHR completions, microtasks, simulated timers/rAF,
-    /// and src-triggered dynamic scripts), the <c>load</c> event, and a final
-    /// pump. This is where analytics/beacon work and lazily-injected scripts
-    /// settle. Sheets that load handlers add are awaited only when
-    /// <paramref name="awaitLateSheets"/> holds, as a one-shot render needs.
-    /// A live page loads them in the background instead.
+    /// HTML §13.2.7 "the end" steps 5 and 6, then the wait for the async scripts: the deferred classic scripts and
+    /// non-async module scripts in document order, each once its fetch finishes; then <c>DOMContentLoaded</c>;
+    /// then every async script as it becomes ready. An async script that is ready while a deferred script is
+    /// still loading runs in that gap.
     /// </summary>
-    private async Task RunDeferredScriptsAsync(
+    private async Task FinishParsingAsync(ScriptSession s, CancellationToken ct)
+    {
+        var pendingAsync = new List<ParserScript>();
+        foreach (var script in s.Fetcher.Scripts)
+        {
+            if (script.Disposition == ScriptDisposition.Async)
+            {
+                pendingAsync.Add(script);
+            }
+        }
+
+        foreach (var script in s.Fetcher.Scripts)
+        {
+            if (script.Disposition != ScriptDisposition.Defer)
+            {
+                continue;
+            }
+
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            while (!script.Loaded.IsCompleted)
+            {
+                await WhenAnyLoaded(script.Loaded, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
+                await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            }
+
+            await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+
+        s.Session.FireDomContentLoaded();
+        HtmlFocus.RunAutofocus(s.Document);
+
+        while (pendingAsync.Count > 0)
+        {
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            if (pendingAsync.Count > 0)
+            {
+                await WhenAnyLoaded(null, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static Task<Task> WhenAnyLoaded(Task? first, List<ParserScript> pendingAsync)
+    {
+        var loads = new List<Task>(pendingAsync.Count + 1);
+        if (first is not null)
+        {
+            loads.Add(first);
+        }
+
+        foreach (var script in pendingAsync)
+        {
+            loads.Add(script.Loaded);
+        }
+
+        return Task.WhenAny(loads);
+    }
+
+    // Async scripts run in the order their fetches finished; a script still
+    // loading stays pending.
+    private async Task RunReadyAsyncScriptsAsync(ScriptSession s, List<ParserScript> pendingAsync, CancellationToken ct)
+    {
+        for (var i = 0; i < pendingAsync.Count;)
+        {
+            var script = pendingAsync[i];
+            if (!script.Loaded.IsCompleted)
+            {
+                i++;
+                continue;
+            }
+
+            pendingAsync.RemoveAt(i);
+            await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+            i = 0;
+        }
+    }
+
+    private async Task ExecuteLoadedAsync(ScriptSession s, LoadedScript? script, CancellationToken ct)
+    {
+        if (script is null)
+        {
+            return;
+        }
+
+        if (script.Kind == LoadedScriptKind.Module)
+        {
+            await RunModuleScriptAsync(s, script, ct).ConfigureAwait(false);
+            return;
+        }
+
+        ExecuteScript(s, script, ct);
+    }
+
+    /// <summary>
+    /// The settle phase after parsing: the async-work pump (fetch/XHR completions, microtasks, simulated
+    /// timers/rAF, and src-triggered dynamic scripts), the <c>load</c> event, and a final pump. This is where
+    /// analytics/beacon work and lazily-injected scripts settle. Sheets that load handlers add are awaited only
+    /// when <paramref name="awaitLateSheets"/> holds, as a one-shot render needs. A live page loads them in the
+    /// background instead.
+    /// </summary>
+    private async Task SettleAndFireLoadAsync(
         ScriptSession s,
-        bool deferAsync,
-        bool runParserDeferred,
         bool awaitLateSheets,
         UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
-        // DIAG (open-time investigation): time each sub-step of the deferred phase.
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (runParserDeferred)
-        {
-            RunDeferredClassicScripts(s, ct);
-            RunModuleScripts(s, ct);
-            MarkParserBatchScriptsStarted(s);
-        }
-
-        var tParserDeferred = sw.ElapsedMilliseconds;
-        if (deferAsync)
-        {
-            RunAsyncScripts(s, ct);
-        }
-
-        var tAsync = sw.ElapsedMilliseconds;
 
         // Pump in-flight async work AND src-triggered dynamic script fetches,
         // re-pumping after each settles. Sequential bundle loaders chain off
@@ -1676,8 +1751,7 @@ public sealed partial class StarlingEngine
             await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
         }
 
-        StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
-            tPump1 - tAsync, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
+        StarlingEngineLog.SettleSummary(_log, tPump1, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
     }
 
     /// <summary>
@@ -1703,67 +1777,32 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>Run the non-<c>async</c> classic scripts in document order: the
-    /// scripts with neither attribute first, then the <c>defer</c> scripts, both
-    /// in source order (HTML §4.12.1). Inline scripts are always
-    /// <see cref="ScriptDisposition.None"/>.</summary>
-    private void RunOrderedScripts(ScriptSession s, bool includeDefer, CancellationToken ct)
+    // HTML "prepare the script element" sets "already started" before a script
+    // runs, so moving a parser script never runs it a second time. An import
+    // map is started by the session when it registers.
+    private static void MarkParserScriptsStarted(ScriptSession s)
     {
         foreach (var script in s.Fetcher.Scripts)
         {
-            if (script.Disposition == ScriptDisposition.None)
+            if (script.Kind != ScriptElementKind.ImportMap)
             {
-                ExecuteScript(s, script, ct);
-            }
-        }
-
-        // The parser is done once its blocking scripts have run (HTML §13.2.7).
-        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
-        if (!includeDefer)
-        {
-            return;
-        }
-
-        RunDeferredClassicScripts(s, ct);
-    }
-
-    private void RunDeferredClassicScripts(ScriptSession s, CancellationToken ct)
-    {
-        foreach (var script in s.Fetcher.Scripts)
-        {
-            if (script.Disposition == ScriptDisposition.Defer)
-            {
-                ExecuteScript(s, script, ct);
+                s.Session.MarkScriptStarted(script.Element);
             }
         }
     }
 
-    private static void MarkParserBatchScriptsStarted(ScriptSession s)
+    private static int ModuleScriptCount(ScriptFetcher fetcher)
     {
-        foreach (var sc in s.Fetcher.Scripts)
+        var count = 0;
+        foreach (var script in fetcher.Scripts)
         {
-            s.Session.MarkScriptStarted(sc.Element);
-        }
-
-        foreach (var sc in s.Fetcher.ModuleScripts)
-        {
-            s.Session.MarkScriptStarted(sc.Element);
-        }
-    }
-
-    /// <summary>Run the <c>async</c> classic scripts. Order is unspecified
-    /// (HTML §4.12.1 "as soon as it is available"); the headless engine has
-    /// already fetched them, so it runs them in source order, which is one
-    /// permitted ordering.</summary>
-    private void RunAsyncScripts(ScriptSession s, CancellationToken ct)
-    {
-        foreach (var script in s.Fetcher.Scripts)
-        {
-            if (script.Disposition == ScriptDisposition.Async)
+            if (script.Kind == ScriptElementKind.Module)
             {
-                ExecuteScript(s, script, ct);
+                count++;
             }
         }
+
+        return count;
     }
 
     /// <summary>Run a single classic script, or register a single import map,
@@ -1836,60 +1875,46 @@ public sealed partial class StarlingEngine
     }
 
     /// <summary>
-    /// Evaluate each <c>&lt;script type="module"&gt;</c> as the entry of its own
+    /// Evaluate a <c>&lt;script type="module"&gt;</c> as the entry of its own
     /// ES module graph through the active backend session. The backend's module
     /// loader shares one module map across the page so a module imported by two
     /// entry scripts is fetched, linked and evaluated once. Errors are logged
     /// through the console sink (one bad module must not abort the render).
     /// </summary>
-    private void RunModuleScripts(ScriptSession s, CancellationToken ct)
+    private async Task RunModuleScriptAsync(ScriptSession s, LoadedScript script, CancellationToken ct)
     {
-        var moduleScripts = s.Fetcher.ModuleScripts;
-        if (moduleScripts.Count == 0)
+        ct.ThrowIfCancellationRequested();
+        if (!s.Executed.Add(script.Element))
         {
             return;
         }
 
-        // Module scripts run deferred, after the classic scripts, in document
-        // order, before DOMContentLoaded. The backend owns the module loader;
-        // the engine drives evaluation order and the dedup set. Each module is
-        // evaluated synchronously here (block on the session's async entry) to
-        // preserve the historical pre-DOMContentLoaded ordering.
-        foreach (var script in moduleScripts)
+        if (script.Kind == LoadedScriptKind.Failed)
         {
-            ct.ThrowIfCancellationRequested();
-            if (!s.Executed.Add(script.Element))
-            {
-                continue;
-            }
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            return;
+        }
 
-            if (script.Kind == LoadedScriptKind.Failed)
-            {
-                s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
-                continue;
-            }
-
-            var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
-            // Inline modules have no URL of their own; pass the document base so
-            // the backend registers a synthetic inline entry (its imports resolve
-            // against the document URL). External modules carry their src URL.
-            var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
-            try
-            {
-                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).GetAwaiter().GetResult();
-                StarlingTelemetry.Counter("engine.module.ok", 1);
-            }
-            catch (ScriptThrow ex)
-            {
-                StarlingTelemetry.Counter("engine.module.failed", 1);
-                StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message,
-                    string.IsNullOrEmpty(ex.JsStack) ? "(no JS stack)" : ex.JsStack);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                StarlingTelemetry.Counter("engine.module.failed", 1);
-                StarlingEngineLog.ModuleRunFailure(_jsConsoleLog, label, ex.Message);
-            }
+        var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
+        // Inline modules have no URL of their own; pass the document base so
+        // the backend registers a synthetic inline entry (its imports resolve
+        // against the document URL). External modules carry their src URL.
+        var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
+        try
+        {
+            await s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).ConfigureAwait(false);
+            StarlingTelemetry.Counter("engine.module.ok", 1);
+        }
+        catch (ScriptThrow ex)
+        {
+            StarlingTelemetry.Counter("engine.module.failed", 1);
+            StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message,
+                string.IsNullOrEmpty(ex.JsStack) ? "(no JS stack)" : ex.JsStack);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StarlingTelemetry.Counter("engine.module.failed", 1);
+            StarlingEngineLog.ModuleRunFailure(_jsConsoleLog, label, ex.Message);
         }
     }
 
@@ -2176,171 +2201,6 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>
-    /// Fetch an HTML page, following redirects. Returns both the body and the
-    /// final post-redirect URL — callers need the latter as the base for
-    /// resolving relative resource URLs (images, stylesheets, fonts). When the
-    /// user types `https://google.com`, the 301 lands on `https://www.google.com/`
-    /// and the page's `&lt;img src="/images/..."&gt;` must resolve against
-    /// the www host; the original (pre-redirect) URL would 404.
-    /// </summary>
-    private async Task<Result<FetchedDocument, RenderError>> FetchHtmlAsync(
-        StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
-    {
-        var current = url;
-        var firstFetchStart = Stopwatch.GetTimestamp();
-        var fetchStart = firstFetchStart;
-        long redirectEnd = 0;
-        var sameOriginRedirects = true;
-
-        for (var redirects = 0; redirects <= MaxRedirects; redirects++)
-        {
-            var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
-            if (response.IsErr)
-            {
-                return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                    $"Network error fetching {current}: {response.Error}"));
-            }
-
-            var resp = response.Value;
-            if (IsRedirect(resp.StatusCode))
-            {
-                if (redirects == MaxRedirects)
-                {
-                    return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                        $"Too many redirects fetching {url}"));
-                }
-
-                var redirected = ResolveRedirect(current, resp);
-                if (redirected.IsErr)
-                {
-                    return Result<FetchedDocument, RenderError>.Err(redirected.Error);
-                }
-
-                var previousOrigin = Origin.Of(current);
-                current = redirected.Value;
-                sameOriginRedirects &= previousOrigin == Origin.Of(current);
-                redirectEnd = resp.Timing.ResponseEnd;
-                fetchStart = Stopwatch.GetTimestamp();
-
-                // Fetch §4.4 HTTP-redirect fetch: only 307 and 308 keep a POST and its body.
-                if (resp.StatusCode is not (307 or 308))
-                {
-                    post = null;
-                }
-
-                continue;
-            }
-
-            if (resp.StatusCode is < 200 or >= 400)
-            {
-                return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                    $"HTTP {resp.StatusCode} {resp.ReasonPhrase} from {current}"));
-            }
-
-            var contentType = resp.Headers.GetFirst("Content-Type");
-            // Navigation Timing 2 §4: redirects through another origin are hidden.
-            var timing = new DocumentFetchTiming(fetchStart, resp.Timing)
-            {
-                Redirects = redirects > 0 && sameOriginRedirects
-                    ? new RedirectTiming(firstFetchStart, redirectEnd, redirects)
-                    : null,
-            };
-            return Result<FetchedDocument, RenderError>.Ok(
-                new FetchedDocument(HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security, timing, CspList.PoliciesOf(resp.Headers)));
-        }
-
-        return Result<FetchedDocument, RenderError>.Err(new RenderError(
-            $"Too many redirects fetching {url}"));
-    }
-
-    // A file read has no request phase of its own: the request starts with the
-    // read and the response arrives when it returns.
-    private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
-    {
-        if (post is null)
-        {
-            return Starling.Net.Http.HttpRequest.Get(url);
-        }
-
-        var headers = new Starling.Net.Http.HttpHeaders();
-        headers.Set("Content-Type", post.ContentType);
-        return new Starling.Net.Http.HttpRequest("POST", url, headers, post.Body);
-    }
-
-    private static bool IsRedirect(int statusCode)
-        => statusCode is 301 or 302 or 303 or 307 or 308;
-
-    private static Result<StarlingUrl, RenderError> ResolveRedirect(StarlingUrl current, Net.Http.HttpResponse response)
-    {
-        var location = response.Headers.GetFirst("Location");
-        if (string.IsNullOrWhiteSpace(location))
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"HTTP {response.StatusCode} redirect from {current} did not include a Location header"));
-        }
-
-        var redirectUrl = ExpandRedirectLocation(location, current);
-        var parsed = UrlParser.Parse(redirectUrl, current);
-        if (parsed.IsErr)
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"Redirect Location parse failed from {current}: {parsed.Error}"));
-        }
-
-        var next = parsed.Value;
-        if (!next.IsHttp && !next.IsHttps)
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"Unsupported redirect scheme '{next.Scheme}' from {current}"));
-        }
-
-        return Result<StarlingUrl, RenderError>.Ok(next);
-    }
-
-    private static string ExpandRedirectLocation(string location, StarlingUrl current)
-    {
-        var trimmed = location.Trim();
-        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            return trimmed;
-        }
-
-        if (trimmed.StartsWith("//", StringComparison.Ordinal))
-        {
-            return current.Scheme + ":" + trimmed;
-        }
-
-        var authority = current.Host is null
-            ? ""
-            : current.Port is int port
-                ? $"{current.Host}:{port}"
-                : current.Host;
-        var prefix = $"{current.Scheme}://{authority}";
-
-        if (trimmed.StartsWith("/", StringComparison.Ordinal))
-        {
-            return prefix + trimmed;
-        }
-
-        if (trimmed.StartsWith("?", StringComparison.Ordinal))
-        {
-            return prefix + current.Path + trimmed;
-        }
-
-        if (trimmed.StartsWith("#", StringComparison.Ordinal))
-        {
-            var query = current.Query is null ? "" : "?" + current.Query;
-            return prefix + current.Path + query + trimmed;
-        }
-
-        var basePath = current.Path;
-        var slash = basePath.LastIndexOf('/');
-        basePath = slash >= 0 ? basePath[..(slash + 1)] : "/";
-        return prefix + basePath + trimmed;
-    }
-
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
         => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body));
@@ -2468,6 +2328,13 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public RenderRozOptions Roz { get; init; } = RenderRozOptions.Default;
 
     /// <summary>
+    /// The user's preferred languages as BCP 47 tags, most preferred first. A <see cref="PageSession"/>
+    /// sends them in <c>Accept-Language</c> and reports them as <c>navigator.languages</c>. The session reads
+    /// them once, when it is created.
+    /// </summary>
+    public IReadOnlyList<string> Languages { get; init; } = StarlingHttpClientOptions.DefaultLanguages;
+
+    /// <summary>
     /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as
     /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
     /// </summary>
@@ -2500,18 +2367,13 @@ public sealed record RenderRozOptions
     public int? MaxDomNodes { get; init; } = 2_000_000;
 }
 
-public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText);
+public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText)
+{
+    /// <summary>The HTTP status of the document's response, or null when the document did not come over HTTP.</summary>
+    public required int? HttpStatus { get; init; }
+}
 
 public sealed record RenderError(string Message);
-
-/// <summary>A fetched HTML document.</summary>
-/// <param name="Html">The decoded body.</param>
-/// <param name="FinalUrl">The URL after redirects. Relative URLs in the document resolve against it.</param>
-/// <param name="Security">The connection's security state, or null for plain HTTP.</param>
-/// <param name="Timing">The fetch timing.</param>
-/// <param name="Policies">The Content Security Policies of the response headers.</param>
-internal sealed record FetchedDocument(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security,
-    DocumentFetchTiming Timing, System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> Policies);
 
 internal static partial class StarlingEngineLog
 {
@@ -2553,8 +2415,8 @@ internal static partial class StarlingEngineLog
     public static partial void PostCriticalTiming(ILogger logger, long fetchMs, long buildMs, bool reusedHost);
 
     [LoggerMessage(Level = LogLevel.Information,
-        Message = "deferred.summary: parser={ParserMs}ms async={AsyncMs}ms pump1={Pump1Ms}ms fireLoad={FireLoadMs}ms pump2={Pump2Ms}ms total={TotalMs}ms")]
-    public static partial void DeferredSummary(ILogger logger, long parserMs, long asyncMs, long pump1Ms, long fireLoadMs, long pump2Ms, long totalMs);
+        Message = "settle.summary: pump1={Pump1Ms}ms fireLoad={FireLoadMs}ms pump2={Pump2Ms}ms total={TotalMs}ms")]
+    public static partial void SettleSummary(ILogger logger, long pump1Ms, long fireLoadMs, long pump2Ms, long totalMs);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Uncaught script error ({Label}): {Message}\n{JsStack}")]
     public static partial void UncaughtScriptError(ILogger logger, string label, string message, string jsStack);

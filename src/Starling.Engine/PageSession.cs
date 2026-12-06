@@ -38,6 +38,8 @@ public sealed partial class PageSession : IAsyncDisposable
     private object? _activeDocument;
     private bool _disposed;
     private long _frameTimeMs;
+    // What the current call's last navigation did with its response; null until a call loads one.
+    private NavigationResult? _lastNavigation;
 
     public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
     {
@@ -51,6 +53,7 @@ public sealed partial class PageSession : IAsyncDisposable
             CookieJar = cookies,
             BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
+            Languages = _options.Languages,
         });
         _http = NewClient();
         _painter = new Painter(loggerFactory: _diagnostics);
@@ -71,7 +74,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => NavigatingAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => NavigatingAsync(() => LoadAsync(_history.Fork(), null, ct), ct);
+        => NavigatingAsync(() => LoadAsync(_history.Fork(), null, null, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -109,7 +112,7 @@ public sealed partial class PageSession : IAsyncDisposable
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
             var scrollState = page.ScrollState;
-            page.Scripting?.UpdateIntersectionObservations(page.Viewport.Width, page.Viewport.Height);
+            page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
             RelayoutIfNeeded();
@@ -169,7 +172,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         var pending = _history.Fork();
         pending.Go(delta);
-        return LoadAsync(pending, null, ct);
+        return LoadAsync(pending, null, null, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
@@ -184,7 +187,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
         var pending = _history.Fork();
         pending.Navigate(url);
-        return LoadAsync(pending, null, ct);
+        return LoadAsync(pending, null, null, ct);
     }
 
     /// <summary>When true, the session loads no navigation to another document that the page starts, including link
@@ -208,13 +211,13 @@ public sealed partial class PageSession : IAsyncDisposable
                 var pending = _history.Fork();
                 _ = load.Replace ? pending.Replace(load.Url) : pending.Navigate(load.Url);
                 var post = load.Post is { } body ? new FormPost(body.Body, body.ContentType) : null;
-                return LoadAsync(pending, post, ct);
+                return LoadAsync(pending, post, load.Initiator, ct);
             case DocumentNavigationRequest.Reload:
-                return LoadAsync(_history.Fork(), null, ct);
+                return LoadAsync(_history.Fork(), null, null, ct);
             case DocumentNavigationRequest.Traverse traverse:
                 var target = _history.Fork();
                 target.Go(traverse.Delta);
-                return LoadAsync(target, null, ct);
+                return LoadAsync(target, null, null, ct);
             default:
                 throw new InvalidOperationException($"Unknown navigation request {request}.");
         }
@@ -255,7 +258,9 @@ public sealed partial class PageSession : IAsyncDisposable
         };
     }
 
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, FormPost? post, CancellationToken ct)
+    // initiator is the document that started the navigation, or null for the host, a reload or a traversal.
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, FormPost? post,
+        NavigationInitiator? initiator, CancellationToken ct)
     {
         var url = pending.Reload();
         LaidOutPage? firstPaint = null;
@@ -292,14 +297,24 @@ public sealed partial class PageSession : IAsyncDisposable
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = post is null
-                ? await _engine.LayoutPageAsync(url, options, navigation.Token, _http, page => firstPaint = page).ConfigureAwait(false)
-                : await _engine.LayoutPostedPageAsync(url, post, options, _http, page => firstPaint = page, navigation.Token).ConfigureAwait(false);
+            var result = await _engine.NavigateDocumentAsync(url, post, initiator, options, _http, page => firstPaint = page, navigation.Token)
+                .ConfigureAwait(false);
             if (result.IsErr)
             {
                 return Result<PageState, RenderError>.Err(result.Error);
             }
-            loaded = result.Value;
+
+            switch (result.Value)
+            {
+                case DocumentLoad.NoContent noContent:
+                    _lastNavigation = new NavigationResult.NoContent(noContent.Status);
+                    return Result<PageState, RenderError>.Ok(State());
+                case DocumentLoad.Download download:
+                    _lastNavigation = new NavigationResult.Download(download.Response);
+                    return Result<PageState, RenderError>.Ok(State());
+            }
+
+            loaded = ((DocumentLoad.Page)result.Value).Laid;
             ct.ThrowIfCancellationRequested();
             var old = _page;
             _page = loaded;
@@ -315,6 +330,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
+            _lastNavigation = new NavigationResult.Displayed();
             return Result<PageState, RenderError>.Ok(State());
         }
         catch (IOException ex)
@@ -348,7 +364,11 @@ public sealed partial class PageSession : IAsyncDisposable
         var scroll = _page?.ScrollState.Root;
         return new PageState(_history.Current, _page?.Document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent,
             _options.Viewport, scroll?.OffsetX ?? 0, scroll?.OffsetY ?? 0,
-            _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward);
+            _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward)
+        {
+            HttpStatus = _page?.HttpStatus,
+            Navigation = _lastNavigation,
+        };
     }
 
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
@@ -478,6 +498,7 @@ public sealed partial class PageSession : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             ct.ThrowIfCancellationRequested();
             PageSessionDiagnostics.Current.Value = _diagnostics;
+            _lastNavigation = null;
             return await work().ConfigureAwait(false);
         }
         finally
@@ -524,6 +545,15 @@ public sealed partial class PageSession : IAsyncDisposable
 }
 
 public sealed record PageState(string? Url, string? Title, ViewportSize Viewport, double ScrollX, double ScrollY,
-    IReadOnlyList<string> History, int HistoryIndex, bool CanGoBack, bool CanGoForward);
+    IReadOnlyList<string> History, int HistoryIndex, bool CanGoBack, bool CanGoForward)
+{
+    /// <summary>The HTTP status of the shown document's response, or null when no document is shown or it did
+    /// not come over HTTP. A document with an error status, such as 404, shows its body.</summary>
+    public required int? HttpStatus { get; init; }
+
+    /// <summary>What the last navigation this call loaded did with its response, or null when the call loaded
+    /// no response.</summary>
+    public required NavigationResult? Navigation { get; init; }
+}
 
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);
