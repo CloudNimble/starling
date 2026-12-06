@@ -437,8 +437,7 @@ public sealed class PageInput
     }
 
     // A primary press in editable content focuses its editing host. When the pointer is over the host, the caret
-    // goes to the text position under it; a press aimed at an element has no such point and keeps the caret that
-    // focus placed.
+    // goes to the text position under it.
     private void PlaceCaretFromPointer(Document document, Element target, double x, double y)
     {
         if (HtmlFormControls.IsTextControl(target))

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Backend;
 using Starling.Dom.Events;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -140,6 +141,35 @@ internal static class ErrorReporting
     /// carries no message, location or error from the script. Returns true when
     /// a handler canceled it.</summary>
     public static bool FireMutedError(JsRealm realm) => Fire(realm, ErrorEventFor(new ErrorInfo("Script error.", "", 0, 0), JsValue.Null));
+
+    /// <summary>The <c>ErrorEvent</c> part of "report an exception" for a
+    /// script whose parse failed: its error is a <c>SyntaxError</c> and its
+    /// location is the parse error's. Returns true when a handler canceled it.</summary>
+    /// <param name="realm">The realm of the script.</param>
+    /// <param name="exception">The parse failure.</param>
+    /// <param name="filename">The script's name, used when the exception names no module.</param>
+    public static bool FireParseError(JsRealm realm, JsParseException exception, string filename) =>
+        Fire(realm, ParseErrorEvent(realm, exception, filename));
+
+    /// <summary>"Report an exception" for a script whose parse failed: fire
+    /// <c>error</c> as <see cref="FireParseError"/> does, then write the message
+    /// to the console unless a handler canceled the event.</summary>
+    /// <param name="realm">The realm of the script.</param>
+    /// <param name="exception">The parse failure.</param>
+    /// <param name="filename">The script's name, used when the exception names no module.</param>
+    public static void ReportParseError(JsRealm realm, JsParseException exception, string filename)
+    {
+        var ev = ParseErrorEvent(realm, exception, filename);
+        if (!Fire(realm, ev))
+        {
+            Unhandled(realm, ev, ev.Message);
+        }
+    }
+
+    private static ErrorEventHost ParseErrorEvent(JsRealm realm, JsParseException exception, string filename) =>
+        ErrorEventFor(new ErrorInfo("Uncaught SyntaxError: " + exception.Message, exception.SourceUrl ?? filename,
+            (uint)Math.Max(exception.Position.Line, 0), (uint)Math.Max(exception.Position.Column, 0)),
+            realm.NewSyntaxError(exception.Reason));
 
     /// <summary>Report an error that the platform raises with no thrown value:
     /// fire <c>error</c> at the global with <paramref name="message"/>, then

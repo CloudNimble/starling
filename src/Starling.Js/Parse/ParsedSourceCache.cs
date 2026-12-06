@@ -25,10 +25,8 @@ namespace Starling.Js.Parse;
 /// </remarks>
 public sealed class ParsedSourceCache
 {
-    /// <summary>The budget of <see cref="Shared"/> and of each engine's cache
-    /// unless the host sets one. A bundle's entry counts about 55 bytes per
-    /// source character, so this holds about 4.5 million characters of
-    /// bundles.</summary>
+    /// <summary>The budget of <see cref="Shared"/> unless the host sets
+    /// <see cref="BudgetBytes"/>.</summary>
     public const long DefaultBudgetBytes = 256L * 1024 * 1024;
 
     /// <summary>A shorter source parses about as fast as it is looked up.</summary>
@@ -81,9 +79,10 @@ public sealed class ParsedSourceCache
     private readonly LinkedList<Entry> _byUse = new();
 
     private long _heldBytes;
+    private long _budgetBytes;
 
-    /// <summary>The cache for runtimes that no host gave a cache of their own.
-    /// One process has one.</summary>
+    /// <summary>The one cache of the process. Every engine, page, frame and
+    /// worker parses through it.</summary>
     public static ParsedSourceCache Shared { get; } = new(DefaultBudgetBytes);
 
     /// <summary>Creates an empty cache.</summary>
@@ -93,11 +92,25 @@ public sealed class ParsedSourceCache
     public ParsedSourceCache(long budgetBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(budgetBytes);
-        BudgetBytes = budgetBytes;
+        _budgetBytes = budgetBytes;
     }
 
-    /// <summary>The most bytes of trees and source text the cache holds.</summary>
-    public long BudgetBytes { get; }
+    /// <summary>The most bytes of trees and source text the cache holds.
+    /// Lowering it drops the trees unused for longest until the rest fit.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public long BudgetBytes
+    {
+        get => Volatile.Read(ref _budgetBytes);
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+            lock (_gate)
+            {
+                _budgetBytes = value;
+                EvictUntilFits(0);
+            }
+        }
+    }
 
     /// <summary>The bytes of trees and source text the cache holds now. Never
     /// more than <see cref="BudgetBytes"/>.</summary>
@@ -185,19 +198,13 @@ public sealed class ParsedSourceCache
         lock (_gate)
         {
             entry.Bytes = allocated + SourceBytes(entry.Key.Source);
-            if (entry.Bytes > BudgetBytes)
+            if (entry.Bytes > _budgetBytes)
             {
                 _entries.Remove(entry.Key);
             }
             else
             {
-                while (_heldBytes + entry.Bytes > BudgetBytes && _byUse.Last is { } oldest)
-                {
-                    _byUse.RemoveLast();
-                    _entries.Remove(oldest.Value.Key);
-                    _heldBytes -= oldest.Value.Bytes;
-                }
-
+                EvictUntilFits(entry.Bytes);
                 entry.Use = _byUse.AddFirst(entry);
                 _heldBytes += entry.Bytes;
             }
@@ -205,6 +212,18 @@ public sealed class ParsedSourceCache
 
         entry.Parsed.SetResult(program);
         return program;
+    }
+
+    /// <summary>Drops the trees unused for longest until
+    /// <paramref name="incoming"/> more bytes fit. Call it holding the gate.</summary>
+    private void EvictUntilFits(long incoming)
+    {
+        while (_heldBytes + incoming > _budgetBytes && _byUse.Last is { } oldest)
+        {
+            _byUse.RemoveLast();
+            _entries.Remove(oldest.Value.Key);
+            _heldBytes -= oldest.Value.Bytes;
+        }
     }
 
     private static long SourceBytes(string source) => (long)source.Length * sizeof(char);

@@ -90,6 +90,9 @@ public sealed class ComputedStyle
     /// font and line height, with percentages of the parent's font size.</summary>
     internal CssResolutionContext FontSizeContext { get; init; } = CssResolutionContext.Default;
 
+    /// <summary>The specified values a frame's font resolves again; null when nothing depends on the font.</summary>
+    internal FontDependents? FontDependents { get; init; }
+
     public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
@@ -153,14 +156,24 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+        return new ComputedStyle(merged, CustomProperties)
+        {
+            RootFontSizePx = RootFontSizePx,
+            RootLineHeightPx = RootLineHeightPx,
+            LengthContext = LengthContext,
+            FontSizeContext = FontSizeContext,
+            FontDependents = FontDependents?.Without(overrides),
+        };
     }
 
     /// <summary>
-    /// <see cref="WithOverrides"/> for animation samples that also change the
-    /// font size, so <paramref name="lengthContext"/> resolved their lengths.
+    /// <see cref="WithOverrides"/> for a frame whose font differs from the
+    /// cascade's: <paramref name="lengthContext"/> resolved the overrides and
+    /// <paramref name="fontSizeContext"/> the font size. The font-dependent
+    /// values stay, so the next frame resolves them again.
     /// </summary>
-    internal ComputedStyle WithAnimatedFont(IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext)
+    internal ComputedStyle WithFrameFont(
+        IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext, CssResolutionContext fontSizeContext)
     {
         var merged = (CssValue[])_values.Clone();
         foreach (var kv in overrides)
@@ -168,7 +181,14 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = lengthContext, FontSizeContext = FontSizeContext };
+        return new ComputedStyle(merged, CustomProperties)
+        {
+            RootFontSizePx = RootFontSizePx,
+            RootLineHeightPx = RootLineHeightPx,
+            LengthContext = lengthContext,
+            FontSizeContext = fontSizeContext,
+            FontDependents = FontDependents,
+        };
     }
 
     /// <summary>

@@ -72,22 +72,31 @@ public sealed class SvgImageDecoderTests
         img.Height.Should().Be(25);
     }
 
-    [Spec("svg11", SvgUrl, section: "coords.html#ViewBoxAttribute")]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#natural-dimensions", section: "5.1")]
     [SpecFact]
-    public void Intrinsic_size_falls_back_to_viewBox_when_no_width_height()
+    public void A_viewBox_alone_gives_a_natural_ratio_but_no_natural_size()
     {
-        using var img = SvgImageDecoder.DecodeText(
+        var image = SvgImage.ParseText(
             "<svg viewBox='0 0 21 21.9'><circle cx='8.7' cy='8.7' r='8.1' fill='black'/></svg>");
-        img.Width.Should().Be(21);
-        img.Height.Should().Be(22); // 21.9 ceils to 22
+        image.Natural.Width.Should().BeNull();
+        image.Natural.Height.Should().BeNull();
+        image.Natural.Ratio!.Value.Should().BeApproximately(21 / 21.9, 1e-6);
+
+        // Without a specified size it fits the 300 x 150 default object size.
+        using var img = image.PixelsAtConcreteSize(300, 150);
+        img.Width.Should().Be(144);
+        img.Height.Should().Be(150);
     }
 
-    [Spec("svg11", SvgUrl, section: "coords.html#IntrinsicSizing")]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#default-object-size", section: "5.2")]
     [SpecFact]
-    public void Intrinsic_size_defaults_to_150_when_no_size_info()
+    public void Without_size_or_viewBox_the_image_fills_the_default_object_size()
     {
-        using var img = SvgImageDecoder.DecodeText("<svg><rect width='10' height='10' fill='red'/></svg>");
-        img.Width.Should().Be(150);
+        var image = SvgImage.ParseText("<svg><rect width='10' height='10' fill='red'/></svg>");
+        image.Natural.Should().Be(NaturalSize.Partial(null, null, null));
+
+        using var img = image.PixelsAtConcreteSize(300, 150);
+        img.Width.Should().Be(300);
         img.Height.Should().Be(150);
     }
 
@@ -354,19 +363,19 @@ public sealed class SvgImageDecoderTests
     // --- real McMaster fixtures (the motivating failure) --------------------
 
     [TestMethod]
-    [DataRow("MastheadLogo.svg", 457, 66)]              // viewBox 0 0 456.5 65.7
-    [DataRow("searchIconLightGray.svg", 21, 22)]        // viewBox 0 0 21 21.9
-    [DataRow("searchBoxVerticalSeparatorDefault.svg", 1, 13)]
-    [DataRow("searchBoxClearButtonLightGray.svg", 12, 12)]
-    [DataRow("searchIconRefreshedLightGray.svg", 20, 20)]
-    [Spec("svg11", SvgUrl, section: "rasterization")]
-    public void McMaster_fixture_decodes_to_expected_dimensions(string file, int w, int h)
+    [DataRow("MastheadLogo.svg", 456.5 / 65.7)]       // viewBox 0 0 456.5 65.7
+    [DataRow("searchIconLightGray.svg", 21 / 21.9)]   // viewBox 0 0 21 21.9
+    [DataRow("searchBoxVerticalSeparatorDefault.svg", 1 / 13.0)]
+    [DataRow("searchBoxClearButtonLightGray.svg", 1.0)]
+    [DataRow("searchIconRefreshedLightGray.svg", 1.0)]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#natural-dimensions", section: "5.1")]
+    public void McMaster_fixture_has_its_natural_ratio_and_paints(string file, double ratio)
     {
         var path = Path.Combine(FixtureDir, file);
         File.Exists(path).Should().BeTrue($"fixture '{file}' should be copied to test output ({path})");
+        var image = SvgImage.Parse(File.ReadAllBytes(path));
+        image.Natural.Ratio!.Value.Should().BeApproximately(ratio, 1e-6);
         using var img = SvgImageDecoder.Decode(File.ReadAllBytes(path));
-        img.Width.Should().Be(w);
-        img.Height.Should().Be(h);
         AnyNonTransparent(img).Should().BeTrue($"'{file}' should rasterize to non-empty pixels");
     }
 

@@ -2,6 +2,8 @@
 using System.Globalization;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using Starling.Paint.Compositing;
+using Starling.Paint.DisplayList;
 using System.Numerics;
 using System.Xml;
 using System.Xml.Linq;
@@ -12,6 +14,7 @@ using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Common.Image;
+using Starling.Dom.Svg;
 
 namespace Starling.Paint.Svg;
 
@@ -51,95 +54,84 @@ namespace Starling.Paint.Svg;
 /// </remarks>
 public static class SvgImageDecoder
 {
-    /// <summary>Default intrinsic size when neither width/height nor viewBox is present (CSS replaced-element default).</summary>
-    private const int DefaultDimension = 150;
-
-    /// <summary>Clamp the rasterized canvas so a hostile/huge viewBox can't OOM.</summary>
-    private const int MaxDimension = 4096;
+    /// <summary>The largest pattern tile edge in device pixels.</summary>
+    private const int MaxTileDimension = 4096;
 
     /// <summary>
-    /// Decode SVG <paramref name="utf8"/> bytes into a <see cref="DecodedImage"/>.
+    /// Decode SVG <paramref name="utf8"/> bytes into a <see cref="DecodedImage"/>
+    /// at the document's concrete size for the 300 x 150 default object size.
     /// <paramref name="currentColor"/> resolves <c>currentColor</c> references
     /// (defaults to opaque black). Throws <see cref="SvgDecodeException"/> on
-    /// malformed XML or a document with no rasterizable root.
+    /// malformed XML or a document with no rasterizable root. Use
+    /// <see cref="SvgImage"/> to draw the document at other sizes.
     /// </summary>
     public static DecodedImage Decode(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
-        => DecodeText(DecodeText(utf8), currentColor);
+        => SvgImage.Parse(utf8, currentColor).PixelsAtConcreteSize(300, 150);
 
-    /// <summary>
-    /// Decode from an already-decoded SVG source string. The result carries a
-    /// <see cref="VectorImageSource"/> that redraws the document at any size.
-    /// </summary>
+    /// <summary>Decode from an already-decoded SVG source string.</summary>
     public static DecodedImage DecodeText(string svg, CssColor? currentColor = null)
+        => SvgImage.ParseText(svg, currentColor).PixelsAtConcreteSize(300, 150);
+
+    /// <summary>The parts of a document every render reads: its
+    /// <c>&lt;style&gt;</c> rules, paint servers and elements by id.</summary>
+    internal sealed record PreparedDocument(
+        SvgStyleSheet Sheet,
+        IReadOnlyDictionary<string, XElement> PaintServers,
+        IReadOnlyDictionary<string, XElement> ElementsById);
+
+    internal static PreparedDocument Prepare(XElement root)
     {
-        var root = ParseRoot(svg);
-
-        // --- intrinsic size + viewBox → user-space transform -----------------
-        ViewBox? viewBox = ParseViewBox(Attr(root, "viewBox"));
-        float? widthAttr = ParseLength(Attr(root, "width"));
-        float? heightAttr = ParseLength(Attr(root, "height"));
-        float? naturalW = Positive(widthAttr);
-        float? naturalH = Positive(heightAttr);
-
-        float intrinsicW = widthAttr ?? viewBox?.Width ?? DefaultDimension;
-        float intrinsicH = heightAttr ?? viewBox?.Height ?? DefaultDimension;
-
-        int pxW = Math.Clamp((int)MathF.Ceiling(intrinsicW <= 0 ? DefaultDimension : intrinsicW), 1, MaxDimension);
-        int pxH = Math.Clamp((int)MathF.Ceiling(intrinsicH <= 0 ? DefaultDimension : intrinsicH), 1, MaxDimension);
-
-        // [Spec] SVG 2 §8.2 and CSS Images 3 §5.1: width and height give the
-        // natural size; without both, a viewBox gives the natural ratio.
-        double? ratio = naturalW is { } w && naturalH is { } h ? w / (double)h
-            : viewBox is { Width: > 0, Height: > 0 } box ? box.Width / (double)box.Height
-            : null;
-        var vector = new VectorImageSource(naturalW, naturalH, ratio,
-            (width, height) => Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor,
-                Math.Clamp(width, 1, MaxDimension), Math.Clamp(height, 1, MaxDimension), vector: null));
-        return Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor, pxW, pxH, vector);
-    }
-
-    private static float? Positive(float? length) => length is > 0 and < float.PositiveInfinity ? length : null;
-
-    private static DecodedImage Rasterize(XElement root, ViewBox? viewBox, float intrinsicW, float intrinsicH, CssColor? currentColor,
-        int pxW, int pxH, VectorImageSource? vector)
-    {
-        // Map the viewBox into the viewport. preserveAspectRatio defaults to
-        // "xMidYMid meet": a uniform scale that fits, then centering.
-        Matrix3x2 viewportTransform = Matrix3x2.Identity;
-        if (viewBox is { } vb && vb.Width > 0 && vb.Height > 0)
-        {
-            float s = MathF.Min(pxW / vb.Width, pxH / vb.Height);
-            float tx = -vb.MinX * s + (pxW - vb.Width * s) / 2f;
-            float ty = -vb.MinY * s + (pxH - vb.Height * s) / 2f;
-            viewportTransform = new Matrix3x2(s, 0, 0, s, tx, ty);
-        }
-
-        // --- collect <style> class rules -------------------------------------
         var sheet = new SvgStyleSheet();
         CollectStyles(root, sheet);
-
-        // --- collect paint servers (<pattern>, <linearGradient>,
-        // <radialGradient>) by id, and all elements with an id so <use>
-        // can find them; the viewport size resolves percentage geometry --------
         var (paintServers, elementsById) = CollectPaintServers(root);
-        var viewport = new Vector2(
-            viewBox?.Width ?? intrinsicW,
-            viewBox?.Height ?? intrinsicH);
-        var renderCtx = new SvgRenderContext(sheet, paintServers, elementsById, viewport)
+        return new PreparedDocument(sheet, paintServers, elementsById);
+    }
+
+    internal static string? RootAttribute(XElement root, string localName) => Attr(root, localName);
+
+    /// <summary>
+    /// Draws <paramref name="image"/> into a <paramref name="width"/> x
+    /// <paramref name="height"/> straight-alpha RGBA buffer. The view box, or
+    /// one made from the natural size, maps onto the whole buffer through
+    /// <c>preserveAspectRatio</c>. Without either, a user unit is a CSS pixel
+    /// of <paramref name="scale"/> device pixels.
+    /// </summary>
+    internal static void Render(SvgImage image, Span<byte> rgba, int width, int height, float scale)
+    {
+        var root = image.Root;
+        var natural = image.Natural;
+        var box = image.ViewBox
+            ?? (natural.Width is { } nw && natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
+
+        Matrix3x2 viewportTransform;
+        Vector2 viewport;
+        if (box is { } b)
         {
-            DeviceWidth = pxW,
-            DeviceHeight = pxH,
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, Attr(root, "preserveAspectRatio"), width, height);
+            viewportTransform = new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty);
+            viewport = new Vector2((float)b.Width, (float)b.Height);
+        }
+        else
+        {
+            viewportTransform = Matrix3x2.CreateScale(scale);
+            viewport = new Vector2(width / scale, height / scale);
+        }
+
+        var document = image.Document;
+        var renderCtx = new SvgRenderContext(document.Sheet, document.PaintServers, document.ElementsById, viewport)
+        {
+            DeviceWidth = width,
+            DeviceHeight = height,
         };
 
-        var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(currentColor) };
+        var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };
 
-        // --- render via the ImageSharp.Drawing canvas ------------------------
         // The DrawingCanvas Save(options) REPLACES the current transform rather
         // than composing it, so we compose transforms ourselves and always pass
         // the full accumulated matrix down the tree (mirroring how
         // ImageSharpBackend threads its own transform stack).
-        using var image = new Image<Rgba32>(pxW, pxH, new Rgba32(0, 0, 0, 0));
-        image.Mutate(imageCtx => imageCtx.Paint(canvas =>
+        using var raster = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
+        raster.Mutate(imageCtx => imageCtx.Paint(canvas =>
         {
             // Render the <svg> root as an element (not just its children) so its
             // own presentation attributes — `fill="none"`, `stroke`,
@@ -158,9 +150,7 @@ public static class SvgImageDecoder
             disposable.Dispose();
         }
 
-        var buffer = new byte[checked(pxW * pxH * 4)];
-        image.CopyPixelDataTo(buffer);
-        return vector is null ? DecodedImage.FromBuffer(pxW, pxH, buffer) : DecodedImage.FromVector(pxW, pxH, buffer, vector);
+        raster.CopyPixelDataTo(rgba);
     }
 
     /// <summary>
@@ -180,7 +170,7 @@ public static class SvgImageDecoder
         return Color.FromPixel(new Rgba32(srgb.R, srgb.G, srgb.B, srgb.A));
     }
 
-    private static XElement ParseRoot(string svg)
+    internal static XElement ParseRoot(string svg)
     {
         XDocument doc;
         try
@@ -772,12 +762,6 @@ public static class SvgImageDecoder
     /// </summary>
     private static void SaveClipped(DrawingCanvas canvas, DrawingOptions options, SvgStyle style, SvgRenderContext ctx)
     {
-        // mix-blend-mode blends this element's paint with the backdrop.
-        if (style.BlendMode != PixelColorBlendingMode.Normal)
-        {
-            options.GraphicsOptions.ColorBlendingMode = style.BlendMode;
-        }
-
         canvas.Save(options);
         if (ctx.ClipDevice is { } clip)
         {
@@ -821,13 +805,10 @@ public static class SvgImageDecoder
 
         // Content transform: translate by (x, y), then map a viewBox if present.
         var inner = Matrix3x2.CreateTranslation(x, y) * transform;
-        var vb = ParseViewBox(Attr(el, "viewBox"));
-        if (vb is { } v && v.Width > 0 && v.Height > 0)
+        if (SvgViewport.ViewBox(Attr(el, "viewBox")) is { } v)
         {
-            float s = MathF.Min(w / v.Width, h / v.Height);
-            float tx = -v.MinX * s + (w - v.Width * s) / 2f;
-            float ty = -v.MinY * s + (h - v.Height * s) / 2f;
-            inner = new Matrix3x2(s, 0, 0, s, tx, ty) * inner;
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(v, Attr(el, "preserveAspectRatio"), w, h);
+            inner = new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty) * inner;
         }
 
         RenderChildren(canvas, el, style, inner, ctx);
@@ -864,7 +845,10 @@ public static class SvgImageDecoder
             maskEl = null;
         }
 
-        if (filterEl is null && maskEl is null)
+        // Compositing and Blending 1 §5.3: mix-blend-mode blends the element's
+        // whole rendering, its subtree included, with the backdrop.
+        var blend = style.BlendMode;
+        if (filterEl is null && maskEl is null && blend == BlendMode.Normal)
         {
             return false;
         }
@@ -922,13 +906,45 @@ public static class SvgImageDecoder
             return false;
         }
 
-        canvas.DrawImage(
-            layer,
-            new Rectangle(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
-            new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
-            KnownResamplers.NearestNeighbor);
+        if (blend == BlendMode.Normal)
+        {
+            canvas.DrawImage(
+                layer,
+                new Rectangle(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
+                new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
+                KnownResamplers.NearestNeighbor);
+        }
+        else
+        {
+            BlendOntoCanvas(canvas, layer, blend);
+        }
+
         ctx.Pending.Add(layer);
         return true;
+    }
+
+    /// <summary>Blends a canvas-sized <paramref name="layer"/> over what the
+    /// canvas holds so far.</summary>
+    private static void BlendOntoCanvas(DrawingCanvas canvas, Image<Rgba32> layer, BlendMode mode)
+    {
+        var width = layer.Width;
+        var height = layer.Height;
+        var pixels = new Rgba32[width * height];
+        layer.CopyPixelDataTo(pixels);
+        canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });
+        canvas.Apply(new RectanglePolygon(0, 0, width, height), c => c.ProcessPixelRowsAsVector4(
+            (backdrop, offset) =>
+            {
+                if (offset.Y < 0 || offset.Y >= height || offset.X < 0 || offset.X >= width)
+                {
+                    return;
+                }
+
+                var count = Math.Min(backdrop.Length, width - offset.X);
+                LayerComposite.CompositeRow(mode, pixels.AsSpan((offset.Y * width) + offset.X, count), backdrop[..count]);
+            },
+            PixelConversionModifiers.Premultiply));
+        canvas.Restore();
     }
 
     /// <summary>Resolve an <c>attr="url(#id)"</c> effect reference to its element of the expected name.</summary>
@@ -944,59 +960,146 @@ public static class SvgImageDecoder
     }
 
     /// <summary>
-    /// Apply the first supported primitive of a <c>&lt;filter&gt;</c> to a
-    /// rendered layer. Supports a single <c>feGaussianBlur</c>, <c>feOffset</c>,
-    /// or <c>feFlood</c>. Returns the result image (possibly the same instance
-    /// blurred in place, possibly a new one), or null if no supported primitive
-    /// is present so the caller renders the element unfiltered.
+    /// Runs the primitives of a <c>&lt;filter&gt;</c> over a rendered layer
+    /// (Filter Effects 1 §9). Each primitive reads <c>in</c> (and <c>in2</c>):
+    /// <c>SourceGraphic</c>, <c>SourceAlpha</c> or an earlier <c>result</c>,
+    /// and the previous primitive's output when absent or unknown. Supports
+    /// <c>feGaussianBlur</c>, <c>feOffset</c>, <c>feFlood</c> and
+    /// <c>feBlend</c>; other primitives are skipped. Returns the last output,
+    /// or null when no primitive is supported so the caller renders the
+    /// element unfiltered.
     /// </summary>
     private static Image<Rgba32>? ApplyFilter(
         Image<Rgba32> layer, XElement filterEl, XElement el, Matrix3x2 transform, SvgRenderContext ctx)
     {
         float scale = DeviceScale(transform);
-        foreach (var prim in filterEl.Elements())
-        {
-            switch (prim.Name.LocalName)
-            {
-                case "feGaussianBlur":
-                    {
-                        var sd = (Attr(prim, "stdDeviation") ?? "0").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
-                        float sigma = sd.Length > 0 && float.TryParse(sd[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0f;
-                        // Clamp to the layer extent: a blur wider than the image adds
-                        // nothing visible and a huge kernel can throw or stall.
-                        sigma = Math.Clamp(sigma * scale, 0f, Math.Max(layer.Width, layer.Height));
-                        if (sigma > 0.01f)
-                        {
-                            try { layer.Mutate(x => x.GaussianBlur(sigma)); }
-                            catch { /* degrade to the unblurred layer */ }
-                        }
-                        return layer;
-                    }
-                case "feOffset":
-                    {
-                        float dx = (ParseLength(Attr(prim, "dx")) ?? 0) * scale;
-                        float dy = (ParseLength(Attr(prim, "dy")) ?? 0) * scale;
-                        var shifted = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
-                        shifted.Mutate(x => x.DrawImage(layer, new Point((int)MathF.Round(dx), (int)MathF.Round(dy)), 1f));
-                        return shifted;
-                    }
-                case "feFlood":
-                    {
-                        var color = SvgColor.TryParse(Attr(prim, "flood-color") ?? "black", Color.Black, out var fc, out var none) && !none
-                            ? fc : Color.Black;
-                        if (float.TryParse(Attr(prim, "flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
-                        {
-                            color = ApplyAlpha(color, Math.Clamp(fo, 0f, 1f)) ?? color;
-                        }
+        var results = new Dictionary<string, Image<Rgba32>>(StringComparer.Ordinal);
+        var outputs = new List<Image<Rgba32>>();
+        Image<Rgba32>? sourceAlpha = null;
+        Image<Rgba32>? previous = null;
 
-                        var region = FilterRegion(el, transform, ctx);
-                        var flood = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
-                        flood.Mutate(x => x.Paint(fc => fc.Fill(Brushes.Solid(color), new RectanglePolygon(region))));
-                        return flood;
+        Image<Rgba32> Input(string? reference)
+        {
+            switch (reference?.Trim())
+            {
+                case "SourceGraphic":
+                    return layer;
+                case "SourceAlpha":
+                    if (sourceAlpha is null)
+                    {
+                        sourceAlpha = AlphaOnly(layer);
+                        outputs.Add(sourceAlpha);
                     }
+
+                    return sourceAlpha;
+                case { Length: > 0 } name when results.TryGetValue(name, out var named):
+                    return named;
+                default:
+                    return previous ?? layer;
             }
         }
-        return null;
+
+        foreach (var prim in filterEl.Elements())
+        {
+            Image<Rgba32>? output = prim.Name.LocalName switch
+            {
+                "feGaussianBlur" => Blur(Input(Attr(prim, "in")), prim, scale),
+                "feOffset" => Offset(Input(Attr(prim, "in")), prim, scale),
+                "feFlood" => Flood(layer, prim, el, transform, ctx),
+                "feBlend" => Blend(Input(Attr(prim, "in")), Input(Attr(prim, "in2")),
+                    BlendModes.FromKeyword((Attr(prim, "mode") ?? "normal").Trim().ToLowerInvariant())),
+                _ => null,
+            };
+            if (output is null)
+            {
+                continue;
+            }
+
+            outputs.Add(output);
+            previous = output;
+            if (Attr(prim, "result")?.Trim() is { Length: > 0 } result)
+            {
+                results[result] = output;
+            }
+        }
+
+        foreach (var image in outputs)
+        {
+            if (!ReferenceEquals(image, previous))
+            {
+                image.Dispose();
+            }
+        }
+
+        return previous;
+    }
+
+    private static Image<Rgba32> Blur(Image<Rgba32> input, XElement prim, float scale)
+    {
+        var sd = (Attr(prim, "stdDeviation") ?? "0").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+        float sigma = sd.Length > 0 && float.TryParse(sd[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0f;
+        // Clamp to the layer extent: a blur wider than the image adds nothing
+        // visible and a huge kernel can throw or stall.
+        sigma = Math.Clamp(sigma * scale, 0f, Math.Max(input.Width, input.Height));
+        var output = input.Clone();
+        if (sigma > 0.01f)
+        {
+            try { output.Mutate(x => x.GaussianBlur(sigma)); }
+            catch { /* degrade to the unblurred input */ }
+        }
+
+        return output;
+    }
+
+    private static Image<Rgba32> Offset(Image<Rgba32> input, XElement prim, float scale)
+    {
+        float dx = (ParseLength(Attr(prim, "dx")) ?? 0) * scale;
+        float dy = (ParseLength(Attr(prim, "dy")) ?? 0) * scale;
+        var shifted = new Image<Rgba32>(input.Width, input.Height, new Rgba32(0, 0, 0, 0));
+        shifted.Mutate(x => x.DrawImage(input, new Point((int)MathF.Round(dx), (int)MathF.Round(dy)), 1f));
+        return shifted;
+    }
+
+    private static Image<Rgba32> Flood(Image<Rgba32> layer, XElement prim, XElement el, Matrix3x2 transform, SvgRenderContext ctx)
+    {
+        var color = SvgColor.TryParse(Attr(prim, "flood-color") ?? "black", Color.Black, out var fc, out var none) && !none
+            ? fc : Color.Black;
+        if (float.TryParse(Attr(prim, "flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
+        {
+            color = ApplyAlpha(color, Math.Clamp(fo, 0f, 1f)) ?? color;
+        }
+
+        var region = FilterRegion(el, transform, ctx);
+        var flood = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
+        flood.Mutate(x => x.Paint(c => c.Fill(Brushes.Solid(color), new RectanglePolygon(region))));
+        return flood;
+    }
+
+    /// <summary>Filter Effects 1 §15.4 <c>feBlend</c>: <paramref name="source"/>
+    /// blended over <paramref name="backdrop"/>.</summary>
+    private static Image<Rgba32> Blend(Image<Rgba32> source, Image<Rgba32> backdrop, BlendMode mode)
+    {
+        var output = backdrop.Clone();
+        LayerComposite.CompositeOnto(output, source, mode);
+        return output;
+    }
+
+    /// <summary>Filter Effects 1 §9.5 <c>SourceAlpha</c>: black with the
+    /// source's alpha.</summary>
+    private static Image<Rgba32> AlphaOnly(Image<Rgba32> layer)
+    {
+        var alpha = layer.Clone();
+        alpha.ProcessPixelRows(rows =>
+        {
+            for (var y = 0; y < rows.Height; y++)
+            {
+                foreach (ref var pixel in rows.GetRowSpan(y))
+                {
+                    pixel = new Rgba32(0, 0, 0, pixel.A);
+                }
+            }
+        });
+        return alpha;
     }
 
     /// <summary>Device-space rectangle covering an element's geometry (its filter region).</summary>
@@ -1483,8 +1586,8 @@ public static class SvgImageDecoder
             scale = 1f;
         }
 
-        int tilePxW = Math.Clamp((int)MathF.Ceiling(tileW.Value * scale), 1, MaxDimension);
-        int tilePxH = Math.Clamp((int)MathF.Ceiling(tileH.Value * scale), 1, MaxDimension);
+        int tilePxW = Math.Clamp((int)MathF.Ceiling(tileW.Value * scale), 1, MaxTileDimension);
+        int tilePxH = Math.Clamp((int)MathF.Ceiling(tileH.Value * scale), 1, MaxTileDimension);
 
         float patternX = ParseLength(Attr(pattern, "x")) ?? 0;
         float patternY = ParseLength(Attr(pattern, "y")) ?? 0;
@@ -2209,30 +2312,6 @@ public static class SvgImageDecoder
         return (servers, byId);
     }
 
-    private static ViewBox? ParseViewBox(string? v)
-    {
-        if (string.IsNullOrWhiteSpace(v))
-        {
-            return null;
-        }
-
-        var parts = v.Split([' ', '\t', '\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 4)
-        {
-            return null;
-        }
-
-        if (float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var minX) &&
-            float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var minY) &&
-            float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var w) &&
-            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var h))
-        {
-            return new ViewBox(minX, minY, w, h);
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// Map a 2D affine <see cref="Matrix3x2"/> into the <see cref="Matrix4x4"/>
     /// the ImageSharp.Drawing canvas consumes (row 0/1 carry the linear part,
@@ -2257,7 +2336,7 @@ public static class SvgImageDecoder
         return Color.FromPixel(px);
     }
 
-    private static string DecodeText(ReadOnlySpan<byte> utf8)
+    internal static string DecodeUtf8(ReadOnlySpan<byte> utf8)
     {
         // Strip a UTF-8 BOM if present, then decode. SVG is XML; the bytes we get
         // are virtually always UTF-8 in practice.
@@ -2268,8 +2347,6 @@ public static class SvgImageDecoder
 
         return System.Text.Encoding.UTF8.GetString(utf8);
     }
-
-    private readonly record struct ViewBox(float MinX, float MinY, float Width, float Height);
 
     /// <summary>
     /// Per-render context threaded down the element tree: the harvested

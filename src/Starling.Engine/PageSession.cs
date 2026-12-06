@@ -9,7 +9,6 @@ using Starling.Dom;
 using Starling.Engine.Accessibility;
 using Starling.Html;
 using Starling.Js.Hosting;
-using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 using Starling.Paint;
@@ -47,9 +46,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <summary>Creates a session with no page loaded.</summary>
     /// <param name="options">The viewport and render settings, or null for an 800 by 600 viewport.</param>
     /// <param name="loggerFactory">Receives engine and page console logs.</param>
-    /// <param name="scriptCache">See the parameter of the same name on <see cref="StarlingEngine(ILoggerFactory?, Painter?, Func{StarlingHttpClient}?, ParsedSourceCache?)"/>.
-    /// Reloads and later pages of one session reuse its cache.</param>
-    public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null, ParsedSourceCache? scriptCache = null)
+    public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
     {
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
@@ -67,7 +64,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
-        _engine = new StarlingEngine(_diagnostics, _painter, NewClient, scriptCache);
+        _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
         _input = new PageInput(RequirePage, (x, y) => Target(Hit(x, y).Box), () =>
         {
             RelayoutIfNeeded();

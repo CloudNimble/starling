@@ -81,6 +81,13 @@ internal sealed class BackgroundLayerBrush : Brush
                 ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
                 : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
         }
+        else if (_image is BackgroundTileImage.Vector vector)
+        {
+            // The image reduces an oversize raster itself, and the renderer
+            // stretches whatever it gets over the tile.
+            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)Math.Max(scaleX, scaleY));
+            source = _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
+        }
         else
         {
             var gradient = ((BackgroundTileImage.Gradient)_image).Value;
@@ -94,9 +101,17 @@ internal sealed class BackgroundLayerBrush : Brush
 
     private TileSource WindowSource(TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
     {
-        if (_image is BackgroundTileImage.Raster raster)
+        var drawn = _image switch
         {
-            var image = raster.Source;
+            BackgroundTileImage.Raster raster => raster.Source,
+            BackgroundTileImage.Vector vector when window.Area.Width > 0 && window.Area.Height > 0 => vector.Source.Rasterize(
+                Math.Max(1, (int)Math.Min(int.MaxValue, Math.Ceiling(window.ImageWidth * deviceWidth / window.Area.Width))),
+                Math.Max(1, (int)Math.Min(int.MaxValue, Math.Ceiling(window.ImageHeight * deviceHeight / window.Area.Height))),
+                (float)deviceScale),
+            _ => null,
+        };
+        if (drawn is { } image)
+        {
             var crop = window.PixelRect(image.Width, image.Height);
             if (crop.Width <= 0 || crop.Height <= 0)
             {
@@ -108,7 +123,11 @@ internal sealed class BackgroundLayerBrush : Brush
                 : _cache.GetRaster(image, crop.Width, crop.Height, _resampler, crop);
         }
 
-        var gradient = ((BackgroundTileImage.Gradient)_image).Value;
+        if (_image is not BackgroundTileImage.Gradient { Value: var gradient })
+        {
+            return TileSource.Empty;
+        }
+
         return TileSource.FromShader(GradientShader.Create(gradient, window.ImageWidth, window.ImageHeight, deviceScale), window.Area);
     }
 
@@ -377,19 +396,7 @@ internal sealed class BackgroundTileCache
             return cached;
         }
 
-        return GetOrBuild(key, () =>
-        {
-            // A whole vector image draws afresh at the tile's device size; a
-            // slice of one is cut from its pixels.
-            var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
-            if (whole && image.Vector is { } vector && (width != image.Width || height != image.Height))
-            {
-                using var drawn = vector.Rasterize(width, height);
-                return Resample(drawn, width, height, resampler, new Rectangle(0, 0, drawn.Width, drawn.Height));
-            }
-
-            return Resample(image, width, height, resampler, crop);
-        });
+        return GetOrBuild(key, () => Resample(image, width, height, resampler, crop));
     }
 
     private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
