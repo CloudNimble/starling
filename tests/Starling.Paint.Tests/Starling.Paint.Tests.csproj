@@ -27,6 +27,12 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <Content Include="..\..\testdata\fonts\weights\*.ttf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>testdata\fonts\weights\%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
     <ProjectReference Include="..\..\src\Starling.Paint.NeutralStub\Starling.Paint.NeutralStub.csproj" />
     <ProjectReference Include="..\..\src\Starling.Html\Starling.Html.csproj" />

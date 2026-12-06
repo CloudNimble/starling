@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Spec;
 
@@ -23,8 +24,7 @@ public sealed class FontFaceParserTests
         var rules = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).ToList();
         var rule = rules.Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
-        rule.Bold.Should().BeFalse();
-        rule.Italic.Should().BeFalse();
+        rule.Traits.Should().Be(FontFaceTraits.Default);
         rule.Sources.Should().ContainSingle()
             .Which.Should().BeOfType<UrlFontSource>()
             .Which.Url.Should().Be("OpenSans.ttf");
@@ -39,12 +39,14 @@ public sealed class FontFaceParserTests
                 src: url("foo-bold-italic.ttf");
                 font-weight: 700;
                 font-style: italic;
+                font-stretch: condensed;
+                font-display: swap;
             }
             """);
 
         var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeTrue();
-        rule.Italic.Should().BeTrue();
+        rule.Traits.Should().Be(new FontFaceTraits(FontRange.Single(700), FontRange.Single(75), FontFaceSlope.Italic));
+        rule.Display.Should().Be(FontDisplay.Swap);
     }
 
     [TestMethod]

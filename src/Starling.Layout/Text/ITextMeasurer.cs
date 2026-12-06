@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 
@@ -15,11 +16,11 @@ namespace Starling.Layout.Text;
 public readonly record struct FontVariation(string Tag, float Value);
 
 /// <summary>
-/// The font selection layout needs for measurement: a prioritised family list,
-/// bold/italic flags, and a (possibly empty) set of OpenType variation-axis
-/// settings. Layout doesn't resolve this to a concrete typeface — that's the
-/// paint module's job. The measurer resolves and caches per spec so each call
-/// doesn't re-walk the family list.
+/// One font request: a prioritised family list, the requested weight,
+/// width and style (<see cref="Selection"/>), and the OpenType variation-axis
+/// settings the author set with <c>font-variation-settings</c> or
+/// <c>font-optical-sizing</c>. Layout and paint resolve a spec to a face with
+/// the same matcher, so both see the same face for a run.
 /// <para>
 /// <see cref="Equals(FontSpec?)"/> compares families element-wise so two
 /// instances built from the same cascade compare equal (the default record
@@ -29,16 +30,10 @@ public readonly record struct FontVariation(string Tag, float Value);
 /// </summary>
 public sealed record FontSpec(
     IReadOnlyList<string> Families,
-    bool Bold,
-    bool Italic,
+    FontSelection Selection,
     IReadOnlyList<FontVariation> Variations)
 {
-    public FontSpec(IReadOnlyList<string> families, bool bold, bool italic)
-        : this(families, bold, italic, Array.Empty<FontVariation>())
-    {
-    }
-
-    public static readonly FontSpec Default = new(["sans-serif"], false, false, Array.Empty<FontVariation>());
+    public static readonly FontSpec Default = new(["sans-serif"], FontSelection.Default, Array.Empty<FontVariation>());
 
     public bool Equals(FontSpec? other)
     {
@@ -52,7 +47,7 @@ public sealed record FontSpec(
             return true;
         }
 
-        if (Bold != other.Bold || Italic != other.Italic)
+        if (Selection != other.Selection)
         {
             return false;
         }
@@ -89,8 +84,7 @@ public sealed record FontSpec(
         // Measurement caches hash a spec on every shaped word, so only the
         // first family is hashed; Equals still compares the whole list.
         var hash = new HashCode();
-        hash.Add(Bold);
-        hash.Add(Italic);
+        hash.Add(Selection);
         hash.Add(Families.Count);
         hash.Add(Variations.Count);
         if (Families.Count > 0)
@@ -104,7 +98,7 @@ public sealed record FontSpec(
     /// <summary>
     /// Builds a <see cref="FontSpec"/> from a computed style. Used by both
     /// inline layout (to call the measurer) and the display-list builder (to
-    /// stamp DrawText records) so the two see the same families/bold/italic.
+    /// stamp DrawText records) so the two make the same request.
     /// </summary>
     public static FontSpec FromStyle(ComputedStyle? style)
     {
@@ -120,64 +114,45 @@ public sealed record FontSpec(
 
     private static readonly ConditionalWeakTable<ComputedStyle, FontSpec> s_byStyle = new();
 
-    private static FontSpec Build(ComputedStyle style)
+    private static FontSpec Build(ComputedStyle style) =>
+        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style));
+
+    /// <summary>The computed <c>font-weight</c>, <c>font-stretch</c> and
+    /// <c>font-style</c> of <paramref name="style"/>.</summary>
+    public static FontSelection ExtractSelection(ComputedStyle style)
     {
-        var bold = IsBold(style);
-        var italic = IsItalic(style);
-        var variations = ExtractVariations(style);
-        return new FontSpec(ExtractFamilies(style), bold, italic, variations);
+        ArgumentNullException.ThrowIfNull(style);
+        var weight = style.Get(PropertyId.FontWeight) is CssNumber { Value: >= 1 and <= 1000 } n
+            ? (float)n.Value
+            : (float)FontWeightValue.Normal;
+        var width = style.Get(PropertyId.FontStretch) switch
+        {
+            CssPercentage { Value: >= 0 } pct => (float)pct.Value,
+            CssKeyword kw when StretchKeyword(kw.Name) is { } keyword => keyword,
+            _ => 100f,
+        };
+        var slope = style.Get(PropertyId.FontStyle) switch
+        {
+            CssKeyword { Name: "italic" } => FontStyleRequest.Italic,
+            CssKeyword { Name: "oblique" } => FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle),
+            CssValueList { Values: [CssKeyword { Name: "oblique" }, CssAngle angle, ..] } => FontStyleRequest.Oblique((float)angle.InDegrees),
+            CssValueList { Values: [CssKeyword { Name: "oblique" }, ..] } => FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle),
+            _ => FontStyleRequest.Normal,
+        };
+        return new FontSelection(weight, width, slope);
     }
 
     /// <summary>
-    /// Builds the variation-axis list. We layer three sources, last-write-wins:
-    /// <list type="number">
-    ///   <item>The <c>wght</c> axis derived from numeric <c>font-weight</c>
-    ///   (so a variable font reaches the requested weight even when no
-    ///   discrete bold face is loaded).</item>
-    ///   <item>The <c>wdth</c> axis from <c>font-stretch</c> (percentage or
-    ///   keyword), <c>slnt</c> from oblique <c>font-style</c>, and
-    ///   <c>opsz</c> from <c>font-optical-sizing: auto</c>.</item>
-    ///   <item>Explicit <c>font-variation-settings</c> overrides — the
-    ///   author's last word per CSS Fonts 4 §6.</item>
-    /// </list>
-    /// Output is sorted by tag so equality and caching are order-independent.
+    /// Builds the author's variation-axis list: <c>opsz</c> from
+    /// <c>font-optical-sizing: auto</c>, then explicit
+    /// <c>font-variation-settings</c>, which win (CSS Fonts 4 §7). The
+    /// <c>wght</c>, <c>wdth</c> and <c>slnt</c> axes come from the matched
+    /// face and <see cref="Selection"/> when the font is resolved. Output is
+    /// sorted by tag so equality and caching are order-independent.
     /// </summary>
     private static FontVariation[] ExtractVariations(ComputedStyle style)
     {
         var axes = new Dictionary<string, float>(StringComparer.Ordinal);
-
-        // wght: 1–1000 per CSS Fonts 4. We feed the raw numeric value so a
-        // variable face delivers 350/550/etc. exactly. A keyword font-weight
-        // resolves to a number upstream (normal=400, bold=700).
-        if (style.Get(PropertyId.FontWeight) is CssNumber n && n.Value > 0)
-        {
-            axes["wght"] = (float)n.Value;
-        }
-
-        // wdth: 50%–200%. We accept either a percentage or the named keywords.
-        switch (style.Get(PropertyId.FontStretch))
-        {
-            case CssPercentage pct when pct.Value > 0:
-                axes["wdth"] = (float)pct.Value;
-                break;
-            case CssKeyword kw:
-                if (StretchKeyword(kw.Name) is { } stretchValue)
-                {
-                    axes["wdth"] = stretchValue;
-                }
-
-                break;
-        }
-
-        // slnt: degrees of slant, negative = forward. Activated by an oblique
-        // font-style with an angle, or the bare "oblique" keyword.
-        if (style.Get(PropertyId.FontStyle) is CssValueList styleList &&
-            styleList.Values.Count >= 2 &&
-            styleList.Values[0] is CssKeyword { Name: "oblique" } &&
-            styleList.Values[1] is CssDimension { Unit: "deg" } slnt)
-        {
-            axes["slnt"] = (float)-slnt.Value;
-        }
 
         // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the used
         // font size in CSS px. The lookup ignores the axis on a font without it.
@@ -285,17 +260,6 @@ public sealed record FontSpec(
         }
         return Default.Families;
     }
-
-    private static bool IsBold(ComputedStyle style)
-        => style.Get(PropertyId.FontWeight) switch
-        {
-            CssKeyword { Name: "bold" } => true,
-            CssNumber n => n.Value >= 600,
-            _ => false,
-        };
-
-    private static bool IsItalic(ComputedStyle style)
-        => style.Get(PropertyId.FontStyle) is CssKeyword { Name: "italic" or "oblique" };
 }
 
 /// <summary>
