@@ -346,6 +346,23 @@ internal sealed class CustomPropertyFrames
             (IReadOnlyDictionary<PropertyId, CssValue>?)values ?? EmptyValues);
     }
 
+    /// <summary>The value of <paramref name="key"/> that the effects through
+    /// <paramref name="last"/> give <paramref name="element"/>, computed as a
+    /// frame computes it; null when the element has no style or no effect
+    /// sets the property.</summary>
+    internal IReadOnlyList<CssComponentValue>? SampleThrough(WebAnimations.WebAnimation last, Element element, AnimatedProperty.Custom key)
+    {
+        if (_staticStyle(element) is not { } staticStyle)
+        {
+            return null;
+        }
+
+        var parent = FlatTree.InheritanceParent(element);
+        var inherited = (parent is null ? null : _staticStyle(parent))?.CustomProperties ?? EmptyCustomProperties;
+        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name);
+        return Tokens(_animations.Document.SampleThrough(last, element, key, resolver.Underlying(), resolver.Resolve));
+    }
+
     // The element's animated and transitioning custom properties; a
     // transition wins over an animation (CSS Transitions 1 §3).
     private Dictionary<string, IReadOnlyList<CssComponentValue>>? SampleOwn(
