@@ -46,7 +46,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            Focus(First(selector));
+            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
             Relayout();
             return State();
         }, ct);
@@ -81,7 +81,6 @@ public sealed partial class PageSession
         page.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = target,
-            FocusedElement = page.Document.FocusedElement,
         };
         _hoverStyleTarget = page.Style.HoverStyleTarget(target);
         return true;
@@ -344,6 +343,7 @@ public sealed partial class PageSession
         }
 
         _pressTargets[pointer.Button] = target;
+        HtmlFocus.NotePointerInput(document);
         if (first)
         {
             var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
@@ -510,8 +510,6 @@ public sealed partial class PageSession
                 CoalescedEvents = coalesced ?? [],
             };
     }
-
-    private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
 
     // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
     private void FixUpFocus()

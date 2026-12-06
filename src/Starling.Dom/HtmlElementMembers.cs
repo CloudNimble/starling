@@ -197,7 +197,7 @@ public static class HtmlElementMembers
 
         public void Click() => HtmlActivation.Click(element);
 
-        public void Focus() => HtmlFocus.Focus(element);
+        public void Focus(FocusOptions options) => HtmlFocus.FocusFromScript(element, options);
 
         public void Blur() => HtmlFocus.Unfocus(element);
 
