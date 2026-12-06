@@ -806,7 +806,7 @@ public static partial class IFrameBinding
                 vm.Run(chunk);
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
         {
             IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
         }

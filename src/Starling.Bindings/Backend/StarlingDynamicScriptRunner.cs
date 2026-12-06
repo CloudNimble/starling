@@ -578,7 +578,7 @@ internal sealed class StarlingDynamicScriptRunner
                         _jsConsoleLog, label, StarlingScriptSession.DescribeThrow(ex.Value));
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
                 StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
                 StarlingDynamicScriptRunnerLog.DynamicScriptRunFailed(_jsConsoleLog, ex, label);
@@ -621,7 +621,7 @@ internal sealed class StarlingDynamicScriptRunner
             {
                 script.DispatchEvent(new Event(type));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
                 StarlingDynamicScriptRunnerLog.DynamicScriptEventHandlerThrew(_jsConsoleLog, ex, type);
             }
