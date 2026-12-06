@@ -164,7 +164,7 @@ public sealed record SpreadElement(
 public sealed record FunctionExpression(
     Identifier? Name,
     IReadOnlyList<Expression> Params, // Identifier or destructuring binding pattern (ES2024 §14.3.3)
-    BlockStatement Body,
+    FunctionBody Body,
     bool Generator,
     JsPosition Start, JsPosition End,
     bool Async = false,
@@ -271,7 +271,7 @@ public sealed record MethodDefinition(
     bool IsStatic,
     bool Computed,
     IReadOnlyList<Expression> Params,
-    BlockStatement Body,
+    FunctionBody Body,
     JsPosition Start, JsPosition End,
     bool Generator = false,
     bool Async = false,

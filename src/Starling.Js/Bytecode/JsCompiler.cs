@@ -1709,31 +1709,32 @@ public sealed partial class JsCompiler
     /// slots; the body's own var declarations follow.</summary>
     private void EmitFunctionBody(FunctionDeclaration fd)
     {
+        var body = StatementsOf(fd.Body);
         // Reserve a local slot per simple-identifier parameter so the
         // callee sees args in slots 0..N-1.
         // wp:M3-81 — a function declaration is never an arrow, so its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         BindFunctionParameters(fd.Params, markInitializer: true, selfName: null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(fd.Params, fd.Body.Body);
+        SeparateBodyVarsFromParameters(fd.Params, body);
         // Captured `var` bindings must exist as locals before we compile any
         // nested function body that might resolve them as upvalues. Pre-allocate
         // slots for every captured var in this function's body, and emit
         // InitCellLocal so the slot already holds a Cell when an inner closure is
         // constructed.
-        PreallocateCapturedVarBindings(fd.Body.Body);
-        HoistVarDeclarations(fd.Body.Body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
         // Temporal Dead Zone — instantiate top-level let/const before we decide
         // whether to synthesize `arguments`, so a real lexical binding named
         // `arguments` wins over the implicit object.
-        HoistLexicalDeclarations(fd.Body.Body);
+        HoistLexicalDeclarations(body);
         // Function declarations inside a function body are hoisted to the top
         // of the function per §13.2.1 and §14.1.18. Register lexical names first
         // so hoisted function bodies capture same-scope class/let/const names.
-        HoistFunctionDeclarations(fd.Body.Body);
+        HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(fd.Body.Body, fd.Params);
+        HoistAnnexBBlockFunctions(body, fd.Params);
         // wp:M3-20 — synthesize the `arguments` object if the body reads it.
-        MaybeBindArguments(fd.Params, fd.Body.Body);
+        MaybeBindArguments(fd.Params, body);
         // §10.2.1.1 — box `this` if a nested arrow reads it.
         MaybeBindLexicalThis();
         // §10.2.1.3 — for generator/async/async-generator bodies the parameter-
@@ -1742,7 +1743,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(fd.Async, fd.Generator);
         _currentIsAsyncGenerator = fd.Async && fd.Generator;
         _tailCallsAllowed = !fd.Async && !fd.Generator;
-        foreach (var inner in NodeLists.Each(fd.Body.Body))
+        foreach (var inner in NodeLists.Each(body))
         {
             EmitStatement(inner);
         }
@@ -4425,12 +4426,13 @@ public sealed partial class JsCompiler
     /// </summary>
     private void EmitArrowFunction(ArrowFunctionExpression arrow)
     {
-        BlockStatement body = arrow.Body switch
+        FunctionBody body = arrow.Body switch
         {
-            BlockStatement b => b,
-            Expression expr => new BlockStatement(
+            BlockStatement b => new ParsedFunctionBody(b),
+            PreParsedFunctionBody preParsed => preParsed,
+            Expression expr => new ParsedFunctionBody(new BlockStatement(
                 [new ReturnStatement(expr, arrow.Start, arrow.End)],
-                arrow.Start, arrow.End),
+                arrow.Start, arrow.End)),
             _ => throw new InvalidOperationException("arrow body must be block or expression"),
         };
         var fe = BuildFunctionExpressionShim(null, arrow.Params, body, arrow.Start, arrow.End,
@@ -4440,7 +4442,7 @@ public sealed partial class JsCompiler
     }
 
     private static FunctionExpression BuildFunctionExpressionShim(
-        Identifier? name, IReadOnlyList<Expression> @params, BlockStatement body,
+        Identifier? name, IReadOnlyList<Expression> @params, FunctionBody body,
         Starling.Js.Lex.JsPosition start, Starling.Js.Lex.JsPosition end,
         bool isAsync = false, bool isGenerator = false, bool strict = false, ReadOnlyMemory<char> sourceText = default)
         => new(name, @params, body, Generator: isGenerator, start, end,
@@ -6448,8 +6450,8 @@ public sealed partial class JsCompiler
 
     private void EmitFunctionExpression(FunctionExpression fe, bool isArrow = false)
     {
-        var scope = DescribeScopeFor(fe.Params, fe.Body.Body, isArrow);
-        var code = CodeFor(new DeferredExpression(scope, fe, isArrow), fe, fe.Params, fe.Body.Body);
+        var scope = DescribeScopeFor(fe.Params, fe.Body, isArrow);
+        var code = CodeFor(new DeferredExpression(scope, fe, isArrow), fe, fe.Params, fe.Body);
         // Per ES2024 §15.2 NamedEvaluation, anonymous FunctionExpression
         // produces `name === ""` (not "<anonymous>"); B2-2's Function intrinsic
         // surfaces this through the new-instance `name` slot.
@@ -6463,7 +6465,8 @@ public sealed partial class JsCompiler
     /// <c>with</c> depth.</summary>
     private void EmitFunctionExpressionBody(FunctionExpression fe, bool isArrow)
     {
-        RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
+        var body = StatementsOf(fe.Body);
+        RunCaptureAnalysisForFunction(fe.Params, body);
         // §15.2.5 — only a named function *expression* has a self-name binding;
         // a method definition (§15.4.4 DefineMethod) and an arrow have none.
         var selfName = !isArrow && !fe.IsMethod ? fe.Name?.Name : null;
@@ -6471,33 +6474,33 @@ public sealed partial class JsCompiler
         // initializer context for the eval ContainsArguments rule; an arrow's own
         // parameter list is not (arrows have no own `arguments` binding).
         BindFunctionParameters(fe.Params, markInitializer: !isArrow,
-            selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
+            selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, body)
                 ? selfName : null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
+        SeparateBodyVarsFromParameters(fe.Params, body);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
         // resolves it to the parent's cell slot rather than LoadGlobal/Store-
         // Global. Mirrors EmitProgram and the class-method body paths.
-        PreallocateCapturedVarBindings(fe.Body.Body);
-        HoistVarDeclarations(fe.Body.Body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
         // TDZ — instantiate top-level let/const of the body before compiling
         // hoisted function bodies, so those bodies capture same-scope class and
         // let/const names instead of resolving outer/global bindings.
-        HoistLexicalDeclarations(fe.Body.Body);
+        HoistLexicalDeclarations(body);
         // Function declarations nested in a function *expression* / arrow body
         // are function-scoped and hoisted to the top of the body (§14.1.18),
         // exactly as in EmitFunctionBody for function declarations. Without this
         // an inner `function f(){…}` inside an IIFE/expression is never bound, so
         // references to it compile to (undefined) globals — breaking all
         // IIFE/webpack/bundler code.
-        HoistFunctionDeclarations(fe.Body.Body);
+        HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(fe.Body.Body, fe.Params);
+        HoistAnnexBBlockFunctions(body, fe.Params);
         // wp:M3-20 — arrows have no own `arguments` (they inherit lexically),
         // so only ordinary function expressions synthesize one.
         if (!isArrow)
         {
-            MaybeBindArguments(fe.Params, fe.Body.Body);
+            MaybeBindArguments(fe.Params, body);
         }
         // wp:M3-21 — §15.2.5. A NON-arrow named function *expression* binds its
         // own name inside the body to the function instance (for recursion /
@@ -6521,7 +6524,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(fe.Async, fe.Generator);
         _currentIsAsyncGenerator = fe.Async && fe.Generator;
         _tailCallsAllowed = !fe.Async && !fe.Generator;
-        foreach (var s in NodeLists.Each(fe.Body.Body))
+        foreach (var s in NodeLists.Each(body))
         {
             EmitStatement(s);
         }
