@@ -11,4 +11,10 @@
     <ProjectReference Include="..\..\src\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Spec.Common\Starling.Spec.Common.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\testdata\spec\unicode\*BreakTest.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>testdata\spec\unicode\%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
 </Project>

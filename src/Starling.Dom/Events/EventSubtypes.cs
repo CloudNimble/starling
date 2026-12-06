@@ -109,6 +109,13 @@ public class MouseEvent : UiEvent
     public double ScreenY { get => _screenY; init => _screenY = value; }
     public short Button { get => _button; init => _button = value; }
 
+    /// <summary>[Pointer Lock] The change in <see cref="ScreenX"/> since the previous <c>mousemove</c>, in CSS
+    /// pixels. Zero for other event types and for the first move.</summary>
+    public double MovementX { get; init; }
+
+    /// <summary>[Pointer Lock] The change in <see cref="ScreenY"/> since the previous <c>mousemove</c>.</summary>
+    public double MovementY { get; init; }
+
     /// <summary>Bit mask of held buttons: 1 primary, 2 secondary, 4 auxiliary.</summary>
     public ushort Buttons { get; init; }
 
