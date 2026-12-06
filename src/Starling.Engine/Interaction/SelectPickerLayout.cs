@@ -135,11 +135,11 @@ internal sealed class SelectPickerLayout
                 Text = label,
                 X = inner.X + TextInset + indent,
                 BaselineY = top + _measured.Baseline,
-                FontSize = _measured.FontSize,
+                FontSize = _measured.Font.Size,
                 Color = highlighted ? HighlightText
                     : group || !HtmlFormControls.IsOptionDisabled(element) ? TextColor
                     : DisabledText,
-                Font = group ? _measured.GroupFont : _measured.Font,
+                Font = group ? _measured.GroupFont : _measured.Font.Spec,
             });
         }
 
@@ -196,45 +196,96 @@ internal sealed class SelectPickerLayout
         return null;
     }
 
-    // The rows, labels and font metrics of a select, kept until its document mutates or its font changes.
+    // The rows, labels and font metrics of a select, kept until its document mutates or its font changes. Label
+    // widths outlive a mutation, since opening the picker is one: a new version measures only labels it has not seen.
     private static Measured Measure(LaidOutPage page, Element select, Starling.Css.Cascade.ComputedStyle style)
     {
-        var font = FontSpec.FromStyle(style);
-        var fontSize = style.Get(PropertyId.FontSize) is CssLength size ? size.Value : 16;
+        var font = new MeasuredFont(
+            FontSpec.FromStyle(style),
+            style.Get(PropertyId.FontSize) is CssLength size ? size.Value : 16,
+            style.Get(PropertyId.LineHeight) is CssLength line ? line.Value : null);
         var version = page.Document.MutationVersion;
-        if (Cache.TryGetValue(select, out var kept) && kept.Version == version && kept.FontSize == fontSize && kept.Font.Equals(font)
-            && ReferenceEquals(kept.Document, page.Document))
+        Cache.TryGetValue(select, out var kept);
+        if (kept is not null && kept.Version == version && kept.Font == font && ReferenceEquals(kept.Document, page.Document))
         {
             return kept;
         }
 
+        var widths = kept is not null && kept.Font == font ? kept.Widths : new Dictionary<(string, bool), double>();
         using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
         var rows = HtmlSelectPicker.Rows(select);
         var labels = new string[rows.Count];
         var index = new Dictionary<Element, int>(rows.Count, ReferenceEqualityComparer.Instance);
-        var groupFont = font with { Selection = font.Selection with { Weight = 700 } };
+        var groupFont = font.Spec with { Selection = font.Spec.Selection with { Weight = 700 } };
         var widest = 0d;
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             index[row] = i;
             var group = row.LocalName == "optgroup";
-            labels[i] = group ? row.GetAttribute("label") ?? string.Empty : HtmlFormControls.OptionLabel(row);
-            if (labels[i].Length > 0)
+            var label = group ? row.GetAttribute("label") ?? string.Empty : HtmlFormControls.OptionLabel(row);
+            labels[i] = label;
+            if (label.Length == 0)
             {
-                var indent = !group && row.ParentElement is { LocalName: "optgroup" } ? GroupIndent : 0;
-                widest = Math.Max(widest, indent + measurer.MeasureWidth(labels[i], fontSize, group ? groupFont : font));
+                continue;
             }
+
+            if (!widths.TryGetValue((label, group), out var width))
+            {
+                width = measurer.MeasureWidth(label, font.Size, group ? groupFont : font.Spec);
+                widths[(label, group)] = width;
+            }
+
+            var indent = !group && row.ParentElement is { LocalName: "optgroup" } ? GroupIndent : 0;
+            widest = Math.Max(widest, indent + width);
         }
 
-        var normal = measurer.NormalLineHeight(fontSize, font);
-        var rowHeight = Math.Ceiling(style.Get(PropertyId.LineHeight) is CssLength line ? line.Value : normal);
-        var baseline = Math.Floor((rowHeight - normal) / 2) + measurer.Baseline(fontSize, font);
-        var measured = new Measured(page.Document, version, font, groupFont, fontSize, rows, labels, index, Math.Ceiling(widest), rowHeight, baseline);
+        var normal = measurer.NormalLineHeight(font.Size, font.Spec);
+        var rowHeight = Math.Ceiling(font.LineHeight ?? normal);
+        var measured = new Measured
+        {
+            Document = page.Document,
+            Version = version,
+            Font = font,
+            GroupFont = groupFont,
+            Rows = rows,
+            Labels = labels,
+            Index = index,
+            Widths = widths,
+            LabelWidth = Math.Ceiling(widest),
+            RowHeight = rowHeight,
+            Baseline = Math.Floor((rowHeight - normal) / 2) + measurer.Baseline(font.Size, font.Spec),
+        };
         Cache.AddOrUpdate(select, measured);
         return measured;
     }
 
-    private sealed record Measured(Document Document, int Version, FontSpec Font, FontSpec GroupFont, double FontSize,
-        IReadOnlyList<Element> Rows, string[] Labels, Dictionary<Element, int> Index, double LabelWidth, double RowHeight, double Baseline);
+    // The font a select's picker draws its rows in. A null line height is normal.
+    private readonly record struct MeasuredFont(FontSpec Spec, double Size, double? LineHeight);
+
+    private sealed class Measured
+    {
+        public required Document Document { get; init; }
+
+        public required int Version { get; init; }
+
+        public required MeasuredFont Font { get; init; }
+
+        public required FontSpec GroupFont { get; init; }
+
+        public required IReadOnlyList<Element> Rows { get; init; }
+
+        public required string[] Labels { get; init; }
+
+        public required Dictionary<Element, int> Index { get; init; }
+
+        // The width of each label seen in this font, by its text and whether it is a group label.
+        public required Dictionary<(string Label, bool Group), double> Widths { get; init; }
+
+        public required double LabelWidth { get; init; }
+
+        public required double RowHeight { get; init; }
+
+        public required double Baseline { get; init; }
+    }
 }

@@ -163,8 +163,8 @@ public class Element : Node
                 document.BumpLayoutInvalidationVersion();
                 document.BumpRenderInvalidationVersion();
 
-                // An option's selectedness and a select's picker reach their boxes only through style.
-                if (pseudoClass is not (ElementStatePseudoClass.Checked or ElementStatePseudoClass.Open))
+                // An option's selectedness reaches its boxes only through its style.
+                if (pseudoClass != ElementStatePseudoClass.Checked)
                 {
                     document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
                 }
