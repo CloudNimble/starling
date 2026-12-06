@@ -68,20 +68,24 @@ public static class BoxHitTester
     /// on a painted pixel lands on the box that painted that pixel.
     /// </summary>
     public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets)
-        => HitTest(root, x, y, viewportX, viewportY, scrollOffsets, stickyShifts: null);
+        => HitTest(root, x, y, viewportX, viewportY, scrollOffsets, stickyShifts: null, static b => b.Style);
 
     /// <summary>
     /// Hit-test overload that also mirrors the painter's <c>position: sticky</c>
     /// shift (scroll-model.md WP5): a sticky box's frame stays at its natural
     /// layout position, and <paramref name="stickyShifts"/> (the scroll store's
     /// <c>GetStickyShift</c>) supplies the paint-time translation, so a click
-    /// on the stuck position lands on the sticky element.
+    /// on the stuck position lands on the sticky element. <paramref name="styleOf"/>
+    /// is the style each box paints with in the current frame, the same source
+    /// the painter's style override reads, so animated transforms,
+    /// <c>visibility</c> and <c>pointer-events</c> hit where they paint.
     /// </summary>
-    public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts)
+    public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts, Func<Box, ComputedStyle?> styleOf)
     {
         ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(styleOf);
 
-        var query = new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts, AllHits: null);
+        var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null);
         var hit = HitStackingContext(root, query, originX: 0, originY: 0);
         return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
     }
@@ -91,12 +95,13 @@ public static class BoxHitTester
     /// first, by the rules of the single-hit overload. A box can appear more
     /// than once when it paints in more than one step.
     /// </summary>
-    public static IReadOnlyList<Box> HitTestAll(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts)
+    public static IReadOnlyList<Box> HitTestAll(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts, Func<Box, ComputedStyle?> styleOf)
     {
         ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(styleOf);
 
         var hits = new List<Box>();
-        HitStackingContext(root, new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts, hits), originX: 0, originY: 0);
+        HitStackingContext(root, new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, hits), originX: 0, originY: 0);
         return hits;
     }
 
@@ -107,7 +112,7 @@ public static class BoxHitTester
         double Y,
         double ViewportX,
         double ViewportY,
-        Func<DomElement, (double X, double Y)>? ScrollOffsets,
+        TransformInputs Frame,
         Func<DomElement, (double X, double Y)>? StickyShifts,
         List<Box>? AllHits);
 
@@ -136,7 +141,7 @@ public static class BoxHitTester
         // Mirror the painter's sticky shift (scroll-model.md WP5): the frame
         // is the natural layout position; the painted position adds the
         // store-computed shift, and so must the hit test.
-        if (query.StickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box))
+        if (query.StickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box, query.Frame.StyleOf))
         {
             var shift = query.StickyShifts(stickyEl);
             frameX += shift.X;
@@ -147,12 +152,12 @@ public static class BoxHitTester
         // the point is mapped back onto the box's untransformed plane. A
         // transform that collapses the box to a line or point, or a hidden
         // back face turned to the viewer, paints no area.
-        if (BoxTransform.IsBackFaceHidden(box, static b => b.Style))
+        if (BoxTransform.IsBackFaceHidden(box, query.Frame))
         {
             return null;
         }
 
-        if (BoxTransform.TryGetMatrix(box, static b => b.Style, frameX, frameY) is { } transform)
+        if (BoxTransform.TryGetMatrix(box, query.Frame, frameX, frameY) is { } transform)
         {
             if (!transform.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
             {
@@ -167,9 +172,9 @@ public static class BoxHitTester
             var steps = new List<PaintStep<HitState>>();
             StackingOrder.Collect(
                 box,
-                ContentState(box, frameX, frameY, clip: null, query.ScrollOffsets),
-                b => b.Style,
-                (b, state) => ContentState(b, state.OriginX + b.Frame.X, state.OriginY + b.Frame.Y, state.Clip, query.ScrollOffsets),
+                ContentState(box, frameX, frameY, clip: null, query.Frame),
+                query.Frame.StyleOf,
+                (b, state) => ContentState(b, state.OriginX + b.Frame.X, state.OriginY + b.Frame.Y, state.Clip, query.Frame),
                 steps);
             for (var i = steps.Count - 1; i >= 0; i--)
             {
@@ -205,7 +210,7 @@ public static class BoxHitTester
 
     private static Box? FindOwnContentHit(Box box, HitQuery query, double frameX, double frameY)
     {
-        if (!IsHitTarget(box))
+        if (!IsHitTarget(query.Frame.StyleOf(box)))
         {
             return null;
         }
@@ -250,11 +255,11 @@ public static class BoxHitTester
     /// (-X, -Y) at paint time, so the children stay clickable where they paint.
     /// A clip is a rectangle; the painter's rounded corners are not applied.
     /// </summary>
-    private static HitState ContentState(Box box, double frameX, double frameY, Rect? clip, Func<DomElement, (double X, double Y)>? scrollOffsets)
+    private static HitState ContentState(Box box, double frameX, double frameY, Rect? clip, TransformInputs frame)
     {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
-        if (box.Kind is BoxKind.AnonymousBlock || box.Style is not { } style)
+        if (box.Kind is BoxKind.AnonymousBlock || frame.StyleOf(box) is not { } style)
         {
             return new HitState(contentX, contentY, clip);
         }
@@ -265,7 +270,7 @@ public static class BoxHitTester
             clip = clip is { } outer ? Intersect(outer, border) : border;
         }
 
-        if (scrollOffsets is not null && box.Element is { } el && IsScrollContainer(style))
+        if (frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && IsScrollContainer(style))
         {
             var off = scrollOffsets(el);
             contentX -= off.X;
@@ -281,8 +286,8 @@ public static class BoxHitTester
     /// none` exclude only this box: both are inherited, so a descendant that
     /// sets `visible` or `auto` is still a target.
     /// </summary>
-    private static bool IsHitTarget(Box box)
-        => box.Style is not { } style
+    private static bool IsHitTarget(ComputedStyle? style)
+        => style is null
            || ((style.Get(PropertyId.Visibility) is not CssKeyword visibility
                 || visibility.Name.Equals("visible", StringComparison.OrdinalIgnoreCase))
                && !(style.Get(PropertyId.PointerEvents) is CssKeyword pointerEvents
@@ -298,8 +303,8 @@ public static class BoxHitTester
         return new Rect(x, y, Math.Max(0, Math.Min(a.Right, b.Right) - x), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - y));
     }
 
-    private static bool IsStickyPositioned(Box box)
-        => box.Style?.Get(PropertyId.Position) is CssKeyword k
+    private static bool IsStickyPositioned(Box box, Func<Box, ComputedStyle?> styleOf)
+        => styleOf(box)?.Get(PropertyId.Position) is CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsScrollContainer(ComputedStyle style)

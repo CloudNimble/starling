@@ -34,8 +34,6 @@ namespace Starling.Engine;
 /// </remarks>
 public sealed partial class StarlingEngine
 {
-    private const int MaxRedirects = 10;
-
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Painter _painter;
@@ -49,7 +47,7 @@ public sealed partial class StarlingEngine
 
     // A file document has no fetch timing: its page clock starts at zero when the
     // session opens, so local pages run on a deterministic timeline.
-    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, DocumentFetchTiming? fetchTiming)
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, Starling.Net.Http.DocumentFetchTiming? fetchTiming)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
@@ -71,18 +69,18 @@ public sealed partial class StarlingEngine
     // CSP §2.2.2 and HTML's Content Security Policy pragma: the response's
     // policies, then each meta policy of the parsed head. The top-level
     // document's local file reads follow the host's choice.
-    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState,
-        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies, LocalFileAccess localFiles)
+    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState, FetchedDocument fetched, LocalFileAccess localFiles)
     {
-        var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), policies);
+        var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), fetched.Policies);
         DocumentCsp.Set(doc, csp);
         DocumentCsp.ApplyParsedMetaPolicies(doc);
         InlineCsp.Enforce(doc);
         var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
         DocumentLocalFiles.Set(doc, guard);
+        DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
         doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
         doc.SetUrl(url, aboutBaseUrl: null);
-        return new FetchClient(url, windowState.Origin, csp, guard);
+        return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc));
     }
 
     // Logs to the page console from any thread, as console.error does.
@@ -186,82 +184,50 @@ public sealed partial class StarlingEngine
         // re-doing DNS+TCP+TLS per request. Cheap to construct (no socket until
         // first use), so it is created even for file:// renders.
         using var http = _httpFactory();
-        DecodedHtml html;
         var navigationStart = Stopwatch.GetTimestamp();
-        DocumentFetchTiming? fetchTiming = null;
-        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies = [];
+        FetchedDocument fetched;
         try
         {
-            if (u.IsFile)
+            Result<NavigationResponse, RenderError> loaded;
+            using (StarlingTelemetry.Span("engine", "fetch_html"))
             {
-                var path = u.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    return Fail($"File not found: {path}");
-                }
-
-                using (StarlingTelemetry.Span("engine", "read_file"))
-                {
-                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
-                    if (file.IsErr)
-                    {
-                        return Fail(file.Error);
-                    }
-
-                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
-                    Activity.Current?.SetTag("file.path", path);
-                    Activity.Current?.SetTag("html.bytes", html.Text.Length);
-                }
+                loaded = await FetchTopLevelDocumentAsync(u, post: null, initiator: null, http, ct).ConfigureAwait(false);
             }
-            else if (u.IsHttp || u.IsHttps)
+
+            if (loaded.IsErr)
             {
-                Result<FetchedDocument, RenderError> fetched;
-                using (StarlingTelemetry.Span("engine", "fetch_html"))
-                {
-                    fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
-                }
-                if (fetched.IsErr)
-                {
-                    return Fail(fetched.Error.Message);
-                }
+                return Fail(loaded.Error.Message);
+            }
 
-                html = fetched.Value.Html;
-                fetchTiming = fetched.Value.Timing;
-                policies = fetched.Value.Policies;
-                // Resolve subsequent relative URLs (images, stylesheets, fonts)
-                // against the post-redirect host. Typing `https://google.com`
-                // 301s to `https://www.google.com/`, and the page's
-                // `<img src="/images/..."` only resolves on the www host.
-                u = fetched.Value.FinalUrl;
-            }
-            else
+            if (loaded.Value is not NavigationResponse.Document { Fetched: var document })
             {
-                return Fail($"Unsupported scheme '{u.Scheme}'.");
+                return Fail(NoDocumentMessage(u, loaded.Value));
             }
+
+            fetched = document;
         }
         catch (IOException ex)
         {
             return Fail(ex.Message);
         }
 
+        // Resolve relative URLs against the post-redirect URL: `https://google.com`
+        // redirects to `https://www.google.com/`, where its `/images/...` resolve.
+        u = fetched.FinalUrl;
+
         // Install the selected HTML parser backend (Starling by default, or
         // AngleSharp when STARLING_HTML_PARSER=anglesharp) before the first
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
+        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
-            Activity.Current?.SetTag("html.bytes", html.Text.Length);
-            // The engine runs page JavaScript, so HTML parsing uses the
-            // scripting flag ENABLED (WHATWG HTML §13.2). This makes
-            // <noscript> contents inert raw text instead of parsed elements.
-            doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
-            doc.CharacterSet = html.EncodingName;
+            doc = CreateDocument(fetched.Source, u);
         }
 
-        var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
+        var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
         if (roz.Checkpoint("post_parse_html") is { } parseErr)
         {
             return Fail(parseErr);
@@ -275,6 +241,10 @@ public sealed partial class StarlingEngine
         // RenderAsync rasters the page at one device pixel per CSS pixel.
         var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
         using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
+        if (fetched.Source is DocumentSource.Image imageDocument)
+        {
+            images.UseDocumentResponse(u, imageDocument.Body);
+        }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client);
 
@@ -569,7 +539,7 @@ public sealed partial class StarlingEngine
             StarlingEngineLog.RenderComplete(_log, outputPath, bitmap.Width, bitmap.Height, displayText.Length);
 
             return Result<RenderOutcome, RenderError>.Ok(
-                new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, displayText));
+                new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, displayText) { HttpStatus = fetched.Status });
         }
         finally
         {
@@ -610,25 +580,70 @@ public sealed partial class StarlingEngine
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => RecordInitialStylesAsync(LayoutDocumentAsync(url, post: null, options, ct, sharedHttp, onFirstPaint));
+        => PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator: null, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
     /// posting <paramref name="post"/> to an http or https <paramref name="url"/>,
     /// as a form submission does. A 301, 302 or 303 redirect continues with GET;
-    /// a 307 or 308 redirect posts the body again.
+    /// a 307 or 308 redirect posts the body again. The initiator is the page
+    /// that submitted the form. Its origin goes in the <c>Origin</c> header.
     /// </summary>
     public Task<Result<LaidOutPage, RenderError>> LayoutPostedPageAsync(
         string url,
         FormPost post,
+        NavigationInitiator initiator,
         RenderOptions options,
         StarlingHttpClient sharedHttp,
         Action<LaidOutPage>? onFirstPaint,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(post);
+        ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return RecordInitialStylesAsync(LayoutDocumentAsync(url, post, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    /// <summary>Same as <see cref="LayoutPageAsync"/>, for a GET navigation that a page started, so the
+    /// request carries the page's referrer.</summary>
+    internal Task<Result<LaidOutPage, RenderError>> LayoutFollowedPageAsync(
+        string url, NavigationInitiator initiator, RenderOptions options, StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(initiator);
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    /// <summary>Loads a top-level navigation for <see cref="PageSession"/>. A 204 or 205 response
+    /// and a download leave the current document, and the result says which happened. The
+    /// initiator is the document that started the navigation, or null when the host did.</summary>
+    internal Task<Result<DocumentLoad, RenderError>> NavigateDocumentAsync(
+        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint);
+    }
+
+    // The page APIs have no result for a navigation that keeps the current document.
+    private static async Task<Result<LaidOutPage, RenderError>> PageOnlyAsync(string url, Task<Result<DocumentLoad, RenderError>> load)
+    {
+        var result = await load.ConfigureAwait(false);
+        if (result.IsErr)
+        {
+            return Result<LaidOutPage, RenderError>.Err(result.Error);
+        }
+
+        return result.Value switch
+        {
+            DocumentLoad.Page page => Result<LaidOutPage, RenderError>.Ok(page.Laid),
+            DocumentLoad.NoContent noContent => Result<LaidOutPage, RenderError>.Err(
+                new RenderError($"HTTP {noContent.Status} from {url} has no content to display.")),
+            DocumentLoad.Download download => Result<LaidOutPage, RenderError>.Err(
+                new RenderError($"{download.Response.Url} is a download ({download.Response.MimeType}), not a document.")),
+            var other => throw new InvalidOperationException($"Unknown load {other}."),
+        };
     }
 
     // A load lays out without a frame clock, so nothing has told the compositor what
@@ -659,8 +674,8 @@ public sealed partial class StarlingEngine
         }
     }
 
-    private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
-        string url, FormPost? post, RenderOptions options, CancellationToken ct,
+    private async Task<Result<DocumentLoad, RenderError>> LoadDocumentAsync(
+        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, CancellationToken ct,
         StarlingHttpClient? sharedHttp,
         Action<LaidOutPage>? onFirstPaint)
     {
@@ -677,15 +692,13 @@ public sealed partial class StarlingEngine
         // each phase boundary so the structured-logs view shows where time
         // goes between request start and onFirstPaint without needing the
         // trace tree. All elapsed values are ms since this stopwatch started.
-        var pageSw = System.Diagnostics.Stopwatch.StartNew();
+        var pageSw = Stopwatch.StartNew();
 
         var parsed = UrlParser.Parse(url);
         if (parsed.IsErr)
         {
-            return Result<LaidOutPage, RenderError>.Err(new RenderError($"URL parse failed: {parsed.Error}"));
+            return Result<DocumentLoad, RenderError>.Err(new RenderError($"URL parse failed: {parsed.Error}"));
         }
-
-        var u = parsed.Value;
 
         // One HTTP client (one connection pool / H2 manager / DNS cache) for the
         // whole page load: the document fetch and every resource fetch
@@ -693,76 +706,72 @@ public sealed partial class StarlingEngine
         // HTTP/2 connection (or keep-alive H1 transport) instead of re-doing
         // DNS+TCP+TLS per resource. A caller-supplied sharedHttp (interactive
         // session) is reused across navigations and is NOT owned here; otherwise
-        // we mint a throwaway client, hand it to the returned LaidOutPage, and
-        // the finally below disposes it on every path that doesn't hand it over.
+        // we mint a throwaway client and hand it to the returned LaidOutPage.
         var http = sharedHttp ?? _httpFactory();
         var ownsHttp = sharedHttp is null;
+        var navigationStart = Stopwatch.GetTimestamp();
+        Result<NavigationResponse, RenderError> fetched;
+        try
+        {
+            fetched = await FetchTopLevelDocumentAsync(parsed.Value, post, initiator, http, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            fetched = Result<NavigationResponse, RenderError>.Err(new RenderError(ex.Message));
+        }
+        catch
+        {
+            if (ownsHttp)
+            {
+                http.Dispose();
+            }
+
+            throw;
+        }
+
+        if (fetched.IsOk && fetched.Value is NavigationResponse.Document { Fetched: var document })
+        {
+            StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
+            var laid = await RecordInitialStylesAsync(
+                LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, http, ownsHttp, onFirstPaint)).ConfigureAwait(false);
+            return laid.IsOk
+                ? Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.Page(laid.Value))
+                : Result<DocumentLoad, RenderError>.Err(laid.Error);
+        }
+
+        if (ownsHttp)
+        {
+            http.Dispose();
+        }
+
+        return fetched.IsErr
+            ? Result<DocumentLoad, RenderError>.Err(fetched.Error)
+            : fetched.Value switch
+            {
+                NavigationResponse.NoContent noContent => Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.NoContent(noContent.Status)),
+                NavigationResponse.Download download => Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.Download(download.Response)),
+                var other => throw new InvalidOperationException($"Unknown navigation response {other}."),
+            };
+    }
+
+    // Owns http when ownsHttp: it goes to the returned page or is disposed here.
+    // url is the requested URL, which the page reports.
+    private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
+        string url, FetchedDocument fetched, long navigationStart, Stopwatch pageSw, RenderOptions options, CancellationToken ct,
+        StarlingHttpClient http, bool ownsHttp,
+        Action<LaidOutPage>? onFirstPaint)
+    {
         var httpHandedToPage = false;
         try
         {
-            DecodedHtml html;
-            Starling.Net.Http.ConnectionSecurity? security = null;
-            var navigationStart = Stopwatch.GetTimestamp();
-            DocumentFetchTiming? fetchTiming = null;
-            System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies = [];
-            try
-            {
-                if (post is not null && !u.IsHttp && !u.IsHttps)
-                {
-                    return Result<LaidOutPage, RenderError>.Err(new RenderError($"Cannot post to '{u.Scheme}' URLs."));
-                }
+            var security = fetched.Security;
 
-                if (u.IsFile)
-                {
-                    var path = u.ToFileSystemPath();
-                    if (!File.Exists(path))
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
-                    }
-
-                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
-                    if (file.IsErr)
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(new RenderError(file.Error));
-                    }
-
-                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
-                }
-                else if (u.IsHttp || u.IsHttps)
-                {
-                    Result<FetchedDocument, RenderError> fetched;
-                    fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
-                    if (fetched.IsErr)
-                    {
-                        return Result<LaidOutPage, RenderError>.Err(fetched.Error);
-                    }
-
-                    html = fetched.Value.Html;
-                    security = fetched.Value.Security;
-                    fetchTiming = fetched.Value.Timing;
-                    policies = fetched.Value.Policies;
-                    // Use the post-redirect URL as the base for relative resource
-                    // resolution. See FetchHtmlAsync docstring.
-                    u = fetched.Value.FinalUrl;
-                    StarlingEngineLog.PhaseTimestamp(_log, "fetch_html", pageSw.ElapsedMilliseconds, html.Text.Length);
-                }
-                else
-                {
-                    return Result<LaidOutPage, RenderError>.Err(new RenderError($"Unsupported scheme '{u.Scheme}'."));
-                }
-            }
-            catch (IOException ex)
-            {
-                return Result<LaidOutPage, RenderError>.Err(new RenderError(ex.Message));
-            }
-
-            // Scripting flag ENABLED — the engine executes page JS, so <noscript>
-            // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
+            // Relative resource URLs resolve against the post-redirect URL.
+            var u = fetched.FinalUrl;
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
-            var doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
-            doc.CharacterSet = html.EncodingName;
-            var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
+            var doc = CreateDocument(fetched.Source, u);
+            var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
             // Page resources outlive this method — the caller's LaidOutPage owns
@@ -772,6 +781,10 @@ public sealed partial class StarlingEngine
             // displayed page owns these resources — the catch must not free them.
             var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
             var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
+            if (fetched.Source is DocumentSource.Image imageDocument)
+            {
+                images.UseDocumentResponse(u, imageDocument.Body);
+            }
             var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -941,7 +954,7 @@ public sealed partial class StarlingEngine
                         }
                         return new LaidOutPage(
                             root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
-                            options.FontSize, staticLayoutInputs, security, ownsHttp ? http : null,
+                            options.FontSize, staticLayoutInputs, fetched.Status, security, ownsHttp ? http : null,
                             scrollState: scrollState);
                     }
 
@@ -1391,7 +1404,7 @@ public sealed partial class StarlingEngine
             bitmap.Rgba, bitmap.Width, bitmap.Height);
         image.SaveAsPng(outputPath);
 
-        return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty);
+        return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty) { HttpStatus = page.HttpStatus };
     }
 
     /// <summary>
@@ -1507,7 +1520,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, localFiles, token),
+            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, scriptFetcher.Client.ReferrerPolicy.Value, localFiles, token),
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
@@ -1527,7 +1540,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles), inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1571,6 +1584,7 @@ public sealed partial class StarlingEngine
             if (node is Element element)
             {
                 DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
                 InlineCsp.ElementConnected(element);
             }
 
@@ -2187,171 +2201,6 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>
-    /// Fetch an HTML page, following redirects. Returns both the body and the
-    /// final post-redirect URL — callers need the latter as the base for
-    /// resolving relative resource URLs (images, stylesheets, fonts). When the
-    /// user types `https://google.com`, the 301 lands on `https://www.google.com/`
-    /// and the page's `&lt;img src="/images/..."&gt;` must resolve against
-    /// the www host; the original (pre-redirect) URL would 404.
-    /// </summary>
-    private async Task<Result<FetchedDocument, RenderError>> FetchHtmlAsync(
-        StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
-    {
-        var current = url;
-        var firstFetchStart = Stopwatch.GetTimestamp();
-        var fetchStart = firstFetchStart;
-        long redirectEnd = 0;
-        var sameOriginRedirects = true;
-
-        for (var redirects = 0; redirects <= MaxRedirects; redirects++)
-        {
-            var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
-            if (response.IsErr)
-            {
-                return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                    $"Network error fetching {current}: {response.Error}"));
-            }
-
-            var resp = response.Value;
-            if (IsRedirect(resp.StatusCode))
-            {
-                if (redirects == MaxRedirects)
-                {
-                    return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                        $"Too many redirects fetching {url}"));
-                }
-
-                var redirected = ResolveRedirect(current, resp);
-                if (redirected.IsErr)
-                {
-                    return Result<FetchedDocument, RenderError>.Err(redirected.Error);
-                }
-
-                var previousOrigin = Origin.Of(current);
-                current = redirected.Value;
-                sameOriginRedirects &= previousOrigin == Origin.Of(current);
-                redirectEnd = resp.Timing.ResponseEnd;
-                fetchStart = Stopwatch.GetTimestamp();
-
-                // Fetch §4.4 HTTP-redirect fetch: only 307 and 308 keep a POST and its body.
-                if (resp.StatusCode is not (307 or 308))
-                {
-                    post = null;
-                }
-
-                continue;
-            }
-
-            if (resp.StatusCode is < 200 or >= 400)
-            {
-                return Result<FetchedDocument, RenderError>.Err(new RenderError(
-                    $"HTTP {resp.StatusCode} {resp.ReasonPhrase} from {current}"));
-            }
-
-            var contentType = resp.Headers.GetFirst("Content-Type");
-            // Navigation Timing 2 §4: redirects through another origin are hidden.
-            var timing = new DocumentFetchTiming(fetchStart, resp.Timing)
-            {
-                Redirects = redirects > 0 && sameOriginRedirects
-                    ? new RedirectTiming(firstFetchStart, redirectEnd, redirects)
-                    : null,
-            };
-            return Result<FetchedDocument, RenderError>.Ok(
-                new FetchedDocument(HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security, timing, CspList.PoliciesOf(resp.Headers)));
-        }
-
-        return Result<FetchedDocument, RenderError>.Err(new RenderError(
-            $"Too many redirects fetching {url}"));
-    }
-
-    // A file read has no request phase of its own: the request starts with the
-    // read and the response arrives when it returns.
-    private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
-    {
-        if (post is null)
-        {
-            return Starling.Net.Http.HttpRequest.Get(url);
-        }
-
-        var headers = new Starling.Net.Http.HttpHeaders();
-        headers.Set("Content-Type", post.ContentType);
-        return new Starling.Net.Http.HttpRequest("POST", url, headers, post.Body);
-    }
-
-    private static bool IsRedirect(int statusCode)
-        => statusCode is 301 or 302 or 303 or 307 or 308;
-
-    private static Result<StarlingUrl, RenderError> ResolveRedirect(StarlingUrl current, Net.Http.HttpResponse response)
-    {
-        var location = response.Headers.GetFirst("Location");
-        if (string.IsNullOrWhiteSpace(location))
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"HTTP {response.StatusCode} redirect from {current} did not include a Location header"));
-        }
-
-        var redirectUrl = ExpandRedirectLocation(location, current);
-        var parsed = UrlParser.Parse(redirectUrl, current);
-        if (parsed.IsErr)
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"Redirect Location parse failed from {current}: {parsed.Error}"));
-        }
-
-        var next = parsed.Value;
-        if (!next.IsHttp && !next.IsHttps)
-        {
-            return Result<StarlingUrl, RenderError>.Err(new RenderError(
-                $"Unsupported redirect scheme '{next.Scheme}' from {current}"));
-        }
-
-        return Result<StarlingUrl, RenderError>.Ok(next);
-    }
-
-    private static string ExpandRedirectLocation(string location, StarlingUrl current)
-    {
-        var trimmed = location.Trim();
-        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            return trimmed;
-        }
-
-        if (trimmed.StartsWith("//", StringComparison.Ordinal))
-        {
-            return current.Scheme + ":" + trimmed;
-        }
-
-        var authority = current.Host is null
-            ? ""
-            : current.Port is int port
-                ? $"{current.Host}:{port}"
-                : current.Host;
-        var prefix = $"{current.Scheme}://{authority}";
-
-        if (trimmed.StartsWith("/", StringComparison.Ordinal))
-        {
-            return prefix + trimmed;
-        }
-
-        if (trimmed.StartsWith("?", StringComparison.Ordinal))
-        {
-            return prefix + current.Path + trimmed;
-        }
-
-        if (trimmed.StartsWith("#", StringComparison.Ordinal))
-        {
-            var query = current.Query is null ? "" : "?" + current.Query;
-            return prefix + current.Path + query + trimmed;
-        }
-
-        var basePath = current.Path;
-        var slash = basePath.LastIndexOf('/');
-        basePath = slash >= 0 ? basePath[..(slash + 1)] : "/";
-        return prefix + basePath + trimmed;
-    }
-
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
         => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body));
@@ -2479,6 +2328,13 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public RenderRozOptions Roz { get; init; } = RenderRozOptions.Default;
 
     /// <summary>
+    /// The user's preferred languages as BCP 47 tags, most preferred first. A <see cref="PageSession"/>
+    /// sends them in <c>Accept-Language</c> and reports them as <c>navigator.languages</c>. The session reads
+    /// them once, when it is created.
+    /// </summary>
+    public IReadOnlyList<string> Languages { get; init; } = StarlingHttpClientOptions.DefaultLanguages;
+
+    /// <summary>
     /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as
     /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
     /// </summary>
@@ -2511,18 +2367,13 @@ public sealed record RenderRozOptions
     public int? MaxDomNodes { get; init; } = 2_000_000;
 }
 
-public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText);
+public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText)
+{
+    /// <summary>The HTTP status of the document's response, or null when the document did not come over HTTP.</summary>
+    public required int? HttpStatus { get; init; }
+}
 
 public sealed record RenderError(string Message);
-
-/// <summary>A fetched HTML document.</summary>
-/// <param name="Html">The decoded body.</param>
-/// <param name="FinalUrl">The URL after redirects. Relative URLs in the document resolve against it.</param>
-/// <param name="Security">The connection's security state, or null for plain HTTP.</param>
-/// <param name="Timing">The fetch timing.</param>
-/// <param name="Policies">The Content Security Policies of the response headers.</param>
-internal sealed record FetchedDocument(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security,
-    DocumentFetchTiming Timing, System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> Policies);
 
 internal static partial class StarlingEngineLog
 {

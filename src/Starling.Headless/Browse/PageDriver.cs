@@ -259,9 +259,9 @@ internal sealed class PageDriver : IDisposable
         switch (navigation)
         {
             case Navigation.Link link:
-                return await FollowAsync(open, link.Href, domChanged, ct).ConfigureAwait(false);
+                return await FollowAsync(open, link, domChanged, ct).ConfigureAwait(false);
             case Navigation.Submit submit:
-                return await SubmitAsync(submit.Form, submit.Submitter, ct).ConfigureAwait(false);
+                return await SubmitAsync(open.Page, submit.Form, submit.Submitter, ct).ConfigureAwait(false);
         }
 
         if (!click.DefaultPrevented && UnsentFormProblem(activated) is { } problem)
@@ -394,7 +394,8 @@ internal sealed class PageDriver : IDisposable
             scroll.OffsetX,
             scroll.OffsetY,
             page.ScrollOffsetLookup,
-            page.StickyShiftLookup);
+            page.StickyShiftLookup,
+            static box => box.Style);
         for (var box = hit.Box; box is not null; box = box.Parent)
         {
             if (box.Element is { } element)
@@ -430,8 +431,9 @@ internal sealed class PageDriver : IDisposable
             RelatedTarget = relatedTarget,
         };
 
-    private async Task<DriveResult> FollowAsync(OpenPage open, string href, bool domChanged, CancellationToken ct)
+    private async Task<DriveResult> FollowAsync(OpenPage open, Navigation.Link link, bool domChanged, CancellationToken ct)
     {
+        var href = link.Href;
         if (string.IsNullOrEmpty(href))
         {
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
@@ -448,14 +450,17 @@ internal sealed class PageDriver : IDisposable
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
         }
 
-        return await NavigateAsync(resolved, ct).ConfigureAwait(false);
+        return await FollowLinkAsync(resolved, open.Page.InitiatorFor(link.Anchor), ct).ConfigureAwait(false);
     }
 
     private Task<DriveResult> NavigateAsync(string url, CancellationToken ct)
         => LoadNewEntryAsync(onFirstPaint => _session.NavigateInteractiveAsync(url, _options, ct, onFirstPaint), ct);
 
-    private Task<DriveResult> PostAsync(string url, FormPost post, CancellationToken ct)
-        => LoadNewEntryAsync(onFirstPaint => _session.PostInteractiveAsync(url, post, _options, onFirstPaint, ct), ct);
+    private Task<DriveResult> FollowLinkAsync(string url, Js.Hosting.NavigationInitiator initiator, CancellationToken ct)
+        => LoadNewEntryAsync(onFirstPaint => _session.FollowInteractiveAsync(url, initiator, _options, onFirstPaint, ct), ct);
+
+    private Task<DriveResult> PostAsync(string url, FormPost post, Js.Hosting.NavigationInitiator initiator, CancellationToken ct)
+        => LoadNewEntryAsync(onFirstPaint => _session.PostInteractiveAsync(url, post, initiator, _options, onFirstPaint, ct), ct);
 
     private Task<DriveResult> LoadNewEntryAsync(
         Func<Action<LaidOutPage>, Task<Result<LaidOutPage, RenderError>>> load,
@@ -477,11 +482,11 @@ internal sealed class PageDriver : IDisposable
             ct);
     }
 
-    private async Task<DriveResult> SubmitAsync(Element form, Element submitter, CancellationToken ct) =>
+    private async Task<DriveResult> SubmitAsync(LaidOutPage page, Element form, Element submitter, CancellationToken ct) =>
         FormSubmission.Build(form, submitter) switch
         {
-            FormSubmission.Navigate navigate => await NavigateAsync(navigate.Url, ct).ConfigureAwait(false),
-            FormSubmission.Post post => await PostAsync(post.Url, post.Body, ct).ConfigureAwait(false),
+            FormSubmission.Navigate navigate => await FollowLinkAsync(navigate.Url, page.InitiatorFor(form), ct).ConfigureAwait(false),
+            FormSubmission.Post post => await PostAsync(post.Url, post.Body, page.InitiatorFor(form), ct).ConfigureAwait(false),
             FormSubmission.Refused refused => new DriveResult.Failed($"Form not sent: {refused.Reason}"),
             var other => throw new InvalidOperationException($"Unknown submission {other}."),
         };
@@ -662,7 +667,7 @@ internal sealed class PageDriver : IDisposable
                 return true;
             }
 
-            _pendingNavigation = new Navigation.Link(href);
+            _pendingNavigation = new Navigation.Link(href, anchor);
             return true;
         });
         var scriptedSubmission = HtmlActivation.GetFormSubmissionHandler(document);
@@ -684,7 +689,7 @@ internal sealed class PageDriver : IDisposable
         {
         }
 
-        public sealed record Link(string Href) : Navigation;
+        public sealed record Link(string Href, Element Anchor) : Navigation;
 
         public sealed record Submit(Element Form, Element Submitter) : Navigation;
     }

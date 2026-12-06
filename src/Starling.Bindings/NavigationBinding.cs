@@ -621,7 +621,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var tracker = NavigateReloadTracker(info, serialized);
-        Navigate(target, OwnOrigin, history, UserInvolvement.None, null, null, serialized, tracker);
+        Navigate(target, Initiator(null, UserInvolvement.None), history, UserInvolvement.None, null, null, serialized, tracker);
         return Result(tracker);
     }
 
@@ -701,7 +701,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// <summary>The navigate algorithm for a navigation that this document starts. A cross-document
     /// navigation fires <c>navigate</c> first and then asks the host to load the document. It returns
     /// <see cref="NavigationOutcome.CrossDocument"/> only when the window has no host that loads documents.</summary>
-    public NavigationOutcome Navigate(string url, Url.Origin initiator, NavigationHistoryBehavior history, UserInvolvement involvement,
+    public NavigationOutcome Navigate(string url, NavigationInitiator initiator, NavigationHistoryBehavior history, UserInvolvement involvement,
         Element? sourceElement, FormPostBody? post, SerializedValue? navigationState,
         NavigationApiMethodTracker? tracker)
     {
@@ -727,7 +727,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
-            NavigateToJavaScriptUrl(url, initiator);
+            NavigateToJavaScriptUrl(url, initiator.Origin);
             return NavigationOutcome.Handled;
         }
 
@@ -743,7 +743,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return NavigationOutcome.Handled;
         }
 
-        return RequestDocument(new DocumentNavigationRequest.Load(url, handling == NavigationType.Replace) { Post = post });
+        return RequestDocument(new DocumentNavigationRequest.Load(url, handling == NavigationType.Replace) { Post = post, Initiator = initiator });
     }
 
     /// <summary>HTML "reload" for a reload the page starts. It fires <c>navigate</c>, then asks the host to load
@@ -770,8 +770,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(url, OwnOrigin, NavigationHistoryBehavior.Auto, userInvolved ? UserInvolvement.Activation : UserInvolvement.None,
-            anchor, null, null, null));
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        Run(() => outcome = Navigate(url, Initiator(anchor, involvement), NavigationHistoryBehavior.Auto, involvement, anchor, null, null, null));
         return outcome == NavigationOutcome.Handled;
     }
 
@@ -797,8 +797,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(target.Url, OwnOrigin, history,
-            userInvolved ? UserInvolvement.Activation : UserInvolvement.None, submitter, target.Post, null, null));
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        Run(() => outcome = Navigate(target.Url, Initiator(form, involvement), history, involvement, submitter, target.Post, null, null));
         return outcome == NavigationOutcome.Handled;
     }
 
@@ -834,7 +834,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             if (Navigation.IsFullyActive)
             {
-                Run(() => Navigate(url, OwnOrigin, NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
+                Run(() => Navigate(url, Initiator(null, UserInvolvement.None), NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
             }
         }, delayMs);
     }
@@ -847,18 +847,33 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
-        Run(() => Navigate(parsed.Value.ToString(), OwnOrigin, NavigationHistoryBehavior.Auto, UserInvolvement.BrowserUI, null, null, null, null));
+        Run(() => Navigate(parsed.Value.ToString(), Initiator(null, UserInvolvement.BrowserUI), NavigationHistoryBehavior.Auto, UserInvolvement.BrowserUI,
+            null, null, null, null));
         return true;
     }
 
     /// <summary>HTML "Location-object navigate": a navigation before the document completely loads
-    /// replaces its entry.</summary>
-    public NavigationOutcome NavigateLocation(string url, bool replace, Url.Origin initiator)
+    /// replaces its entry. <paramref name="initiator"/> is the document of the script that navigates.</summary>
+    public NavigationOutcome NavigateLocation(string url, bool replace, NavigationInitiator initiator)
     {
         var history = replace || !CompletelyLoaded ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto;
         var outcome = NavigationOutcome.Handled;
         Run(() => outcome = Navigate(url, initiator, history, UserInvolvement.None, null, null, null, null));
         return outcome;
+    }
+
+    /// <summary>HTML "navigate" with this document as the source document. The referrer
+    /// policy is that of <paramref name="element"/>, the link or form that navigates, else the document's.</summary>
+    private NavigationInitiator Initiator(Element? element, UserInvolvement involvement) =>
+        InitiatorOf(OwnOrigin, Document, History.Reload(), element, involvement);
+
+    /// <summary>The initiator of a navigation that <paramref name="source"/>, at
+    /// <paramref name="sourceUrl"/>, starts. Only an HTTP(S) document sends a referrer.</summary>
+    internal static NavigationInitiator InitiatorOf(Url.Origin origin, Document source, string sourceUrl, Element? element, UserInvolvement involvement)
+    {
+        var referrer = UrlParser.Parse(sourceUrl) is { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } parsed ? parsed.Value : null;
+        var policy = element is null ? DocumentReferrers.PolicyOf(source) : DocumentReferrers.ForHyperlink(element);
+        return new NavigationInitiator(origin, referrer, policy, involvement is UserInvolvement.Activation or UserInvolvement.BrowserUI);
     }
 
     /// <summary>HTML "shared history push/replace state steps" after the URL checks.</summary>

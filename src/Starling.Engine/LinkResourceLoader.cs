@@ -408,7 +408,8 @@ internal sealed class LinkResourceLoader
 
         var moduleFetch = _scripts.FetchSourceAsync(
             url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
-            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp, _client.LocalFiles, _ct);
+            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
+            Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, _ct);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url), null);
     }
@@ -428,7 +429,8 @@ internal sealed class LinkResourceLoader
         {
             "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, _ct)),
             "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link),
-                SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp, _client.LocalFiles, _ct)),
+                SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
+                Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, _ct)),
             var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);

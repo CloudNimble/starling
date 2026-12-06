@@ -271,8 +271,10 @@ internal static partial class ServerSentEventsBindings
             }
 
             var source = created.Value;
+            var referrer = Url.UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null;
             source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
-                EnvironmentLocalFiles.Of(realm, page.Document), ev => Dispatch(realm, source, ev));
+                EnvironmentLocalFiles.Of(realm, page.Document), new Net.Fetch.FetchReferrer(referrer, Js.Hosting.DocumentReferrers.PolicyOf(page.Document)),
+                ev => Dispatch(realm, source, ev));
             return source;
         };
     }
