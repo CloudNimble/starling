@@ -341,6 +341,8 @@ License: MIT.
 
 Paths:
 
+- `src/Starling.Paint/Resources/Fonts/`: `Geist-Variable.ttf` and
+  `GeistMono-Variable.ttf`, embedded in `Starling.Paint`
 - `samples/MauiBrowser/Resources/Fonts/`
 - `samples/UnoBrowser/Assets/Fonts/`
 - `testdata/fonts/weights/`: static instances of Geist at weights 300 to
