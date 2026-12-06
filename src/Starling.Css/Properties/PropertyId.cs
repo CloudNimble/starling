@@ -339,4 +339,12 @@ public enum PropertyId
     BorderImageWidth,
     BorderImageOutset,
     BorderImageRepeat,
+
+    // CSS Lists 3 §4.1: counters.
+    CounterReset,
+    CounterIncrement,
+    CounterSet,
+
+    // CSS Break 3 §5.4: box-decoration-break.
+    BoxDecorationBreak,
 }

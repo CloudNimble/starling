@@ -74,7 +74,7 @@ public sealed class FontLoadingBindingTests
 
         Eval(rt, "result = document.fonts.size;").AsNumber.Should().Be(1);
         Text(rt, "result = [...document.fonts][0].family + '|' + document.styleSheets[0].cssRules[0].style.getPropertyValue('font-family');")
-            .Should().Be("Test Sans|Test Sans", "the face reads its family from the rule");
+            .Should().Be("Test Sans|\"Test Sans\"", "the face reads its family from the rule, which serializes strings quoted");
         Text(rt, "result = [...document.fonts][0].status;").Should().Be("unloaded");
         Eval(rt, "result = document.fonts === document.fonts && document.fonts instanceof FontFaceSet && document.fonts instanceof EventTarget;")
             .AsBool.Should().BeTrue();

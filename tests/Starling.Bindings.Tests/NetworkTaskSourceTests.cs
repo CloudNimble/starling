@@ -76,7 +76,7 @@ public sealed class NetworkTaskSourceTests
             Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: document,
                 BaseUrl: UrlParser.Parse(baseUrl).Value,
-                Fetcher: static (_, _, _, _, _, _) => Task.FromResult<Js.Hosting.ScriptSource?>(null),
+                Fetcher: static (_, _, _, _, _, _, _) => Task.FromResult<Js.Hosting.ScriptSource?>(null),
                 Http: _http,
                 LayoutHost: null,
                 LoggerFactory: NullLoggerFactory.Instance)

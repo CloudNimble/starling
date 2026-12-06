@@ -22,11 +22,12 @@ public sealed class Editor
     }.ToFrozenDictionary(name => name, StringComparer.OrdinalIgnoreCase);
 
     private readonly Document _document;
-    private readonly List<EditTransaction> _undo = [];
-    private readonly List<EditTransaction> _redo = [];
+    private readonly List<UndoStep> _undo = [];
+    private readonly List<UndoStep> _redo = [];
     private TypingStyle? _typingStyle;
     private Composition? _composition;
     private (DomPoint Point, double X)? _goal;
+    private (int SelectionVersion, DomPoint Point)? _upstream;
 
     internal Editor(Document document) => _document = document;
 
@@ -38,6 +39,26 @@ public sealed class Editor
 
     /// <summary>True while an input-method composition is active in an editing host.</summary>
     public bool IsComposing => _composition is not null;
+
+    /// <summary>The affinity of the selection's focus. A caret move that ends a line at a soft
+    /// wrap sets <see cref="CaretAffinity.Upstream"/>; any later selection change resets it.</summary>
+    public CaretAffinity FocusAffinity
+    {
+        get
+        {
+            var selection = _document.Selection;
+            return _upstream is { } upstream && upstream.SelectionVersion == selection.Version
+                && selection.FocusNode is { } node && upstream.Point == new DomPoint(node, selection.FocusOffset)
+                ? CaretAffinity.Upstream
+                : CaretAffinity.Downstream;
+        }
+    }
+
+    /// <summary>The range of the active composition in an editing host, or null.</summary>
+    public StaticRange? CompositionRange => _composition is { } composition
+        ? Static(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset),
+            new DomPoint(composition.Range.EndContainer, composition.Range.EndOffset))
+        : null;
 
     // ---- Operations -------------------------------------------------------------
 
@@ -66,6 +87,16 @@ public sealed class Editor
             }
         }
 
+        if (action is EditAction.Undo or EditAction.Redo)
+        {
+            if (StepHistory(undo: action is EditAction.Undo) is { } changed)
+            {
+                Fire(dispatch, changed, "input", action.InputType, null, isComposing: false, cancelable: false, []);
+            }
+
+            return true;
+        }
+
         if (Apply(host, action))
         {
             Fire(dispatch, host, "input", action.InputType, action.Data, isComposing: false, cancelable: false, []);
@@ -90,14 +121,6 @@ public sealed class Editor
 
     private bool Apply(Element host, EditAction action)
     {
-        switch (action)
-        {
-            case EditAction.Undo:
-                return Undo();
-            case EditAction.Redo:
-                return Redo();
-        }
-
         var selection = _document.Selection;
         var map = CaretMap.For(host);
         var (start, end) = SelectedRange(map);
@@ -153,8 +176,8 @@ public sealed class Editor
         }
 
         selection.Collapse(caret.Node, Math.Min(caret.Offset, DomRange.NodeLength(caret.Node)));
-        var coalesce = action is EditAction.InsertText && _undo.Count > 0 && _undo[^1].InputType == "insertText"
-            && _undo[^1].After == transaction.Before;
+        var coalesce = action is EditAction.InsertText && _undo.Count > 0
+            && _undo[^1] is UndoStep.Host { Transaction: { InputType: "insertText" } last } && last.After == transaction.Before;
         return Record(transaction, SelectionSnapshot.Of(selection)!.Value, coalesce);
     }
 
@@ -183,49 +206,103 @@ public sealed class Editor
 
         if (coalesce)
         {
-            _undo[^1].Append(transaction);
+            ((UndoStep.Host)_undo[^1]).Transaction.Append(transaction);
         }
         else
         {
-            _undo.Add(transaction);
-            if (_undo.Count > HistoryLimit)
-            {
-                _undo.RemoveAt(0);
-            }
+            Push(new UndoStep.Host(transaction));
+        }
+
+        return true;
+    }
+
+    private void Push(UndoStep step)
+    {
+        _undo.Add(step);
+        if (_undo.Count > HistoryLimit)
+        {
+            _undo.RemoveAt(0);
         }
 
         _redo.Clear();
-        return true;
     }
 
-    private bool Undo()
+    /// <summary>Undo or redo from a key in a focused text control. With history to step, fires a
+    /// cancelable <c>beforeinput</c> at <paramref name="control"/>, then steps the shared history and
+    /// fires <c>input</c> at the element that changed.</summary>
+    internal void StepHistoryFromUser(Element control, bool undo, Action<EventTarget, Event> dispatch)
     {
-        var transaction = _undo[^1];
-        _undo.RemoveAt(_undo.Count - 1);
-        if (!transaction.Revert())
+        if (!(undo ? CanUndo : CanRedo))
         {
-            ClearHistory();
-            return true;
+            return;
         }
 
-        transaction.Before.Restore(_document.Selection);
-        _redo.Add(transaction);
-        return true;
+        var inputType = undo ? "historyUndo" : "historyRedo";
+        var before = Fire(dispatch, control, "beforeinput", inputType, null, isComposing: false, cancelable: true, []);
+        if (!before.DefaultPrevented && StepHistory(undo) is { } changed)
+        {
+            Fire(dispatch, changed, "input", inputType, null, isComposing: false, cancelable: false, []);
+        }
     }
 
-    private bool Redo()
+    /// <summary>Records a user or script edit of a text control's value in the document's undo
+    /// history, merging consecutive typing in one control into one step.</summary>
+    internal void RecordControlEdit(Element control, ControlState before, ControlState after, string inputType)
     {
-        var transaction = _redo[^1];
-        _redo.RemoveAt(_redo.Count - 1);
-        if (!transaction.Reapply())
+        if (inputType == "insertText" && _undo.Count > 0
+            && _undo[^1] is UndoStep.Control { InputType: "insertText" } last
+            && ReferenceEquals(last.Element, control) && last.After == before)
         {
-            ClearHistory();
-            return true;
+            _undo[^1] = last with { After = after };
+            _redo.Clear();
+            return;
         }
 
-        transaction.After.Restore(_document.Selection);
-        _undo.Add(transaction);
-        return true;
+        Push(new UndoStep.Control(control, before, after, inputType));
+    }
+
+    // Undoes or redoes one step. Returns the editing host or text control it changed, or null when
+    // the history was empty or the step no longer applies, which clears the history.
+    private Element? StepHistory(bool undo)
+    {
+        var from = undo ? _undo : _redo;
+        if (from.Count == 0)
+        {
+            return null;
+        }
+
+        var step = from[^1];
+        from.RemoveAt(from.Count - 1);
+        Element? changed;
+        switch (step)
+        {
+            case UndoStep.Host { Transaction: var transaction }:
+                if (!(undo ? transaction.Revert() : transaction.Reapply()))
+                {
+                    ClearHistory();
+                    return null;
+                }
+
+                var restored = undo ? transaction.Before : transaction.After;
+                restored.Restore(_document.Selection);
+                changed = restored.Focus.Node.IsConnectedToDocument ? EditingHost.Of(restored.Focus.Node) : null;
+                break;
+            case UndoStep.Control control:
+                if (!control.Element.IsConnectedToDocument)
+                {
+                    ClearHistory();
+                    return null;
+                }
+
+                (undo ? control.Before : control.After).Restore(control.Element);
+                changed = control.Element;
+                break;
+            default:
+                throw new System.Diagnostics.UnreachableException();
+        }
+
+        (undo ? _redo : _undo).Add(step);
+        return changed;
     }
 
     private void ClearHistory()
@@ -373,8 +450,7 @@ public sealed class Editor
     {
         if (_composition is { Transaction: { IsEmpty: false } transaction })
         {
-            _undo.Add(transaction);
-            _redo.Clear();
+            Push(new UndoStep.Host(transaction));
         }
 
         _composition = null;
@@ -433,8 +509,10 @@ public sealed class Editor
 
         var map = CaretMap.For(root);
         var focus = new DomPoint(focusNode, selection.FocusOffset);
+        var affinity = FocusAffinity;
         var stop = map.Locate(focus);
         DomPoint target;
+        var targetAffinity = CaretAffinity.Downstream;
         double? goalX = null;
         switch (granularity)
         {
@@ -444,8 +522,11 @@ public sealed class Editor
             case CaretGranularity.Word:
                 target = map.Point(map.WordBoundary(stop, forward));
                 break;
-            case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect:
-                (target, goalX) = MoveLine(map, root, focus, rect, forward, layout);
+            case CaretGranularity.Sentence or CaretGranularity.SentenceBoundary:
+                target = map.Point(map.SentenceBoundary(stop, forward, toBoundary: granularity == CaretGranularity.SentenceBoundary));
+                break;
+            case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect:
+                (target, targetAffinity, goalX) = MoveLine(map, root, focus, rect, forward, layout);
                 break;
             case CaretGranularity.Line or CaretGranularity.Paragraph:
                 {
@@ -454,9 +535,9 @@ public sealed class Editor
                     target = map.Point(beyond is { } next ? (forward ? next : map.ParagraphBoundary(next, forward: false)) : edge);
                     break;
                 }
-            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect
+            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect
                 && layout.GetPositionFromPoint(root, forward ? rect.X + LineReach : rect.X - LineReach, rect.Y + rect.Height / 2) is { } boundary:
-                target = map.Snap(boundary);
+                (target, targetAffinity) = Snapped(map, boundary);
                 break;
             case CaretGranularity.LineBoundary or CaretGranularity.ParagraphBoundary:
                 target = map.Point(map.ParagraphBoundary(stop, forward));
@@ -476,28 +557,47 @@ public sealed class Editor
         }
 
         _goal = goalX is { } x ? (target, x) : null;
+        SetFocusAffinity(targetAffinity);
     }
 
-    private (DomPoint Target, double? GoalX) MoveLine(CaretMap map, Element root, DomPoint focus, CaretRect rect, bool forward, ICaretLayout layout)
+    private void SetFocusAffinity(CaretAffinity affinity)
+    {
+        var selection = _document.Selection;
+        _upstream = affinity == CaretAffinity.Upstream && selection.FocusNode is { } node
+            ? (selection.Version, new DomPoint(node, selection.FocusOffset))
+            : null;
+    }
+
+    // A position snapped onto a caret stop keeps its affinity only when snapping left it in place.
+    private static (DomPoint Point, CaretAffinity Affinity) Snapped(CaretMap map, CaretPosition position)
+    {
+        var point = map.Snap(position.Point);
+        return (point, point == position.Point ? position.Affinity : CaretAffinity.Downstream);
+    }
+
+    private (DomPoint Target, CaretAffinity Affinity, double? GoalX) MoveLine(CaretMap map, Element root, DomPoint focus, CaretRect rect,
+        bool forward, ICaretLayout layout)
     {
         var x = _goal is { } goal && goal.Point == focus ? goal.X : rect.X;
         var y = forward ? rect.Bottom + 1 : rect.Y - 1;
         if (layout.GetPositionFromPoint(root, x, y) is { } position
-            && layout.GetCaretRect(position) is { } landed && Math.Abs(landed.Y - rect.Y) > 0.5)
+            && layout.GetCaretRect(position.Point, position.Affinity) is { } landed && Math.Abs(landed.Y - rect.Y) > 0.5)
         {
-            return (map.Snap(position), x);
+            var (target, affinity) = Snapped(map, position);
+            return (target, affinity, x);
         }
 
-        return (map.Point(forward ? map.Last : map.First), null);
+        return (map.Point(forward ? map.Last : map.First), CaretAffinity.Downstream, null);
     }
 
     /// <summary>Collapses the selection at the caret stop of <paramref name="root"/> nearest to
-    /// <paramref name="point"/>, as a click does.</summary>
-    public void CollapseTo(Element root, DomPoint point)
+    /// <paramref name="position"/>, as a click does.</summary>
+    public void CollapseTo(Element root, CaretPosition position)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var caret = CaretMap.For(root).Snap(point);
+        var (caret, affinity) = Snapped(CaretMap.For(root), position);
         _document.Selection.Collapse(caret.Node, caret.Offset);
+        SetFocusAffinity(affinity);
     }
 
     /// <summary>Selects the contents of the editing host that holds the selection, or of the body
@@ -540,18 +640,39 @@ public sealed class Editor
 
         if (name == "selectAll")
         {
-            SelectAll();
+            if (FocusedTextControl() is { } focused)
+            {
+                HtmlFormControls.SelectAll(focused);
+            }
+            else
+            {
+                SelectAll();
+            }
+
             return true;
         }
 
         if (name is "undo" or "redo")
         {
             EditAction history = name == "undo" ? new EditAction.Undo() : new EditAction.Redo();
-            if ((name == "undo" ? Undo() : Redo()) && HistoryHost() is { } changedHost)
+            if (StepHistory(undo: name == "undo") is { } changed)
             {
-                Fire(dispatch, changedHost, "input", history.InputType, null, isComposing: false, cancelable: false, []);
+                Fire(dispatch, changed, "input", history.InputType, null, isComposing: false, cancelable: false, []);
             }
 
+            return true;
+        }
+
+        if (FocusedTextControl() is { } control)
+        {
+            var edit = name switch
+            {
+                "insertText" => TextEdit.InsertText,
+                "delete" => TextEdit.DeleteContentBackward,
+                "forwardDelete" => TextEdit.DeleteContentForward,
+                _ => throw new System.Diagnostics.UnreachableException(),
+            };
+            HtmlTextEditing.Edit(control, edit, name == "insertText" ? value : string.Empty, EditOrigin.Script, dispatch);
             return true;
         }
 
@@ -586,12 +707,10 @@ public sealed class Editor
         return host is not null && ReferenceEquals(host, EditingHost.Of(range.EndContainer)) ? host : null;
     }
 
-    private Element? HistoryHost()
-    {
-        var transaction = _undo.Count > 0 ? _undo[^1] : null;
-        var node = transaction?.After.Focus.Node ?? _document.Selection.FocusNode;
-        return node is not null && node.IsConnectedToDocument ? EditingHost.Of(node) : null;
-    }
+    // [execCommand] Commands act on a focused text control's value and selection instead of the
+    // document selection.
+    private Element? FocusedTextControl()
+        => _document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused) ? focused : null;
 
     /// <summary>True for a command <see cref="ExecCommand"/> implements.</summary>
     public static bool QueryCommandSupported(string command) => Commands.ContainsKey(command);
@@ -610,7 +729,8 @@ public sealed class Editor
             "selectAll" => true,
             "undo" => CanUndo,
             "redo" => CanRedo,
-            _ => SelectionHost() is not null,
+            "insertText" or "delete" or "forwardDelete" when FocusedTextControl() is { } control => HtmlTextEditing.IsEditable(control),
+            _ => FocusedTextControl() is null && SelectionHost() is not null,
         };
     }
 

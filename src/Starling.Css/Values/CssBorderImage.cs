@@ -390,7 +390,7 @@ public static class CssBorderImage
                     if (widthEnd > i)
                     {
                         width = Group(values, i, widthEnd);
-                        if (!TryParseWidth(Parts(width), out _))
+                        if (!TryParseWidth(ForValidation(Parts(width)), out _))
                         {
                             return false;
                         }
@@ -411,7 +411,7 @@ public static class CssBorderImage
                         }
 
                         outset = Group(values, i, outsetEnd);
-                        if (!TryParseOutset(Parts(outset), out _))
+                        if (!TryParseOutset(ForValidation(Parts(outset)), out _))
                         {
                             return false;
                         }
@@ -440,11 +440,17 @@ public static class CssBorderImage
     {
         Properties.PropertyId.BorderImageSource => TryParseSource(parts, out _),
         Properties.PropertyId.BorderImageSlice => TryParseSlice(parts, out _),
-        Properties.PropertyId.BorderImageWidth => TryParseWidth(parts, out _),
-        Properties.PropertyId.BorderImageOutset => TryParseOutset(parts, out _),
+        Properties.PropertyId.BorderImageWidth => TryParseWidth(ForValidation(parts), out _),
+        Properties.PropertyId.BorderImageOutset => TryParseOutset(ForValidation(parts), out _),
         Properties.PropertyId.BorderImageRepeat => TryParseRepeat(parts, out _),
         _ => true,
     };
+
+    // A specified value may hold relative units, which only the element's
+    // computed style resolves. Validation resolves them against the default
+    // context, only to check their sign and type, and keeps no result.
+    private static List<CssValue> ForValidation(IReadOnlyList<CssValue> parts)
+        => [.. parts.Select(part => CssCalcResolver.Resolve(part, CssResolutionContext.Default))];
 
     // ---- computed values ----------------------------------------------------
 

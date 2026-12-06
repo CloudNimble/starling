@@ -106,7 +106,7 @@ public static class BoxTransform
         var accumulated = TryGetLocalMatrix(box, inputs) ?? TransformMatrix.Identity;
         var current = box;
         while (ElementParent(current, out var offsetX, out var offsetY) is { } parent
-            && inputs.StyleOf(parent) is { } parentStyle && PreservesThreeD(parentStyle))
+            && inputs.StyleOf(parent) is { } parentStyle && UsesPreserveThreeD(parentStyle))
         {
             accumulated = accumulated.About(offsetX, offsetY);
             if (TryGetLocalMatrix(parent, inputs) is { } parentMatrix)
@@ -127,6 +127,106 @@ public static class BoxTransform
         return style.Get(PropertyId.TransformStyle) is CssKeyword { Name: var name }
             && name.Equals("preserve-3d", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// CSS Transforms 2 §6.1: the used value of <c>transform-style</c> is
+    /// preserve-3d only when no grouping property forces the box flat. The
+    /// grouping properties are overflow other than visible, opacity
+    /// below 1, filter, clip-path, mask-image, isolation: isolate,
+    /// mix-blend-mode other than normal, and paint containment, including
+    /// the containment <c>content-visibility</c> applies.
+    /// </summary>
+    public static bool UsesPreserveThreeD(ComputedStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        return PreservesThreeD(style) && !HasGroupingProperty(style);
+    }
+
+    /// <summary>
+    /// The box whose 3D rendering context <paramref name="box"/> takes part
+    /// in: its parent element box when that box uses preserve-3d, else null.
+    /// The box then paints as its own plane rather than into its parent's.
+    /// </summary>
+    public static Box.Box? ThreeDContextParent(Box.Box box, TransformInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(inputs);
+        return ElementParent(box, out _, out _) is { } parent && inputs.StyleOf(parent) is { } style && UsesPreserveThreeD(style)
+            ? parent
+            : null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="box"/> uses preserve-3d, its parent does
+    /// not, and some box in the context leaves the root's plane. A context
+    /// whose boxes all share one plane paints and hit-tests in paint order,
+    /// exactly as a flat one does.
+    /// </summary>
+    public static bool EstablishesThreeDContext(Box.Box box, TransformInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(inputs);
+        return inputs.StyleOf(box) is { } style && UsesPreserveThreeD(style) && ThreeDContextParent(box, inputs) is null
+            && ContextHasDepth(box, inputs);
+    }
+
+    /// <summary>True when a box that takes part through <paramref name="member"/> has a transform that leaves the plane.</summary>
+    private static bool ContextHasDepth(Box.Box member, TransformInputs inputs)
+    {
+        foreach (var child in member.Children)
+        {
+            if (child.Element is null)
+            {
+                // An anonymous wrapper's element children still take part through the member.
+                if (ContextHasDepth(child, inputs))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (TryGetLocalMatrix(child, inputs) is { } matrix
+                && (matrix.M13 != 0 || matrix.M23 != 0 || matrix.M43 != 0 || matrix.M14 != 0 || matrix.M24 != 0))
+            {
+                return true;
+            }
+
+            if (inputs.StyleOf(child) is { } style && UsesPreserveThreeD(style) && ContextHasDepth(child, inputs))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasGroupingProperty(ComputedStyle style)
+        => !IsVisible(style.Get(PropertyId.OverflowX))
+            || !IsVisible(style.Get(PropertyId.OverflowY))
+            || style.Get(PropertyId.Opacity) switch
+            {
+                CssNumber number => number.Value < 1,
+                CssPercentage percentage => percentage.Value < 100,
+                _ => false,
+            }
+            || style.Get(PropertyId.Filter) is not (null or CssKeyword { Name: "none" })
+            || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false }
+            || style.Get(PropertyId.MaskImage) is not (null or CssKeyword { Name: "none" })
+            || style.Get(PropertyId.Isolation) is CssKeyword { Name: "isolate" }
+            || style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: not "normal" }
+            || ContainsPaint(style.Get(PropertyId.Contain))
+            || style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" };
+
+    private static bool IsVisible(CssValue? value)
+        => value is null or CssKeyword { Name: "visible" };
+
+    private static bool ContainsPaint(CssValue? value) => value switch
+    {
+        CssKeyword { Name: "paint" or "strict" or "content" } => true,
+        CssValueList list => list.Values.Any(ContainsPaint),
+        _ => false,
+    };
 
     /// <summary>
     /// The reference box of <c>transform-box</c> as an offset from the border

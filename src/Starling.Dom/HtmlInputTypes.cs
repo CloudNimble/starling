@@ -612,6 +612,9 @@ public static partial class HtmlInputTypes
         _ => null,
     };
 
+    /// <summary>The default step in the type's units, which user stepping uses when step is "any".</summary>
+    internal static double DefaultStepValue(string type) => DefaultStep(type) is var (step, scale) ? step * scale : 1;
+
     /// <summary>The allowed value step, or null when the type has no step or step is "any".</summary>
     public static double? AllowedStep(Element input, string type)
     {

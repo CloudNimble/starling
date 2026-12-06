@@ -37,10 +37,12 @@ public enum ConsoleLevel
 /// classic script, and at least <see cref="CorsSettings.Anonymous"/> for a module.</param>
 /// <param name="metadata">The request's destination, nonce and parser metadata.</param>
 /// <param name="csp">The CSP list of the document or worker that fetches.</param>
+/// <param name="referrerPolicy">The script element's <c>referrerpolicy</c>, else its document's policy.</param>
 /// <param name="localFiles">The local file guard of the document that fetches.</param>
 /// <param name="ct">Cancels the fetch.</param>
 public delegate Task<ScriptSource?> ScriptFetcherDelegate(
-    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct);
+    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, Net.Fetch.ReferrerPolicy referrerPolicy,
+    LocalFileGuard localFiles, CancellationToken ct);
 
 /// <summary>The text of a fetched script.</summary>
 /// <param name="Text">The decoded source.</param>
@@ -183,8 +185,12 @@ public interface IScriptSession : IDisposable
     /// <summary>Fire <c>beforeunload</c> on the window.</summary>
     void FireBeforeUnload();
 
-    /// <summary>Fire <c>unload</c> on the window.</summary>
+    /// <summary>HTML "unload a document": <c>pagehide</c>, the visibility state becomes hidden, then <c>unload</c>.</summary>
     void FireUnload();
+
+    /// <summary>HTML "update the visibility state" of the document and of every frame document in it, after the
+    /// host's own visibility changed. Fires <c>visibilitychange</c> where the state changes.</summary>
+    void UpdateVisibility(DocumentVisibilityState state);
 
     /// <summary>Traverse and dispatch popstate, or return false if the target is outside this document.</summary>
     bool TryTraverseHistory(int delta);
@@ -328,6 +334,12 @@ public interface IScriptEngineFactory
     /// <param name="ct">Stops work that has not started, such as for a
     /// navigation that ends.</param>
     PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct);
+
+    /// <summary>Starts parsing a module on a background thread, so the module
+    /// loader finds its syntax tree when the module's turn comes.</summary>
+    /// <param name="source">The module text.</param>
+    /// <param name="ct">Stops the parse if it has not started.</param>
+    void PrepareModuleScript(string source, CancellationToken ct);
 }
 
 /// <summary>

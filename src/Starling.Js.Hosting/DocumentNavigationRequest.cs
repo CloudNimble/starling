@@ -22,11 +22,14 @@ public abstract record DocumentNavigationRequest
         public required NavigationInitiator Initiator { get; init; }
     }
 
-    /// <summary>Load the current entry's URL again.</summary>
-    public sealed record Reload : DocumentNavigationRequest;
+    /// <summary>Load the current entry again with the request that loaded it. <paramref name="UserActivation"/> is
+    /// true when a user activation started the reload.</summary>
+    public sealed record Reload(bool UserActivation) : DocumentNavigationRequest;
 
-    /// <summary>Move <paramref name="Delta"/> entries through the session history, to an entry of another document.</summary>
-    public sealed record Traverse(int Delta) : DocumentNavigationRequest;
+    /// <summary>Move <paramref name="Delta"/> entries through the session history, to an entry of another document,
+    /// and load it with the request that first loaded it. <paramref name="UserActivation"/> is true when a user
+    /// activation started the traversal.</summary>
+    public sealed record Traverse(int Delta, bool UserActivation) : DocumentNavigationRequest;
 }
 
 /// <summary>The encoded entries of a POST form submission. <paramref name="ContentType"/> includes any

@@ -110,6 +110,7 @@ public sealed partial class StarlingHttpClient
             : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl)
             {
                 Referrer = run.Referrer,
+                Method = run.Method,
                 Timing = run.Timing(Stopwatch.GetTimestamp()),
                 Security = run.Security,
             });
@@ -177,6 +178,9 @@ public sealed partial class StarlingHttpClient
 
         /// <summary>The <c>Referer</c> value of the last request, or null when it sent none.</summary>
         public string? Referrer { get; private set; }
+
+        /// <summary>The method of the last hop, which a redirect may have changed to GET.</summary>
+        public string Method => _method;
 
         /// <summary>The security of the final response's connection; null when no network carried it.</summary>
         public ConnectionSecurity? Security { get; private set; }
@@ -405,7 +409,7 @@ public sealed partial class StarlingHttpClient
         /// origin relates to every URL the request has visited.</summary>
         private string FetchSite()
         {
-            if (request.Trigger == RequestTrigger.Host)
+            if (request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation)
             {
                 return "none";
             }

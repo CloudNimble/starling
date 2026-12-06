@@ -54,7 +54,8 @@ Bytecode is not shared between loads. A `Chunk` holds inline caches that point a
 - **Errors:** `Take` throws the `JsParseException` that a parse on the calling thread throws, with the same message and position. Source nested too deeply for the background thread parses again on the calling thread.
 - **Threads:** up to four threads, one fewer than the processor count, each with a 16 MiB stack. The work reads no realm.
 - **Cancellation:** a cancelled token stops work that has not started, and `Take` then throws `OperationCanceledException`. A compile that has started finishes, and its result is dropped if no one takes it.
-- **Modules:** the module loader compiles each fetched JavaScript module in the background while it fetches the rest of the graph.
+- **Modules:** the module loader compiles each fetched JavaScript module in the background while it fetches the rest of the graph. `BackgroundCompile.ParseModule` parses module text into a cache ahead of its load, so the loader finds the tree.
+- **One caller:** a second `Take` throws `InvalidOperationException`.
 
 ## RegExp backends
 

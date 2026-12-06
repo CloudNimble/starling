@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
+using Starling.Common.Encoding;
 using Starling.Net.Fetch;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -12,6 +13,17 @@ public abstract class XhrEventTarget;
 /// <summary>[XHR] <c>XMLHttpRequestUpload</c>: the target of upload progress events.</summary>
 public sealed class XhrUpload : XhrEventTarget;
 
+/// <summary>[XHR] <c>XMLHttpRequestResponseType</c>. <see cref="Default"/> is the empty string.</summary>
+public enum XhrResponseType
+{
+    Default = 0,
+    ArrayBuffer,
+    Blob,
+    Document,
+    Json,
+    Text,
+}
+
 /// <summary>The state of an <c>XMLHttpRequest</c> (XHR Standard §3).</summary>
 public sealed class XhrRequest : XhrEventTarget
 {
@@ -21,6 +33,8 @@ public sealed class XhrRequest : XhrEventTarget
     }
 
     private State _state;
+    private MimeTypeRecord? _overrideMimeType;
+    private string? _responseText;
     private HttpHeaders _requestHeaders = new() { Guard = HeadersGuard.Request };
     private HttpHeaders _responseHeaders = new();
 
@@ -35,6 +49,11 @@ public sealed class XhrRequest : XhrEventTarget
 
     public bool IsOpened => _state == State.Opened;
 
+    public bool IsDone => _state == State.Done;
+
+    /// <summary>The state is LOADING or DONE, when the text response exists.</summary>
+    public bool HasResponseText => _state is State.Loading or State.Done;
+
     public bool WithCredentials { get; private set; }
 
     public int Status { get; private set; }
@@ -44,11 +63,60 @@ public sealed class XhrRequest : XhrEventTarget
     /// <summary>The response URL without its fragment; empty before a response.</summary>
     public string ResponseURL { get; private set; } = "";
 
-    public string ResponseText { get; private set; } = "";
+    /// <summary>[XHR] the text response: the received bytes decoded with the final encoding.
+    /// Empty before the LOADING state.</summary>
+    public string ResponseText => _responseText ??= DecodeText();
 
     public ReadOnlyMemory<byte> ResponseBytes { get; private set; }
 
-    public string ResponseType { get; set; } = "";
+    public XhrResponseType ResponseType { get; private set; }
+
+    /// <summary>The request ended in a network error, abort or timeout, so only the text
+    /// response exists.</summary>
+    public bool Failed { get; private set; }
+
+    /// <summary>[XHR] "get a response MIME type": the Content-Type, or <c>text/xml</c> when it
+    /// does not parse.</summary>
+    public MimeTypeRecord ResponseMimeType =>
+        _responseHeaders.GetFirst("Content-Type") is { } type && MimeTypeRecord.Parse(type) is { } parsed
+            ? parsed
+            : MimeTypeRecord.Parse("text/xml")!;
+
+    /// <summary>[XHR] "get a final MIME type": the override MIME type, else the response MIME type.</summary>
+    public MimeTypeRecord FinalMimeType => _overrideMimeType ?? ResponseMimeType;
+
+    /// <summary>[XHR] "get a final encoding": the Encoding Standard name of the override MIME
+    /// type's charset, else the response MIME type's; null when neither names an encoding.</summary>
+    public string? FinalEncoding
+    {
+        get
+        {
+            string? label = null;
+            if (ResponseMimeType.Parameters.TryGetValue("charset", out var responseCharset))
+            {
+                label = responseCharset;
+            }
+
+            if (_overrideMimeType is not null && _overrideMimeType.Parameters.TryGetValue("charset", out var overrideCharset))
+            {
+                label = overrideCharset;
+            }
+
+            return label is null ? null : WhatwgEncodingLabels.TryGetCanonicalName(label);
+        }
+    }
+
+    /// <summary>[XHR] the <c>responseType</c> setter. False in the LOADING and DONE states.</summary>
+    public bool TrySetResponseType(XhrResponseType type)
+    {
+        if (_state is State.Loading or State.Done)
+        {
+            return false;
+        }
+
+        ResponseType = type;
+        return true;
+    }
 
     public bool Aborted { get; private set; }
 
@@ -87,7 +155,8 @@ public sealed class XhrRequest : XhrEventTarget
         Aborted = false;
         Status = 0;
         StatusText = "";
-        ResponseText = "";
+        _responseText = null;
+        Failed = false;
         ResponseURL = "";
         ResponseBytes = default;
         Sending = false;
@@ -180,7 +249,8 @@ public sealed class XhrRequest : XhrEventTarget
     {
         Status = 0;
         StatusText = "";
-        ResponseText = "";
+        _responseText = null;
+        Failed = true;
         ResponseBytes = default;
         _responseHeaders = new();
         UploadComplete = true;
@@ -199,7 +269,7 @@ public sealed class XhrRequest : XhrEventTarget
         ResponseURL = response.Url is { } url ? (url with { Fragment = null }).ToString() : "";
         _responseHeaders = response.Headers;
         ResponseBytes = body;
-        ResponseText = Encoding.UTF8.GetString(body.Span);
+        _responseText = null;
         _state = State.HeadersReceived;
         stateChanged();
         _state = State.Loading;
@@ -210,7 +280,46 @@ public sealed class XhrRequest : XhrEventTarget
         stateChanged();
     }
 
-    public void OverrideMimeType(string mime)
+    /// <summary>[XHR] <c>overrideMimeType()</c>. False in the LOADING and DONE states. A
+    /// string that does not parse as a MIME type overrides with <c>application/octet-stream</c>.</summary>
+    public bool TryOverrideMimeType(string mime)
     {
+        if (_state is State.Loading or State.Done)
+        {
+            return false;
+        }
+
+        _overrideMimeType = MimeTypeRecord.Parse(mime) ?? MimeTypeRecord.Parse("application/octet-stream");
+        return true;
+    }
+
+    /// <summary>Decodes an HTML <c>document</c> response: the final encoding, else the byte
+    /// order mark and a <c>&lt;meta&gt;</c> prescan, else UTF-8.</summary>
+    public DecodedHtml DecodeHtmlDocument() => FinalEncoding is { } name
+        ? HtmlEncodingSniffer.DecodeWith(name, ResponseBytes.Span)
+        : HtmlEncodingSniffer.Decode(null, ResponseBytes.Span);
+
+    /// <summary>Decodes an XML <c>document</c> response by the XML encoding rules, where the
+    /// final MIME type's charset counts as the transport charset.</summary>
+    public DecodedHtml DecodeXmlDocument() =>
+        FinalEncoding is { } name
+            ? HtmlEncodingSniffer.DecodeWith(name, ResponseBytes.Span)
+            : HtmlEncodingSniffer.DecodeXml(null, ResponseBytes.Span);
+
+    private string DecodeText()
+    {
+        if (_state is not (State.Loading or State.Done))
+        {
+            return "";
+        }
+
+        if (FinalEncoding is { } name)
+        {
+            return HtmlEncodingSniffer.DecodeWith(name, ResponseBytes.Span).Text;
+        }
+
+        return ResponseType == XhrResponseType.Default && MimeSniffing.IsXml(FinalMimeType)
+            ? HtmlEncodingSniffer.DecodeXml(null, ResponseBytes.Span).Text
+            : HtmlEncodingSniffer.DecodeWith(WhatwgEncodingLabels.Canonical.Utf8, ResponseBytes.Span).Text;
     }
 }

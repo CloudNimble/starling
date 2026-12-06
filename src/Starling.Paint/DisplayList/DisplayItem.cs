@@ -79,14 +79,30 @@ public sealed record PopTransform : DisplayItem
 }
 
 /// <summary>
-/// Opens a group painted on a plane that <paramref name="Matrix"/> maps with
-/// perspective, so no 2D matrix can draw it. The backend renders the items up
+/// Opens a group painted on a plane that <paramref name="Matrix"/> maps in
+/// 3D, so no 2D matrix can draw it. The backend renders the items up
 /// to the matching <see cref="PopPlane"/> flat into a layer covering
 /// <paramref name="Bounds"/> and the items' painted extent, then warps the
 /// layer onto the canvas through <c>current × Matrix</c>. Points behind the
 /// viewer paint nothing.
 /// </summary>
-public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem;
+public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem
+{
+    /// <summary>The part of the plane to paint, in the items' coordinates; null paints all of it.</summary>
+    public PlaneClip? Clip { get; init; }
+
+    /// <summary>
+    /// The plane this group is a piece of. Pieces with the same layer hold
+    /// the same items, so a render rasterizes them once; null when the group
+    /// is the whole plane.
+    /// </summary>
+    public PlaneLayer? Layer { get; init; }
+}
+
+/// <summary>Identifies one plane whose pieces share a rendered layer.</summary>
+public sealed class PlaneLayer
+{
+}
 
 /// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
 public sealed record PopPlane : DisplayItem

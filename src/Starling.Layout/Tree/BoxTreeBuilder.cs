@@ -23,6 +23,9 @@ internal sealed class BoxTreeBuilder
     private readonly Dictionary<Element, Box.Box>? _elementMap;
     private readonly Dictionary<Starling.Dom.Text, TextBox>? _textMap;
 
+    // The counters of the build in progress, which visits elements in document order.
+    private CounterScopes _counters = new();
+
     public BoxTreeBuilder(
         StyleEngine style,
         IImageResolver? images = null,
@@ -76,6 +79,9 @@ internal sealed class BoxTreeBuilder
         }
 
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
+        _counters = new CounterScopes();
+        ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
+        _counters.EnterChildren();
         BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
         WrapInlinesInAnonymousBlocks(rootBox);
         return rootBox;
@@ -227,6 +233,20 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        ApplyCounters(element, elementStyle, display);
+        _counters.EnterChildren();
+        try
+        {
+            BuildElementBoxes(element, elementStyle, display, parentBox, blockifyChildren, cache);
+        }
+        finally
+        {
+            _counters.ExitChildren();
+        }
+    }
+
+    private void BuildElementBoxes(Element element, ComputedStyle elementStyle, string display, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
+    {
         element.OwnerDocument?.NoteBoxBuilt(element);
         if (display == "contents")
         {
@@ -276,9 +296,6 @@ internal sealed class BoxTreeBuilder
 
         parentBox.AppendChild(box);
 
-        // CSS Lists 3 §3 — a list-item synthesizes a marker box as its first
-        // in-flow child. Markers paint through the normal text path (no dedicated
-        // display item), so we prepend a TextBox carrying the marker string.
         if (display == "list-item")
         {
             AppendListMarker(element, elementStyle, box);
@@ -330,6 +347,7 @@ internal sealed class BoxTreeBuilder
         // child box (if exactly one was produced).
         var scratch = new BlockBox(parentStyle, element: null);
         BuildElementInto(element, parentStyle, scratch, blockifyParent, cache);
+
         if (scratch.Children.Count != 1)
         {
             return null; // none / contents / multi
@@ -606,6 +624,24 @@ internal sealed class BoxTreeBuilder
             }
         }
 
+        // Generated boxes do not come from DOM children, so they carry over
+        // in build order: marker, ::before, children, ::after. A recount
+        // corrects any counter text they show.
+        if (FindGenerated(parentBox, PseudoElement.Before) is { } before)
+        {
+            newChildren.Insert(0, before);
+        }
+
+        if (ExistingMarker(parentBox) is { } marker)
+        {
+            newChildren.Insert(0, marker);
+        }
+
+        if (FindGenerated(parentBox, PseudoElement.After) is { } after)
+        {
+            newChildren.Add(after);
+        }
+
         parentBox.Children.Clear();
         foreach (var c in newChildren)
         {
@@ -615,6 +651,15 @@ internal sealed class BoxTreeBuilder
         WrapDirectChildrenForReconcile(parentBox);
         return true;
     }
+
+    /// <summary>The marker among <paramref name="box"/>'s children: its first
+    /// child, or the first child of its first anonymous block.</summary>
+    private static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
+    {
+        [MarkerBox marker, ..] => marker,
+        [{ Kind: BoxKind.AnonymousBlock, Children: [MarkerBox marker, ..] }, ..] => marker,
+        _ => null,
+    };
 
     /// <summary>Build the box(es) one element child contributes, each with its
     /// subtree wrapped: 0 = <c>display:none</c>, 1 = a normal element box,
@@ -1357,7 +1402,7 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var value = input.InputValue ?? input.GetAttribute("value");
+        var value = HtmlFormControls.IsTextControl(input) ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
             box.AppendChild(new TextBox(value, style));
@@ -1463,24 +1508,9 @@ internal sealed class BoxTreeBuilder
         PseudoElement pseudo,
         CascadeCache cache)
     {
-        var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
-        if (pseudoStyle is null)
+        if (ResolvePseudoElement(element, elementStyle, pseudo) is not (var pseudoStyle, { } text))
         {
             return;
-        }
-
-        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
-
-        // `display: none` on the pseudo suppresses it entirely.
-        if (DisplayKeyword(pseudoStyle) == "none")
-        {
-            return;
-        }
-
-        var text = ContentText(pseudoStyle.Get(PropertyId.Content));
-        if (text is null)
-        {
-            return; // none/normal/unrenderable (e.g. counter()).
         }
 
         // The generated box follows the pseudo's display like an element box
@@ -1493,133 +1523,276 @@ internal sealed class BoxTreeBuilder
             : new BlockBox(pseudoStyle, element: null);
         // Pseudo boxes establish stacking contexts like element boxes.
         generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
+        generated.GeneratedFor = pseudo;
         generated.AppendChild(new TextBox(text, pseudoStyle));
         box.AppendChild(generated);
     }
 
-    /// <summary>
-    /// Extract the rendered string for a computed <c>content</c> value.
-    /// <c>none</c>/<c>normal</c> suppress (return null). A <see cref="CssString"/>
-    /// (including a resolved <c>attr()</c>) renders verbatim; a list concatenates
-    /// its string parts. <c>counter()</c>/<c>counters()</c> and <c>open-quote</c>
-    /// are deferred — they yield null so no box is generated.
-    /// </summary>
-    private static string? ContentText(CssValue content)
+    /// <summary>The style and generated text of <paramref name="element"/>'s
+    /// <c>::before</c> or <c>::after</c>, after applying its counters. Null
+    /// when it does not exist; the text is null when it generates no box.</summary>
+    private (ComputedStyle Style, string? Text)? ResolvePseudoElement(Element element, ComputedStyle elementStyle, PseudoElement pseudo)
     {
-        switch (content)
+        var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
+        if (pseudoStyle is null)
         {
-            case CssKeyword { Name: "none" or "normal" }:
-                return null;
-            case CssString s:
-                return s.Value;
-            case CssValueList list:
-                {
-                    var sb = new System.Text.StringBuilder();
-                    var any = false;
-                    foreach (var part in list.Values)
-                    {
-                        switch (part)
-                        {
-                            case CssString ps:
-                                sb.Append(ps.Value);
-                                any = true;
-                                break;
-                            case CssKeyword { Name: "normal" or "none" }:
-                                break;
-                            // counter()/counters()/attr()-already-resolved-string handled above;
-                            // unresolved attr() (absent attribute, no fallback) and
-                            // counter()/quotes are deferred → contribute nothing.
-                            default:
-                                break;
-                        }
-                    }
-                    return any ? sb.ToString() : null;
-                }
-            // Bare attr() that resolved to nothing, or counter()/url() image
-            // content: deferred / unsupported → no generated text.
-            default:
-                return null;
+            return null;
         }
+
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
+        var display = DisplayKeyword(pseudoStyle);
+        if (display == "none")
+        {
+            return null;
+        }
+
+        ApplyCounters(element: null, pseudoStyle, display);
+        return (pseudoStyle, ContentText(pseudoStyle.Get(PropertyId.Content)));
     }
 
     /// <summary>
-    /// CSS Lists 3 §3 — prepend a marker box to a <c>display: list-item</c> box.
-    /// The marker text comes from the inherited <c>list-style-type</c> and the
-    /// item's ordinal (its 1-based index among list-item siblings, honoring
-    /// <c>&lt;ol start&gt;</c> and <c>&lt;li value&gt;</c>). <c>list-style-type:
-    /// none</c> suppresses the marker.
+    /// The rendered string of a computed <c>content</c> value, or null for
+    /// <c>none</c>, <c>normal</c> and content with no text part. Strings,
+    /// resolved <c>attr()</c>, <c>counter()</c> and <c>counters()</c> render;
+    /// quotes and images contribute nothing.
     /// </summary>
-    private static void AppendListMarker(Element element, ComputedStyle style, Box.Box box)
+    private string? ContentText(CssValue content)
     {
-        var listType = style.Get(PropertyId.ListStyleType) switch
+        IReadOnlyList<CssValue> parts = content is CssValueList list ? list.Values : [content];
+        var sb = new System.Text.StringBuilder();
+        var any = false;
+        foreach (var part in parts)
         {
-            CssKeyword k => k.Name,
-            CssString => "disc", // custom string symbol → fall back to a bullet for now
-            _ => "disc",
-        };
+            switch (part)
+            {
+                case CssString text:
+                    sb.Append(text.Value);
+                    any = true;
+                    break;
+                case CssFunctionValue { Name: var name } function when name.Equals("counter", StringComparison.OrdinalIgnoreCase) || name.Equals("counters", StringComparison.OrdinalIgnoreCase):
+                    if (CounterText(function) is { } counter)
+                    {
+                        sb.Append(counter);
+                        any = true;
+                    }
 
-        var ordinal = ListItemOrdinal(element);
-        var marker = ListMarker.Render(listType, ordinal);
-        if (marker is null)
+                    break;
+            }
+        }
+
+        return any ? sb.ToString() : null;
+    }
+
+    /// <summary>CSS Lists 3 §4.3: the text of <c>counter(name, style?)</c> or
+    /// <c>counters(name, separator, style?)</c>, or null when malformed.</summary>
+    private string? CounterText(CssFunctionValue function)
+    {
+        var args = new List<CssValue>();
+        foreach (var argument in function.Arguments)
+        {
+            if (argument is not CssKeyword { Name: "," or "" })
+            {
+                args.Add(argument);
+            }
+        }
+
+        if (args.Count == 0 || args[0] is not CssKeyword { Name: var name } || !CssCounters.IsCounterName(name))
+        {
+            return null;
+        }
+
+        var nested = function.Name.Equals("counters", StringComparison.OrdinalIgnoreCase);
+        string? separator = null;
+        var styleIndex = 1;
+        if (nested)
+        {
+            if (args.Count < 2 || args[1] is not CssString joiner)
+            {
+                return null;
+            }
+
+            separator = joiner.Value;
+            styleIndex = 2;
+        }
+
+        var styleName = args.Count > styleIndex && args[styleIndex] is CssKeyword { Name: var given } ? given : "decimal";
+        if (styleName.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        if (!nested)
+        {
+            return CounterRepresentation(styleName, _counters.Value(name));
+        }
+
+        var values = _counters.Values(name);
+        var pieces = new string[values.Count];
+        for (var i = 0; i < values.Count; i++)
+        {
+            pieces[i] = CounterRepresentation(styleName, values[i]);
+        }
+
+        return string.Join(separator, pieces);
+    }
+
+    // counter() renders the representation and sign without the style's prefix and suffix.
+    private string CounterRepresentation(string styleName, int value)
+        => value < 0 && !IsBulletStyle(styleName)
+            ? "-" + _style.CounterStyles.RenderCore(styleName, -value)
+            : _style.CounterStyles.RenderCore(styleName, value);
+
+    private static bool IsBulletStyle(string styleName)
+        => styleName.ToLowerInvariant() is "disc" or "circle" or "square";
+
+    /// <summary>
+    /// CSS Lists 3 §4.1: applies the counter-reset, counter-increment and
+    /// counter-set of <paramref name="style"/>, in that order, with the
+    /// implicit <c>list-item</c> changes of a list item and of HTML's
+    /// <c>ol start</c>, <c>ol reversed</c> and <c>li value</c>.
+    /// <paramref name="element"/> is null for a pseudo-element.
+    /// </summary>
+    private void ApplyCounters(Element? element, ComputedStyle style, string display)
+    {
+        if (CssCounters.TryParse(style.Get(PropertyId.CounterReset), 0, out var resets))
+        {
+            foreach (var reset in resets)
+            {
+                var value = reset.Name == ListItemCounter && IsHtml(element, "ol") ? OrderedListStart(element!) : reset.Value;
+                _counters.Reset(reset.Name, value);
+            }
+        }
+
+        CssCounters.TryParse(style.Get(PropertyId.CounterIncrement), 1, out var increments);
+        foreach (var increment in increments)
+        {
+            _counters.Increment(increment.Name, increment.Value);
+        }
+
+        if (display == "list-item" && !increments.Any(increment => increment.Name == ListItemCounter))
+        {
+            var reversed = element?.ParentNode is Element parent && IsHtml(parent, "ol") && parent.HasAttribute("reversed");
+            _counters.Increment(ListItemCounter, reversed ? -1 : 1);
+        }
+
+        if (CssCounters.TryParse(style.Get(PropertyId.CounterSet), 0, out var sets))
+        {
+            foreach (var set in sets)
+            {
+                _counters.Set(set.Name, set.Value);
+            }
+        }
+
+        if (IsHtml(element, "li") && TryParseInt(element!.GetAttribute("value"), out var itemValue))
+        {
+            _counters.Set(ListItemCounter, itemValue);
+        }
+    }
+
+    private const string ListItemCounter = "list-item";
+
+    /// <summary>HTML §4.4.5: the <c>list-item</c> value an <c>ol</c> resets to,
+    /// one step before its first item's number.</summary>
+    private static int OrderedListStart(Element list)
+    {
+        var reversed = list.HasAttribute("reversed");
+        if (TryParseInt(list.GetAttribute("start"), out var start))
+        {
+            return reversed ? start + 1 : start - 1;
+        }
+
+        if (!reversed)
+        {
+            return 0;
+        }
+
+        var items = 0;
+        for (var child = list.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element item && IsHtml(item, "li"))
+            {
+                items++;
+            }
+        }
+
+        return items + 1;
+    }
+
+    private static bool IsHtml(Element? element, string localName)
+        => element is { Namespace: Element.HtmlNamespace } && string.Equals(element.LocalName, localName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// CSS Lists 3 §3: gives a <c>display: list-item</c> box its marker. The
+    /// <c>::marker</c> style decides it: its <c>content</c> replaces the
+    /// marker, else a loaded <c>list-style-image</c> shows, else the
+    /// <c>list-style-type</c> renders the <c>list-item</c> counter.
+    /// </summary>
+    private void AppendListMarker(Element element, ComputedStyle style, Box.Box box)
+    {
+        if (ResolveMarker(element, style) is not var (markerStyle, content))
         {
             return;
         }
 
-        // The marker is rendered through the normal text path. A trailing space
-        // separates the marker from the item's content for `inside` markers and
-        // mirrors the visual gap browsers leave for `outside`.
-        var markerBox = new TextBox(marker + " ", style);
-        // Prepend so the marker leads the item's content.
-        box.Children.Insert(0, markerBox);
-        markerBox.Parent = box;
+        var position = style.Get(PropertyId.ListStylePosition) is CssKeyword { Name: "inside" }
+            ? MarkerPosition.Inside
+            : MarkerPosition.Outside;
+        // A shape or image inside marker is an atomic inline.
+        if (position == MarkerPosition.Inside && content is not MarkerContent.Text)
+        {
+            markerStyle = markerStyle.WithOverrides(new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword("inline-block") });
+        }
+
+        box.AppendChild(new MarkerBox(markerStyle, position, content));
     }
 
-    /// <summary>
-    /// The 1-based ordinal for a list item: its index among preceding
-    /// <c>display: list-item</c> siblings, offset by an <c>&lt;ol start&gt;</c>
-    /// base, and overridden outright by an <c>&lt;li value&gt;</c> attribute.
-    /// </summary>
-    private static int ListItemOrdinal(Element element)
+    /// <summary>The <c>::marker</c> style and content of list item <paramref name="element"/>, or null when it has no marker.</summary>
+    private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style)
     {
-        if (TryParseInt(element.GetAttribute("value"), out var explicitValue))
+        var markerStyle = _style.ComputeMarkerPseudoElement(element, style);
+        markerStyle = StyleEngine.LimitToMarkerProperties(_style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle), style);
+        var content = markerStyle.Get(PropertyId.Content) switch
         {
-            return explicitValue;
-        }
+            CssKeyword { Name: "normal" } => ImageMarker(markerStyle) ?? TypeMarker(markerStyle),
+            CssKeyword { Name: "none" } => null,
+            var value => ContentText(value) is { } text ? new MarkerContent.Text(text) : null,
+        };
 
-        var start = 1;
-        if (element.ParentNode is Element parent &&
-            string.Equals(parent.LocalName, "ol", StringComparison.OrdinalIgnoreCase) &&
-            TryParseInt(parent.GetAttribute("start"), out var s))
-        {
-            start = s;
-        }
-
-        var index = 0;
-        for (var sibling = element.ParentNode?.FirstChild; sibling is not null; sibling = sibling.NextSibling)
-        {
-            if (sibling is not Element sib)
-            {
-                continue;
-            }
-
-            if (!IsListItem(sib))
-            {
-                continue;
-            }
-            // A preceding sibling with its own value attribute resets the count
-            // is a refinement we skip; per the WP, ordinal = sibling index.
-            if (sib == element)
-            {
-                return start + index;
-            }
-
-            index++;
-        }
-        return start + index;
+        return content is null ? null : (markerStyle, content);
     }
 
-    private static bool IsListItem(Element element)
-        => string.Equals(element.LocalName, "li", StringComparison.OrdinalIgnoreCase);
+    private MarkerContent? TypeMarker(ComputedStyle style) => style.Get(PropertyId.ListStyleType) switch
+    {
+        CssString symbol => new MarkerContent.Text(symbol.Value),
+        CssKeyword { Name: var name } when name.Equals("none", StringComparison.OrdinalIgnoreCase) => null,
+        // A bullet does not read the counter, so a page of bullet lists needs no recount.
+        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStyles),
+        CssKeyword keyword => ListMarker.Render(keyword.Name, _counters.Value(ListItemCounter), _style.CounterStyles),
+        _ => new MarkerContent.Symbol(MarkerSymbol.Disc),
+    };
+
+    /// <summary>The <c>list-style-image</c> marker, or null while it is not
+    /// loaded or failed. A gradient has no natural size, so it is a 1em square.</summary>
+    private MarkerContent? ImageMarker(ComputedStyle style)
+    {
+        var images = CssBackground.ParseImages(style.Get(PropertyId.ListStyleImage));
+        var image = images.Length > 0 ? images[0] : null;
+        if (image is BackgroundImage.ImageSet { Options: [var first, ..] })
+        {
+            image = first.Image;
+        }
+
+        switch (image)
+        {
+            case BackgroundImage.Gradient gradient:
+                return new MarkerContent.Gradient(gradient.Value, Block.BlockLayout.ToPx(style.GetLength(PropertyId.FontSize)));
+            case BackgroundImage.Url url when _images.TryResolveUrl(url.Value, out var decoded) && decoded.Width > 0 && decoded.Height > 0:
+                var resolution = url.Resolution > 0 ? url.Resolution : 1;
+                return new MarkerContent.Image(decoded, decoded.Width / resolution, decoded.Height / resolution);
+            default:
+                return null;
+        }
+    }
 
     private static bool TryParseInt(string? raw, out int value)
         => int.TryParse((raw ?? string.Empty).Trim(), System.Globalization.NumberStyles.Integer,
@@ -1637,5 +1810,178 @@ internal sealed class BoxTreeBuilder
             System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 0
             ? value
             : null;
+    }
+
+    /// <summary>True once this builder read a counter value.</summary>
+    public bool CountersRead => _counters.WasRead;
+
+    /// <summary>
+    /// Recomputes every counter over the retained tree under
+    /// <paramref name="rootBox"/> in document order, as a build would, and
+    /// updates in place each marker and <c>::before</c>/<c>::after</c> text
+    /// whose value changed, adding it to <paramref name="changed"/>. Builds no
+    /// boxes. Returns false when a counter change needs a box created or
+    /// removed, or the retained tree does not map an element.
+    /// </summary>
+    public bool RecountCounters(Box.Box rootBox, List<Box.Box> changed)
+    {
+        if (rootBox.Element is not { } root || rootBox.Style is not { } rootStyle)
+        {
+            return false;
+        }
+
+        var live = new HashSet<Box.Box>(ReferenceEqualityComparer.Instance);
+        CollectBoxes(rootBox, live);
+        var cache = new CascadeCache();
+        _counters = new CounterScopes();
+        ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
+        _counters.EnterChildren();
+        return RecountChildren(root, live, cache, changed);
+    }
+
+    private static void CollectBoxes(Box.Box box, HashSet<Box.Box> live)
+    {
+        live.Add(box);
+        foreach (var child in box.Children)
+        {
+            CollectBoxes(child, live);
+        }
+    }
+
+    private bool RecountChildren(Node parent, HashSet<Box.Box> live, CascadeCache cache, List<Box.Box> changed)
+    {
+        foreach (var child in FlatTree.Children(parent))
+        {
+            if (child is Element element && !RecountElement(element, live, cache, changed))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Mirrors the counter order of BuildElementInto and BuildElementBoxes.
+    private bool RecountElement(Element element, HashSet<Box.Box> live, CascadeCache cache, List<Box.Box> changed)
+    {
+        var box = _elementMap is not null && _elementMap.TryGetValue(element, out var mapped) && live.Contains(mapped) ? mapped : null;
+        var style = box?.Style ?? Compute(element, cache);
+        var display = DisplayKeyword(style);
+        if (display == "none")
+        {
+            return true;
+        }
+
+        ApplyCounters(element, style, display);
+        _counters.EnterChildren();
+        try
+        {
+            if (display == "contents")
+            {
+                return RecountChildren(element, live, cache, changed);
+            }
+
+            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "canvas")
+            {
+                return true;
+            }
+
+            if (box is null)
+            {
+                return false;
+            }
+
+            if (display == "list-item" && !RecountMarker(element, style, box, changed))
+            {
+                return false;
+            }
+
+            if (!RecountPseudoElement(element, style, box, PseudoElement.Before, changed))
+            {
+                return false;
+            }
+
+            if (element.LocalName is not ("select" or "textarea") && !RecountChildren(element, live, cache, changed))
+            {
+                return false;
+            }
+
+            return RecountPseudoElement(element, style, box, PseudoElement.After, changed);
+        }
+        finally
+        {
+            _counters.ExitChildren();
+        }
+    }
+
+    private bool RecountMarker(Element element, ComputedStyle style, Box.Box box, List<Box.Box> changed)
+    {
+        var resolved = ResolveMarker(element, style);
+        var marker = box.IsInlineSplitPiece ? null : ExistingMarker(box);
+        switch (resolved, marker)
+        {
+            case (null, null):
+                return true;
+            case ({ Content: MarkerContent.Text text }, { Content: MarkerContent.Text }):
+                if (marker.UpdateText(text.Value))
+                {
+                    changed.Add(marker);
+                }
+
+                return true;
+            case ({ } now, { } old):
+                return now.Content == old.Content;
+            default:
+                return false;
+        }
+    }
+
+    private bool RecountPseudoElement(Element element, ComputedStyle style, Box.Box box, PseudoElement pseudo, List<Box.Box> changed)
+    {
+        var text = ResolvePseudoElement(element, style, pseudo)?.Text;
+        var generated = box.IsInlineSplitPiece ? null : FindGenerated(box, pseudo);
+        if (text is null)
+        {
+            return generated is null;
+        }
+
+        if (generated is not { Children: [TextBox label] })
+        {
+            return false;
+        }
+
+        if (label.Text != text)
+        {
+            label.Text = text;
+            label.Fragments.Clear();
+            changed.Add(label);
+        }
+
+        return true;
+    }
+
+    // A generated box is a child of its element's box or of one of its anonymous blocks.
+    private static Box.Box? FindGenerated(Box.Box box, PseudoElement pseudo)
+    {
+        foreach (var child in box.Children)
+        {
+            if (child.GeneratedFor == pseudo)
+            {
+                return child;
+            }
+
+            if (child.Kind == BoxKind.AnonymousBlock)
+            {
+                foreach (var grandchild in child.Children)
+                {
+                    if (grandchild.GeneratedFor == pseudo)
+                    {
+                        return grandchild;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 }

@@ -261,9 +261,11 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` go to the same EventTarget impl.
 
         // 5) B5-3: optional fetch + XHR install when an HTTP client is supplied.
+        BeaconBinding.Install(runtime, IdlInterfaces.ExistingPrototype(realm, "Navigator"), document, state.Keepalive, options.HttpClient);
         if (options.HttpClient is { } httpClient)
         {
             FetchBinding.Install(runtime, httpClient, document);
+            FetchBinding.UseKeepaliveGroup(realm, state.Keepalive);
             XhrBinding.Install(runtime, httpClient, document);
             WebSocketBinding.Install(runtime, httpClient, document);
         }
@@ -620,8 +622,6 @@ public static class WindowBinding
         // The pinned IDL has no WebDriver or Beacon fragment for the generator to read.
         EventTargetBinding.DefineAccessor(realm, prototype, "webdriver", (thisValue, _) =>
             JsValue.Boolean(IdlMarshal.Receiver<Hosting.WindowNavigator>(realm, thisValue, "Navigator", "webdriver").Webdriver));
-        // sendBeacon has no background send: it reports that nothing was queued.
-        EventTargetBinding.DefineMethod(realm, prototype, "sendBeacon", (_, _) => JsValue.False, length: 2);
 
         // HTML "navigator compatibility mode": taintEnabled() and oscpu exist only in Gecko
         // mode, a condition the generator cannot express.
@@ -787,11 +787,13 @@ public static class WindowBinding
         FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
     }
 
-    /// <summary>Dispatches <c>pagehide</c>, then <c>unload</c>.</summary>
+    /// <summary>HTML "unload a document": <c>pagehide</c>, then the visibility state becomes hidden, which fires
+    /// <c>visibilitychange</c> at a visible document, then <c>unload</c>.</summary>
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         FirePageTransition(runtime.Realm, "pagehide");
+        AssociatedDocument(runtime.Realm).UpdateVisibilityState(DocumentVisibilityState.Hidden);
         FireWindowEvent(runtime.Realm, new Event("unload"));
     }
 

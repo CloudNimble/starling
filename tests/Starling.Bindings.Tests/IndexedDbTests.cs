@@ -1154,7 +1154,7 @@ public sealed class IndexedDbTests
     private static WindowState FileWindow(string url, IndexedDbStorage store)
     {
         var history = new SessionHistory();
-        history.Navigate(url);
+        history.Navigate(url, new DocumentRequest.Host());
         return new WindowState(new(), new(), new(), new(), history, store, new(), NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
 }

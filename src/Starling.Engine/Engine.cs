@@ -51,22 +51,23 @@ public sealed partial class StarlingEngine
 
     // A file document has no fetch timing: its page clock starts at zero when the
     // session opens, so local pages run on a deterministic timeline.
-    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, Starling.Net.Http.DocumentFetchTiming? fetchTiming)
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, FetchedDocument fetched)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
         {
-            history.Navigate(documentUrl);
+            history.Navigate(documentUrl, fetched.Request);
         }
         else if (history.Current != documentUrl)
         {
             // Do not expose the previous response's state after a redirect.
-            history.Redirect(documentUrl);
+            history.Redirect(documentUrl, fetched.Request);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming })
+            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
         {
             RequestNavigation = options.NavigationRequested,
+            Keepalive = options.Keepalive?.NewGroup(),
         };
     }
 
@@ -201,7 +202,7 @@ public sealed partial class StarlingEngine
             Result<NavigationResponse, RenderError> loaded;
             using (StarlingTelemetry.Span("engine", "fetch_html"))
             {
-                loaded = await FetchTopLevelDocumentAsync(u, post: null, initiator: null, http, ct).ConfigureAwait(false);
+                loaded = await FetchTopLevelDocumentAsync(u, new DocumentRequest.Host(), userActivation: true, http, ct).ConfigureAwait(false);
             }
 
             if (loaded.IsErr)
@@ -230,7 +231,7 @@ public sealed partial class StarlingEngine
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
+        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -590,7 +591,7 @@ public sealed partial class StarlingEngine
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator: null, options, ct, sharedHttp, onFirstPaint));
+        => PageOnlyAsync(url, LoadDocumentAsync(url, new DocumentRequest.Host(), userActivation: true, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
@@ -611,8 +612,12 @@ public sealed partial class StarlingEngine
         ArgumentNullException.ThrowIfNull(post);
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint));
+        var request = RequestOf(initiator) with { Post = new PostResource(post.Body, post.ContentType) };
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
     }
+
+    private static DocumentRequest.Page RequestOf(NavigationInitiator initiator) =>
+        new(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy);
 
     /// <summary>Same as <see cref="LayoutPageAsync"/>, for a GET navigation that a page started, so the
     /// request carries the page's referrer.</summary>
@@ -622,18 +627,31 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, post: null, initiator, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, RequestOf(initiator), initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    /// <summary>Loads <paramref name="url"/> again with the request its history entry keeps, as the host's back,
+    /// forward and reload controls do.</summary>
+    internal Task<Result<LaidOutPage, RenderError>> LayoutHistoryEntryAsync(
+        string url, DocumentRequest request, RenderOptions options, StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, userActivation: true, options, ct, sharedHttp, onFirstPaint));
     }
 
     /// <summary>Loads a top-level navigation for <see cref="PageSession"/>. A 204 or 205 response
-    /// and a download leave the current document, and the result says which happened. The
-    /// initiator is the document that started the navigation, or null when the host did.</summary>
+    /// and a download leave the current document, and the result says which happened. The request names who
+    /// requests the document, with the referrer, policy and POST resource to send. userActivation is true when
+    /// the user started the navigation, through the host or a page.</summary>
     internal Task<Result<DocumentLoad, RenderError>> NavigateDocumentAsync(
-        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, StarlingHttpClient sharedHttp,
+        string url, DocumentRequest request, bool userActivation, RenderOptions options, StarlingHttpClient sharedHttp,
         Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return LoadDocumentAsync(url, post, initiator, options, ct, sharedHttp, onFirstPaint);
+        return LoadDocumentAsync(url, request, userActivation, options, ct, sharedHttp, onFirstPaint);
     }
 
     // The page APIs have no result for a navigation that keeps the current document.
@@ -685,7 +703,7 @@ public sealed partial class StarlingEngine
     }
 
     private async Task<Result<DocumentLoad, RenderError>> LoadDocumentAsync(
-        string url, FormPost? post, NavigationInitiator? initiator, RenderOptions options, CancellationToken ct,
+        string url, DocumentRequest request, bool userActivation, RenderOptions options, CancellationToken ct,
         StarlingHttpClient? sharedHttp,
         Action<LaidOutPage>? onFirstPaint)
     {
@@ -723,7 +741,7 @@ public sealed partial class StarlingEngine
         Result<NavigationResponse, RenderError> fetched;
         try
         {
-            fetched = await FetchTopLevelDocumentAsync(parsed.Value, post, initiator, http, ct).ConfigureAwait(false);
+            fetched = await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -779,8 +797,9 @@ public sealed partial class StarlingEngine
             // Relative resource URLs resolve against the post-redirect URL.
             var u = fetched.FinalUrl;
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched.Timing);
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
             var doc = CreateDocument(fetched.Source, u);
+            doc.InitializeVisibilityState(options.Visibility);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -1537,7 +1556,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, scriptFetcher.Client.ReferrerPolicy.Value, localFiles, token),
+            Fetcher: scriptFetcher.FetchSourceAsync,
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
@@ -1608,7 +1627,11 @@ public sealed partial class StarlingEngine
             links.OnConnected(node);
             inner.OnScriptElementConnected(node);
         };
-        document.ResourceAttributeChanged = links.OnAttributeChanged;
+        document.ResourceAttributeChanged = (element, name) =>
+        {
+            DocumentReferrers.MetaAttributeChanged(element, name);
+            links.OnAttributeChanged(element, name);
+        };
         links.QueueParserLinks(document);
 
         // The parser-inserted scripts run as if the parser were still at work.
@@ -2334,6 +2357,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
+
+    /// <summary>The host's visibility, which a new document starts with.</summary>
+    internal DocumentVisibilityState Visibility { get; init; }
+
+    /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
+    internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

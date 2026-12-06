@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Animations;
@@ -9,6 +11,7 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Svg;
 using Starling.Css.Tokenizer;
 using Starling.Css.Transforms;
 using Starling.Css.UserAgent;
@@ -1563,11 +1566,93 @@ public sealed class StyleEngine
             : null;
     }
 
+    /// <summary>
+    /// The style of <paramref name="element"/>'s <c>::marker</c>. It exists
+    /// without a <c>content</c> rule, and only the properties CSS Pseudo 4
+    /// §3.2 allows on a marker take values from its rules; the rest inherit
+    /// from the list item or take their initial values.
+    /// </summary>
+    public ComputedStyle ComputeMarkerPseudoElement(Element element, ComputedStyle elementStyle, SelectorMatchContext? baseContext = null)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(elementStyle);
+
+        var b = baseContext ?? InteractionContext ?? SelectorMatchContext.Default;
+        var pseudoContext = new SelectorMatchContext
+        {
+            HoveredElement = b.HoveredElement,
+            ActiveElement = b.ActiveElement,
+            FocusedElement = b.FocusedElement,
+            TargetElement = b.TargetElement,
+            ScopeElement = b.ScopeElement,
+            DocumentUrl = b.DocumentUrl,
+            VisitedHrefs = b.VisitedHrefs,
+            PseudoElement = PseudoElement.Marker,
+        };
+        var tree = element.GetRootNode(default) as ShadowRoot;
+        var cascaded = Compute(element, parentStyle: elementStyle, tree, pseudoContext, validation: null);
+        return LimitToMarkerProperties(cascaded, elementStyle);
+    }
+
+    /// <summary><paramref name="style"/> with every property a marker does
+    /// not accept reset to what it inherits from <paramref name="itemStyle"/>
+    /// or its initial value.</summary>
+    public static ComputedStyle LimitToMarkerProperties(ComputedStyle style, ComputedStyle itemStyle)
+    {
+        var allowed = new Dictionary<PropertyId, CssValue>();
+        foreach (var id in MarkerProperties)
+        {
+            allowed[id] = style.Get(id);
+        }
+
+        return itemStyle.ForAnonymousChild().WithOverrides(allowed);
+    }
+
+    private static readonly PropertyId[] MarkerProperties =
+    [
+        PropertyId.Color, PropertyId.FontFamily, PropertyId.FontSize, PropertyId.FontStyle, PropertyId.FontWeight,
+        PropertyId.FontStretch, PropertyId.FontFeatureSettings, PropertyId.WhiteSpace, PropertyId.Content,
+        PropertyId.Direction, PropertyId.UnicodeBidi,
+    ];
+
+    /// <summary>
+    /// Whether an author rule targets <paramref name="pseudo"/> of
+    /// <paramref name="element"/>. A highlight pseudo-element such as
+    /// <c>::selection</c> that no author rule styles keeps the user agent's
+    /// default highlight.
+    /// </summary>
+    public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        var b = InteractionContext ?? SelectorMatchContext.Default;
+        var context = new SelectorMatchContext
+        {
+            HoveredElement = b.HoveredElement,
+            ActiveElement = b.ActiveElement,
+            FocusedElement = b.FocusedElement,
+            TargetElement = b.TargetElement,
+            ScopeElement = b.ScopeElement,
+            DocumentUrl = b.DocumentUrl,
+            VisitedHrefs = b.VisitedHrefs,
+            PseudoElement = pseudo,
+        };
+        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly: true);
+    }
+
     private bool HasMatchingPseudoContentDeclaration(
         Element element,
         PseudoElement pseudo,
         ShadowRoot? tree,
         SelectorMatchContext context)
+        => HasMatchingPseudoRule(element, pseudo, tree, context, contentOnly: true, authorOnly: false);
+
+    private bool HasMatchingPseudoRule(
+        Element element,
+        PseudoElement pseudo,
+        ShadowRoot? tree,
+        SelectorMatchContext context,
+        bool contentOnly,
+        bool authorOnly)
     {
         var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
         var selectorScratchSeen = new HashSet<int>();
@@ -1576,7 +1661,8 @@ public sealed class StyleEngine
         foreach (var sheet in _documentSheets)
         {
             if ((tree is null || sheet.Origin != StyleOrigin.Author)
-                && SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                && (!authorOnly || sheet.Origin == StyleOrigin.Author)
+                && SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
             {
                 return true;
             }
@@ -1586,7 +1672,7 @@ public sealed class StyleEngine
         {
             foreach (var sheet in treeScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1598,7 +1684,7 @@ public sealed class StyleEngine
             var hostContext = context.WithShadowHost(element);
             foreach (var sheet in hostedScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, hostContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, hostContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1608,11 +1694,12 @@ public sealed class StyleEngine
         return false;
     }
 
-    private bool SheetDeclaresPseudoContent(
+    private bool SheetMatchesPseudo(
         StyleSheet sheet,
         Element element,
         PseudoElement pseudo,
         SelectorMatchContext context,
+        bool contentOnly,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
         HashSet<int> selectorScratchSeen)
     {
@@ -1621,7 +1708,7 @@ public sealed class StyleEngine
             return false;
         }
 
-        sheetIndex.ContentSelectors.GetCandidates(
+        (contentOnly ? sheetIndex.ContentSelectors : sheetIndex.Selectors).GetCandidates(
             element,
             selectorScratch,
             selectorScratchSeen,
@@ -1795,10 +1882,14 @@ public sealed class StyleEngine
                 }
             }
 
-            if (best is not null)
+            // CSS Cascade 5 §7.3.3, §7.3.4: revert and revert-layer roll back
+            // custom properties like any other property.
+            while (best is not null && RevertKeyword(best.Value) is { } revert)
             {
-                customWinners[kvp.Key] = best.Value;
+                best = RollBack(kvp.Value, best, layerOnly: revert == "revert-layer");
             }
+
+            customWinners[kvp.Key] = best?.Value ?? UnsetTokens;
         }
 
         // Custom properties compute first: every other property may read them.
@@ -1816,8 +1907,8 @@ public sealed class StyleEngine
         // computed `writing-mode` + `direction` (CSS Writing Modes §6), so
         // resolve those first, then copy each logical bucket's candidates into
         // its physical bucket and drop the logical bucket.
-        var writingMode = ResolveKeywordEarly(PropertyId.WritingMode, allCandidates, parentStyle, "horizontal-tb", ref substitution);
-        var direction = ResolveKeywordEarly(PropertyId.Direction, allCandidates, parentStyle, "ltr", ref substitution);
+        var writingMode = ResolveKeywordEarly(PropertyId.WritingMode, allCandidates, parentStyle, "horizontal-tb", element, ref substitution);
+        var direction = ResolveKeywordEarly(PropertyId.Direction, allCandidates, parentStyle, "ltr", element, ref substitution);
         MergeLogicalIntoPhysical(allCandidates, BuildLogicalToPhysical(writingMode, direction));
 
         // Pick winners for each property.
@@ -1859,9 +1950,15 @@ public sealed class StyleEngine
             values[(int)property] = value;
         }
 
-        var (rootFontPx, lengthContext) = ResolveLengths(values, parentStyle, element);
+        var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
 
-        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx, LengthContext = lengthContext };
+        var style = new ComputedStyle(values, customProperties)
+        {
+            RootFontSizePx = rootFontPx,
+            RootLineHeightPx = rootLineHeightPx,
+            LengthContext = lengthContext,
+            FontSizeContext = fontSizeContext,
+        };
         if (t_containerRead is { } read)
         {
             t_containerRead = null;
@@ -1880,10 +1977,11 @@ public sealed class StyleEngine
     /// <see cref="CssCalc"/> trees to literals where possible. Percentages are
     /// left symbolic — they resolve at layout time against the containing block.
     /// </summary>
-    /// <returns>The px value <c>rem</c> resolves to in this element's
-    /// descendants, which is the root element's computed font size, and the
-    /// context that resolved this element's lengths.</returns>
-    private (double RootFontPx, CssResolutionContext Context) ResolveLengths(
+    /// <returns>The px values <c>rem</c> and <c>rlh</c> resolve to in this
+    /// element's descendants, which are the root element's computed font size
+    /// and line height, the context that resolved this element's lengths,
+    /// and the one that resolved its font size.</returns>
+    private (double RootFontPx, double RootLineHeightPx, CssResolutionContext Context, CssResolutionContext FontSizeContext) ResolveLengths(
         CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
@@ -1895,6 +1993,11 @@ public sealed class StyleEngine
         // font size; everywhere else it uses the root's computed font size.
         var inheritedRootFontPx = parentStyle?.RootFontSizePx ?? 16d;
 
+        // lh in font-size and line-height refers to the parent's line height,
+        // and rlh in the root element to the initial one.
+        var parentLineHeightPx = parentStyle?.LengthContext.LineHeightPx ?? CssResolutionContext.Default.LineHeightPx;
+        var inheritedRootLineHeightPx = parentStyle?.RootLineHeightPx ?? CssResolutionContext.Default.RootLineHeightPx;
+
         var recordRead = ContainerSizeReads is not null;
         var container = ResolveContainerSize(element);
         var fontSize = values[(int)PropertyId.FontSize];
@@ -1904,11 +2007,12 @@ public sealed class StyleEngine
             recordRead = false;
         }
 
-        var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, inheritedRootFontPx, container);
+        var fontSizeContext = FontSizeContext(parentFontPx, inheritedRootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, container);
+        var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, fontSizeContext);
         values[(int)PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
 
         var rootFontPx = parentStyle is null ? fontPx : inheritedRootFontPx;
-        var ctx = BuildResolutionContext(fontPx, rootFontPx, values, container);
+        var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, values, container);
 
         foreach (var property in PropertyRegistry.All)
         {
@@ -1923,11 +2027,11 @@ public sealed class StyleEngine
                 recordRead = false;
             }
 
-            values[(int)property] = CssCalcResolver.Resolve(values[(int)property], ctx);
+            values[(int)property] = CssCalcResolver.Resolve(values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
         }
 
         ComputeTransforms(values);
-        return (rootFontPx, ctx);
+        return (rootFontPx, parentStyle is null ? ctx.LineHeightPx : inheritedRootLineHeightPx, ctx, fontSizeContext);
     }
 
     private static readonly PropertyId[] TransformListProperties =
@@ -1948,18 +2052,24 @@ public sealed class StyleEngine
         }
     }
 
-    private CssResolutionContext BuildResolutionContext(double fontPx, double rootFontPx, CssValue[] values, (double Width, double Height) container)
+    /// <summary>
+    /// The context for the element's lengths, whose <c>lh</c> is the
+    /// element's own line height, and the context for <c>line-height</c>
+    /// itself, whose <c>lh</c> is the parent's.
+    /// </summary>
+    private (CssResolutionContext Lengths, CssResolutionContext LineHeight) BuildResolutionContext(
+        double fontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, CssValue[] values, (double Width, double Height) container)
     {
         var family = ExtractFontFamily(values);
         var style = ExtractFontStyle(values);
         var weight = ExtractFontWeight(values);
         var metrics = FontMetrics.Resolve(family, fontPx, style, weight, ExtractOpticalSize(values, fontPx));
-        return CssResolutionContext.Default with
+        var lineHeightCtx = CssResolutionContext.Default with
         {
             FontSizePx = fontPx,
             RootFontSizePx = rootFontPx,
-            LineHeightPx = fontPx * 1.2,
-            RootLineHeightPx = 16d * 1.2,
+            LineHeightPx = parentLineHeightPx,
+            RootLineHeightPx = rootLineHeightPx,
             XHeightPx = metrics.XHeightPx,
             CapHeightPx = metrics.CapHeightPx,
             ZeroAdvancePx = metrics.ZeroAdvancePx,
@@ -1974,6 +2084,26 @@ public sealed class StyleEngine
             DynamicViewportHeightPx = _mediaContext.ViewportHeightPx,
             ContainerWidthPx = container.Width,
             ContainerHeightPx = container.Height,
+        };
+
+        var lineHeightPx = LineHeightPx(values[(int)PropertyId.LineHeight], fontPx, metrics.NormalLineHeightPx, lineHeightCtx);
+        return (lineHeightCtx with { LineHeightPx = lineHeightPx }, lineHeightCtx);
+    }
+
+    /// <summary>
+    /// CSS Inline 3 §4.2: the line height in px that <c>lh</c> names. A
+    /// number or percentage scales the font size, and <c>normal</c> uses the
+    /// font's metrics as layout does.
+    /// </summary>
+    private static double LineHeightPx(CssValue? lineHeight, double fontPx, double normalPx, CssResolutionContext ctx)
+    {
+        var resolved = lineHeight is null or CssKeyword ? lineHeight : CssCalcResolver.Resolve(lineHeight, ctx with { PercentageBasisPx = fontPx });
+        return resolved switch
+        {
+            CssLength { Unit: CssLengthUnit.Px } length => length.Value,
+            CssNumber number => number.Value * fontPx,
+            CssPercentage percentage => percentage.Value / 100 * fontPx,
+            _ => normalPx,
         };
     }
 
@@ -2112,14 +2242,13 @@ public sealed class StyleEngine
 
     // CSS Containment 3 §5.1: cq* units in font-size resolve against the
     // element's query container, like every other property.
-    private double ResolveFontSizeValue(CssValue value, double parentFontPx, double rootFontPx, (double Width, double Height) container)
-    {
-        var ctx = CssResolutionContext.Default with
+    private CssResolutionContext FontSizeContext(double parentFontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, (double Width, double Height) container)
+        => CssResolutionContext.Default with
         {
             FontSizePx = parentFontPx,
             RootFontSizePx = rootFontPx,
-            LineHeightPx = parentFontPx * 1.2,
-            RootLineHeightPx = 16d * 1.2,
+            LineHeightPx = parentLineHeightPx,
+            RootLineHeightPx = rootLineHeightPx,
             XHeightPx = parentFontPx * 0.5,
             CapHeightPx = parentFontPx * 0.7,
             ZeroAdvancePx = parentFontPx * 0.5,
@@ -2136,6 +2265,9 @@ public sealed class StyleEngine
             ContainerHeightPx = container.Height,
             PercentageBasisPx = parentFontPx,
         };
+
+    private static double ResolveFontSizeValue(CssValue value, double parentFontPx, CssResolutionContext ctx)
+    {
         var resolved = CssCalcResolver.Resolve(value, ctx);
         return resolved switch
         {
@@ -2573,7 +2705,8 @@ public sealed class StyleEngine
     {
         foreach (var name in s_svgPresentationAttributes)
         {
-            if (element.GetAttribute(name) is not { } value)
+            if (element.GetAttribute(name) is not { } attribute
+                || (name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
             {
                 continue;
             }
@@ -2598,12 +2731,38 @@ public sealed class StyleEngine
         }
     }
 
+    /// <summary>
+    /// CSS Transforms 1 §7.1: the <c>transform</c> attribute keeps the SVG
+    /// transform-list grammar, so its functions map to CSS <c>matrix()</c>
+    /// functions. Null when the attribute is in error.
+    /// </summary>
+    private static string? TransformAttributeAsCss(string attribute)
+    {
+        if (SvgTransformList.ParseTransformList(attribute) is not { } list)
+        {
+            return null;
+        }
+
+        if (list.Count == 0)
+        {
+            return "none";
+        }
+
+        var text = new StringBuilder();
+        foreach (var f in list)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"matrix({f.A:R},{f.B:R},{f.C:R},{f.D:R},{f.E:R},{f.F:R}) ");
+        }
+
+        return text.ToString();
+    }
+
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
 
     // Below every layer index and the unlayered index, so any author rule wins.
     private const int PresentationAttributeLayerIndex = int.MinValue;
 
-    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color"];
+    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color", "transform"];
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,
@@ -2643,34 +2802,6 @@ public sealed class StyleEngine
                 continue;
             }
 
-            // `all: <wide-keyword>` — expand to every property.
-            if (declaration.Name.Equals("all", StringComparison.OrdinalIgnoreCase) &&
-                TryParseWideKeyword(declaration.Value, out var allKeyword))
-            {
-                foreach (var p in PropertyRegistry.All)
-                {
-                    var candidate = new CascadedValue(
-                        new CssKeyword(allKeyword),
-                        declaration.Important,
-                        origin,
-                        inline,
-                        specificity,
-                        currentOrder,
-                        layerIndex,
-                        layerPath)
-                    {
-                        ContextRank = contextRank,
-                    };
-                    if (!candidates.TryGetValue(p, out var list))
-                    {
-                        candidates[p] = list = new List<CascadedValue>();
-                    }
-
-                    list.Add(candidate);
-                }
-                continue;
-            }
-
             // A sheet's declarations outlive this compute and parse the same way
             // for every element they match. An inline style is parsed per call.
             var parsedDeclarations = inline
@@ -2705,22 +2836,6 @@ public sealed class StyleEngine
     private static PropertyDeclaration[] ParseDeclaration(CssDeclaration declaration)
         => [.. PropertyRegistry.Parse(declaration)];
 
-    private static bool TryParseWideKeyword(IReadOnlyList<CssComponentValue> values, out string keyword)
-    {
-        keyword = string.Empty;
-        var first = values.FirstOrDefault(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace });
-        if (first is CssTokenValue { Token.Type: CssTokenType.Ident } tok)
-        {
-            var name = tok.Token.Value.ToLowerInvariant();
-            if (name is "initial" or "inherit" or "unset" or "revert" or "revert-layer")
-            {
-                keyword = name;
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static CssValue ResolveSpecialKeywords(
         CascadedValue cascaded,
         PropertyId property,
@@ -2746,9 +2861,9 @@ public sealed class StyleEngine
             case CssKeyword { Name: "inherit" or "unset" }:
                 return DefaultForProperty(property, parentStyle);
             case CssKeyword { Name: "revert" }:
-                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, sameOriginOnly: false, ref substitution);
+                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, layerOnly: false, ref substitution);
             case CssKeyword { Name: "revert-layer" }:
-                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, sameOriginOnly: true, ref substitution);
+                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, layerOnly: true, ref substitution);
             default:
                 return value;
         }
@@ -2756,60 +2871,90 @@ public sealed class StyleEngine
 
     private static readonly CssKeyword UnsetKeyword = new("unset");
 
+    private static readonly IReadOnlyList<CssComponentValue> UnsetTokens =
+        [new CssTokenValue(new CssToken(CssTokenType.Ident, "unset"))];
+
+    // "revert" or "revert-layer" when the value is only that keyword.
+    private static string? RevertKeyword(IReadOnlyList<CssComponentValue> value)
+    {
+        string? keyword = null;
+        foreach (var component in value)
+        {
+            switch (component)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    continue;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when keyword is null
+                    && (ident.Equals("revert", StringComparison.OrdinalIgnoreCase) || ident.Equals("revert-layer", StringComparison.OrdinalIgnoreCase)):
+                    keyword = ident.ToLowerInvariant();
+                    continue;
+                default:
+                    return null;
+            }
+        }
+
+        return keyword;
+    }
+
     private static CssValue ResolveRevert(
         PropertyId property,
         CascadedValue current,
         ComputedStyle? parentStyle,
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
         Element element,
-        bool sameOriginOnly,
+        bool layerOnly,
         ref ArbitrarySubstitution.Scope substitution)
     {
-        if (!allCandidates.TryGetValue(property, out var list))
+        if (!allCandidates.TryGetValue(property, out var list)
+            || RollBack(list, current, layerOnly) is not { } previous)
         {
             return DefaultForProperty(property, parentStyle);
         }
 
-        CascadedValue? best = null;
-        foreach (var cand in list)
-        {
-            if (sameOriginOnly)
-            {
-                // revert-layer: same origin, earlier layer (or different importance).
-                if (cand.Origin != current.Origin)
-                {
-                    continue;
-                }
+        return ResolveSpecialKeywords(previous, property, parentStyle, allCandidates, element, ref substitution);
+    }
 
-                if (cand.Important != current.Important)
+    /// <summary>
+    /// The declaration that wins once <paramref name="current"/>'s cascade
+    /// origin, or with <paramref name="layerOnly"/> its cascade layer, is
+    /// removed (CSS Cascade 5 §7.3.3, §7.3.4). Null when nothing is left, where
+    /// <c>revert</c> acts as <c>unset</c>. <c>revert-layer</c> with no earlier
+    /// layer in its origin acts as <c>revert</c>.
+    /// </summary>
+    private static T? RollBack<T>(List<T> candidates, T current, bool layerOnly)
+        where T : class, ICascadeCandidate<T>
+    {
+        if (layerOnly)
+        {
+            T? layerBest = null;
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Origin == current.Origin
+                    && candidate.Important == current.Important
+                    && !candidate.SharesLayerWith(current)
+                    && current.IsStrongerThan(candidate)
+                    && (layerBest is null || candidate.IsStrongerThan(layerBest)))
                 {
-                    continue;
-                }
-                // strictly weaker than current in cascade ordering.
-                if (cand.IsStrongerThan(current) || cand.SameAs(current))
-                {
-                    continue;
+                    layerBest = candidate;
                 }
             }
-            else
+
+            if (layerBest is not null)
             {
-                // revert: previous origin (lower origin rank than current).
-                if (OriginRank(cand.Origin, cand.Important) >= OriginRank(current.Origin, current.Important))
-                {
-                    continue;
-                }
-            }
-            if (best is null || cand.IsStrongerThan(best))
-            {
-                best = cand;
+                return layerBest;
             }
         }
-        if (best is null)
+
+        T? best = null;
+        foreach (var candidate in candidates)
         {
-            return DefaultForProperty(property, parentStyle);
+            if (candidate.Origin < current.Origin && (best is null || candidate.IsStrongerThan(best)))
+            {
+                best = candidate;
+            }
         }
 
-        return ResolveSpecialKeywords(best, property, parentStyle, allCandidates, element, ref substitution);
+        return best;
     }
 
     private static CssValue DefaultForProperty(PropertyId property, ComputedStyle? parentStyle)
@@ -2939,6 +3084,7 @@ public sealed class StyleEngine
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
         ComputedStyle? parentStyle,
         string initial,
+        Element element,
         ref ArbitrarySubstitution.Scope substitution)
     {
         if (allCandidates.TryGetValue(id, out var list) && list.Count > 0)
@@ -2952,10 +3098,8 @@ public sealed class StyleEngine
                 }
             }
 
-            var value = best!.Value is CssPendingSubstitution pending
-                ? ArbitrarySubstitution.Resolve(pending, ref substitution)
-                : best.Value;
-            if (value is CssKeyword k && !IsCssWideKeyword(k.Name))
+            if (ResolveSpecialKeywords(best!, id, parentStyle, allCandidates, element, ref substitution) is CssKeyword k
+                && !IsCssWideKeyword(k.Name))
             {
                 return k.Name;
             }
@@ -3000,11 +3144,15 @@ public sealed class StyleEngine
         Specificity Specificity,
         int Order,
         int LayerIndex,
-        string? LayerPath = null)
+        string? LayerPath = null) : ICascadeCandidate<CascadedValue>
     {
         /// <summary>The nesting of the declaration's tree context among the
         /// contexts that style the element: a larger value is further in.</summary>
         public required int ContextRank { get; init; }
+
+        public bool SharesLayerWith(CascadedValue other)
+            => ContextRank == other.ContextRank && Inline == other.Inline
+                && LayerOrder.Compare(LayerPath, LayerIndex, other.LayerPath, other.LayerIndex) == 0;
 
         public bool IsStrongerThan(CascadedValue other)
         {
@@ -3053,9 +3201,13 @@ public sealed class StyleEngine
         Specificity Specificity,
         int Order,
         int LayerIndex,
-        string? LayerPath = null)
+        string? LayerPath = null) : ICascadeCandidate<CustomPropertyValue>
     {
         public required int ContextRank { get; init; }
+
+        public bool SharesLayerWith(CustomPropertyValue other)
+            => ContextRank == other.ContextRank && Inline == other.Inline
+                && LayerOrder.Compare(LayerPath, LayerIndex, other.LayerPath, other.LayerIndex) == 0;
 
         public bool IsStrongerThan(CustomPropertyValue other)
         {
@@ -3089,6 +3241,17 @@ public sealed class StyleEngine
 
             return Order > other.Order;
         }
+    }
+
+    private interface ICascadeCandidate<in T>
+    {
+        StyleOrigin Origin { get; }
+
+        bool Important { get; }
+
+        bool IsStrongerThan(T other);
+
+        bool SharesLayerWith(T other);
     }
 
     // Tree context ranks of the declarations that style one element: its own

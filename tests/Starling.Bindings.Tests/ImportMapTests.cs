@@ -395,7 +395,7 @@ public sealed class ImportMapTests
             _http.Dispose();
         }
 
-        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
+        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
         {
             var key = url.ToString();
             Fetched.Add(key);
