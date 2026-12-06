@@ -23,6 +23,11 @@ internal static class InlineSvgHitTest
     {
         for (var box = hit; box is not null; box = box.Parent)
         {
+            if (box.BackdropOf is { } owner)
+            {
+                return owner;
+            }
+
             if (box.Element is not { } element)
             {
                 continue;

@@ -111,13 +111,13 @@ public static class HtmlFocus
     private static bool DelegatesFocus(Element element) => element.ShadowRoot is { DelegatesFocus: true };
 
     /// <summary>The focusing steps that dialogs and popovers run. <paramref name="evenIfNotFocusable"/> focuses a
-    /// dialog with nothing focusable inside. Returns true when <paramref name="element"/> holds focus
-    /// afterwards.</summary>
-    internal static bool Focus(Element element, bool evenIfNotFocusable = false)
+    /// dialog with nothing focusable inside. <paramref name="dispatch"/> fires the focus events, directly when
+    /// null. Returns true when <paramref name="element"/> holds focus afterwards.</summary>
+    internal static bool Focus(Element element, bool evenIfNotFocusable = false, Action<EventTarget, Event>? dispatch = null)
     {
         if ((evenIfNotFocusable ? element : FocusableArea(element)) is { } area)
         {
-            RunFocusingSteps(area, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
+            RunFocusingSteps(area, FocusTrigger.Script, default, CaretPlacement.Keep, dispatch ?? EventDispatch.Direct);
         }
 
         return element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element);
@@ -153,7 +153,11 @@ public static class HtmlFocus
             return;
         }
 
-        RunFocusingSteps(DelegatesFocus(target) ? FocusableArea(target) ?? target : target, trigger, default, caret, dispatch);
+        // A host that delegates focus with nothing focusable inside takes no focus.
+        if ((DelegatesFocus(target) ? FocusableArea(target) : target) is { } area)
+        {
+            RunFocusingSteps(area, trigger, default, caret, dispatch);
+        }
     }
 
     /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of

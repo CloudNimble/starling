@@ -92,6 +92,9 @@ public static class UaStyleSheet
           max-width: calc(100% - 6px - 2em);
           max-height: calc(100% - 6px - 2em);
         }
+        ::backdrop { position: fixed; inset: 0; }
+        dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
+        [popover]:popover-open:not(dialog)::backdrop { pointer-events: none !important; background-color: transparent; }
         [popover] {
           position: fixed;
           inset: 0;

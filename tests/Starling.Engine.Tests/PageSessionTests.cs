@@ -1252,7 +1252,6 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("popover.html", """
-            <style>[popover]{margin:0;inset:auto 0 0 auto}#m{inset:auto auto 0 0}</style>
             <button id=open popovertarget=p>open</button>
             <div id=outside>outside</div>
             <div id=p popover><span id=inside>inside</span></div>
@@ -1285,6 +1284,51 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
         (await session.QueryAsync("#m:popover-open")).Should().HaveCount(1);
         (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("open closed open closed");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#close-requests", "6.9.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script", "8.1.4.4")]
+    public async Task Escape_fires_dialog_and_popover_events_as_user_input_with_microtasks_after_each_listener()
+    {
+        using var files = new Pages();
+        var url = files.Write("escape-events.html", """
+            <button id=b>b</button><dialog id=d><button>in</button></dialog><div id=p popover>p</div><p id=log></p>
+            <script>
+            function note(text) { log.textContent += text + ' '; }
+            function watch(target, name) {
+              for (const type of ['cancel', 'beforetoggle']) {
+                target.addEventListener(type, () => { note(name + ':' + type); Promise.resolve().then(() => note('micro')); });
+              }
+            }
+            watch(d, 'd');
+            watch(p, 'p');
+            b.addEventListener('focus', () => note('focus:b'));
+            document.addEventListener('keydown', e => {
+              if (e.key === 'd') { d.showModal(); } else if (e.key === 'p') { p.showPopover(); }
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#b");
+        await session.PressKeyAsync("d");
+        await session.AdvanceAsync();
+        await session.PressKeyAsync("p");
+        await session.AdvanceAsync();
+        var before = await Log(session);
+
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var popoverClosed = (await Log(session))[before.Length..];
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var dialogClosed = (await Log(session))[(before.Length + popoverClosed.Length)..];
+
+        popoverClosed.Trim().Should().Be("p:beforetoggle micro");
+        dialogClosed.Trim().Should().Be("d:cancel micro d:beforetoggle micro focus:b");
+
+        static async Task<string> Log(PageSession session) => (await session.QueryAsync("#log")).Single().Text;
     }
 
     [SpecFact]
@@ -1337,7 +1381,6 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("dialog.html", """
-            <style>dialog{margin:0;inset:auto 0 0 auto}</style>
             <button id=outside>outside</button>
             <button id=openany>open any</button>
             <dialog id=d><button id=inside>inside</button></dialog>

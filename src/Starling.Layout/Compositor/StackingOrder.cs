@@ -76,6 +76,9 @@ public static class StackingOrder
         {
             sink.Add(step);
         }
+
+        // CSS Position 4: the top layer paints last, in its own order.
+        sink.AddRange(collector.TopLayer);
     }
 
     /// <summary>
@@ -122,6 +125,8 @@ public static class StackingOrder
 
         public List<(int Z, int Order, PaintStep<TState> Step)> Positive { get; } = [];
 
+        public List<PaintStep<TState>> TopLayer { get; } = [];
+
         public void PlaceChildren(Box.Box parent, TState childState, Layer<TState> layer)
         {
             // An anonymous block's children are not flex or grid items.
@@ -137,6 +142,12 @@ public static class StackingOrder
         private void Place(Box.Box box, TState state, Layer<TState> layer, bool isItem)
         {
             var step = new PaintStep<TState>(PaintStepKind.OwnContent, box, state);
+            if (box.InTopLayer)
+            {
+                TopLayer.Add(step with { Kind = PaintStepKind.StackingContext });
+                return;
+            }
+
             if (box.Kind is BoxKind.Text)
             {
                 // Text carries its parent's style, except the ::placeholder
