@@ -459,6 +459,11 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getClientRects");
             return ElementGetClientRects(realm, self, thisValue.AsObject);
         });
+        IdlInterfaces.Operation(realm, prototype, "getBoxQuads", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getBoxQuads");
+            return ElementGetBoxQuads(realm, self, args);
+        });
         IdlInterfaces.Operation(realm, prototype, "checkVisibility", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "checkVisibility");
@@ -1271,6 +1276,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
 
