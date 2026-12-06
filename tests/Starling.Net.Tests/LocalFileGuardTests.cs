@@ -62,6 +62,20 @@ public sealed class LocalFileGuardTests
 
     [SpecFact]
     [Spec("fetch", SchemeFetch, "4.3")]
+    public async Task A_failed_read_through_a_link_names_the_url_and_not_the_real_path()
+    {
+        Directory.CreateDirectory(Path.Combine(_site, "hidden-target-dir"));
+        File.CreateSymbolicLink(Path.Combine(_site, "alias.txt"), Path.Combine("hidden-target-dir", "missing.txt"));
+        var url = FileUrl(_site, "alias.txt");
+
+        var read = await Guard(LocalFileAccess.PageDirectory).ReadAsync(url, 1024, CancellationToken.None);
+
+        read.IsErr.Should().BeTrue();
+        read.Error.Should().Contain(url.ToString()).And.NotContain("hidden-target-dir");
+    }
+
+    [SpecFact]
+    [Spec("fetch", SchemeFetch, "4.3")]
     public async Task A_link_loop_is_refused()
     {
         File.CreateSymbolicLink(Path.Combine(_site, "loop-a"), "loop-b");

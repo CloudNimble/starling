@@ -149,7 +149,7 @@ public sealed class LocalFileGuard
                 // leads out of the tree is outside whatever the URL says.
                 if (RealPath.Resolve(url.ToFileSystemPath()) is { } real && RealPath.IsUnder(real, tree.RealRoot))
                 {
-                    return GuardedFetch.ReadRegularFileAsync(real, maxBytes, ct);
+                    return ReadUnderTreeAsync(url, real, maxBytes, ct);
                 }
 
                 return Refused(url, Outside);
@@ -178,6 +178,14 @@ public sealed class LocalFileGuard
             ".txt" => "text/plain",
             _ => null,
         };
+    }
+
+    // The read's own error names the resolved real path, which the page must
+    // not learn, so the error names the requested URL instead.
+    private static async Task<Result<byte[], string>> ReadUnderTreeAsync(StarlingUrl url, string real, int maxBytes, CancellationToken ct)
+    {
+        var file = await GuardedFetch.ReadRegularFileAsync(real, maxBytes, ct).ConfigureAwait(false);
+        return file.IsOk ? file : Result<byte[], string>.Err($"{url} could not be read as a regular file of at most {maxBytes} bytes.");
     }
 
     private static void RequireFile(StarlingUrl url)

@@ -207,19 +207,39 @@ public sealed class LocalFileAccessTests
         (await SettleAsync(session)).Should().Be("TypeError");
     }
 
-    // A frame's import() goes through the page's shared script fetcher, which
+    // Frame script loads go through the page's shared script fetcher, which
     // must still ask the frame's own guard, even after the page cached the file.
     [TestMethod]
-    [DataRow("sandboxed file: frame", DisplayName = "sandboxed file: frame")]
-    [DataRow("http: frame", DisplayName = "http: frame")]
+    [DataRow("sandboxed file: frame", "import()", DisplayName = "sandboxed file: frame, import()")]
+    [DataRow("http: frame", "import()", DisplayName = "http: frame, import()")]
+    [DataRow("sandboxed file: frame", "module script", DisplayName = "sandboxed file: frame, module script")]
+    [DataRow("http: frame", "module script", DisplayName = "http: frame, module script")]
+    [DataRow("sandboxed file: frame", "fetch", DisplayName = "sandboxed file: frame, fetch")]
+    [DataRow("http: frame", "fetch", DisplayName = "http: frame, fetch")]
     [Spec("fetch", SchemeFetch, "4.3")]
-    public async Task A_frame_without_the_grant_cannot_import_a_file_the_page_imported(string kind)
+    public async Task A_frame_without_the_grant_cannot_load_a_file_the_page_imported(string kind, string load)
     {
         var module = new Uri(Path.Combine(_site, "assets", "value.mjs")).AbsoluteUri;
-        var probe = $$"""
-            <script>import({{Js(module)}}).then(function (m) { parent.postMessage('read:' + m.value, '*'); },
-                function (e) { parent.postMessage(e.name, '*'); });</script>
-            """;
+        var script = load switch
+        {
+            "import()" => $$"""
+                import({{Js(module)}}).then(function (m) { parent.postMessage('read:' + m.value, '*'); },
+                    function (e) { parent.postMessage(e.name, '*'); });
+                """,
+            "module script" => $$"""
+                var s = document.createElement('script');
+                s.type = 'module';
+                s.onload = function () { parent.postMessage('read:module', '*'); };
+                s.onerror = function () { parent.postMessage('TypeError', '*'); };
+                s.src = {{Js(module)}};
+                document.body.appendChild(s);
+                """,
+            _ => $$"""
+                fetch({{Js(module)}}).then(function (r) { return r.text(); }).then(function (t) { parent.postMessage('read:' + t, '*'); },
+                    function (e) { parent.postMessage(e.name, '*'); });
+                """,
+        };
+        var probe = $"<body><script>{script}</script></body>";
         using var server = await ImageRouteServer.StartAsync();
         server.Page("/frame", probe);
         File.WriteAllText(Path.Combine(_site, "probe.html"), probe);
