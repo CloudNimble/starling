@@ -21,12 +21,13 @@ namespace Starling.Bench;
 //     own transform reads.
 //   * InheritedColor — the root animates an inherited <color> that 1,000
 //     descendants read through color.
+//   * Transform — the reference: 1,000 elements animate transform itself.
 [MemoryDiagnoser]
 public class CustomPropertyAnimationBench
 {
-    public enum Case { Angle, InheritedColor }
+    public enum Case { Angle, InheritedColor, Transform }
 
-    [Params(Case.Angle, Case.InheritedColor)]
+    [Params(Case.Angle, Case.InheritedColor, Case.Transform)]
     public Case Shape;
 
     private const int Elements = 1000;
@@ -42,19 +43,26 @@ public class CustomPropertyAnimationBench
     [GlobalSetup]
     public void Setup()
     {
-        var css = Shape == Case.Angle
-            ? """
+        var css = Shape switch
+        {
+            Case.Angle => """
               @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
               @keyframes spin { to { --angle: 360deg } }
               div { width: 10px; height: 10px; display: inline-block; background: #08f;
                     animation: spin 1s linear infinite; transform: rotate(var(--angle)) }
-              """
-            : """
+              """,
+            Case.InheritedColor => """
               @property --c { syntax: "<color>"; inherits: true; initial-value: black; }
               @keyframes hue { from { --c: red } to { --c: blue } }
               html { animation: hue 1s linear infinite alternate }
               div { width: 10px; height: 10px; display: inline-block; color: var(--c) }
-              """;
+              """,
+            _ => """
+              @keyframes spin { to { transform: rotate(360deg) } }
+              div { width: 10px; height: 10px; display: inline-block; background: #08f;
+                    animation: spin 1s linear infinite }
+              """,
+        };
         var html = new StringBuilder("<body>");
         for (var i = 0; i < Elements; i++)
         {

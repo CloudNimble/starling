@@ -52,6 +52,26 @@ public sealed class RegisteredPropertyAnimationTests
         return engine.ComputeWithAnimations(element, ms);
     }
 
+    // Each element composes under its parent's frame, as a layout pass does.
+    private static ComputedStyle FrameUnderParents(StyleEngine engine, Element element, double ms)
+    {
+        engine.AnimationEngine.Tick(ms);
+        engine.TransitionEngine.Tick(ms);
+        var chain = new Stack<Element>();
+        for (var e = element; e is not null; e = e.ParentElement)
+        {
+            chain.Push(e);
+        }
+
+        ComputedStyle? frame = null;
+        while (chain.TryPop(out var e))
+        {
+            frame = engine.ComputeWithAnimations(e, ms, parentFrame: frame);
+        }
+
+        return frame!;
+    }
+
     private static string Register(string syntax, string initial, bool inherits = false)
         => $"@property --x {{ syntax: \"{syntax}\"; inherits: {(inherits ? "true" : "false")}; initial-value: {initial}; }}";
 
@@ -77,6 +97,8 @@ public sealed class RegisteredPropertyAnimationTests
     [DataRow("<custom-ident>", "none", "a", "b", "a", "a", "b", "b")]
     [DataRow("<string>", "\"\"", "\"a\"", "\"b\"", "\"a\"", "\"a\"", "\"b\"", "\"b\"")]
     [DataRow("*", "x", "1px", "3px", "1px", "1px", "3px", "3px")]
+    [DataRow("<url>", "url(\"data:,\")", "url(\"data:,a\")", "url(\"data:,b\")", "url(\"data:,a\")", "url(\"data:,a\")", "url(\"data:,b\")", "url(\"data:,b\")")]
+    [DataRow("<image>", "url(\"data:,\")", "url(\"data:,a\")", "linear-gradient(red, blue)", "url(\"data:,a\")", "url(\"data:,a\")", "linear-gradient(red, blue)", "linear-gradient(red, blue)")]
     public void A_registered_property_interpolates_by_its_syntax(
         string syntax, string initial, string from, string to, string at0, string at25, string at50, string at100)
     {
@@ -127,6 +149,37 @@ public sealed class RegisteredPropertyAnimationTests
 
         Degrees(250).Should().BeApproximately(90, 1e-6);
         Degrees(500).Should().BeApproximately(180, 1e-6);
+    }
+
+    [SpecFact]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths", section: "6.1.1")]
+    public void A_font_relative_registered_length_follows_an_animated_font()
+    {
+        var page = Setup(Register("<length>", "0px", inherits: true) + """
+            @keyframes f { from { font-size: 10px } to { font-size: 30px } }
+            div { --x: 2em; animation: f 1s linear }
+            p { width: var(--x) }
+            """);
+
+        FrameUnderParents(page.Engine, page.Parent, 500).GetPropertyValue("--x").Should().Be("40px");
+        var child = FrameUnderParents(page.Engine, page.Child, 500);
+        child.GetPropertyValue("--x").Should().Be("40px");
+        child.Get(PropertyId.Width).Should().Be(new CssLength(40, CssLengthUnit.Px));
+    }
+
+    [SpecFact]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths", section: "6.1.1")]
+    public void A_font_relative_registered_length_follows_an_inherited_animated_font()
+    {
+        var page = Setup(Register("<length>", "0px") + """
+            @keyframes f { from { font-size: 10px } to { font-size: 30px } }
+            div { animation: f 1s linear }
+            p { --x: 2em; width: var(--x) }
+            """);
+
+        var child = FrameUnderParents(page.Engine, page.Child, 500);
+        child.GetPropertyValue("--x").Should().Be("40px");
+        child.Get(PropertyId.Width).Should().Be(new CssLength(40, CssLengthUnit.Px));
     }
 
     [SpecFact]
