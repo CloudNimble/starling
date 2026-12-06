@@ -7,15 +7,16 @@ namespace Starling.Dom.Editing;
 /// this one table.</summary>
 public sealed class TextControlLines
 {
-    private readonly TextControlLine[] _lines;
+    private readonly IReadOnlyList<TextControlLine> _lines;
 
     /// <summary><paramref name="lines"/> holds at least one line, in value order, together covering
     /// every offset of the value: a line starts where the previous one ends after a soft wrap, or
-    /// one past it after a line feed.</summary>
-    public TextControlLines(TextControlLine[] lines)
+    /// one past it after a line feed. The table reads the list it is given, so a layout that edits
+    /// the list in place updates the table.</summary>
+    public TextControlLines(IReadOnlyList<TextControlLine> lines)
     {
         ArgumentNullException.ThrowIfNull(lines);
-        if (lines.Length == 0)
+        if (lines.Count == 0)
         {
             throw new ArgumentException("A text control has at least one line.", nameof(lines));
         }
@@ -26,7 +27,7 @@ public sealed class TextControlLines
     public IReadOnlyList<TextControlLine> Lines => _lines;
 
     /// <summary>The bottom of the last line.</summary>
-    public double Height => _lines[^1].Top + _lines[^1].Height;
+    public double Height => _lines[_lines.Count - 1].Top + _lines[_lines.Count - 1].Height;
 
     /// <summary>The line that draws the caret at <paramref name="offset"/>. At a soft wrap the
     /// offset ends one line and starts the next: <see cref="CaretAffinity.Upstream"/> picks the
@@ -34,7 +35,7 @@ public sealed class TextControlLines
     public int LineIndexOf(int offset, CaretAffinity affinity)
     {
         var low = 0;
-        var high = _lines.Length - 1;
+        var high = _lines.Count - 1;
         while (low < high)
         {
             var mid = (low + high + 1) / 2;
@@ -68,7 +69,7 @@ public sealed class TextControlLines
     public int LineIndexAt(double y)
     {
         var low = 0;
-        var high = _lines.Length - 1;
+        var high = _lines.Count - 1;
         while (low < high)
         {
             var mid = (low + high + 1) / 2;
@@ -97,14 +98,14 @@ public sealed class TextControlLines
 
     /// <summary>The affinity that keeps <paramref name="offset"/> on line <paramref name="index"/>.</summary>
     public CaretAffinity AffinityOn(int index, int offset)
-        => index + 1 < _lines.Length && _lines[index].End == offset && _lines[index + 1].Start == offset
+        => index + 1 < _lines.Count && _lines[index].End == offset && _lines[index + 1].Start == offset
             ? CaretAffinity.Upstream
             : CaretAffinity.Downstream;
 }
 
 /// <summary>One visual line of a text control: the offsets [<see cref="Start"/>,
 /// <see cref="End"/>] its caret can take, and the pen position of each.</summary>
-public sealed class TextControlLine
+public readonly struct TextControlLine
 {
     private readonly float[] _stops;
 
@@ -134,6 +135,10 @@ public sealed class TextControlLine
     public double Top { get; }
 
     public double Height { get; }
+
+    /// <summary>This line moved <paramref name="offsets"/> further into the value and
+    /// <paramref name="top"/> pixels lower, as an edit before it moves it.</summary>
+    public TextControlLine Shifted(int offsets, double top) => new(Start + offsets, End + offsets, Top + top, Height, _stops);
 
     /// <summary>The caret's left edge at <paramref name="offset"/>, clamped to the line.</summary>
     public double XOf(int offset)
