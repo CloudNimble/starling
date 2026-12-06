@@ -681,7 +681,8 @@ public static partial class IFrameBinding
 
     private static readonly ConditionalWeakTable<Element, FrameScriptStart> s_frameScriptStarts = [];
 
-    // A file: script is left to its turn, where the local file guard decides and logs.
+    // A file: script is left to its turn, where the local file guard decides and logs. ct is the
+    // load's fetch deadline; the compiles do not take it, because a script after a timed-out fetch still runs.
     private static void StartFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, Element sc, CancellationToken ct)
     {
         var kind = ScriptElementType.KindOf(sc);
@@ -696,7 +697,7 @@ public static partial class IFrameBinding
         {
             var text = sc.TextContent;
             s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(null, Task.FromResult(text),
-                Task.FromResult<PendingCompile<Chunk>?>(BackgroundCompile.Script(cache, text, InlineFrameLabel(frameUrl), ct))));
+                Task.FromResult<PendingCompile<Chunk>?>(BackgroundCompile.Script(cache, text, InlineFrameLabel(frameUrl), CancellationToken.None))));
             return;
         }
 
@@ -717,7 +718,7 @@ public static partial class IFrameBinding
                     return null;
                 }
 
-                return BackgroundCompile.Script(cache, fetched.Result, resolved, ct);
+                return BackgroundCompile.Script(cache, fetched.Result, resolved, CancellationToken.None);
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
