@@ -17,7 +17,24 @@ public abstract class AnimationEffect
     public WebAnimation? Animation { get; internal set; }
 
     /// <summary>The timing calculations at the animation's current time.</summary>
-    public ComputedEffectTiming ComputedTiming => Timing.Compute(Animation?.CurrentTime, Animation?.PlaybackRate ?? 1);
+    public ComputedEffectTiming ComputedTiming
+    {
+        get
+        {
+            // Sampling reads this once per property and per frame target, at one time.
+            var key = (Timing, Animation?.CurrentTime, Animation?.PlaybackRate ?? 1);
+            if (_computed is { } cached && cached.Key == key)
+            {
+                return cached.Value;
+            }
+
+            var value = key.Timing.Compute(key.Item2, key.Item3);
+            _computed = (key, value);
+            return value;
+        }
+    }
+
+    private ((EffectTiming Timing, double?, double) Key, ComputedEffectTiming Value)? _computed;
 
     /// <summary><c>updateTiming()</c>. Returns an error message for script to
     /// report as a <c>TypeError</c>, or null when the timing changed.</summary>
@@ -209,9 +226,30 @@ public class KeyframeEffect : AnimationEffect
 
     internal CssValue? SampleAt(AnimatedProperty property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
-        var frames = new List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>();
-        foreach (var frame in Keyframes)
+        // A frame samples every animated element; a reentrant sample takes its own list.
+        var frames = t_frames ?? [];
+        t_frames = null;
+        try
         {
+            return SampleAt(property, progress, underlying, resolve, frames);
+        }
+        finally
+        {
+            frames.Clear();
+            t_frames = frames;
+        }
+    }
+
+    [ThreadStatic]
+    private static List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>? t_frames;
+
+    private CssValue? SampleAt(AnimatedProperty property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve,
+        List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)> frames)
+    {
+        var keyframes = Keyframes;
+        for (var i = 0; i < keyframes.Count; i++)
+        {
+            var frame = keyframes[i];
             if (FindValue(frame, property, resolve) is { } value)
             {
                 frames.Add((frame.ComputedOffset, frame.Easing, frame.Composite ?? Composite, value));
@@ -325,13 +363,15 @@ public class KeyframeEffect : AnimationEffect
     private static CssValue? FindValue(EffectKeyframe frame, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
     {
         CssValue? found = null;
-        foreach (var keyframeProperty in frame.Properties)
+        var properties = frame.Properties;
+        for (var i = 0; i < properties.Count; i++)
         {
-            foreach (var longhand in keyframeProperty.Longhands)
+            var longhands = properties[i].Longhands;
+            for (var j = 0; j < longhands.Count; j++)
             {
-                if (longhand.Property.Equals(property))
+                if (longhands[j].Property.Equals(property))
                 {
-                    found = longhand.Value;
+                    found = longhands[j].Value;
                 }
             }
         }
