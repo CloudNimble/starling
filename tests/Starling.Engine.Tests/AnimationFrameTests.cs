@@ -79,6 +79,40 @@ public sealed class AnimationFrameTests
         }
     }
 
+    [SpecFact]
+    [Spec("cssom-view-1", "https://www.w3.org/TR/cssom-view-1/#dom-element-scrolltop", "7")]
+    public async Task A_scroll_between_frames_paints_as_a_render_from_scratch()
+    {
+        using var files = new Pages();
+        var url = files.Write("scroll.html", """
+            <style>
+            body { margin: 0 }
+            #s { width: 100px; height: 60px; overflow: auto }
+            #s div { width: 30px; height: 20px; margin: 10px; background-color: #208040 }
+            @keyframes a { to { transform: rotate(360deg) } }
+            #s div { animation: a 1s linear infinite }
+            </style>
+            <div id="s"><div></div><div></div><div></div><div></div></div>
+            <script>document.addEventListener('click', function () { document.getElementById('s').scrollTop = 30; });</script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(5, 5);
+        await live.AdvanceAsync(250);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(url);
+        await fresh.AdvanceAsync(100);
+        await fresh.ClickAsync(5, 5);
+        await fresh.AdvanceAsync(250);
+        using var reference = await fresh.RenderAsync();
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the scroll paints as a render from scratch");
+    }
+
     private static async Task<PageSession> Open(string url)
     {
         var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));

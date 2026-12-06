@@ -15,11 +15,13 @@ public sealed partial class DisplayListBuilder
     // elements whose transform and effects may change before the next build.
     private PatchRecorder? _patches;
 
-    /// <summary>True when <paramref name="property"/> changes only the matrix
-    /// of a transform bracket or the functions of a filter bracket, which a
-    /// built list can take in place.</summary>
-    public static bool IsPatchable(PropertyId property) => property is PropertyId.Transform or PropertyId.Translate
-        or PropertyId.Rotate or PropertyId.Scale or PropertyId.TransformOrigin or PropertyId.Opacity or PropertyId.Filter;
+    /// <summary>True when <paramref name="property"/> changes only paint
+    /// (<see cref="PropertyRegistry.ChangeOf"/>), and only the matrix of a
+    /// transform bracket or the functions of a filter bracket, which a built
+    /// list can take in place.</summary>
+    public static bool IsPatchable(PropertyId property) => PropertyRegistry.ChangeOf(property) == PropertyChange.Paint
+        && property is PropertyId.Transform or PropertyId.Translate or PropertyId.Rotate or PropertyId.Scale
+            or PropertyId.TransformOrigin or PropertyId.Opacity or PropertyId.Filter;
 
     /// <summary>How one recorded element painted, which decides whether a later frame can reuse the list.</summary>
     internal abstract record EffectSlot(Box Box, double FrameX, double FrameY, bool StackingContext);
