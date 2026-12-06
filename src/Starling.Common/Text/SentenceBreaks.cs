@@ -84,8 +84,8 @@ public static class SentenceBreaks
                 return false;
             }
 
-            // SB11: SATerm Close* Sp* with at least one Close or Sp, then an Upper or OLetter that ends the
-            // SB8 lookahead at once.
+            // SB11: SATerm Close* Sp*, then an Upper or OLetter that ends the SB8 lookahead at once. SB7 can
+            // join an ATerm directly followed by Upper, so that case needs a Close or Sp between them.
             var position = index;
             var sawSpace = false;
             var sawClose = false;
@@ -108,7 +108,8 @@ public static class SentenceBreaks
                 }
                 else
                 {
-                    return (sawSpace || sawClose) && p is SentenceProperty.ATerm or SentenceProperty.STerm;
+                    return p == SentenceProperty.STerm
+                        || (p == SentenceProperty.ATerm && (sawSpace || sawClose || right == SentenceProperty.OLetter));
                 }
             }
 

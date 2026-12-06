@@ -13,17 +13,17 @@ public sealed class UnicodeSegmentationConformanceTests
     [SpecFact]
     [Spec("uax29", "https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules", "3.1.1")]
     public void Grapheme_boundaries_match_the_unicode_test_file()
-        => Check("GraphemeBreakTest.txt", GraphemeBreaks.Next, GraphemeBreaks.IsBoundary, GraphemeBreaks.Following, GraphemeBreaks.Preceding);
+        => Check("GraphemeBreakTest.txt", 766, GraphemeBreaks.Next, GraphemeBreaks.IsBoundary, GraphemeBreaks.Following, GraphemeBreaks.Preceding);
 
     [SpecFact]
     [Spec("uax29", "https://www.unicode.org/reports/tr29/#Word_Boundary_Rules", "4.1.1")]
     public void Word_boundaries_match_the_unicode_test_file()
-        => Check("WordBreakTest.txt", WordBreaks.Next, WordBreaks.IsBoundary, WordBreaks.Following, WordBreaks.Preceding);
+        => Check("WordBreakTest.txt", 1944, WordBreaks.Next, WordBreaks.IsBoundary, WordBreaks.Following, WordBreaks.Preceding);
 
     [SpecFact]
     [Spec("uax29", "https://www.unicode.org/reports/tr29/#Sentence_Boundary_Rules", "5.1.1")]
     public void Sentence_boundaries_match_the_unicode_test_file()
-        => Check("SentenceBreakTest.txt", SentenceBreaks.Next, SentenceBreaks.IsBoundary, SentenceBreaks.Following, SentenceBreaks.Preceding);
+        => Check("SentenceBreakTest.txt", 512, SentenceBreaks.Next, SentenceBreaks.IsBoundary, SentenceBreaks.Following, SentenceBreaks.Preceding);
 
     private delegate int Step(ReadOnlySpan<char> text, int offset);
 
@@ -31,7 +31,7 @@ public sealed class UnicodeSegmentationConformanceTests
 
     // Each case is checked by forward iteration, by IsBoundary at every offset, and by Following and Preceding
     // from every offset, so the random-access resynchronisation is held to the same data.
-    private static void Check(string file, Step next, Test isBoundary, Step following, Step preceding)
+    private static void Check(string file, int caseCount, Step next, Test isBoundary, Step following, Step preceding)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "testdata", "spec", "unicode", file);
         var failures = new List<string>();
@@ -76,7 +76,7 @@ public sealed class UnicodeSegmentationConformanceTests
             }
         }
 
-        cases.Should().BeGreaterThan(500);
+        cases.Should().Be(caseCount);
         failures.Should().BeEmpty();
     }
 
