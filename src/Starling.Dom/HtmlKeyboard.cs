@@ -32,14 +32,19 @@ public static class HtmlKeyboard
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(keydown);
         SpacePressed.Remove(document);
+        var key = keydown.Key;
+        var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
+        if (!command && key is not ("Control" or "Alt" or "Meta" or "AltGraph"))
+        {
+            HtmlFocus.NoteKeyboardInput(document);
+        }
+
         if (keydown.DefaultPrevented)
         {
             return;
         }
 
-        var key = keydown.Key;
         var element = target as Element;
-        var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
         switch (key)
         {
             case "Escape":

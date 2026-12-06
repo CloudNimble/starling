@@ -1312,7 +1312,14 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         // Focusing the body element, which is not focusable, focuses the viewport instead.
-        Document.FocusedElement = autofocus;
+        if (autofocus is not null && HtmlFocus.IsFocusable(autofocus))
+        {
+            autofocus.Focus(default);
+        }
+        else
+        {
+            HtmlFocus.UnfocusDocument(Document);
+        }
     }
 
     // HTML "process scroll behavior". Starling keeps no scroll position in session history

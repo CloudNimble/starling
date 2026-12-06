@@ -1,4 +1,5 @@
 using Starling.Bindings;
+using Starling.Js.Hosting;
 using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -114,6 +115,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = document?.LayoutInvalidationVersion ?? 0;
         Index(root);
         _laidOut = true;
+        if (document is not null)
+        {
+            HtmlFocus.SetRevealer(document, RevealFocused);
+        }
     }
 
     /// <summary>
@@ -138,6 +143,23 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _cascadeOnlyBuilder = cascadeOnlyBuilder;
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
+        HtmlFocus.SetRevealer(document, RevealFocused);
+    }
+
+    // Browsers leave an element that is already in view where it is, and center one that is not.
+    private void RevealFocused(Element element)
+    {
+        if (!TryGetBoundingClientRect(element, out var rect))
+        {
+            return;
+        }
+
+        var root = GetRootScrollMetrics();
+        var inView = rect.X >= 0 && rect.Y >= 0 && rect.X + rect.Width <= root.ClientWidth && rect.Y + rect.Height <= root.ClientHeight;
+        if (!inView)
+        {
+            ElementScrolling.IntoView(this, element, ScrollAlign.Center, ScrollAlign.Center);
+        }
     }
 
     /// <summary>Resolved-value properties whose getComputedStyle return is

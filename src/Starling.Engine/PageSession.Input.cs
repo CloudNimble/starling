@@ -45,7 +45,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            Focus(First(selector));
+            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
             Relayout();
             return State();
         }, ct);
@@ -80,7 +80,6 @@ public sealed partial class PageSession
         page.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = target,
-            FocusedElement = page.Document.FocusedElement,
         };
         _hoverStyleTarget = page.Style.HoverStyleTarget(target);
         return true;
@@ -338,6 +337,7 @@ public sealed partial class PageSession
         }
 
         _pressTargets[pointer.Button] = target;
+        HtmlFocus.NotePointerInput(document);
         if (first)
         {
             var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
@@ -360,7 +360,7 @@ public sealed partial class PageSession
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary
             && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
         {
-            Focus(target);
+            HtmlFocus.FocusFromUser(target, FocusTrigger.Pointer);
         }
 
         // The session follows the macOS and Linux order: contextmenu after the press.
@@ -500,8 +500,6 @@ public sealed partial class PageSession
                 CoalescedEvents = coalesced ?? [],
             };
     }
-
-    private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
 
     private void Dispatch(EventTarget target, Event evt)
     {

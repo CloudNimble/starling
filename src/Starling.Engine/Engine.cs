@@ -1615,6 +1615,7 @@ public sealed partial class StarlingEngine
 
         // DOMContentLoaded — synchronous handlers see the parsed DOM.
         s.Session.FireDomContentLoaded();
+        HtmlFocus.RunAutofocus(s.Document);
     }
 
     /// <summary>

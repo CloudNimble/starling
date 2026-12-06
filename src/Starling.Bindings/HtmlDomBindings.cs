@@ -166,7 +166,18 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {
-        self.Focus();
+        var preventScroll = false;
+        bool? focusVisible = null;
+        if (args.Length > 0 && args[0].IsObject)
+        {
+            // FocusOptions dictionary members, read in lexicographic order.
+            var options = args[0].AsObject;
+            var visible = options.Get("focusVisible");
+            focusVisible = visible.IsUndefined ? null : JsValue.ToBoolean(visible);
+            preventScroll = JsValue.ToBoolean(options.Get("preventScroll"));
+        }
+
+        self.Focus(new FocusOptions(preventScroll, focusVisible));
         return JsValue.Undefined;
     }
 

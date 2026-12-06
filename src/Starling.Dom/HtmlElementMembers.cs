@@ -197,21 +197,9 @@ public static class HtmlElementMembers
 
         public void Click() => HtmlActivation.Click(element);
 
-        public void Focus()
-        {
-            if (element.OwnerDocument is { } doc && !HtmlDialog.IsInert(element))
-            {
-                doc.FocusedElement = element;
-            }
-        }
+        public void Focus(FocusOptions options) => HtmlFocus.FocusFromScript(element, options);
 
-        public void Blur()
-        {
-            if (element.OwnerDocument is { } doc && ReferenceEquals(doc.FocusedElement, element))
-            {
-                doc.FocusedElement = null;
-            }
-        }
+        public void Blur() => HtmlFocus.Unfocus(element);
 
         public bool Translate
         {

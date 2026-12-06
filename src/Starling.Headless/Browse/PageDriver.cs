@@ -324,7 +324,7 @@ internal sealed class PageDriver : IDisposable
         var domChanged = Dispatch(page, target, down);
         if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
         {
-            domChanged |= Focus(page, target);
+            domChanged |= Focus(page, target, FocusTrigger.Pointer);
         }
 
         domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
@@ -543,16 +543,16 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        Focus(open.Page, field.Element);
+        Focus(open.Page, field.Element, FocusTrigger.Keyboard);
         HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
 
-    private static bool Focus(LaidOutPage page, Element element)
+    private static bool Focus(LaidOutPage page, Element element, FocusTrigger trigger)
     {
         var before = page.Document.MutationVersion;
-        HtmlFocus.FocusFromUser(element);
+        HtmlFocus.FocusFromUser(element, trigger);
         return page.Document.MutationVersion != before;
     }
 
