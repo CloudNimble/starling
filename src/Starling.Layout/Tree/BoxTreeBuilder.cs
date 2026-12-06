@@ -1400,7 +1400,7 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var value = input.InputValue ?? input.GetAttribute("value");
+        var value = HtmlFormControls.IsTextControl(input) ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
             box.AppendChild(new TextBox(value, style));
