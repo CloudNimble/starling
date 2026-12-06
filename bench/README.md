@@ -63,6 +63,15 @@ of about 5 KB. Run each page in its own process to see its cold first load.
 Each pass prints the bytes allocated and the garbage collection pause, and each
 run ends with the peak working set.
 
+`interaction` drives a `PageSession` over a list page of 1,000 and 10,000
+items and renders a frame after each input. It prints the mean time and
+allocation per input for a hover move, a class toggle on one item, a class
+toggle on `<body>`, and a frame with no input, which is the paint share.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
+```
+
 The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
 
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working

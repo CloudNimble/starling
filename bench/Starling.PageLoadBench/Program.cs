@@ -16,7 +16,8 @@ namespace Starling.PageLoadBench;
 /// <c>small</c> or <c>all</c>. <c>fresh</c> and <c>small</c> give each pass a
 /// script text that no earlier pass loaded, so no pass finds its syntax tree
 /// in the process's parsed-source cache. <c>small</c> loads a script of about
-/// 5 KB and ignores the size argument. <c>typing</c> runs <see cref="TypingBench"/> instead.
+/// 5 KB and ignores the size argument. <c>typing</c> runs <see cref="TypingBench"/> and
+/// <c>interaction</c> runs <see cref="InteractionFrameBench"/> instead.
 /// </summary>
 internal static class Program
 {
@@ -26,16 +27,17 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length > 0 && args[0] == "typing")
+        if (args.Length > 0 && args[0] is "typing" or "interaction")
         {
-            var typingDir = Directory.CreateTempSubdirectory("starling-typing-");
+            var inputDir = Directory.CreateTempSubdirectory("starling-input-");
             try
             {
-                await TypingBench.RunAsync(typingDir.FullName).ConfigureAwait(false);
+                await (args[0] == "typing" ? TypingBench.RunAsync(inputDir.FullName) : InteractionFrameBench.RunAsync(inputDir.FullName))
+                    .ConfigureAwait(false);
             }
             finally
             {
-                typingDir.Delete(recursive: true);
+                inputDir.Delete(recursive: true);
             }
 
             return 0;

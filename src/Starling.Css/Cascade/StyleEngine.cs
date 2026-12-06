@@ -1529,7 +1529,7 @@ public sealed class StyleEngine
                 && ReadsSameContainerSize(element, shared.Style))
             {
                 _work.Shared();
-                return Retain(cache, element, retained, shared.Style, parentStyle);
+                return Retain(cache, element, retained, shared.Style, parentStyle, rematched: lookup == RetainedLookup.Dirty);
             }
         }
 
@@ -1541,7 +1541,7 @@ public sealed class StyleEngine
             return computed;
         }
 
-        computed = Retain(cache, element, retained, computed, parentStyle);
+        computed = Retain(cache, element, retained, computed, parentStyle, rematched: lookup == RetainedLookup.Dirty);
         if (sharingKey is { } key)
         {
             cache.SetSharedEntry(
@@ -1555,18 +1555,19 @@ public sealed class StyleEngine
 
     // Keeps the retained style object when the new style equals it, so the
     // element's descendants, which inherited from it, stay valid.
-    private static ComputedStyle Retain(
-        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle)
+    private ComputedStyle Retain(
+        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle, bool rematched)
     {
-        if (retained is not null && !ReferenceEquals(retained, computed))
+        if (retained is not null && !ReferenceEquals(retained, computed) && !retained.SameComputation(computed))
         {
-            if (retained.SameComputation(computed))
+            cache.NoteRestyled(element, retained, computed);
+        }
+        else if (retained is not null)
+        {
+            computed = retained;
+            if (rematched && Dependencies.UsesPseudoElements)
             {
-                computed = retained;
-            }
-            else
-            {
-                cache.NoteRestyled(element, retained, computed);
+                cache.NoteRematched(element, retained);
             }
         }
 

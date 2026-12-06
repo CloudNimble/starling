@@ -60,12 +60,13 @@ internal static class QueryContainers
     /// keeps its object.</para>
     /// </remarks>
     public static BlockBox Layout(
-        Document document, StyleEngine style, bool retainStyles, Func<CascadeCache, BlockBox> layoutPass)
+        Document document, StyleEngine style, bool retainStyles, Func<StylePass, BlockBox> layoutPass)
     {
         s_converged.TryGetValue(document, out var previous);
         var used = previous?.Sizes;
         var cache = new CascadeCache();
         var reads = NewReads();
+        IReadOnlyList<StyleChange>? retainedChanges = null;
         // The passes below change the kept cache in place, so the stored styles
         // stay valid only if this layout converges and stores them again.
         if (retainStyles && previous?.Styles is { } kept)
@@ -74,6 +75,7 @@ internal static class QueryContainers
             cache = kept.Cache;
             reads = kept.Reads;
             style.InvalidateSince(cache, document, kept.Inputs, complete, changes);
+            retainedChanges = complete ? changes : null;
         }
         else if (retainStyles)
         {
@@ -86,7 +88,7 @@ internal static class QueryContainers
         var converged = false;
         try
         {
-            var root = layoutPass(cache);
+            var root = layoutPass(new StylePass(cache, retainedChanges));
             for (var pass = 1; pass < MaxPasses; pass++)
             {
                 var measured = Measure(root);
@@ -111,7 +113,7 @@ internal static class QueryContainers
                 }
 
                 style.ContainerSizeReads = reads;
-                root = layoutPass(cache);
+                root = layoutPass(new StylePass(cache, RetainedChanges: null));
             }
 
             if (converged)
@@ -135,6 +137,14 @@ internal static class QueryContainers
             style.ContainerSizeReads = null;
         }
     }
+
+    /// <summary>The styles one pass of <see cref="Layout"/> builds boxes
+    /// from. <paramref name="RetainedChanges"/> lists the document changes
+    /// since the layout that last kept <paramref name="Cache"/>, which marks
+    /// only what they reach; it is null when the pass restyles more, such as
+    /// the first pass of a document, a pass after the change log restarted,
+    /// or a later pass for new container sizes.</summary>
+    public sealed record StylePass(CascadeCache Cache, IReadOnlyList<StyleChange>? RetainedChanges);
 
     /// <summary>Drains <paramref name="document"/>'s style change log, as
     /// <see cref="Document.TryDrainStyleChanges"/> does. The log restarts,
