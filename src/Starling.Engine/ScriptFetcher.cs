@@ -269,7 +269,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
-        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), _client.LocalFiles, ct).ConfigureAwait(false);
         if (source is null)
         {
             return Failed(script, disposition);
@@ -373,7 +373,7 @@ internal sealed class ScriptFetcher : IDisposable
         // Pre-warm the fetch cache so the loader's host can reuse the body. We
         // still record the URL (not the body) so the loader treats it as the
         // entry module and resolves its imports relative to it.
-        var source = await FetchAsync(absolute, ModuleMode(script), ParserInserted(script), CspFor(script), ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, ModuleMode(script), ParserInserted(script), CspFor(script), _client.LocalFiles, ct).ConfigureAwait(false);
         if (source is null)
         {
             return Failed(script, ScriptDisposition.Defer);
@@ -396,7 +396,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// <c>ModuleLoader</c> host so the whole import graph flows through one
     /// mechanism.</summary>
     public async Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) =>
-        (await FetchAsync(url, CorsSettings.Anonymous, new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), _client.Csp, ct).ConfigureAwait(false))?.Text;
+        (await FetchAsync(url, CorsSettings.Anonymous, new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), _client.Csp, _client.LocalFiles, ct).ConfigureAwait(false))?.Text;
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>
@@ -440,13 +440,22 @@ internal sealed class ScriptFetcher : IDisposable
     /// Shares the same scheme handling, decode, and per-URL cache as the static
     /// parser-batch path so a bundle requested both ways is only fetched once.
     /// Exposed for <c>DynamicScriptRunner</c>.</summary>
-    public Task<ScriptSource?> FetchSourceAsync(StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
-        => FetchAsync(url, cors, metadata, csp, ct);
+    public Task<ScriptSource?> FetchSourceAsync(
+        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, LocalFileGuard localFiles, CancellationToken ct)
+        => FetchAsync(url, cors, metadata, csp, localFiles, ct);
 
     // The cache is shared by documents with different policies, so every
     // request runs the CSP check: a cached body only skips the network.
-    private async Task<ScriptSource?> FetchAsync(StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
+    // Documents differ in what local files they may read, so a file: URL
+    // skips the cache and asks its own document's guard every time.
+    private async Task<ScriptSource?> FetchAsync(
+        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, LocalFileGuard localFiles, CancellationToken ct)
     {
+        if (url.IsFile)
+        {
+            return (await FetchUncachedAsync(url, key: null, cors, metadata, _client with { Csp = csp, LocalFiles = localFiles }, ct).ConfigureAwait(false)).Source;
+        }
+
         var key = cors == CorsSettings.NoCors ? url.ToString() : $"{cors}|{url}";
         while (true)
         {
@@ -455,7 +464,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client with { Csp = csp }, metadata, url, cached.ResponseUrl) ? null : cached.Source;
             }
 
-            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, csp, ct));
+            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, _client with { Csp = csp, LocalFiles = localFiles }, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
@@ -490,11 +499,12 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
+    private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchOnceAsync(
+        StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
     {
         try
         {
-            return await FetchUncachedAsync(url, key, cors, metadata, csp, ct).ConfigureAwait(false);
+            return await FetchUncachedAsync(url, key, cors, metadata, client, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -502,13 +512,15 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
+    // Caches the body under key, or not at all when key is null.
+    private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchUncachedAsync(
+        StarlingUrl url, string? key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
-        Activity.Current?.SetTag("url", key);
+        Activity.Current?.SetTag("url", key ?? url.ToString());
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, _client with { Csp = csp }, cors, "*/*", metadata, ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), url, client, cors, "*/*", metadata, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), fetched.Error);
@@ -518,7 +530,11 @@ internal sealed class ScriptFetcher : IDisposable
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin);
-        _byUrl[key] = (source, fetched.Value.Url);
+        if (key is not null)
+        {
+            _byUrl[key] = (source, fetched.Value.Url);
+        }
+
         StarlingTelemetry.Counter("engine.fetch.script", 1);
         return (source, false);
     }

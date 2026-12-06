@@ -207,6 +207,41 @@ public sealed class LocalFileAccessTests
         (await SettleAsync(session)).Should().Be("TypeError");
     }
 
+    // A frame's import() goes through the page's shared script fetcher, which
+    // must still ask the frame's own guard, even after the page cached the file.
+    [TestMethod]
+    [DataRow("sandboxed file: frame", DisplayName = "sandboxed file: frame")]
+    [DataRow("http: frame", DisplayName = "http: frame")]
+    [Spec("fetch", SchemeFetch, "4.3")]
+    public async Task A_frame_without_the_grant_cannot_import_a_file_the_page_imported(string kind)
+    {
+        var module = new Uri(Path.Combine(_site, "assets", "value.mjs")).AbsoluteUri;
+        var probe = $$"""
+            <script>import({{Js(module)}}).then(function (m) { parent.postMessage('read:' + m.value, '*'); },
+                function (e) { parent.postMessage(e.name, '*'); });</script>
+            """;
+        using var server = await ImageRouteServer.StartAsync();
+        server.Page("/frame", probe);
+        File.WriteAllText(Path.Combine(_site, "probe.html"), probe);
+        var frame = kind == "http: frame"
+            ? $"f.src = {Js(server.Origin + "/frame")};"
+            : "f.sandbox = 'allow-scripts'; f.src = 'probe.html';";
+        var page = Probe($$"""
+            return import('./assets/value.mjs').then(function () {
+                return new Promise(function (resolve) {
+                    addEventListener('message', function (e) { resolve(e.data); });
+                    var f = document.createElement('iframe');
+                    {{frame}}
+                    document.body.appendChild(f);
+                });
+            });
+            """);
+        await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        (await SettleAsync(session)).Should().Be("TypeError");
+    }
+
     [SpecFact]
     [Spec("fetch", SchemeFetch, "4.3")]
     public async Task An_http_page_reads_no_file_with_the_option()

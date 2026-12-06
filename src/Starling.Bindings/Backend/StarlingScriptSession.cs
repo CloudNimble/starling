@@ -172,8 +172,9 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, cors, metadata, csp, token) => _fetcher(url, cors, metadata, csp, token),
+            (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
+            () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
             RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, script =>
         {
@@ -188,7 +189,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _moduleHost = new StarlingModuleHost(_baseUrl,
             async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
                 new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
-                EnvironmentPolicies.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
+                EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
             options.Http,
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document));

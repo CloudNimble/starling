@@ -1501,7 +1501,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, cors, metadata, csp, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, token),
+            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, localFiles, token),
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
