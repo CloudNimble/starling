@@ -1448,12 +1448,15 @@ internal sealed class BoxTreeBuilder
         }
 
         // Like text inputs, the placeholder shows until the user types — focus
-        // alone does not clear it. Flagged so the painter mutes it.
-        if (element.GetAttribute("placeholder") is { Length: > 0 } placeholder)
-        {
-            box.AppendChild(PlaceholderText(element, placeholder, style));
-        }
+        // alone does not clear it. Flagged so the painter mutes it. An empty
+        // textarea keeps an empty run, whose one line holds the caret.
+        box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
+            ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
+            : new TextBox(string.Empty, style));
     }
+
+    // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
+    private static string NormalizePlaceholderNewlines(string placeholder) => HtmlFormControls.NormalizeNewlines(placeholder);
 
     /// <summary>
     /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's

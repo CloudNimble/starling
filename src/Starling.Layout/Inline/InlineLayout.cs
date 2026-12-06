@@ -13,7 +13,7 @@ namespace Starling.Layout.Inline;
 /// <see cref="TextFragment"/> entries on each <see cref="TextBox"/> describing
 /// where each piece appears on its parent's line.
 /// </summary>
-internal sealed class InlineLayout
+internal sealed partial class InlineLayout
 {
     private readonly ITextMeasurer _measurer;
     private readonly Size? _viewport;
@@ -1077,7 +1077,15 @@ internal sealed class InlineLayout
         // (css-contain-2 §3.2), so its contents are laid out at that width.
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(box);
 
-        if (Block.BlockLayout.IsFlexContainer(box.Style))
+        if (IsTextarea(box.Element))
+        {
+            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            box.TextControlWidth = TextareaContentWidth(box);
+            contentWidth = ClampAtomicWidth(box, explicitInner ?? box.TextControlWidth.Value, availableWidth);
+            LayoutTextareaValue(box, contentWidth);
+            contentHeight = TextareaContentHeight(box);
+        }
+        else if (Block.BlockLayout.IsFlexContainer(box.Style))
         {
             // display:inline-flex — an atomic inline whose contents lay out as
             // a flex container, shrunk-to-fit: its structural max-content
@@ -1332,10 +1340,10 @@ internal sealed class InlineLayout
                 : lineHeight
             : lineHeight;
 
-    /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c>,
-    /// <c>&lt;select&gt;</c> and <c>&lt;textarea&gt;</c>.</summary>
+    /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c> and
+    /// <c>&lt;select&gt;</c>.</summary>
     private static bool IsSingleLineFormControl(InlineBox box)
-        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" or "textarea" };
+        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" };
 
     /// <summary>
     /// Measure and place the inline-block's direct text children, returning

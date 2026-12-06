@@ -45,7 +45,13 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         _fonts = fonts ?? FontResolver.Default;
         _webFonts = webFonts;
         _collection = ImageSharpFontLookup.LoadCollection(webFonts);
+        FontEnvironment = new LoadedFonts(_fonts, webFonts, webFonts?.Version ?? 0);
     }
+
+    /// <summary>The resolver and the web fonts registered when the collection loaded.</summary>
+    public object FontEnvironment { get; }
+
+    private sealed record LoadedFonts(FontResolver Resolver, FontFaceRegistry? WebFonts, int WebFontVersion);
 
     public double MeasureWidth(string text, double fontSize, FontSpec spec)
     {
