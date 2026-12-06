@@ -295,7 +295,7 @@ public sealed class PageSessionScriptNavigationTests
     public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url()
     {
         using var server = RoutedHttpServer.Start();
-        var page = server.Page("/page", "<title>before</title><a id=run href=\"javascript:document.title='ran%20it'\">Run</a>");
+        var page = server.Page("/page", "<title>before</title><a id=run href=\"javascript:void(document.title='ran%20it')\">Run</a>");
         await using var session = new PageSession();
         (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
 
@@ -315,7 +315,7 @@ public sealed class PageSessionScriptNavigationTests
     {
         using var server = RoutedHttpServer.Start();
         server.Page("/frame", """
-            <script>try { parent.location.href = "javascript:document.title='ran'"; } catch (e) { }</script>
+            <script>try { parent.location.href = "javascript:void(document.title='ran')"; } catch (e) { }</script>
             """);
         var page = server.Page("/parent", $"<title>parent</title><iframe src=\"http://{frameHost}:{server.Port}/frame\"></iframe>");
         await using var session = new PageSession();
