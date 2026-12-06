@@ -197,9 +197,6 @@ public sealed class LayoutSession
     /// </summary>
     public Scroll.ScrollStateStore? ScrollState { get; set; }
 
-    // True while the document laid out has elements in its top layer.
-    private bool _topLayerShown;
-
     /// <summary>
     /// Lay <paramref name="document"/> out at <paramref name="viewport"/>,
     /// reusing the retained tree where the mutation batch lets us. The first
@@ -214,7 +211,6 @@ public sealed class LayoutSession
 
         var batch = document.DrainLayoutMutations();
         _paintDamage = null;
-        _topLayerShown = document.TopLayer.Count > 0;
 
         var scroll = ScrollState;
         var laidOutWith = _laidOutWith;
@@ -517,9 +513,7 @@ public sealed class LayoutSession
     private bool RestyleFrame(Document document, IReadOnlyList<StyleChange> changes, IReadOnlyList<LayoutMutation> mutations,
         CascadeCache styles, double? nowMs)
     {
-        // A top-layer box sits under the root, away from its element's parent, which the in-place rebuilds do
-        // not track.
-        if (document.DocumentElement is not { } documentElement || document.TopLayer.Count > 0)
+        if (document.DocumentElement is not { } documentElement)
         {
             return false;
         }
@@ -1235,7 +1229,7 @@ public sealed class LayoutSession
     // changes keep its style, has display: none. Either nothing at or below
     // the node renders, or that style is stale because the element lies in a
     // restyled subtree, whose rebuild covers the node.
-    private static bool IsHidden(Node node, CascadeCache styles, bool ownStyleKept)
+    private bool IsHidden(Node node, CascadeCache styles, bool ownStyleKept)
     {
         for (var n = ownStyleKept ? node : Up(node); n is not null; n = Up(n))
         {
@@ -1301,7 +1295,7 @@ public sealed class LayoutSession
         return null;
     }
 
-    private static bool HasAncestorIn(Element element, HashSet<Element> elements)
+    private bool HasAncestorIn(Element element, HashSet<Element> elements)
     {
         for (var n = Up(element); n is not null; n = Up(n))
         {
@@ -1314,7 +1308,11 @@ public sealed class LayoutSession
         return false;
     }
 
-    private static Node? Up(Node node) => node.ParentNode ?? (node as ShadowRoot)?.Host;
+    // The node whose boxes hold the node's boxes: a top-layer element's box is a child of the root's.
+    private static Node? Up(Node node)
+        => node is Element element && BoxTreeBuilder.IsInTopLayer(element)
+            ? element.OwnerDocument!.DocumentElement
+            : node.ParentNode ?? (node as ShadowRoot)?.Host;
 
     /// <summary>What the last <see cref="LayoutForScript"/> built its tree with.</summary>
     private sealed record ScriptBuild(
@@ -1539,8 +1537,7 @@ public sealed class LayoutSession
     {
         // A mutation can resize a query container and restyle descendants
         // outside the dirty path; only the full build re-measures containers.
-        // A top-layer box sits under the root, which the splices do not track.
-        if (_style.ContainerSizeLookup is not null || _topLayerShown)
+        if (_style.ContainerSizeLookup is not null)
         {
             return false;
         }
@@ -1819,6 +1816,11 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
+        if (oldBox.InTopLayer)
+        {
+            return RebuildTopLayerElement(element, oldBox, nowMs, styles);
+        }
+
         // Entries can name boxes of replaced or refused subtrees.
         var index = slot.Children.IndexOf(oldBox);
         if (index < 0 || !IsAttached(slot))
@@ -1854,6 +1856,44 @@ public sealed class LayoutSession
         slot.Children[index] = newBox;
         oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
         MarkDirtyPath(newBox);
+        return true;
+    }
+
+    // Builds a top-layer element's boxes again in place of its old box and the ::backdrop box before it.
+    private bool RebuildTopLayerElement(Element element, Box.Box oldBox, double? nowMs, CascadeCache styles)
+    {
+        if (_root is not { } root || !ReferenceEquals(oldBox.Parent, root) || !ReferenceEquals(oldBox.Element, element)
+            || root.Children.IndexOf(oldBox) is not (>= 0 and var index))
+        {
+            return false;
+        }
+
+        var start = index > 0 && ReferenceEquals(root.Children[index - 1].BackdropOf, element) ? index - 1 : index;
+        var parentFrame = FlatTree.InheritanceParent(element) is { } parent && _elementMap.TryGetValue(parent, out var parentBox)
+            ? parentBox.Style
+            : null;
+        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+        var boxes = builder.RebuildTopLayerElement(element, root, parentFrame, styles);
+        if (boxes.Count(b => b.BackdropOf is null) != 1)
+        {
+            return false;
+        }
+
+        _countersInUse |= builder.CountersRead;
+        _needsRecount = true;
+        for (var i = start; i <= index; i++)
+        {
+            root.Children[i].Parent = null;
+        }
+
+        root.Children.RemoveRange(start, index - start + 1);
+        root.Children.InsertRange(start, boxes);
+        foreach (var box in boxes)
+        {
+            box.Parent = root;
+            MarkDirtyPath(box);
+        }
+
         return true;
     }
 

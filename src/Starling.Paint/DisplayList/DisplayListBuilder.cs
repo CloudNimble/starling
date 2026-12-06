@@ -180,8 +180,10 @@ public sealed partial class DisplayListBuilder
         }
         if (viewport is { } vp)
         {
-            _viewportX = vp.X;
-            _viewportY = vp.Y;
+            // A region repaint culls to less than the viewport, and fixed boxes still anchor to the viewport.
+            var origin = canvasRect ?? vp;
+            _viewportX = origin.X;
+            _viewportY = origin.Y;
             _hasViewport = true;
         }
         else
