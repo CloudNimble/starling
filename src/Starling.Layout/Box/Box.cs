@@ -231,6 +231,11 @@ public abstract class Box
     internal double ScrollExtentRight;
     internal double ScrollExtentBottom;
 
+    /// <summary>Out-of-flow descendants left out of the cached extent because
+    /// their containing block is an ancestor of this box; that ancestor adds
+    /// them. Null when there are none. Valid with the extent cache.</summary>
+    internal List<Box>? ScrollEscapees;
+
     /// <summary>True while the box sits in the layout session's relaid-scroller
     /// queue, so a box laid several times in one pass is queued exactly once.</summary>
     internal bool ScrollMeasureQueued;

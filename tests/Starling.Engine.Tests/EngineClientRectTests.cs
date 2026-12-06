@@ -424,6 +424,38 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-area", "4")]
+    public async Task Scrollable_overflow_counts_reachable_sides_and_boxes_in_the_containing_block_chain()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .sc{overflow:auto;width:100px;height:100px}</style>
+            <div id=outer style="position:relative;overflow:auto;width:300px;height:100px">
+              <div id=escape class=sc><div style="position:absolute;left:500px;top:0;width:40px;height:40px"></div></div>
+            </div>
+            <div id=page class=sc><div style="position:absolute;left:2000px;top:0;width:40px;height:40px"></div></div>
+            <div id=own class=sc style="position:relative"><div><div style="position:absolute;left:500px;top:0;width:40px;height:40px"></div></div></div>
+            <div id=start class=sc><div style="margin:-80px 0 0 -80px;width:250px;height:250px"></div></div>
+            <script>
+            function size(id) { var e = $(id); return e.scrollWidth + 'x' + e.scrollHeight; }
+            var start = $('start');
+            start.scrollLeft = -50; start.scrollTop = -50;
+            var before = start.scrollLeft + ',' + start.scrollTop;
+            start.scrollLeft = 1000; start.scrollTop = 1000;
+            document.title = 'escape=' + size('escape') + ' outer=' + size('outer')
+                + ' doc=' + document.documentElement.scrollWidth + ' own=' + size('own') + ' start=' + size('start')
+                + ' min=' + before + ' max=' + start.scrollLeft + ',' + start.scrollTop;
+            </script>
+            """, width: 800, height: 600);
+
+        // A box that escapes the scroller to a containing block outside it
+        // adds nothing to the scroller and is in its containing block's area. Overflow above and left of the padding box cannot be
+        // reached in a left-to-right, top-to-bottom box, so only the 70px the
+        // child reaches past the right and bottom edges counts.
+        title.Should().Be("escape=100x100 outer=540x100 doc=2040 own=540x100 start=170x170 min=0,0 max=70,70");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {
