@@ -129,7 +129,7 @@ internal static class FontFaceBinding
         }
 
         var accepts = page.Document.Fonts.AcceptsFontData;
-        var pending = FetchBinding.TrackFetch(page.Runtime);
+        var pending = FetchBinding.TrackLoadWork(page.Runtime);
         _ = Task.Run(async () =>
         {
             byte[]? font = null;

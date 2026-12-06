@@ -469,7 +469,7 @@ public static partial class IFrameBinding
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
-        var pending = parentRuntime is null ? null : FetchBinding.TrackFetch(parentRuntime);
+        var pending = parentRuntime is null ? null : FetchBinding.TrackLoadWork(parentRuntime);
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
