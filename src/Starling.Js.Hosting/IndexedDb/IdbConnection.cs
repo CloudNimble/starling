@@ -7,10 +7,11 @@ namespace Starling.Js.Hosting.IndexedDb;
 /// <summary>A connection to a database (IndexedDB §2.1.1).</summary>
 public sealed class IdbConnection : EventTarget
 {
-    internal IdbConnection(IndexedDatabase database, IIndexedDbEventLoop loop, ulong version, Action<IdbConnection> closed)
+    internal IdbConnection(IndexedDatabase database, IIndexedDbEventLoop loop, Lock gate, ulong version, Action<IdbConnection> closed)
     {
         Database = database;
         Loop = loop;
+        Gate = gate;
         Version = version;
         StoreSet = [.. database.Stores];
         _closed = closed;
@@ -21,6 +22,9 @@ public sealed class IdbConnection : EventTarget
     internal IndexedDatabase Database { get; }
 
     internal IIndexedDbEventLoop Loop { get; }
+
+    /// <summary>The storage's gate, which guards what this connection shares with other globals.</summary>
+    internal Lock Gate { get; }
 
     public string Name => Database.Name;
 
@@ -77,10 +81,14 @@ public sealed class IdbConnection : EventTarget
     /// <summary>IDBDatabase.close(): the connection closes once its transactions finish.</summary>
     public void Close()
     {
-        ClosePending = true;
-        CloseIfIdle();
+        lock (Gate)
+        {
+            ClosePending = true;
+            CloseIfIdle();
+        }
     }
 
+    // Under the gate.
     internal void CloseIfIdle()
     {
         if (!ClosePending || Closed || Transactions.Count > 0)
@@ -97,13 +105,16 @@ public sealed class IdbConnection : EventTarget
     /// abort; no event reaches script.</summary>
     internal void Discard()
     {
-        ClosePending = true;
-        foreach (var transaction in Transactions.ToArray())
+        lock (Gate)
         {
-            transaction.Abort(IdbError.Abort());
-        }
+            ClosePending = true;
+            foreach (var transaction in Transactions.ToArray())
+            {
+                transaction.Abort(IdbError.Abort());
+            }
 
-        CloseIfIdle();
+            CloseIfIdle();
+        }
     }
 
     /// <summary>IDBDatabase.createObjectStore(). <paramref name="keyPath"/>
