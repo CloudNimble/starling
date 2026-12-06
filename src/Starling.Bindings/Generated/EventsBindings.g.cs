@@ -247,6 +247,11 @@ internal static partial class EventsBindings
             JsValue.Boolean(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "isComposing").IsComposing));
         IdlInterfaces.Getter(realm, prototype, "inputType", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "inputType").InputType));
+        IdlInterfaces.Operation(realm, prototype, "getTargetRanges", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "getTargetRanges");
+            return InputEventGetTargetRanges(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallFocusEvent(JsRealm realm)
@@ -613,6 +618,8 @@ internal static partial class EventsBindings
     private static partial JsValue KeyboardEventInitKeyboardEvent(JsRealm realm, KeyboardEvent self, JsValue[] args);
 
     private static partial Func<KeyboardEvent> ConstructKeyboardEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue InputEventGetTargetRanges(JsRealm realm, InputEvent self, JsObject wrapper);
 
     private static partial Func<InputEvent> ConstructInputEvent(JsRealm realm, JsValue[] args);
 
