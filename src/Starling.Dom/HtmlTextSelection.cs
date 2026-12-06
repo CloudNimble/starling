@@ -95,13 +95,13 @@ public static partial class HtmlFormControls
                 new Event("select", new EventInit(Bubbles: true)) { IsTrusted = true }));
         }
 
-        if (PendingSelectionChange.TryAdd(element, PendingSelectionChange))
-        {
-            HtmlPopover.QueueTask(document, () =>
+        if (!PendingSelectionChange.TryGetValue(element, out _) && HtmlPopover.QueueTask(document, () =>
             {
                 PendingSelectionChange.Remove(element);
                 element.DispatchEvent(new Event("selectionchange", new EventInit(Bubbles: true)) { IsTrusted = true });
-            });
+            }))
+        {
+            PendingSelectionChange.AddOrUpdate(element, PendingSelectionChange);
         }
     }
 
