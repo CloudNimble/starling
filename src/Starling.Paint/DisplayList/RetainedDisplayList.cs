@@ -16,6 +16,13 @@ public sealed class RetainedDisplayList
     private DisplayListBuilder.Patchable? _patchable;
     private object? _builtFor;
 
+    /// <summary>Drops the last list and the boxes it was built from, so the next frame builds again.</summary>
+    public void Clear()
+    {
+        _patchable = null;
+        _builtFor = null;
+    }
+
     /// <summary>
     /// The display list for a frame of <paramref name="root"/>.
     /// <paramref name="inputs"/> identifies everything but the styles that the

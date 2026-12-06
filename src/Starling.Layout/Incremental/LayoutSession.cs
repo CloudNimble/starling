@@ -127,6 +127,13 @@ public sealed class LayoutSession
     // The elements this frame built again.
     private readonly HashSet<Element> _relaidNow = new(ReferenceEqualityComparer.Instance);
 
+    // The elements whose transforms animate, their boxes, and the scroll
+    // containers around them, reused each frame.
+    private readonly HashSet<Element> _transformAnimated = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Box.Box> _transformMoved = [];
+    private readonly HashSet<Box.Box> _transformContainers = new(ReferenceEqualityComparer.Instance);
+    private Compositor.TransformInputs? _frameTransforms;
+
     // What the last frame laid out with. A frame with the same inputs, no
     // mutations and nothing animated that moves geometry keeps the tree as is.
     private (ITextMeasurer Measurer, int Scroll, int Images)? _laidOutWith;
@@ -215,6 +222,7 @@ public sealed class LayoutSession
             reconciled = TryReconcile(batch, nowMs);
             if (reconciled == true && !_root.SubtreeDirty)
             {
+                MeasureAnimatedTransforms(scroll, viewport, nowMs);
                 _laidOutWith = laidOutWith;
                 return _root;
             }
@@ -259,6 +267,8 @@ public sealed class LayoutSession
                 {
                     MeasureScroll(scroll, viewport);
                 }
+
+                MeasureAnimatedTransforms(scroll, viewport, nowMs);
 
                 _scrollCachesCoherent = scroll is not null;
                 laidOut = true;
@@ -1206,6 +1216,44 @@ public sealed class LayoutSession
 
         scroll.ClampAllEntries();
     }
+
+    // A box an animation frame did not build again keeps the style it was
+    // built with, so its frame transform reaches the scrollable overflow
+    // [CSS Overflow 3 §2.2] only through the compositor's sample.
+    private void MeasureAnimatedTransforms(Scroll.ScrollStateStore? scroll, Size viewport, double? nowMs)
+    {
+        if (scroll is null || nowMs is null)
+        {
+            return;
+        }
+
+        _transformAnimated.Clear();
+        _style.Compositor.AddElementsAnimating(MovesBox, _transformAnimated);
+        _transformMoved.Clear();
+        foreach (var element in _transformAnimated)
+        {
+            if (_elementMap.TryGetValue(element, out var box) && IsAttached(box))
+            {
+                _transformMoved.Add(box);
+            }
+        }
+
+        if (_transformMoved.Count == 0)
+        {
+            return;
+        }
+
+        _frameTransforms ??= new Compositor.TransformInputs(FrameStyle, null);
+        Scroll.ScrollOverflowMeasurer.MeasureMoved(_root!, viewport, scroll, _transformMoved, _frameTransforms, _transformContainers);
+        scroll.ClampAllEntries();
+    }
+
+    private static bool MovesBox(PropertyId property)
+        => property is PropertyId.Transform or PropertyId.Translate or PropertyId.Rotate or PropertyId.Scale
+            or PropertyId.TransformOrigin or PropertyId.TransformBox or PropertyId.Perspective or PropertyId.PerspectiveOrigin;
+
+    private ComputedStyle? FrameStyle(Box.Box box)
+        => box is { Element: { } element, Style: { } style } ? _style.Compositor.Sample(element, style) : box.Style;
 
     /// <summary>True when <paramref name="box"/> still hangs off the retained
     /// root. Detached subtrees keep their parent pointers into the old slot,
