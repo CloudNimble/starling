@@ -68,6 +68,31 @@ internal static class WordBoundaries
         return position;
     }
 
+    /// <summary>The word, or run of white space or punctuation, that a double-click at <paramref name="offset"/>
+    /// selects: the segment that starts or holds it, or the segment before it when <paramref name="offset"/> is at
+    /// the end of the text or ends a word that a non-word follows.</summary>
+    public static (int Start, int End) SegmentAt(string text, int offset)
+    {
+        if (text.Length == 0)
+        {
+            return (0, 0);
+        }
+
+        var position = Math.Clamp(offset, 0, text.Length);
+        var onBoundary = IsBoundary(text, position);
+        if (position > 0 && onBoundary)
+        {
+            var before = PreviousBoundary(text, position);
+            if (position == text.Length
+                || (IsWordSegment(text.AsSpan(before, position - before)) && !IsWordSegment(text.AsSpan(position, NextBoundary(text, position) - position))))
+            {
+                return (before, position);
+            }
+        }
+
+        return (onBoundary ? position : PreviousBoundary(text, position), NextBoundary(text, position));
+    }
+
     // True when the segment at position is white space other than a line break. Returns the segment's end.
     private static bool IsSpaceSegment(string text, int position, out int end)
     {

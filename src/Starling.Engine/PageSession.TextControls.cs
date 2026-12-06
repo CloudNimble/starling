@@ -9,29 +9,15 @@ public sealed partial class PageSession
 {
     private const double TextControlCaretWidth = 1d;
 
-    // A primary press over a focused textarea puts the caret at the offset under the pointer.
-    // Returns false when the control has no lines from layout.
-    private bool PlaceTextareaCaret(Element control, double x, double y)
+    // The textarea offset under a viewport point, from the lines layout gave it and its scroll, or null
+    // for a control without lines.
+    private (int Offset, CaretAffinity Affinity)? TextareaPositionAt(Element control, double x, double y)
     {
-        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control))
-        {
-            return true;
-        }
-
         RelayoutIfNeeded();
         var page = RequirePage();
-        if (TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry)
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(Target(Hit(x, y).Box), control) && geometry.PositionAtViewportPoint(x, y) is { } position)
-        {
-            HtmlFormControls.CollapseSelectionFromUser(control, position.Offset, position.Affinity);
-            RevealTextControlCaret(control);
-        }
-
-        return true;
+        return TextControlGeometry.Find(page.Root, control, page.ScrollState) is { } geometry
+            ? geometry.PositionAtViewportPoint(x, y)
+            : null;
     }
 
     // The caret and value of the focused text control, to tell whether a key moved or edited it.

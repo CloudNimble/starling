@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
+using Starling.Common.Text;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -128,8 +128,7 @@ internal sealed class CaretMap
             case SegmentKind.Text when stop.Position < segment.End:
                 {
                     var text = ((Text)segment.Node).Data;
-                    var length = StringInfo.GetNextTextElementLength(text, stop.Position);
-                    var end = Math.Min(stop.Position + Math.Max(length, 1), segment.End);
+                    var end = Math.Min(GraphemeBreaks.Following(text, stop.Position), segment.End);
                     unit = new Unit(UnitKind.Text, segment.Node, stop.Position, end);
                     return Normalize(new Stop(stop.Segment, end));
                 }
@@ -233,6 +232,21 @@ internal sealed class CaretMap
         var neighbour = LineRun.Of(this, ParagraphBoundary(beyond, forward: false));
         var from = forward ? 0 : neighbour.Stops.Count - 1;
         return neighbour.Stops[forward ? WordBoundaries.NextWordEnd(neighbour.Text, from) : WordBoundaries.PreviousWordStart(neighbour.Text, from)];
+    }
+
+    /// <summary>The word, or run of white space or punctuation, that a double-click at <paramref name="stop"/>
+    /// selects, within its line run.</summary>
+    public (Stop Start, Stop End) WordAround(Stop stop)
+    {
+        var run = LineRun.Of(this, ParagraphBoundary(stop, forward: false));
+        var at = run.Stops.IndexOf(stop);
+        if (at < 0)
+        {
+            return (stop, stop);
+        }
+
+        var (start, end) = WordBoundaries.SegmentAt(run.Text, at);
+        return (run.Stops[start], run.Stops[end]);
     }
 
     /// <summary>A sentence move from <paramref name="stop"/> by UAX #29 sentence boundaries,
@@ -388,24 +402,8 @@ internal sealed class CaretMap
         return builder.ToString();
     }
 
-    // Grapheme boundaries are found from the segment start, because UAX #29 boundaries
-    // cannot be found by scanning backwards.
     private static int PreviousBoundary(string text, int start, int position)
-    {
-        var boundary = start;
-        while (boundary < position)
-        {
-            var length = Math.Max(StringInfo.GetNextTextElementLength(text, boundary), 1);
-            if (boundary + length >= position)
-            {
-                return boundary;
-            }
-
-            boundary += length;
-        }
-
-        return start;
-    }
+        => Math.Max(start, GraphemeBreaks.Preceding(text, position));
 
     private Stop LocateInText(Text text, int offset, (int First, int Last) range)
     {
@@ -427,21 +425,7 @@ internal sealed class CaretMap
     }
 
     private static int SnapToCluster(string text, int start, int offset)
-    {
-        var boundary = start;
-        while (boundary < offset)
-        {
-            var next = boundary + Math.Max(StringInfo.GetNextTextElementLength(text, boundary), 1);
-            if (next > offset)
-            {
-                return boundary;
-            }
-
-            boundary = next;
-        }
-
-        return offset;
-    }
+        => offset <= start || GraphemeBreaks.IsBoundary(text, offset) ? offset : Math.Max(start, GraphemeBreaks.Preceding(text, offset));
 
     private Stop Normalize(Stop stop)
     {
