@@ -81,6 +81,9 @@ internal sealed partial class ImageSharpBackend
         /// in the render reads past the surface it paints on.</summary>
         public BackdropSurfaces? Backdrops { get; init; }
 
+        /// <summary>The rasterized layer of each split plane, shared by its pieces for this render.</summary>
+        public Dictionary<PlaneLayer, PlaneRaster>? PlaneLayers { get; set; }
+
         public void Add(IDisposable item)
             => _items.Add(item);
 

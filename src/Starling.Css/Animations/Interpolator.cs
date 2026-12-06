@@ -585,14 +585,13 @@ public static class Interpolator
             {
                 pos = null; // both auto-distributed — stays auto
             }
-            else if (sa.Position is { } qa && sb.Position is { } qb && qa.IsPercent == qb.IsPercent)
+            else if (sa.Position is { } qa && sb.Position is { } qb)
             {
-                pos = new CssGradientStopPosition(Lerp(qa.Value, qb.Value, p), qa.IsPercent);
+                pos = new CssGradientStopPosition(LerpLengthPercentage(qa.Offset, qb.Offset, p));
             }
             else
             {
-                // auto vs fixed, or % vs px — needs the gradient line length
-                // to resolve, which we don't have at compute time.
+                // An auto position needs the gradient line length to resolve.
                 return false;
             }
 

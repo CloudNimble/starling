@@ -474,6 +474,31 @@ public sealed class BackgroundLayerPaintTests
         bmp.GetPixel(55, 50).Should().Be(White);
     }
 
+    /// <summary>
+    /// CSS Break 3 §5.4: a cloned inline box paints its start padding and
+    /// border on every line, so the second line's fragment begins with the
+    /// left border; a sliced box paints them on the first line only.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
+    [DataRow("clone", true)]
+    [DataRow("slice", false)]
+    public void Cloned_inline_box_paints_its_start_edge_on_every_line(string decoration, bool secondLineHasEdge)
+    {
+        using var bmp = Render($"""<p style="margin:0; width:80px; font-size:16px; line-height:40px"><span style="background:red; padding:0 10px; border-left:5px solid blue; box-decoration-break:{decoration}">aa bb cc dd ee ff</span></p>""", 100, 120);
+
+        bmp.GetPixel(2, 20).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255), "the first line starts with the left border");
+        var secondLine = bmp.GetPixel(2, 60);
+        if (secondLineHasEdge)
+        {
+            secondLine.Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        }
+        else
+        {
+            secondLine.Should().NotBe(((byte)0, (byte)0, (byte)255, (byte)255));
+        }
+    }
+
     private static RenderedBitmap Render(string body, int width, int height, IImageResolver? images = null)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");

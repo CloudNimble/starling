@@ -558,7 +558,7 @@ public static class CssGradientParser
                                 color = c;
                                 break;
                             // [Spec] CSS Values 4 §6.1: a unitless zero is a valid <length>.
-                            case CssLength or CssPercentage or CssAngle or CssNumber { Value: 0 } when TryStopPosition(item, out var p):
+                            case CssLength or CssPercentage or CssAngle or CssCalc or CssNumber { Value: 0 } when TryStopPosition(item, out var p):
                                 if (firstPos is null)
                                 {
                                     firstPos = p;
@@ -592,27 +592,11 @@ public static class CssGradientParser
                     return true;
                 }
             // CSS Images 4 §3.4 — transition hint: a bare <percentage> or absolute
-            // <length> between two color stops. The hint shifts the interpolation
+            // <length-percentage> between two color stops. The hint shifts the interpolation
             // midpoint toward or away from one of the surrounding stops.
-            case CssPercentage pct:
-                {
-                    var pos = new CssGradientStopPosition(pct.Value, IsPercent: true);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
-            case CssAngle ang:
-                {
-                    // Conic angle hints: treat angle as fraction of turn.
-                    var pos = new CssGradientStopPosition(ang.InDegrees / 360.0 * 100.0, IsPercent: true);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
-            case CssLength len when len.Unit.IsAbsolute():
-                {
-                    var pos = new CssGradientStopPosition(len.Unit.AbsoluteToPx(len.Value), IsPercent: false);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
+            case CssPercentage or CssAngle or CssLength or CssCalc when TryStopPosition(arg, out var pos):
+                into.Add(CssTransitionHint.Create(pos));
+                return true;
             default:
                 return false;
         }
@@ -622,25 +606,14 @@ public static class CssGradientParser
     {
         switch (value)
         {
-            case CssPercentage pct:
-                position = new CssGradientStopPosition(pct.Value, IsPercent: true);
-                return true;
             case CssAngle ang:
                 // Conic color-stop angle: a full turn (360deg) is 100% of the
                 // gradient, so store it as the equivalent percentage.
-                position = new CssGradientStopPosition(ang.InDegrees / 360.0 * 100.0, IsPercent: true);
+                position = CssGradientStopPosition.Percent(ang.InDegrees / 360.0 * 100.0);
                 return true;
-            case CssLength len when len.Unit.IsAbsolute():
-                position = new CssGradientStopPosition(len.Unit.AbsoluteToPx(len.Value), IsPercent: false);
+            case var other when CssBackground.TryLength(other, out var offset):
+                position = new CssGradientStopPosition(offset);
                 return true;
-            case CssNumber { Value: 0 }:
-                position = new CssGradientStopPosition(0, IsPercent: false);
-                return true;
-            case CssLength:
-                // Relative units need a resolution context we don't have here;
-                // treat as unset (auto) rather than rejecting the whole gradient.
-                position = default;
-                return false;
             default:
                 position = default;
                 return false;

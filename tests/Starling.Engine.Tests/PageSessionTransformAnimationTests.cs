@@ -44,6 +44,32 @@ public sealed class PageSessionTransformAnimationTests
     }
 
     [SpecFact]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths")]
+    [DataRow("section{font-size:10px}", "font-size:2em;width:3em")]
+    [DataRow("html{font-size:15px}", "font-size:2rem;width:2em")]
+    [DataRow("", "font-size:10vw;width:5em")]
+    [DataRow("section{font-size:10px}", "font-size:150%;width:4em")]
+    public async Task Keyframe_font_size_resolves_and_em_follows_it_on_the_same_frame(string extra, string keyframe)
+    {
+        // Every row animates the font size so that the animated width is 60px.
+        using var files = new Pages();
+        var url = files.Write("font.html", $$$"""
+            <style>body{margin:0;background:#0000ff}{{{extra}}}
+            div{width:1em;height:20px;background:#ff0000;animation:k 1s linear infinite}
+            @keyframes k{from{{{{keyframe}}}}to{{{{keyframe}}}}}</style>
+            <section><div></div></section>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.AdvanceAsync(100);
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
+        frame.GetPixel(63, 5).Should().Be(Blue, "the box is 60px wide");
+    }
+
+    [SpecFact]
     [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/")]
     public async Task Animated_box_is_clicked_where_the_frame_paints_it()
     {
