@@ -881,6 +881,33 @@ public sealed class Selectors4Tests
         Matches(":active", btn).Should().BeFalse();
     }
 
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-active-pseudo", section: "6.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-active", "4.16.3")]
+    [SpecFact]
+    public void Active_pseudo_matches_ancestors_and_the_control_of_an_active_label()
+    {
+        var doc = new Document();
+        var form = doc.CreateElement("form");
+        var label = doc.CreateElement("label");
+        var span = doc.CreateElement("span");
+        var input = doc.CreateElement("input");
+        var other = doc.CreateElement("input");
+        doc.AppendChild(form);
+        form.AppendChild(label);
+        label.AppendChild(span);
+        form.AppendChild(input);
+        form.AppendChild(other);
+        input.Id = "name";
+        label.SetAttribute("for", "name");
+        var ctx = new SelectorMatchContext { ActiveElement = span };
+
+        Matches(":active", span, ctx).Should().BeTrue();
+        Matches(":active", label, ctx).Should().BeTrue();
+        Matches(":active", form, ctx).Should().BeTrue();
+        Matches(":active", input, ctx).Should().BeTrue();
+        Matches(":active", other, ctx).Should().BeFalse();
+    }
+
     // :target
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-target-pseudo", section: "6.5")]
     [SpecFact]

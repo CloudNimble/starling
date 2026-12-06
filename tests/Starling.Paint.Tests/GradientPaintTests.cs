@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Gradients;
 using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
@@ -594,6 +595,70 @@ public sealed class GradientPaintTests
         bmp.GetPixel((int)(20 * scale), (int)(50 * scale)).Should().Be(BluePixel);
         bmp.GetPixel(edge + (int)(3 * scale), below).Should().Be(RedPixel);
         bmp.GetPixel(edge - (int)(3 * scale), below).Should().Be(BluePixel);
+    }
+
+    /// <summary>
+    /// A smooth conic gradient's pixels are the mean color over their area:
+    /// each pixel at scale 1 matches the average of its 4x4 pixels at scale 4.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#conic-gradients", section: "3.3")]
+    [DataRow("from 30deg, red, yellow, lime, aqua, blue, magenta, red")]
+    [DataRow("from 200deg, blue, white 40%, black, blue")]
+    public void Smooth_conic_pixels_match_their_supersampled_mean(string stops)
+    {
+        var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:64px; height:48px; background:conic-gradient({stops}) no-repeat"></div></body>""");
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(64, 48));
+        var list = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var coarse = backend.Render(list, new LayoutRect(0, 0, 64, 48), 1f);
+        using var fine = backend.Render(list, new LayoutRect(0, 0, 64, 48), 4f);
+
+        var worst = 0;
+        for (var y = 0; y < 48; y++)
+        {
+            for (var x = 0; x < 64; x++)
+            {
+                // Pixels next to the centre span a large arc that 4x4 samples resolve poorly.
+                if (Math.Abs(x - 31.5) < 3 && Math.Abs(y - 23.5) < 3)
+                {
+                    continue;
+                }
+
+                int r = 0, g = 0, b = 0;
+                for (var sy = 0; sy < 4; sy++)
+                {
+                    for (var sx = 0; sx < 4; sx++)
+                    {
+                        var p = fine.GetPixel((x * 4) + sx, (y * 4) + sy);
+                        (r, g, b) = (r + p.R, g + p.G, b + p.B);
+                    }
+                }
+
+                var c = coarse.GetPixel(x, y);
+                worst = Math.Max(worst, Math.Max(Math.Abs(c.R - (r / 16)), Math.Max(Math.Abs(c.G - (g / 16)), Math.Abs(c.B - (b / 16)))));
+            }
+        }
+
+        worst.Should().BeLessThanOrEqualTo(3);
+    }
+
+    [TestMethod]
+    public void Conic_angle_matches_atan2_to_two_millionths_of_a_turn()
+    {
+        var worst = 0d;
+        for (var i = 0; i < 20_000; i++)
+        {
+            var angle = (i * 2 * Math.PI / 20_000) - Math.PI;
+            foreach (var radius in new[] { 1e-3, 1, 1e4 })
+            {
+                var (y, x) = (radius * Math.Sin(angle), radius * Math.Cos(angle));
+                var error = Math.Abs(GradientShader.Turns(y, x) - (Math.Atan2(y, x) / (2 * Math.PI)));
+                worst = Math.Max(worst, Math.Min(error, 1 - error));
+            }
+        }
+
+        worst.Should().BeLessThan(2e-6);
     }
 
     /// <summary>

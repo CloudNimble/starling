@@ -103,6 +103,8 @@ internal static partial class EventsBindings
             RelatedTarget = mouse.RelatedTarget,
             ScreenX = mouse.ScreenX,
             ScreenY = mouse.ScreenY,
+            MovementX = mouse.MovementX,
+            MovementY = mouse.MovementY,
         };
     }
 
@@ -198,6 +200,8 @@ internal static partial class EventsBindings
             RelatedTarget = mouse.RelatedTarget,
             ScreenX = mouse.ScreenX,
             ScreenY = mouse.ScreenY,
+            MovementX = mouse.MovementX,
+            MovementY = mouse.MovementY,
             Orientation = PointerOrientation.From(tiltX, tiltY, altitudeAngle, azimuthAngle),
             CoalescedEvents = coalescedEvents,
             Height = height,
@@ -254,6 +258,8 @@ internal static partial class EventsBindings
             RelatedTarget = mouse.RelatedTarget,
             ScreenX = mouse.ScreenX,
             ScreenY = mouse.ScreenY,
+            MovementX = mouse.MovementX,
+            MovementY = mouse.MovementY,
             DeltaMode = deltaMode,
             DeltaX = deltaX,
             DeltaY = deltaY,
@@ -613,8 +619,18 @@ internal static partial class EventsBindings
 
     internal readonly record struct UiInit(int Detail, EventTarget? View, int Which);
 
-    internal readonly record struct MouseInit(short Button, ushort Buttons, double ClientX, double ClientY,
-        EventTarget? RelatedTarget, double ScreenX, double ScreenY);
+    internal readonly record struct MouseInit
+    {
+        public required short Button { get; init; }
+        public required ushort Buttons { get; init; }
+        public required double ClientX { get; init; }
+        public required double ClientY { get; init; }
+        public required double MovementX { get; init; }
+        public required double MovementY { get; init; }
+        public required EventTarget? RelatedTarget { get; init; }
+        public required double ScreenX { get; init; }
+        public required double ScreenY { get; init; }
+    }
 
     /// <summary>Reads the members of one init dictionary. The caller reads them in
     /// Web IDL order; each read converts the member or throws a TypeError.</summary>
@@ -684,10 +700,23 @@ internal static partial class EventsBindings
             var buttons = unchecked((ushort)UnsignedLong("buttons"));
             var clientX = Double("clientX");
             var clientY = Double("clientY");
+            var movementX = Double("movementX");
+            var movementY = Double("movementY");
             var relatedTarget = EventTarget("relatedTarget");
             var screenX = Double("screenX");
             var screenY = Double("screenY");
-            return new MouseInit(button, buttons, clientX, clientY, relatedTarget, screenX, screenY);
+            return new MouseInit
+            {
+                Button = button,
+                Buttons = buttons,
+                ClientX = clientX,
+                ClientY = clientY,
+                MovementX = movementX,
+                MovementY = movementY,
+                RelatedTarget = relatedTarget,
+                ScreenX = screenX,
+                ScreenY = screenY,
+            };
         }
 
         public bool Boolean(string member) => JsValue.ToBoolean(Get(member));

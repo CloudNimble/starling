@@ -33,6 +33,13 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
         "ontouchstart", "ontouchend", "ontouchmove", "ontouchcancel",
     };
 
+    // Pointer Lock is not implemented, so its handlers stay absent, as its
+    // methods do. Pages test them to detect support.
+    private static readonly HashSet<string> PointerLockHandlers = new(StringComparer.Ordinal)
+    {
+        "onpointerlockchange", "onpointerlockerror",
+    };
+
     // Reads the tag rows of webref ed/elements/html.json, or of a plain array
     // of rows with the same fields.
     public static IReadOnlyList<(string Tag, string Interface)> LoadTags(params string[] paths)
@@ -266,6 +273,11 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             if (TouchHandlers.Contains(attr.Name))
             {
                 return (DeclarativeKind.NotExposed, "legacy touch handler: Starling reports no touch input", null);
+            }
+
+            if (PointerLockHandlers.Contains(attr.Name))
+            {
+                return (DeclarativeKind.NotExposed, "Pointer Lock handler: Starling does not lock the pointer", null);
             }
 
             // The six GlobalEventHandlers stay on HTMLElement.prototype. Only a body
