@@ -165,11 +165,9 @@ public static partial class HtmlFormControls
         var old = EditText(control);
         control.InputValue = stored;
         var current = EditText(control);
-        if (!string.Equals(old, current, StringComparison.Ordinal))
+        if (!string.Equals(old, current, StringComparison.Ordinal) && ApplySelection(control, current.Length, current.Length, "none"))
         {
-            control.SelectionStart = current.Length;
-            control.SelectionEnd = current.Length;
-            control.SelectionDirection = "none";
+            NoteSelectionChanged(control, fireSelect: false);
         }
     }
 
