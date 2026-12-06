@@ -72,6 +72,43 @@ public sealed class FilterPaintTests
         far.R.Should().BeGreaterThan(250);
     }
 
+    [TestMethod]
+    [Spec("css-filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#funcdef-filter-blur", section: "10.1")]
+    [DataRow(4.0, 1f)]
+    [DataRow(16.0, 1f)]
+    [DataRow(16.0, 2f)]
+    [DataRow(40.0, 1f)]
+    public void Blur_edge_follows_the_gaussian_profile(double sigma, float scale)
+    {
+        // A red box much taller than the blur, so across the middle row the
+        // white that bleeds in follows the normal distribution of each edge.
+        const double left = 150, right = 450;
+        var list = FilteredRect(new LayoutRect(left, 20, right - left, 360), Red,
+            new FilterFunction(FilterFunctionKind.Blur, sigma));
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(600, 400), scale);
+
+        foreach (var offset in new[] { -1.5, -0.5, 0, 0.5, 1.5 })
+        {
+            var px = (int)((left + (offset * sigma)) * scale);
+            var x = (px + 0.5) / scale;
+            var coverage = NormalCdf((x - left) / sigma) - NormalCdf((x - right) / sigma);
+            var expected = 255 * (1 - coverage);
+            int g = bmp.GetPixel(px, (int)(200 * scale)).G;
+            ((double)g).Should().BeApproximately(expected, 4, $"at {offset}σ from the edge");
+        }
+    }
+
+    // Abramowitz and Stegun 7.1.26, accurate to 1.5e-7.
+    private static double NormalCdf(double z)
+    {
+        var t = 1 / (1 + (0.3275911 * Math.Abs(z) / Math.Sqrt(2)));
+        var erf = 1 - (((((1.061405429 * t) - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+            * Math.Exp(-z * z / 2);
+        return 0.5 * (1 + (Math.Sign(z) * erf));
+    }
+
     // ---- §10.1 brightness() -------------------------------------------------
 
     [TestMethod]
@@ -194,7 +231,7 @@ public sealed class FilterPaintTests
         list.Add(new DrawBackdropFilter(
             new LayoutRect(80, 60, 80, 80),
             CornerRadii.None,
-            new[] { new FilterFunction(FilterFunctionKind.Blur, 8) }));
+            new[] { new FilterFunction(FilterFunctionKind.Blur, 8) }, 0));
         // …then paints its own (sharp) content over the filtered patch.
         list.Add(new FillRect(new LayoutRect(100, 80, 10, 10), new CssColor(0, 200, 0), FillRectPixelAlignment.Preserve));
 
@@ -232,7 +269,7 @@ public sealed class FilterPaintTests
         list.Add(new DrawBackdropFilter(
             new LayoutRect(20, 10, 80, 40),
             CornerRadii.None,
-            new[] { new FilterFunction(FilterFunctionKind.Blur, 20) }));
+            new[] { new FilterFunction(FilterFunctionKind.Blur, 20) }, 0));
 
         using var bmp = Render(list, 200, 80);
 
@@ -248,7 +285,7 @@ public sealed class FilterPaintTests
         list.Add(new DrawBackdropFilter(
             new LayoutRect(60, 60, 80, 80),
             CornerRadii.Uniform(40, 40, 40, 40),
-            new[] { new FilterFunction(FilterFunctionKind.Grayscale, 1) }));
+            new[] { new FilterFunction(FilterFunctionKind.Grayscale, 1) }, 0));
 
         using var bmp = Render(list, 200, 200);
 
@@ -379,5 +416,100 @@ public sealed class FilterPaintTests
         var px = bmp.GetPixel(80, 50);
         Math.Abs(px.R - px.G).Should().BeLessThan(10, "the red box must render grayscaled");
         ((int)px.R).Should().BeInRange(30, 90);
+    }
+
+    // ---- Filter Effects 2 §6: the backdrop root -------------------------------
+
+    private const string BackdropRootUrl = "https://drafts.fxtf.org/filter-effects-2/#BackdropRoot";
+    private const string BlendedSibling =
+        "<div style='position:absolute;left:0;top:96px;width:4px;height:4px;background:#888;mix-blend-mode:multiply'></div>";
+
+    /// <summary>
+    /// A black stripe at y 40 to 60 inside a container, under a frosted header
+    /// at (50, 10) to (150, 90) that blurs it with σ = 6 px.
+    /// </summary>
+    private static RenderedBitmap PaintFrostedHeader(string containerStyle, string headerStyle, string extra = "", float scale = 1f)
+    {
+        var html = "<body style='margin:0;background:#fff'>"
+            + $"<div style='position:relative;height:100px;{containerStyle}'>"
+            + "<div style='position:absolute;left:0;top:40px;width:200px;height:20px;background:#000'></div>"
+            + $"<div style='position:absolute;left:50px;top:10px;width:100px;height:80px;backdrop-filter:blur(6px);{headerStyle}'></div>"
+            + extra
+            + "</div></body>";
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+            .LayoutDocument(HtmlParser.Parse(html), new LayoutSize(200, 100));
+        return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), scale);
+    }
+
+    private static void ShouldBlurTheStripeUnderTheHeaderOnly(RenderedBitmap bmp, int scale = 1)
+    {
+        bmp.GetPixel(20 * scale, 36 * scale).R.Should().BeGreaterThan(245, "beside the header the stripe edge stays hard");
+        bmp.GetPixel(100 * scale, 36 * scale).R.Should().BeLessThan(230, "under the header the stripe edge blurs upward");
+        bmp.GetPixel(100 * scale, 36 * scale).R.Should().BeGreaterThan(60, "under the header the stripe edge is not hard black");
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", BackdropRootUrl, section: "6")]
+    [DataRow("opacity:0.99")]
+    [DataRow("filter:brightness(1)")]
+    [DataRow("mix-blend-mode:multiply")]
+    [DataRow("transform:translate(1px,0)")]
+    [DataRow("transform:translate(1px,0);opacity:0.99")]
+    [DataRow("transform:rotate(180deg)")]
+    public void Backdrop_filter_reads_the_content_its_backdrop_root_painted_so_far(string containerStyle)
+    {
+        using var bmp = PaintFrostedHeader(containerStyle, headerStyle: "");
+
+        ShouldBlurTheStripeUnderTheHeaderOnly(bmp);
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", BackdropRootUrl, section: "6")]
+    [DataRow("opacity:0.99")]
+    [DataRow("filter:brightness(1)")]
+    [DataRow("mix-blend-mode:darken")]
+    public void Backdrop_filter_of_an_element_with_its_own_group_reads_the_enclosing_backdrop_root(string headerStyle)
+    {
+        using var bmp = PaintFrostedHeader(containerStyle: "opacity:0.99", headerStyle);
+
+        ShouldBlurTheStripeUnderTheHeaderOnly(bmp);
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", BackdropRootUrl, section: "6")]
+    public void Backdrop_filter_reads_through_an_isolation_group_that_is_not_a_backdrop_root()
+    {
+        // The blended sibling makes the z-index:0 container an isolated
+        // group, which is not one of the backdrop root triggers.
+        using var bmp = PaintFrostedHeader("z-index:0", headerStyle: "", BlendedSibling);
+
+        ShouldBlurTheStripeUnderTheHeaderOnly(bmp);
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", BackdropRootUrl, section: "6")]
+    public void Backdrop_filter_inside_a_faded_container_blurs_at_device_scale()
+    {
+        using var bmp = PaintFrostedHeader("opacity:0.99", headerStyle: "", scale: 2f);
+
+        ShouldBlurTheStripeUnderTheHeaderOnly(bmp, scale: 2);
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", BackdropRootUrl, section: "6")]
+    public void Backdrop_filter_does_not_read_content_behind_its_backdrop_root()
+    {
+        // The stripe paints outside the faded container, so the container's
+        // surface under the header is transparent and stays unblurred.
+        var html = "<body style='margin:0;background:#fff'>"
+            + "<div style='position:absolute;left:0;top:40px;width:200px;height:20px;background:#000'></div>"
+            + "<div style='position:relative;height:100px;opacity:0.99'>"
+            + "<div style='position:absolute;left:50px;top:10px;width:100px;height:80px;backdrop-filter:blur(6px)'></div>"
+            + "</div></body>";
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+            .LayoutDocument(HtmlParser.Parse(html), new LayoutSize(200, 100));
+        using var bmp = new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), 1f);
+
+        bmp.GetPixel(100, 36).R.Should().BeGreaterThan(245, "the stripe is behind the backdrop root");
     }
 }
