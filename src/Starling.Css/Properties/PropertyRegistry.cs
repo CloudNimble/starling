@@ -186,14 +186,22 @@ public static class PropertyRegistry
         }
 
         var name = declaration.Name.ToLowerInvariant();
-        if (name is "font" or "font-family" && CssValueParser.ContainsSubstitutionFunction(declaration.Value))
+
+        // CSS Variables 1 §3: a value with a substitution function is valid at
+        // parse time and is parsed only after substitution, so the grammar of
+        // the declared property applies to the substituted tokens.
+        if (CssValueParser.ContainsSubstitutionFunction(declaration.Value))
         {
-            PropertyId[] longhands = name == "font" ? ShorthandLonghands["font"] : [PropertyId.FontFamily];
+            if (!TryGetDeclaredLonghands(name, out var longhands))
+            {
+                yield break;
+            }
+
             foreach (var longhand in longhands)
             {
                 yield return new PropertyDeclaration(
                     longhand,
-                    new CssUnsubstitutedFont(name, declaration.Value, longhand),
+                    new CssPendingSubstitution(name, declaration.Value, longhand),
                     declaration.Important);
             }
 
@@ -522,51 +530,44 @@ public static class PropertyRegistry
             yield break;
         }
 
-        // CSS Variables L1 §3.7 — when a shorthand contains var(), every longhand
-        // it maps to is set to a pending-substitution value; the shorthand cannot
-        // be expanded until the var() references resolve at computed-value time.
-        if (ShorthandLonghands.TryGetValue(name, out var longhands)
-            && values.Any(ContainsVarReference))
-        {
-            foreach (var longhand in longhands)
-            {
-                yield return new PropertyDeclaration(
-                    longhand,
-                    new CssPendingSubstitution(name, values, longhand),
-                    important);
-            }
-
-            yield break;
-        }
-
-        foreach (var item in ExpandResolved(name, values, important))
+        foreach (var item in ExpandSwitch(name, values, important))
         {
             yield return item;
         }
     }
 
-    /// <summary>
-    /// Re-runs the shorthand expander after var() substitution. Used by the
-    /// cascade to resolve <see cref="CssPendingSubstitution"/> values. Callers
-    /// must have already substituted all var() references in <paramref name="values"/>;
-    /// any remaining <see cref="CssVarReference"/>s are treated as invalid components.
-    /// </summary>
-    internal static IEnumerable<PropertyDeclaration> ExpandResolved(
-        string name,
-        IReadOnlyList<CssValue> values,
-        bool important)
+    // The longhands a declaration of `name` sets, for a value that is parsed
+    // only after substitution.
+    private static bool TryGetDeclaredLonghands(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PropertyId[]? longhands)
     {
-        if (values.Count == 0)
+        if (ShorthandLonghands.TryGetValue(name, out longhands)
+            || LonghandsWithOwnShorthand.TryGetValue(name, out longhands))
         {
-            yield break;
+            return true;
         }
 
-        var list = values as List<CssValue> ?? values.ToList();
-        foreach (var item in ExpandSwitch(name, list, important))
+        if (TryGetPropertyId(name, out var id))
         {
-            yield return item;
+            longhands = SingleLonghands[(int)id];
+            return true;
         }
+
+        longhands = null;
+        return false;
     }
+
+    // One cached array per property, so a pending longhand declaration
+    // allocates no list of its own.
+    private static readonly PropertyId[][] SingleLonghands = [.. All.Select(static id => new[] { id })];
+
+    // Properties that are longhands in their own right but also set other
+    // longhands.
+    private static readonly FrozenDictionary<string, PropertyId[]> LonghandsWithOwnShorthand =
+        new Dictionary<string, PropertyId[]>(StringComparer.Ordinal)
+        {
+            // CSS Text 4 §3: white-space sets white-space-collapse and text-wrap.
+            ["white-space"] = [PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrap],
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static IEnumerable<PropertyDeclaration> ExpandSwitch(
         string name,
@@ -1288,13 +1289,11 @@ public static class PropertyRegistry
         return id switch
         {
             // Compositing 1 §3.4.1 and §3.4.3: <blend-mode>, and plus-lighter
-            // for mix-blend-mode. A substitution resolves later.
-            PropertyId.MixBlendMode => value is CssKeyword { Name: "plus-lighter" } or CssVarReference or CssEnvReference or CssAttrReference
-                || IsBlendModeKeyword(value),
-            PropertyId.BackgroundBlendMode => value is CssVarReference or CssEnvReference or CssAttrReference
-                || IsBlendModeKeyword(value),
+            // for mix-blend-mode.
+            PropertyId.MixBlendMode => value is CssKeyword { Name: "plus-lighter" } || IsBlendModeKeyword(value),
+            PropertyId.BackgroundBlendMode => IsBlendModeKeyword(value),
             // Compositing 1 §3.4.2: auto | isolate.
-            PropertyId.Isolation => value is CssKeyword { Name: "auto" or "isolate" } or CssVarReference or CssEnvReference or CssAttrReference,
+            PropertyId.Isolation => value is CssKeyword { Name: "auto" or "isolate" },
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.
@@ -2386,11 +2385,8 @@ public static class PropertyRegistry
 
     /// <summary>
     /// Map from shorthand property name to the set of longhand properties it
-    /// resets. Used to seed pending-substitution values when a shorthand
-    /// contains a <c>var()</c> reference (CSS Variables L1 §3.7). Per spec the
-    /// shorthand resets every mapped longhand; longhands that the resolved
-    /// shorthand doesn't explicitly populate fall back to their initial value
-    /// at computed time.
+    /// resets. A shorthand whose value contains a substitution function sets
+    /// each of them to a pending-substitution value (CSS Variables 1 §3.7).
     /// </summary>
     private static readonly PropertyId[] BorderImageLonghands =
     [
@@ -2506,15 +2502,6 @@ public static class PropertyRegistry
         .. ShorthandLonghands.Keys.Order(StringComparer.Ordinal),
         .. LonghandNames.Select(name => WebkitPrefix + name),
     ];
-
-    private static bool ContainsVarReference(CssValue value)
-        => value switch
-        {
-            CssVarReference or CssEnvReference or CssUnsubstitutedMath or CssUnsubstitutedColor => true,
-            CssValueList list => list.Values.Any(ContainsVarReference),
-            CssFunctionValue fn => fn.Arguments.Any(ContainsVarReference),
-            _ => false,
-        };
 
     private static bool IsColorLike(CssValue value)
         => value is CssColor or CssKeyword { Name: "currentColor" or "transparent" } or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" };

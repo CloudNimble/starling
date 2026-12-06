@@ -40,10 +40,11 @@ public sealed class GeneratedContentPropertyTests
     }
 
     [TestMethod]
-    public void Content_attr_parses_as_attr_reference()
+    public void Content_attr_keeps_its_tokens_until_substitution()
     {
         var value = Expand("content: attr(data-x);").Single(d => d.Id == PropertyId.Content).Value;
-        value.Should().BeOfType<CssAttrReference>().Which.AttrName.Should().Be("data-x");
+        value.Should().BeOfType<CssPendingSubstitution>().Which.Values.Should().ContainSingle()
+            .Which.Should().BeOfType<CssFunction>().Which.Name.Should().Be("attr");
     }
 
     [TestMethod]

@@ -49,6 +49,50 @@ public interface ILayoutHost
     {
     }
 
+    /// <summary>
+    /// Geometry Interfaces <c>getBoxQuads</c>: appends one quad per box
+    /// fragment of <paramref name="node"/>, an element or a text node, after
+    /// every transform. The points are in the border-box space of
+    /// <paramref name="relativeTo"/>'s first box, or in the viewport when it
+    /// is null or a document. Appends nothing when either node has no box.
+    /// Default: the client rects of an element, in the viewport.
+    /// </summary>
+    void GetBoxQuads(Node node, QuadBox box, Node? relativeTo, List<GeometryQuad> quads)
+    {
+        if (node is not Element element || relativeTo is Element or Text)
+        {
+            return;
+        }
+
+        var rects = new List<ViewportRect>();
+        GetClientRects(element, rects);
+        foreach (var r in rects)
+        {
+            quads.Add(new GeometryQuad(new(r.Left, r.Top), new(r.Right, r.Top), new(r.Right, r.Bottom), new(r.Left, r.Bottom)));
+        }
+    }
+
+    /// <summary>
+    /// Maps the viewport point (<paramref name="x"/>, <paramref name="y"/>)
+    /// into the border-box space of <paramref name="element"/>'s first box,
+    /// undoing every transform. Returns <c>false</c> when the element has no
+    /// box or its plane is edge-on at the point. Default: the offset from the
+    /// bounding rect's corner.
+    /// </summary>
+    bool TryMapToBox(Element element, double x, double y, out double localX, out double localY)
+    {
+        if (TryGetBoundingClientRect(element, out var rect))
+        {
+            localX = x - rect.X;
+            localY = y - rect.Y;
+            return true;
+        }
+
+        localX = 0;
+        localY = 0;
+        return false;
+    }
+
     /// <summary>Changes whenever a box may have moved: a new layout, a DOM
     /// change the held layout does not reflect yet, or a scroll offset write.
     /// Observers compare it to skip work when nothing moved.</summary>
@@ -64,10 +108,11 @@ public interface ILayoutHost
     /// target element and the root" up to, not including, the root
     /// intersection rectangle: the target's bounding rect clipped by each
     /// content clip in its containing block chain below <paramref name="root"/>,
-    /// or below the viewport when <paramref name="root"/> is null. Null when
+    /// or below the viewport when <paramref name="root"/> is null. Each scroll
+    /// container's clip grows by <paramref name="scrollMargin"/>. Null when
     /// the target has no box or <paramref name="root"/> is not in its
     /// containing block chain. Default: the bounding rect, unclipped.</summary>
-    IntersectionGeometry? ComputeIntersection(Element target, Element? root) =>
+    IntersectionGeometry? ComputeIntersection(Element target, Element? root, Starling.Js.Hosting.IntersectionMargin scrollMargin) =>
         TryGetBoundingClientRect(target, out var rect) ? new IntersectionGeometry(rect, rect) : null;
 
     /// <summary>Metrics modelled on the HTMLElement layout
@@ -195,6 +240,23 @@ public readonly record struct BoxSizes(
     double ContentHeight,
     double PaddingLeft,
     double PaddingTop);
+
+/// <summary>CSSOM View <c>CSSBoxType</c>: the box edge a quad follows.</summary>
+public enum QuadBox
+{
+    Unknown = 0,
+    Margin,
+    Border,
+    Padding,
+    Content,
+}
+
+/// <summary>A point of a <see cref="GeometryQuad"/>, in CSS px.</summary>
+public readonly record struct GeometryPoint(double X, double Y);
+
+/// <summary>Four corners in the order top-left, top-right, bottom-right,
+/// bottom-left of the box before transforms.</summary>
+public readonly record struct GeometryQuad(GeometryPoint P1, GeometryPoint P2, GeometryPoint P3, GeometryPoint P4);
 
 /// <summary>See <see cref="ILayoutHost.GeometryVersion"/>.</summary>
 public readonly record struct GeometryVersion(long Layout, long Scroll);

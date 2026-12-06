@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics.CodeAnalysis;
+using Starling.Css.Parser;
+using Starling.Css.PropertiesValues;
+using Starling.Css.Tokenizer;
+using Starling.Css.Values;
+using Starling.Dom;
+
+namespace Starling.Css.Cascade;
+
+/// <summary>
+/// Computes the custom properties of one element (CSS Variables 1 §2, §3; CSS
+/// Properties and Values API 1 §2.4). A declared value has its substitution
+/// functions replaced on the element that declares it, so descendants inherit
+/// the substituted tokens. A registered property also takes its initial value,
+/// inherits only when registered to, and falls back to its inherited or initial
+/// value when its value does not match its syntax.
+/// </summary>
+internal static class CustomPropertyCascade
+{
+    /// <summary>
+    /// Returns the element's custom properties. <paramref name="inherited"/> is
+    /// the parent's result, <paramref name="declared"/> the cascaded value of
+    /// each custom property the element declares, in declaration order. A name
+    /// missing from the result has the guaranteed-invalid value.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> Compute(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        Dictionary<string, IReadOnlyList<CssComponentValue>> declared,
+        IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
+        Element element)
+    {
+        if (registrations.Count == 0 && AreFinal(declared))
+        {
+            return declared.Count == 0 ? inherited : CustomPropertyMap.Create(inherited, declared);
+        }
+
+        // Null marks the guaranteed-invalid value.
+        Dictionary<string, IReadOnlyList<CssComponentValue>?>? own = null;
+        HashSet<string>? unresolved = null;
+        foreach (var (name, value) in declared)
+        {
+            own ??= new Dictionary<string, IReadOnlyList<CssComponentValue>?>(StringComparer.Ordinal);
+            registrations.TryGetValue(name, out var registration);
+            if (CssWideKeyword(value) is { } keyword)
+            {
+                own[name] = ResolveKeyword(keyword, name, registration, inherited);
+                continue;
+            }
+
+            own[name] = value;
+            if (CssValueParser.ContainsSubstitutionFunction(value) || registration is { Syntax.IsUniversal: false })
+            {
+                (unresolved ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+            }
+        }
+
+        foreach (var (name, registration) in registrations)
+        {
+            if (declared.ContainsKey(name))
+            {
+                continue;
+            }
+
+            var hasParentValue = inherited.TryGetValue(name, out var parentValue);
+            var takesInitial = registration.Inherits
+                ? !hasParentValue
+                : hasParentValue ? !ReferenceEquals(parentValue, registration.InitialValue) : registration.InitialValue is not null;
+            if (takesInitial)
+            {
+                own ??= new Dictionary<string, IReadOnlyList<CssComponentValue>?>(StringComparer.Ordinal);
+                own[name] = registration.InitialValue;
+            }
+        }
+
+        if (own is null)
+        {
+            return inherited;
+        }
+
+        if (unresolved is not null)
+        {
+            // CSS Variables 1 §3.3: a property on a reference cycle is invalid
+            // at computed-value time. An inherited value holds no reference, so
+            // every cycle runs through the element's own declarations.
+            foreach (var name in FindCyclicProperties(own, unresolved))
+            {
+                registrations.TryGetValue(name, out var registration);
+                own[name] = InvalidAtComputedValueTime(name, registration, inherited);
+                unresolved.Remove(name);
+            }
+
+            var resolver = new Resolver(inherited, own, unresolved, registrations, element);
+            foreach (var name in declared.Keys)
+            {
+                resolver.Resolve(name);
+            }
+        }
+
+        return Merge(inherited, own);
+    }
+
+    // True when every declared value is already its computed value.
+    private static bool AreFinal(Dictionary<string, IReadOnlyList<CssComponentValue>> declared)
+    {
+        foreach (var value in declared.Values)
+        {
+            if (CssWideKeyword(value) is not null || CssValueParser.ContainsSubstitutionFunction(value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> Merge(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        Dictionary<string, IReadOnlyList<CssComponentValue>?> own)
+    {
+        var defined = new Dictionary<string, IReadOnlyList<CssComponentValue>>(own.Count, StringComparer.Ordinal);
+        var hidesInherited = false;
+        foreach (var (name, value) in own)
+        {
+            if (value is not null)
+            {
+                defined[name] = value;
+            }
+            else if (inherited.ContainsKey(name))
+            {
+                hidesInherited = true;
+            }
+        }
+
+        if (!hidesInherited)
+        {
+            return CustomPropertyMap.Create(inherited, defined);
+        }
+
+        // A layered map cannot hide a parent entry, so copy the result flat.
+        var flat = new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal);
+        foreach (var (name, value) in inherited)
+        {
+            if (!own.TryGetValue(name, out var ownValue))
+            {
+                flat[name] = value;
+            }
+            else if (ownValue is not null)
+            {
+                flat[name] = ownValue;
+            }
+        }
+
+        foreach (var (name, value) in defined)
+        {
+            flat[name] = value;
+        }
+
+        return flat;
+    }
+
+    private static IReadOnlyList<CssComponentValue>? ResolveKeyword(
+        string keyword,
+        string name,
+        CustomPropertyRegistration? registration,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited)
+    {
+        var inheritedValue = inherited.TryGetValue(name, out var parentValue) ? parentValue : registration?.InitialValue;
+        return keyword switch
+        {
+            "initial" => registration?.InitialValue,
+            "inherit" => inheritedValue,
+            _ => registration is { Inherits: false } ? registration.InitialValue : inheritedValue,
+        };
+    }
+
+    // An unregistered property becomes guaranteed-invalid (CSS Variables 1 §3.1);
+    // a registered one acts as `unset` (CSS Properties and Values API 1 §2.4).
+    private static IReadOnlyList<CssComponentValue>? InvalidAtComputedValueTime(
+        string name,
+        CustomPropertyRegistration? registration,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited)
+        => registration is null ? null : ResolveKeyword("unset", name, registration, inherited);
+
+    private static string? CssWideKeyword(IReadOnlyList<CssComponentValue> value)
+    {
+        string? keyword = null;
+        foreach (var component in value)
+        {
+            switch (component)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    continue;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident } token } when keyword is null:
+                    keyword = token.Value.ToLowerInvariant();
+                    continue;
+                default:
+                    return null;
+            }
+        }
+
+        return keyword is "initial" or "inherit" or "unset" or "revert" or "revert-layer" ? keyword : null;
+    }
+
+    /// <summary>The names among <paramref name="candidates"/> that lie on a
+    /// reference cycle: the strongly connected components with more than one
+    /// member, and the properties that reference themselves.</summary>
+    private static List<string> FindCyclicProperties(
+        Dictionary<string, IReadOnlyList<CssComponentValue>?> own,
+        HashSet<string> candidates)
+    {
+        var edges = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var name in candidates)
+        {
+            var references = new HashSet<string>(StringComparer.Ordinal);
+            CollectVarReferences(own[name]!, references);
+            references.IntersectWith(candidates);
+            edges[name] = [.. references];
+        }
+
+        var cyclic = new List<string>();
+        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lowLink = new Dictionary<string, int>(StringComparer.Ordinal);
+        var stack = new Stack<string>();
+        var onStack = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in candidates)
+        {
+            if (!index.ContainsKey(name))
+            {
+                Visit(name);
+            }
+        }
+
+        return cyclic;
+
+        void Visit(string node)
+        {
+            index[node] = lowLink[node] = index.Count;
+            stack.Push(node);
+            onStack.Add(node);
+            foreach (var next in edges[node])
+            {
+                if (!index.ContainsKey(next))
+                {
+                    Visit(next);
+                    lowLink[node] = Math.Min(lowLink[node], lowLink[next]);
+                }
+                else if (onStack.Contains(next))
+                {
+                    lowLink[node] = Math.Min(lowLink[node], index[next]);
+                }
+            }
+
+            if (lowLink[node] != index[node])
+            {
+                return;
+            }
+
+            var component = new List<string>();
+            string member;
+            do
+            {
+                member = stack.Pop();
+                onStack.Remove(member);
+                component.Add(member);
+            }
+            while (!string.Equals(member, node, StringComparison.Ordinal));
+
+            if (component.Count > 1 || edges[node].Contains(node))
+            {
+                cyclic.AddRange(component);
+            }
+        }
+    }
+
+    /// <summary>Collects the name in every <c>var()</c> of
+    /// <paramref name="values"/>, including those in fallbacks, which still
+    /// count as references (CSS Variables 1 §3.3).</summary>
+    private static void CollectVarReferences(IReadOnlyList<CssComponentValue> values, HashSet<string> into)
+    {
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssFunction function when function.Name.Equals("var", StringComparison.OrdinalIgnoreCase):
+                    foreach (var argument in function.Values)
+                    {
+                        if (argument is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+                        {
+                            continue;
+                        }
+
+                        if (argument is CssTokenValue { Token: { Type: CssTokenType.Ident } token }
+                            && token.Value.StartsWith("--", StringComparison.Ordinal))
+                        {
+                            into.Add(token.Value);
+                        }
+
+                        break;
+                    }
+
+                    CollectVarReferences(function.Values, into);
+                    break;
+                case CssFunction function:
+                    CollectVarReferences(function.Values, into);
+                    break;
+                case CssSimpleBlock block:
+                    CollectVarReferences(block.Values, into);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The element's custom properties during computation. Reading a declared
+    /// property that is not yet computed computes it first, so references
+    /// resolve in dependency order and read validated values.
+    /// </summary>
+    private sealed class Resolver(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        Dictionary<string, IReadOnlyList<CssComponentValue>?> own,
+        HashSet<string> unresolved,
+        IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
+        Element element) : ArbitrarySubstitution.ICustomPropertyLookup
+    {
+        public void Resolve(string name)
+        {
+            if (!unresolved.Remove(name))
+            {
+                return;
+            }
+
+            var value = own[name]!;
+            if (CssValueParser.ContainsSubstitutionFunction(value))
+            {
+                var substituted = new List<CssComponentValue>(value.Count);
+                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted) ? substituted : null;
+            }
+
+            registrations.TryGetValue(name, out var registration);
+            if (value is null || (registration is not null && !registration.Syntax.Matches(value)))
+            {
+                value = InvalidAtComputedValueTime(name, registration, inherited);
+            }
+
+            own[name] = value;
+        }
+
+        public bool TryGetValue(string name, [MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
+        {
+            if (own.ContainsKey(name))
+            {
+                Resolve(name);
+                value = own[name];
+                return value is not null;
+            }
+
+            return inherited.TryGetValue(name, out value);
+        }
+    }
+}

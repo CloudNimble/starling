@@ -5,6 +5,7 @@ using Starling.Css.Values;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
+using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
@@ -164,5 +165,56 @@ public sealed class BackgroundClipTextPaintTests
         ((MaskSource.Glyphs)mask.Source).Runs.Should().NotBeEmpty();
         var items = dl.Items.ToList();
         items[items.IndexOf(mask) + 1].Should().BeOfType<DrawBackgroundLayer>();
+    }
+
+    /// <summary>
+    /// A tiled stripe layer clipped to text shows only where a glyph covers an
+    /// opaque stripe: red appears in the left half of some 20px tiles and
+    /// never in the transparent right half, on a block and on an inline box.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-clip", section: "3.8")]
+    [DataRow("div")]
+    [DataRow("span")]
+    public void Tiled_text_clip_layer_paints_its_tiles_inside_the_glyphs(string tag)
+    {
+        var document = HtmlParser.Parse($"""
+            <body style="margin:0">
+              <{tag} style="font-size:80px; line-height:100px; color:transparent;
+                          background: linear-gradient(90deg, red 50%, transparent 50%) 0 0 / 20px 100% repeat-x;
+                          background-clip: text">MMMMMM</{tag}>
+            </body>
+            """);
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(600, 120));
+        var list = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(600, 120));
+
+        var redInStripe = 0;
+        var redInGap = 0;
+        for (var y = 0; y < 120; y++)
+        {
+            for (var x = 0; x < 600; x++)
+            {
+                var (r, g, b, _) = bmp.GetPixel(x, y);
+                if (r < 200 || g > 60 || b > 60)
+                {
+                    continue;
+                }
+
+                var local = x % 20;
+                if (local is >= 1 and <= 8)
+                {
+                    redInStripe++;
+                }
+                else if (local is >= 11 and <= 18)
+                {
+                    redInGap++;
+                }
+            }
+        }
+
+        redInStripe.Should().BeGreaterThan(100, "the glyphs show the opaque stripes");
+        redInGap.Should().Be(0, "the transparent half of each tile paints nothing");
     }
 }

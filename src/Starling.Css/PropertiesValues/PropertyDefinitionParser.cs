@@ -12,7 +12,8 @@ namespace Starling.Css.PropertiesValues;
 /// Per CSS Properties and Values API 1 §2: a rule is valid only when it has a
 /// <c>--</c>-prefixed name, a <c>syntax</c> descriptor, an <c>inherits</c>
 /// descriptor, and — unless the syntax is the universal <c>*</c> — an
-/// <c>initial-value</c>. Invalid rules are dropped (fail-soft).
+/// <c>initial-value</c>. The syntax must parse, and the initial value must match
+/// it and be computationally independent. Invalid rules are dropped (fail-soft).
 /// </summary>
 public static class PropertyDefinitionParser
 {
@@ -76,7 +77,13 @@ public static class PropertyDefinitionParser
             return false;
         }
 
-        registered = new RegisteredProperty(name, syntax, inherits.Value, initialValue);
+        var candidate = new RegisteredProperty(name, syntax, inherits.Value, initialValue);
+        if (CustomPropertyRegistration.TryCreate(candidate) is null)
+        {
+            return false;
+        }
+
+        registered = candidate;
         return true;
     }
 
@@ -134,21 +141,40 @@ public static class PropertyDefinitionParser
         return null;
     }
 
+    // The parser drops whitespace inside descriptor values, so adjacent
+    // components are separated by one space; otherwise "1px 2px" would
+    // re-tokenize as the single dimension "1px2px".
     private static string Serialize(IReadOnlyList<CssComponentValue> value)
     {
         var sb = new StringBuilder();
         foreach (var v in value)
         {
+            if (v is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            if (sb.Length > 0 && v is not CssTokenValue { Token.Type: CssTokenType.Comma })
+            {
+                sb.Append(' ');
+            }
+
             sb.Append(ComponentText(v));
         }
 
-        return sb.ToString().Trim();
+        return sb.ToString();
     }
 
     private static string ComponentText(CssComponentValue value) => value switch
     {
         CssTokenValue token => TokenText(token.Token),
-        CssFunction function => $"{function.Name}({string.Concat(function.Values.Select(ComponentText))})",
+        CssFunction function => $"{function.Name}({Serialize(function.Values)})",
+        CssSimpleBlock block => block.StartToken switch
+        {
+            CssTokenType.LeftSquare => $"[{Serialize(block.Values)}]",
+            CssTokenType.LeftBrace => $"{{{Serialize(block.Values)}}}",
+            _ => $"({Serialize(block.Values)})",
+        },
         _ => string.Empty,
     };
 
@@ -162,6 +188,10 @@ public static class PropertyDefinitionParser
         CssTokenType.Hash => "#" + token.Value,
         CssTokenType.Whitespace => " ",
         CssTokenType.Comma => ",",
+        CssTokenType.Delim => token.Delimiter.ToString(),
+        CssTokenType.Url => "url(" + token.Value + ")",
+        CssTokenType.Colon => ":",
+        CssTokenType.Semicolon => ";",
         _ => token.Value ?? string.Empty,
     };
 
