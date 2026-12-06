@@ -12,7 +12,7 @@ namespace Starling.Css.FontLoading;
 /// <c>@font-face</c> rule, so the rule and the face never disagree.
 /// </summary>
 /// <remarks>Members run on the script thread of the document that uses the face.</remarks>
-public sealed class FontFace
+public sealed class FontFace : IFontFaceCandidate
 {
     private readonly FontFaceOrigin _origin;
     private DescriptorStore _descriptors;
@@ -121,11 +121,8 @@ public sealed class FontFace
     /// <summary>The family name used for matching.</summary>
     public string FamilyName => Family;
 
-    /// <summary>True when the face's weight range reaches the bold threshold (600).</summary>
-    public bool IsBold => FontFaceDescriptorParser.WeightRange(Weight).Max >= 600;
-
-    /// <summary>True for an italic or oblique face.</summary>
-    public bool IsItalic => FontFaceDescriptorParser.SlopeOf(Style) is not FontSlope.Upright;
+    /// <summary>The weight, width and slope ranges the face's descriptors give.</summary>
+    public FontFaceTraits Traits => FontFaceTraits.FromDescriptors(Weight, Stretch, Style);
 
     /// <summary>The code points the face covers.</summary>
     public UnicodeRangeSet UnicodeRanges =>

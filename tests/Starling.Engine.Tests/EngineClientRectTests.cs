@@ -338,6 +338,176 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Empty_inline_element_has_a_zero_width_rect_where_it_sits_on_its_line()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{width:200px;font-size:20px}</style>
+            <div><span id=a>ab</span><span id=e></span><span id=c>cd</span></div>
+            <div style="text-align:center"><span id=lone></span></div>
+            <script>
+            var a = $('a').getBoundingClientRect(), e = $('e').getBoundingClientRect(), lone = $('lone').getBoundingClientRect();
+            var line2 = $('lone').parentNode.getBoundingClientRect();
+            document.title = 'rects=' + $('e').getClientRects().length + ' w=' + e.width + ' left=' + (e.left === a.right)
+                + ' top=' + (e.top === a.top) + ' h=' + (e.height === a.height)
+                + ' lone=' + f(lone.left) + ',' + f(lone.width) + ',' + (lone.height === a.height) + ',' + (lone.top >= line2.top);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("rects=1 w=0 left=true top=true h=true lone=100,0,true,true");
+    }
+
+    [SpecFact]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Inline_element_holding_only_an_image_is_as_tall_as_its_font()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{font-size:20px} img{width:30px;height:50px}</style>
+            <div><span id=s><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='50'/%3E"></span><span id=t>x</span></div>
+            <script>
+            var s = $('s').getBoundingClientRect(), t = $('t').getBoundingClientRect(), i = document.querySelector('img').getBoundingClientRect();
+            document.title = 'rects=' + $('s').getClientRects().length + ' w=' + f(s.width) + ' left=' + f(s.left)
+                + ' h=' + (s.height === t.height) + ' top=' + (s.top === t.top) + ' img=' + f(i.height);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("rects=1 w=30 left=0 h=true top=true img=50");
+    }
+
+    [SpecFact]
+    [Spec("css-text-3", "https://drafts.csswg.org/css-text-3/#text-transform-property", "2.1")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "11")]
+    public async Task Range_rects_map_source_offsets_to_transformed_and_collapsed_glyphs()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{font-size:20px;white-space:nowrap}</style>
+            <div><span id=u style="text-transform:uppercase">  a&szlig;   b</span></div>
+            <div><span id=ss>SS</span> <span id=b>B</span></div>
+            <script>
+            var text = $('u').firstChild;
+            function at(from, to) { var r = document.createRange(); r.setStart(text, from); r.setEnd(text, to); return r.getBoundingClientRect(); }
+            function near(x, y) { return Math.abs(x - y) < 0.01; }
+            var sharp = at(3, 4), gap = at(4, 7), last = at(7, 8), lead = at(0, 3), u = $('u').getBoundingClientRect();
+            document.title = 'sharp=' + near(sharp.width, $('ss').getBoundingClientRect().width)
+                + ' last=' + near(last.width, $('b').getBoundingClientRect().width) + ',' + near(last.right, u.right)
+                + ' gap=' + near(gap.left, sharp.right) + ',' + near(gap.right, last.left)
+                + ' lead=' + near(lead.left, u.left) + ',' + near(lead.right, sharp.left);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("sharp=true last=true,true gap=true,true lead=true,true");
+    }
+
+    [SpecFact]
+    [Spec("css-tables-3", "https://drafts.csswg.org/css-tables-3/#bounding-box-assignment", "3.8")]
+    public async Task Table_parts_report_their_grid_areas()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} table{border-spacing:0} td{width:50px;height:20px;padding:0}</style>
+            <table>
+              <caption id=cap style="font-size:8px;line-height:10px;padding:0">c</caption>
+              <colgroup id=g><col id=c1><col id=c2></colgroup><col id=c3>
+              <thead id=h><tr id=r1><td id=d1></td><td></td><td></td></tr></thead>
+              <tbody id=b><tr id=r2><td></td><td></td><td></td></tr></tbody>
+            </table>
+            <table id=t2 style="border-spacing:0 10px"><col id=c4><tbody><tr><td></td></tr></tbody><tbody><tr><td></td></tr></tbody></table>
+            <script>
+            document.title = ['cap', 'g', 'c1', 'c2', 'c3', 'h', 'r1', 'b', 'r2', 'd1', 'c4']
+                .map(function (id) { return id + '=' + r($(id).getBoundingClientRect()); }).join(' ')
+                + ' gap=' + document.elementFromPoint(25, 85).id;
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("cap=0,0,150,10 g=0,10,100,40 c1=0,10,50,40 c2=50,10,50,40 c3=100,10,50,40"
+            + " h=0,10,150,20 r1=0,10,150,20 b=0,30,150,20 r2=0,30,150,20 d1=0,10,50,20 c4=0,60,50,50 gap=t2");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-area", "4")]
+    public async Task Scrollable_overflow_counts_reachable_sides_and_boxes_in_the_containing_block_chain()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .sc{overflow:auto;width:100px;height:100px}</style>
+            <div id=outer style="position:relative;overflow:auto;width:300px;height:100px">
+              <div id=escape class=sc><div style="position:absolute;left:500px;top:0;width:40px;height:40px"></div></div>
+            </div>
+            <div id=page class=sc><div style="position:absolute;left:2000px;top:0;width:40px;height:40px"></div></div>
+            <div id=own class=sc style="position:relative"><div><div style="position:absolute;left:500px;top:0;width:40px;height:40px"></div></div></div>
+            <div id=start class=sc><div style="margin:-80px 0 0 -80px;width:250px;height:250px"></div></div>
+            <script>
+            function size(id) { var e = $(id); return e.scrollWidth + 'x' + e.scrollHeight; }
+            var start = $('start');
+            start.scrollLeft = -50; start.scrollTop = -50;
+            var before = start.scrollLeft + ',' + start.scrollTop;
+            start.scrollLeft = 1000; start.scrollTop = 1000;
+            document.title = 'escape=' + size('escape') + ' outer=' + size('outer')
+                + ' doc=' + document.documentElement.scrollWidth + ' own=' + size('own') + ' start=' + size('start')
+                + ' min=' + before + ' max=' + start.scrollLeft + ',' + start.scrollTop;
+            </script>
+            """, width: 800, height: 600);
+
+        // A box that escapes the scroller to a containing block outside it
+        // adds nothing to the scroller and is in its containing block's area. Overflow above and left of the padding box cannot be
+        // reached in a left-to-right, top-to-bottom box, so only the 70px the
+        // child reaches past the right and bottom edges counts.
+        title.Should().Be("escape=100x100 outer=540x100 doc=2040 own=540x100 start=170x170 min=0,0 max=70,70");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
+    public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div id=sc style="position:absolute;left:0;top:0;width:100px;height:100px;overflow:auto;border:4px solid;transform:scale(2);transform-origin:0 0">
+              <div style="height:300px"></div>
+              <div id=t style="height:20px"></div>
+              <div style="height:500px"></div>
+            </div>
+            <script>
+            $('t').scrollIntoView();
+            var first = $('sc').scrollTop;
+            $('t').scrollIntoView(false);
+            document.title = 'start=' + first + ' end=' + $('sc').scrollTop;
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("start=300 end=220");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#the-geometryutils-interface", "12")]
+    public async Task Convert_methods_map_between_node_boxes_through_transforms()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div id=a style="position:absolute;left:10px;top:20px;width:100px;height:50px;padding:5px"></div>
+            <div id=b style="position:absolute;left:200px;top:0;width:50px;height:50px;transform:scale(2);transform-origin:0 0"></div>
+            <div style="display:none"><span id=hidden>x</span></div>
+            <script>
+            function p(pt) { return f(pt.x) + ',' + f(pt.y); }
+            function q(quad) { return [p(quad.p1), p(quad.p2), p(quad.p3), p(quad.p4)].join(' '); }
+            var point = $('b').convertPointFromNode({ x: 10, y: 10 }, $('a'));
+            var content = $('b').convertPointFromNode({ x: 0, y: 0 }, $('a'), { fromBox: 'content' });
+            var doc = $('b').convertPointFromNode({ x: 200, y: 0 }, document);
+            var rect = $('b').convertRectFromNode(new DOMRect(0, 0, 10, 10), $('a'));
+            var quad = $('a').convertQuadFromNode({ p1: { x: 0, y: 0 }, p2: { x: 5, y: 0 }, p3: { x: 5, y: 5 }, p4: { x: 0, y: 5 } }, $('b'), { toBox: 'content' });
+            var missing;
+            try { $('b').convertPointFromNode({ x: 0, y: 0 }, $('hidden')); missing = 'none'; } catch (e) { missing = e.name; }
+            document.title = 'point=' + p(point) + ' content=' + p(content) + ' doc=' + p(doc) + ' rect=' + q(rect)
+                + ' quad=' + q(quad) + ' missing=' + missing;
+            </script>
+            """, width: 800, height: 600);
+
+        // b's border box starts at viewport (200, 0) and doubles, so a
+        // viewport point (x, y) is ((x - 200) / 2, y / 2) in b.
+        title.Should().Be("point=-90,15 content=-92.5,12.5 doc=0,0 rect=-95,10 -90,10 -90,15 -95,15"
+            + " quad=185,-25 195,-25 195,-15 185,-15 missing=NotFoundError");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx", "10")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", "5")]
     public async Task Pointer_geometry_inverts_transforms()

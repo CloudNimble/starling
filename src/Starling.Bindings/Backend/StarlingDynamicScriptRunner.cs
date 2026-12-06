@@ -6,7 +6,6 @@ using Starling.Dom.Events;
 using Starling.Js.Bytecode;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
-using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
@@ -31,7 +30,6 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _log;
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
-    private readonly StarlingUrl _baseUrl;
     private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<Net.Csp.CspList> _documentCsp;
     private readonly Func<Net.LocalFileGuard> _localFiles;
@@ -57,7 +55,7 @@ internal sealed class StarlingDynamicScriptRunner
     private Action? _afterParsingDone;
 
     public StarlingDynamicScriptRunner(
-        ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
+        ILoggerFactory loggerFactory, JsRuntime runtime,
         ScriptFetcherDelegate fetch,
         Func<Net.Csp.CspList> documentCsp,
         Func<Net.LocalFileGuard> localFiles,
@@ -69,7 +67,6 @@ internal sealed class StarlingDynamicScriptRunner
         _log = _loggerFactory.CreateLogger<StarlingDynamicScriptRunner>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
         _runtime = runtime;
-        _baseUrl = baseUrl;
         _fetch = fetch;
         _documentCsp = documentCsp;
         _localFiles = localFiles;
@@ -358,7 +355,7 @@ internal sealed class StarlingDynamicScriptRunner
             return new PreparedScript.Failed(script);
         }
 
-        var absolute = ResolveAbsolute(src, _baseUrl);
+        var absolute = script.OwnerDocument?.ResolveUrl(src);
         if (absolute is null)
         {
             StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
@@ -377,17 +374,19 @@ internal sealed class StarlingDynamicScriptRunner
         if (src is null)
         {
             var inline = script.TextContent;
-            if (string.IsNullOrWhiteSpace(inline))
+            if (string.IsNullOrWhiteSpace(inline) || script.OwnerDocument is not { } document)
             {
                 return null;
             }
 
-            return _startModule(script, new ModuleEntry.Inline(inline)) is { } inlineModule
+            // HTML "prepare the script element": an inline script's base URL is
+            // the document base URL when it is prepared.
+            return _startModule(script, new ModuleEntry.Inline(document.BaseUrl, inline)) is { } inlineModule
                 ? new PreparedScript.Module(script, inlineModule)
                 : null;
         }
 
-        var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
+        var absolute = string.IsNullOrEmpty(src) ? null : script.OwnerDocument?.ResolveUrl(src);
         if (absolute is null)
         {
             StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
@@ -596,14 +595,6 @@ internal sealed class StarlingDynamicScriptRunner
         new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted);
 
     private Net.Csp.CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _documentCsp();
-
-    private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)
-    {
-        var parsed = baseUrl is null
-            ? UrlParser.Parse(href)
-            : UrlParser.Parse(href, baseUrl);
-        return parsed.IsOk ? parsed.Value : null;
-    }
 
     /// <summary>A started script, by the way it entered the runner.</summary>
     private abstract record Started(Element Script)

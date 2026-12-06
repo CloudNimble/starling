@@ -16,13 +16,13 @@ namespace Starling.Layout.Scroll;
 /// positioned boxes included, not the direct-children guess the old panel
 /// code used. Two scope cuts, both per the spec's shape:</para>
 /// <list type="bullet">
-///   <item>The walk does not descend into a descendant that establishes its
-///   own scroll container or otherwise clips (<c>hidden</c>/<c>clip</c>) —
-///   that box's inner overflow belongs to it, only its border box leaks
-///   out.</item>
+///   <item>A descendant that establishes its own scroll container or
+///   otherwise clips (<c>hidden</c>/<c>clip</c>) owns its inner overflow:
+///   only its border box and the out-of-flow boxes whose containing block
+///   is outside it leak out.</item>
 ///   <item>Top/left overhang (negative margins) is dropped: the scroll
 ///   origin is the padding-box corner, so content above/left of it is
-///   unreachable in LTR and must not widen the scrolling area (CSSOM View
+///   unreachable in a left-to-right, top-to-bottom box and must not widen the scrolling area (CSSOM View
 ///   scrolling-area definition).</item>
 /// </list>
 /// <para>Block-end padding joins the scrollable overflow once content
@@ -33,12 +33,13 @@ namespace Starling.Layout.Scroll;
 /// <para>Current limits: only
 /// <c>auto</c>/<c>scroll</c> boxes get store entries — an
 /// <c>overflow: hidden</c> box is programmatically scrollable per spec but
-/// is not stored (it still clips, and still bounds this walk).
-/// <c>position: fixed</c> descendants are viewport-anchored and contribute
-/// to no scrolling area. An absolutely positioned descendant whose
-/// containing block sits outside the scroller is still counted (its frame is
-/// stored parent-relative); the spec excludes it, but the case is rare and
-/// the error is only ever a too-large scroll range.</para>
+/// is not stored (it still clips).
+/// A <c>position: fixed</c> descendant anchored to the viewport contributes
+/// to no scrolling area. An out-of-flow descendant counts only in the
+/// scrolling areas of the boxes on its containing-block chain: its parents
+/// pass it up as an escapee until its containing block adds it, so a box
+/// whose containing block sits outside a scroller adds nothing to it and
+/// passes through the scroller to that containing block.</para>
 /// <para>Runs after the position pass — positioned boxes get their frames
 /// there, and the doc's overflow definition includes them, so measuring when
 /// the block pass finishes a box would under-report.</para>
@@ -218,6 +219,22 @@ internal static class ScrollOverflowMeasurer
         if ((Classify(root) & ScrollBoxFlags.FixedPosition) == 0)
         {
             var (r, b) = SubtreeExtent(root, cacheable: true, trustCaches);
+
+            // Escapees still pending at the root belong to the initial
+            // containing block, whose scrolling area is the document's.
+            var pending = root.ScrollEscapees;
+            while (pending is not null)
+            {
+                List<Box.Box>? nested = null;
+                foreach (var escapee in pending)
+                {
+                    AddEscapee(escapee, root, root.Border.Left + root.Padding.Left, root.Border.Top + root.Padding.Top,
+                        cacheable: true, trustCaches, ref r, ref b, ref nested);
+                }
+
+                pending = nested;
+            }
+
             right = root.Frame.X + r;
             bottom = root.Frame.Y + b;
         }
@@ -240,25 +257,12 @@ internal static class ScrollOverflowMeasurer
         double right = 0, bottom = 0;
         var cdx = box.Padding.Left;
         var cdy = box.Padding.Top;
+        List<Box.Box>? outside = null;
         foreach (var child in box.Children)
         {
-            if ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0)
-            {
-                continue;
-            }
-
-            var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheableInterior, trustCaches));
-            var r = cdx + child.Frame.X + cr;
-            var b = cdy + child.Frame.Y + cb;
-            if (r > right)
-            {
-                right = r;
-            }
-
-            if (b > bottom)
-            {
-                bottom = b;
-            }
+            // An escapee whose containing block is outside the scroller is
+            // not part of its scrolling area. SubtreeExtent passes it up.
+            AddChild(box, child, cdx, cdy, cacheableInterior, trustCaches, ref right, ref bottom, ref outside);
         }
 
         // Block-end padding joins the scrollable overflow once content
@@ -295,6 +299,7 @@ internal static class ScrollOverflowMeasurer
         }
 
         double right, bottom;
+        List<Box.Box>? escapees = null;
         if (box is TextBox text)
         {
             right = double.NegativeInfinity;
@@ -320,37 +325,26 @@ internal static class ScrollOverflowMeasurer
             bottom = box.Frame.Height;
 
             // A descendant that clips (its own scroll container, or
-            // hidden/clip) owns its inner overflow — only its border box
-            // contributes here, so the walk is bounded at scroller boundaries.
-            if ((Classify(box) & ScrollBoxFlags.ClipsOverflow) == 0)
+            // hidden/clip) owns its inner overflow: only its border box and
+            // the escapees whose containing block is outside it contribute.
+            var clips = (Classify(box) & ScrollBoxFlags.ClipsOverflow) != 0;
+            double innerRight = 0, innerBottom = 0;
+            var cdx = box.Border.Left + box.Padding.Left;
+            var cdy = box.Border.Top + box.Padding.Top;
+            foreach (var child in box.Children)
             {
-                var cdx = box.Border.Left + box.Padding.Left;
-                var cdy = box.Border.Top + box.Padding.Top;
-                foreach (var child in box.Children)
+                if (clips)
                 {
-                    // Fixed-position boxes anchor to the viewport; they are in
-                    // no ancestor's scrolling area (CSS Overflow 3 §2.2).
-                    if ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0)
-                    {
-                        continue;
-                    }
-
-                    var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches));
-                    var r = cdx + child.Frame.X + cr;
-                    var b = cdy + child.Frame.Y + cb;
-                    if (r > right)
-                    {
-                        right = r;
-                    }
-
-                    if (b > bottom)
-                    {
-                        bottom = b;
-                    }
+                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref innerRight, ref innerBottom, ref escapees);
+                }
+                else
+                {
+                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
                 }
             }
         }
 
+        box.ScrollEscapees = escapees;
         if (cacheable)
         {
             box.ScrollExtentRight = right;
@@ -358,6 +352,93 @@ internal static class ScrollOverflowMeasurer
             box.ScrollExtentValid = true;
         }
         return (right, bottom);
+    }
+
+    /// <summary>
+    /// Adds <paramref name="child"/> of <paramref name="parent"/> to the
+    /// extent, whose origin is <paramref name="cdx"/>, <paramref name="cdy"/>
+    /// above and left of the parent's content box. A child whose containing
+    /// block is an ancestor of the parent, and the child's own escapees, go
+    /// to <paramref name="escapees"/>, or are dropped when it is null.
+    /// </summary>
+    private static void AddChild(
+        Box.Box parent, Box.Box child, double cdx, double cdy, bool cacheable, bool trustCaches,
+        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+    {
+        // A fixed box anchored to the viewport is in no box's scrolling area.
+        if ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0 && child.FixedToViewport)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(child.ContainingBlockBox, parent))
+        {
+            (escapees ??= []).Add(child);
+            return;
+        }
+
+        var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches));
+        Extend(cdx + child.Frame.X + cr, cdy + child.Frame.Y + cb, ref right, ref bottom);
+        if (child.ScrollEscapees is not { } pending)
+        {
+            return;
+        }
+
+        AddEscapees(pending, parent, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+    }
+
+    /// <summary>Adds each of <paramref name="pending"/> whose containing block
+    /// is <paramref name="block"/>, and passes the rest on in <paramref name="escapees"/>.</summary>
+    private static void AddEscapees(
+        List<Box.Box> pending, Box.Box block, double cdx, double cdy, bool cacheable, bool trustCaches,
+        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+    {
+        foreach (var escapee in pending)
+        {
+            if (ReferenceEquals(escapee.ContainingBlockBox, block))
+            {
+                AddEscapee(escapee, block, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+            }
+            else
+            {
+                (escapees ??= []).Add(escapee);
+            }
+        }
+    }
+
+    /// <summary>Adds an out-of-flow <paramref name="escapee"/> to the extent of
+    /// its containing block <paramref name="block"/>. The boxes between them
+    /// have no transform, since a transform would make a containing block.</summary>
+    private static void AddEscapee(
+        Box.Box escapee, Box.Box block, double cdx, double cdy, bool cacheable, bool trustCaches,
+        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+    {
+        double x = cdx, y = cdy;
+        for (var b = escapee.Parent; b is not null && !ReferenceEquals(b, block); b = b.Parent)
+        {
+            x += b.Frame.X + b.Border.Left + b.Padding.Left;
+            y += b.Frame.Y + b.Border.Top + b.Padding.Top;
+        }
+
+        var (er, eb) = TransformedExtent(escapee, SubtreeExtent(escapee, cacheable, trustCaches));
+        Extend(x + escapee.Frame.X + er, y + escapee.Frame.Y + eb, ref right, ref bottom);
+        if (escapee.ScrollEscapees is { } pending)
+        {
+            AddEscapees(pending, block, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+        }
+    }
+
+    private static void Extend(double r, double b, ref double right, ref double bottom)
+    {
+        if (r > right)
+        {
+            right = r;
+        }
+
+        if (b > bottom)
+        {
+            bottom = b;
+        }
     }
 
     /// <summary>

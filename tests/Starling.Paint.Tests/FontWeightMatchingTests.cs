@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using SixLabors.Fonts;
+using Starling.Common.Image;
+using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
+using Starling.Html;
+using LayoutSize = Starling.Layout.Size;
+using Starling.Spec;
+
+namespace Starling.Paint.Tests;
+
+/// <summary>
+/// Web font faces declared at several weights for one family. The fixtures
+/// are static instances of Geist at weights 300 to 700; heavier instances
+/// have wider advances and thicker stems.
+/// </summary>
+[TestClass]
+public sealed class FontWeightMatchingTests
+{
+    private static readonly int[] Weights = [300, 400, 500, 600, 700];
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Two_weights_lay_out_with_the_advances_of_their_own_faces()
+    {
+        using var registry = Register(400, 700);
+        var document = HtmlParser.Parse("""
+            <body style="margin:0; font-family: Probe; font-size: 100px">
+              <span id="regular" style="display: inline-block; font-weight: 400">HHHHHHHHHH</span><br>
+              <span id="bold" style="display: inline-block; font-weight: 700">HHHHHHHHHH</span>
+            </body>
+            """);
+
+        var root = new Painter().LayoutDocument(document, new LayoutSize(2000, 600), webFonts: registry);
+
+        var regular = Find(root, "regular").Frame.Width;
+        var bold = Find(root, "bold").Frame.Width;
+        regular.Should().BeApproximately(Advance(400, "HHHHHHHHHH", 100), 0.5);
+        bold.Should().BeApproximately(Advance(700, "HHHHHHHHHH", 100), 0.5);
+        bold.Should().BeGreaterThan(regular + 5);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Five_declared_weights_paint_with_five_faces()
+    {
+        using var registry = Register(Weights);
+        var lines = string.Join("", Weights.Select(w =>
+            $"<div style=\"font-weight: {w}; height: 100px\">lllllll</div>"));
+        var document = HtmlParser.Parse($"""
+            <body style="margin:0; background: #fff; color: #000; font-family: Probe; font-size: 80px; line-height: 100px">{lines}</body>
+            """);
+
+        using var image = new Painter().RenderDocument(document, new LayoutSize(600, 500), webFonts: registry);
+
+        var ink = Weights.Select((_, i) => DarkPixels(image, i * 100, 100)).ToArray();
+        ink.Should().BeInAscendingOrder().And.OnlyHaveUniqueItems(
+            "each weight paints with its own face, and a heavier face has thicker stems");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Weight_between_declared_faces_uses_the_face_the_matcher_picks()
+    {
+        using var registry = Register(300, 700);
+
+        // 450 is between 400 and 500: no face in that band, so lighter faces
+        // are tried descending before heavier ones.
+        Width(registry, 450).Should().Be(Width(registry, 300));
+        // Above 500, heavier faces come first.
+        Width(registry, 550).Should().Be(Width(registry, 700));
+    }
+
+    private static double Width(FontFaceRegistry registry, float weight)
+    {
+        using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
+        return measurer.MeasureWidth("HHHHHHHHHH", 100, ImageSharpFontLookupTests.Spec(["Probe"], weight));
+    }
+
+    private static FontFaceRegistry Register(params int[] weights)
+    {
+        var registry = new FontFaceRegistry();
+        foreach (var weight in weights)
+        {
+            var traits = new FontFaceTraits(FontRange.Single(weight), FontRange.Single(100), FontFaceSlope.Upright);
+            registry.TryAdd(new WebFontFace("Probe", DeclaredFontFaceTraits.Of(traits), UnicodeRange: null, FontDisplay.Auto), File.ReadAllBytes(FixturePath(weight)))
+                .Should().BeTrue();
+        }
+
+        return registry;
+    }
+
+    private static string FixturePath(int weight) =>
+        Path.Combine(AppContext.BaseDirectory, "testdata", "fonts", "weights", $"StarlingWeightTest-{weight}.ttf");
+
+    private static double Advance(int weight, string text, float size)
+    {
+        var font = new FontCollection().Add(FixturePath(weight)).CreateFont(size);
+        return TextMeasurer.MeasureAdvance(text, new TextOptions(font)).Width;
+    }
+
+    private static int DarkPixels(RenderedBitmap image, int top, int height)
+    {
+        var count = 0;
+        for (var y = top; y < top + height && y < image.Height; y++)
+        {
+            for (var x = 0; x < image.Width; x++)
+            {
+                var (r, g, b, _) = image.GetPixel(x, y);
+                if (r + g + b < 384)
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static Starling.Layout.Box.Box Find(Starling.Layout.Box.Box box, string id) =>
+        TryFind(box, id) ?? throw new InvalidOperationException($"no box for #{id}");
+
+    private static Starling.Layout.Box.Box? TryFind(Starling.Layout.Box.Box box, string id)
+    {
+        if (box.Element?.Id == id)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (TryFind(child, id) is { } hit)
+            {
+                return hit;
+            }
+        }
+
+        return null;
+    }
+}
