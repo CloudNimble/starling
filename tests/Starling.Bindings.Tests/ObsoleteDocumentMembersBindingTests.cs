@@ -95,13 +95,13 @@ public sealed class ObsoleteDocumentMembersBindingTests
 
     [SpecFact]
     [Spec("editing", "https://w3c.github.io/editing/docs/execCommand/#execcommand()", "execCommand")]
-    public void Commands_answer_as_unsupported_and_leave_the_document_unchanged()
+    public void Unsupported_commands_answer_false_and_leave_the_document_unchanged()
     {
         Results("""
             document.body.innerHTML = '<div contenteditable>text</div>';
             var html = document.body.innerHTML;
-            out(document.execCommand('bold') + ',' + document.execCommand('insertText', false, 'x'));
-            out(document.queryCommandSupported('bold') + ',' + document.queryCommandEnabled('copy'));
+            out(document.execCommand('fontSize', false, '7') + ',' + document.execCommand('copy'));
+            out(document.queryCommandSupported('fontSize') + ',' + document.queryCommandEnabled('copy'));
             out(document.queryCommandState('bold') + ',' + document.queryCommandIndeterm('bold') + ',' + JSON.stringify(document.queryCommandValue('fontSize')));
             out(document.body.innerHTML === html);
             function err(f) { try { f(); return 'none'; } catch (e) { return e.name; } }

@@ -886,7 +886,7 @@ public static class SelectorMatcher
     private static bool IsFormElement(Element element)
         => element.LocalName is "input" or "select" or "textarea" or "button" or "fieldset" or "option";
 
-    // HTML §4.16.3: a mutable input or textarea, or an editable element.
+    // HTML §4.16.3: a mutable input or textarea, or an editing host or editable element.
     private static bool IsReadWrite(Element element)
     {
         if (HtmlFormControls.IsMutableTextField(element) is { } mutable)
@@ -894,25 +894,7 @@ public static class SelectorMatcher
             return mutable;
         }
 
-        for (Element? cur = element; cur is not null; cur = ParentElement(cur))
-        {
-            var ce = cur.GetAttribute("contenteditable");
-            if (ce is null)
-            {
-                continue;
-            }
-
-            if (ce.Length == 0 || ce.Equals("true", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (ce.Equals("false", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-        return false;
+        return Starling.Dom.Editing.EditingHost.IsContentEditable(element);
     }
 
     private static bool IsAnyLink(Element element)

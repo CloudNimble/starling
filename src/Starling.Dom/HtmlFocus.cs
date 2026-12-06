@@ -10,8 +10,8 @@ namespace Starling.Dom;
 public static class HtmlFocus
 {
     /// <summary>True for an element the user or script can focus: not inert,
-    /// not actually disabled, and focusable by default or given a valid
-    /// <c>tabindex</c>.</summary>
+    /// not actually disabled, and focusable by default, an editing host or given
+    /// a valid <c>tabindex</c>.</summary>
     public static bool IsFocusable(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -22,7 +22,7 @@ public static class HtmlFocus
             return false;
         }
 
-        return HasValidTabIndex(element) || element.LocalName switch
+        return HasValidTabIndex(element) || Editing.EditingHost.IsEditingHost(element) || element.LocalName switch
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
@@ -84,6 +84,8 @@ public static class HtmlFocus
             var end = HtmlFormControls.Value(target).Length;
             HtmlFormControls.SetSelectionRange(target, selectAll && target.LocalName == "input" ? 0 : end, end, "none");
         }
+
+        Editing.EditingHost.PlaceCaretOnFocus(target);
 
         target.DispatchEvent(FocusEvent("focus", bubbles: false, old, document));
         target.DispatchEvent(FocusEvent("focusin", bubbles: true, old, document));
@@ -187,7 +189,7 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href") ? 0 : -1,
             "button" or "input" or "select" or "textarea" => 0,
-            _ => -1,
+            _ => Editing.EditingHost.IsEditingHost(element) && element.ParentNode is not Document ? 0 : -1,
         };
     }
 
