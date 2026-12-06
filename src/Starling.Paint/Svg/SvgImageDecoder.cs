@@ -1044,7 +1044,7 @@ public static class SvgImageDecoder
         var output = input.Clone();
         if (sigma > 0.01f)
         {
-            try { output.Mutate(x => x.GaussianBlur(sigma)); }
+            try { LayerBlur.Blur(output, sigma, BlurEdge.Transparent); }
             catch { /* degrade to the unblurred input */ }
         }
 
