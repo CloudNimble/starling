@@ -706,6 +706,39 @@ public sealed class PageDriverTests
         picture.Rgba.Should().HaveCount(1280 * 704 * 4);
     }
 
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>;</script>")]
+    public async Task A_lazy_image_scrolled_into_the_picture_loads_and_shows(string script)
+    {
+        Page("red.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='#f00'/></svg>");
+        var url = Page("lazy.html", """
+            <!doctype html><body style="margin:0">
+              <div style="height:3000px"></div>
+              <img loading=lazy src="red.svg" style="display:block;width:200px;height:200px">
+            </body>
+            """ + script);
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var picture = await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
+        // The image loads off the page thread. Each picture runs a frame that takes up a finished load.
+        for (var i = 0; i < 100 && !ShowsRed(picture!); i++)
+        {
+            await Task.Delay(20);
+            picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        }
+
+        ShowsRed(picture!).Should().BeTrue();
+    }
+
+    private static bool ShowsRed(PagePicture picture)
+    {
+        // The image's top left pixel sits at x 0 of the bottom 200 rows.
+        var offset = (((picture.Height - 100) * picture.Width) + 100) * 4;
+        return picture.Rgba[offset] == 255 && picture.Rgba[offset + 1] == 0 && picture.Rgba[offset + 2] == 0;
+    }
+
     private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
 
     private string Page(string name, string html)

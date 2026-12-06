@@ -175,8 +175,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _frameTimeMs = time;
             var page = RequirePage();
             var scripting = Live(page);
-            scripting.PumpFrame(_frameTimeMs);
-            scripting.UpdateIntersectionObservations(page.Viewport.Height);
+            scripting.PumpFrame(_frameTimeMs, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing. The
             // page's event loop moved the animation clock.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: false);

@@ -247,10 +247,12 @@ public sealed class PageScripting : IDisposable
     /// Advance the page's event loop to <paramref name="elapsedMs"/> (real ms
     /// elapsed since the shell began driving this host), firing any due timers
     /// and one <c>requestAnimationFrame</c> frame, and draining microtasks plus
-    /// any <c>fetch</c>/XHR completions that landed since the last pump. Returns
+    /// any <c>fetch</c>/XHR completions that landed since the last pump. Then the
+    /// frame's "update intersection observations" step starts the lazy image loads
+    /// near a viewport <paramref name="viewportHeight"/> CSS pixels tall. Returns
     /// true when the DOM changed and the shell should re-render.
     /// </summary>
-    public bool PumpFrame(long elapsedMs)
+    public bool PumpFrame(long elapsedMs, double viewportHeight)
     {
         if (_disposed)
         {
@@ -278,7 +280,7 @@ public sealed class PageScripting : IDisposable
                 break;
         }
 
-        return mutated;
+        return UpdateIntersectionObservations(viewportHeight) | mutated;
     }
 
     /// <summary>
@@ -313,12 +315,9 @@ public sealed class PageScripting : IDisposable
         }
     }
 
-    /// <summary>
-    /// Starts lazy image loads near the viewport and runs the
-    /// IntersectionObserver "update intersection observations" step of a
-    /// rendering update. Returns true when an observer callback mutated the DOM.
-    /// </summary>
-    public bool UpdateIntersectionObservations(double viewportHeight)
+    // Starts lazy image loads near the viewport and runs the IntersectionObserver "update intersection
+    // observations" step of a rendering update. Returns true when an observer callback mutated the DOM.
+    private bool UpdateIntersectionObservations(double viewportHeight)
     {
         if (_disposed)
         {
