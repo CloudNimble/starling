@@ -27,9 +27,9 @@ public static class HtmlKeyboard
 
     /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
     /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
-    /// page for caret moves by line in an editing host or a textarea, and is called only for them. <paramref name="dispatch"/>
-    /// fires <c>keypress</c> and the input events, so that the host can run a microtask checkpoint after
-    /// each.</summary>
+    /// page for caret moves by line in an editing host or a textarea, and is called only for them.
+    /// <paramref name="dispatch"/> fires every event the defaults cause, such as <c>keypress</c>, input, focus,
+    /// <c>change</c> and <c>click</c>.</summary>
     public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
         Action<EventTarget, Event> dispatch)
     {
@@ -58,17 +58,17 @@ public static class HtmlKeyboard
                 _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
                 return;
             case "Tab" when !command:
-                HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey);
+                HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey, dispatch);
                 return;
         }
 
         if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey && KeyboardKeys.IsCharacter(key))
         {
-            HtmlAccessKeys.Trigger(document, key);
+            HtmlAccessKeys.Trigger(document, key, dispatch);
             return;
         }
 
-        if (element is not null && !command && HtmlControlKeys.Run(element, key))
+        if (element is not null && !command && HtmlControlKeys.Run(element, key, dispatch))
         {
             return;
         }
@@ -90,7 +90,7 @@ public static class HtmlKeyboard
 
         if (key == "Enter" && element is { LocalName: "a" or "area" } link && link.HasAttribute("href"))
         {
-            HtmlActivation.ClickFromUser(link);
+            HtmlActivation.ClickFromUser(link, dispatch);
             return;
         }
 
@@ -107,12 +107,13 @@ public static class HtmlKeyboard
 
     /// <summary>Runs the default action of <paramref name="keyup"/> after the host dispatched it at
     /// <paramref name="target"/>: Space released at the button, checkbox, radio button or summary that its
-    /// uncancelled <c>keydown</c> pressed clicks it.</summary>
-    public static void KeyUp(Document document, EventTarget target, KeyboardEvent keyup)
+    /// uncancelled <c>keydown</c> pressed clicks it, through <paramref name="dispatch"/>.</summary>
+    public static void KeyUp(Document document, EventTarget target, KeyboardEvent keyup, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(keyup);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (keyup.Key != " " || !SpacePressed.TryGetValue(document, out var pressed))
         {
             return;
@@ -121,7 +122,7 @@ public static class HtmlKeyboard
         SpacePressed.Remove(document);
         if (!keyup.DefaultPrevented && ReferenceEquals(target, pressed))
         {
-            HtmlActivation.ClickFromUser(pressed);
+            HtmlActivation.ClickFromUser(pressed, dispatch);
         }
     }
 
@@ -254,12 +255,12 @@ public static class HtmlKeyboard
         }
         else if (HtmlFormControls.IsTextControl(focused))
         {
-            HtmlTextEditing.CommitChange(focused);
-            SubmitImplicitly(focused);
+            HtmlTextEditing.CommitChange(focused, dispatch);
+            SubmitImplicitly(focused, dispatch);
         }
         else if (IsButtonLike(focused) && !IsCheckable(focused))
         {
-            HtmlActivation.ClickFromUser(focused);
+            HtmlActivation.ClickFromUser(focused, dispatch);
         }
     }
 
@@ -274,7 +275,7 @@ public static class HtmlKeyboard
         => element.LocalName == "input" && HtmlFormControls.InputType(element) is "checkbox" or "radio";
 
     /// <summary>[HTML] §4.10.21.2 implicit submission from a field of a form.</summary>
-    private static void SubmitImplicitly(Element field)
+    private static void SubmitImplicitly(Element field, Action<EventTarget, Event> dispatch)
     {
         if (HtmlFormControls.FormOwner(field) is not { } form)
         {
@@ -289,7 +290,7 @@ public static class HtmlKeyboard
                 // The default button: its click submits, and a disabled one blocks implicit submission.
                 if (!HtmlFormControls.IsActuallyDisabled(control))
                 {
-                    HtmlActivation.ClickFromUser(control);
+                    HtmlActivation.ClickFromUser(control, dispatch);
                 }
 
                 return;

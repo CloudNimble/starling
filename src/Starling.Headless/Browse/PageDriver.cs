@@ -5,6 +5,7 @@ using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Engine;
+using Starling.Js.Hosting;
 using Starling.Net;
 
 namespace Starling.Headless.Browse;
@@ -41,6 +42,13 @@ internal sealed class PageDriver : IDisposable
     // Click activation reports the link or form submission it starts here, and the driver loads it after dispatch.
     private Document? _activationDocument;
     private Navigation? _pendingNavigation;
+
+    // The input of the open page's document. It outlives relayouts, so held buttons and press targets carry over.
+    private PageInput? _input;
+    private Document? _inputDocument;
+
+    // The CLI has no session clipboard of its own, so copy and paste keys share one for the driver's life.
+    private readonly SessionClipboard _clipboard = new();
 
     public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
     {
@@ -221,7 +229,7 @@ internal sealed class PageDriver : IDisposable
 
         _open?.Page.Dispose();
         _open = null;
-        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, null, false, SettleFrames, ct).ConfigureAwait(false));
+        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, false, SettleFrames, ct).ConfigureAwait(false));
     }
 
     private async Task<DriveResult> ActivateCoreAsync(int row, CancellationToken ct)
@@ -242,16 +250,13 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is disabled.");
         }
 
-        // [Pointer Events] a click that no pointing device caused has pointerId -1 and an empty pointerType.
-        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
-        {
-            PointerId = PointerEvent.NonPointerId,
-        };
-        var domChanged = DispatchClick(open.Page, target.Element, click);
-        return await AfterClickAsync(open, target.Element, click, domChanged, ct).ConfigureAwait(false);
+        var document = WatchClick(open.Page.Document);
+        var before = document.MutationVersion;
+        var click = Input(open).Activate(target.Element);
+        return await AfterClickAsync(open, target.Element, click, document.MutationVersion != before, ct).ConfigureAwait(false);
     }
 
-    private async Task<DriveResult> AfterClickAsync(OpenPage open, Element activated, MouseEvent click, bool domChanged,
+    private async Task<DriveResult> AfterClickAsync(OpenPage open, Element activated, PointerEvent? click, bool domChanged,
         CancellationToken ct)
     {
         var navigation = _pendingNavigation;
@@ -264,7 +269,7 @@ internal sealed class PageDriver : IDisposable
                 return await SubmitAsync(open.Page, submit.Form, submit.Submitter, ct).ConfigureAwait(false);
         }
 
-        if (!click.DefaultPrevented && UnsentFormProblem(activated) is { } problem)
+        if (click is not { DefaultPrevented: true } && UnsentFormProblem(activated) is { } problem)
         {
             return new DriveResult.Failed($"Form not sent: {problem}");
         }
@@ -302,7 +307,7 @@ internal sealed class PageDriver : IDisposable
         open.Page.Dispose();
         _open = null;
         successor.Scripting?.Resize(frame.Viewport.Width, frame.Viewport.Height);
-        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, open.Hovered, false, SettleFrames, ct)
+        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, false, SettleFrames, ct)
             .ConfigureAwait(false);
         return Loaded(settled);
     }
@@ -315,31 +320,17 @@ internal sealed class PageDriver : IDisposable
         }
 
         var page = open.Page;
-        if (HitElement(page, point) is not { } target || target.HasAttribute("disabled"))
+        var target = HitElement(page, point);
+        var document = WatchClick(page.Document);
+        var before = document.MutationVersion;
+        var click = Input(open).Click(Pointer(point));
+        var domChanged = document.MutationVersion != before;
+        if (target is null)
         {
-            return new ClickResult.Done(Loaded(open));
+            return new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)));
         }
 
-        var down = MouseInput("mousedown", point, relatedTarget: null);
-        var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented)
-        {
-            var before = page.Document.MutationVersion;
-            HtmlFocus.FocusFromPointer(page.Document, target);
-            domChanged |= page.Document.MutationVersion != before;
-        }
-
-        domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
-        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
-        {
-            ClientX = point.X,
-            ClientY = point.Y,
-            PointerId = PointerEvent.MousePointerId,
-            PointerType = "mouse",
-            IsPrimary = true,
-        };
-        domChanged |= DispatchClick(page, target, click);
-        if (_pendingNavigation is not null || click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row
+        if (_pendingNavigation is not null || click is { DefaultPrevented: true } || ActionRow(open.Outline, target) is not { } row
             || row.Row.Kind is not RowKind.Field)
         {
             return new ClickResult.Done(await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false));
@@ -359,28 +350,11 @@ internal sealed class PageDriver : IDisposable
             return null;
         }
 
-        var page = open.Page;
-        var target = HitElement(page, point);
-        var domChanged = false;
-        if (!ReferenceEquals(target, open.Hovered))
-        {
-            if (open.Hovered is { } left)
-            {
-                domChanged |= Dispatch(page, left, MouseInput("mouseout", point, relatedTarget: target));
-            }
-
-            if (target is not null)
-            {
-                domChanged |= Dispatch(page, target, MouseInput("mouseover", point, relatedTarget: open.Hovered));
-            }
-
-            open = _open = open with { Hovered = target };
-        }
-
-        if (target is not null)
-        {
-            domChanged |= Dispatch(page, target, MouseInput("mousemove", point, relatedTarget: null));
-        }
+        var document = open.Page.Document;
+        var before = document.MutationVersion;
+        Input(open).Move(Pointer(point));
+        var domChanged = document.MutationVersion != before;
+        open = _open ?? open;
 
         // Pointer moves arrive many times a second, so they skip the settle frames.
         return domChanged ? Loaded(await SettleAsync(open, domChanged, settleFrames: 0, ct).ConfigureAwait(false)) : null;
@@ -424,14 +398,21 @@ internal sealed class PageDriver : IDisposable
         return null;
     }
 
-    private static MouseEvent MouseInput(string type, ViewportPoint point, Element? relatedTarget) =>
-        new(type, new EventInit(Bubbles: true, Cancelable: true))
+    private static PointerInput Pointer(ViewportPoint point) => new(point.X, point.Y, MouseButton.Primary, EventModifiers.None);
+
+    private PageInput Input(OpenPage open)
+    {
+        if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
-            Button = 0,
-            ClientX = point.X,
-            ClientY = point.Y,
-            RelatedTarget = relatedTarget,
-        };
+            _inputDocument = open.Page.Document;
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
+                () => _scriptClock.ElapsedMilliseconds, static _ => { }, static _ => 0, _clipboard);
+        }
+
+        return _input;
+    }
+
+    private LaidOutPage CurrentPage() => _open?.Page ?? throw new InvalidOperationException("No page is open.");
 
     private async Task<DriveResult> FollowAsync(OpenPage open, Navigation.Link link, bool domChanged, CancellationToken ct)
     {
@@ -550,14 +531,15 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        HtmlFocus.FocusFromUser(field.Element, FocusTrigger.Keyboard);
-        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
-        HtmlTextEditing.CommitChange(field.Element);
+        var input = Input(open);
+        input.Focus(field.Element, FocusTrigger.Keyboard);
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, input.Dispatch);
+        HtmlTextEditing.CommitChange(field.Element, input.Dispatch);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
-        => SettleAsync(open.Page, open.LaidOutVersion, open.Hovered, domChanged, settleFrames, ct);
+        => SettleAsync(open.Page, open.LaidOutVersion, domChanged, settleFrames, ct);
 
     /// <summary>
     /// Pumps the page's event loop, loads the documents the page navigated to, lays
@@ -567,7 +549,6 @@ internal sealed class PageDriver : IDisposable
     private async Task<OpenPage> SettleAsync(
         LaidOutPage page,
         long laidOutVersion,
-        Element? hovered,
         bool domChanged,
         int settleFrames,
         CancellationToken ct)
@@ -590,7 +571,6 @@ internal sealed class PageDriver : IDisposable
             page.Dispose();
             page = followed.Value;
             laidOutVersion = page.Document.LayoutInvalidationVersion;
-            hovered = null;
             domChanged = false;
         }
 
@@ -602,7 +582,7 @@ internal sealed class PageDriver : IDisposable
             laidOutVersion = page.Document.LayoutInvalidationVersion;
         }
 
-        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page), hovered);
+        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
         _open = open;
         return open;
     }
@@ -658,34 +638,12 @@ internal sealed class PageDriver : IDisposable
 
     private static DriveResult.Loaded Loaded(OpenPage open) => new(open.Outline.Outline);
 
-    private static bool Dispatch(LaidOutPage page, Element target, Event evt)
-        => page.Scripting?.DispatchEvent(target, evt) ?? false;
-
-    private static void DispatchAny(LaidOutPage page, EventTarget target, Event evt)
+    // Click activation reports the navigation it starts to the driver, which loads it after the click.
+    private Document WatchClick(Document document)
     {
-        if (page.Scripting is { } scripting)
-        {
-            scripting.DispatchEvent(target, evt);
-        }
-        else
-        {
-            target.DispatchEvent(evt);
-        }
-    }
-
-    // A page without scripting still gets the click's activation behavior.
-    private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)
-    {
-        WatchActivation(page.Document);
+        WatchActivation(document);
         _pendingNavigation = null;
-        if (page.Scripting is { } scripting)
-        {
-            return scripting.DispatchEvent(target, click);
-        }
-
-        var before = page.Document.MutationVersion;
-        target.DispatchEvent(click);
-        return page.Document.MutationVersion != before;
+        return document;
     }
 
     private void WatchActivation(Document document)
@@ -731,6 +689,6 @@ internal sealed class PageDriver : IDisposable
         public sealed record Submit(Element Form, Element Submitter) : Navigation;
     }
 
-    /// <summary>The page on screen, the version of its document it was laid out at, its outline, and the element under the pointer.</summary>
-    private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline, Element? Hovered);
+    /// <summary>The page on screen, the version of its document it was laid out at, and its outline.</summary>
+    private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline);
 }

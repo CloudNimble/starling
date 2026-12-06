@@ -343,10 +343,10 @@ public sealed class RetainedCascadeAgreementTests
 
         public void CheckReport(Dictionary<Element, ComputedStyle> before, string change)
         {
-            var report = new Dictionary<Element, RestyleImpact>(ReferenceEqualityComparer.Instance);
+            var report = new Dictionary<Element, PropertyChange>(ReferenceEqualityComparer.Instance);
             foreach (var restyled in Cache.TakeRestyled())
             {
-                report[restyled.Element] = restyled.Impact;
+                report[restyled.Element] = restyled.Change;
             }
 
             foreach (var element in Elements())
@@ -357,32 +357,23 @@ public sealed class RetainedCascadeAgreementTests
                 }
 
                 var now = Engine.Compute(element, context: null, Cache);
-                var layout = false;
-                var paint = false;
+                var expected = PropertyChange.Unknown;
                 foreach (var property in PropertyRegistry.All)
                 {
                     var name = PropertyRegistry.Name(property);
-                    if (old.GetPropertyValue(name) != now.GetPropertyValue(name))
+                    if (old.GetPropertyValue(name) != now.GetPropertyValue(name) && PropertyRegistry.ChangeOf(property) > expected)
                     {
-                        layout |= PropertyRegistry.AffectsLayout(property);
-                        paint = true;
+                        expected = PropertyRegistry.ChangeOf(property);
                     }
                 }
 
-                if (!paint && old.ValuesEqual(now))
+                if (expected == PropertyChange.Unknown && old.ValuesEqual(now))
                 {
                     continue;
                 }
 
                 report.Should().ContainKey(element, $"{Name(element)} changed after {change}");
-                if (layout)
-                {
-                    report[element].Should().Be(RestyleImpact.Layout, $"{Name(element)} after {change}");
-                }
-                else
-                {
-                    report[element].Should().BeOneOf([RestyleImpact.Layout, RestyleImpact.Paint], $"{Name(element)} after {change}");
-                }
+                ((int)report[element]).Should().BeGreaterThanOrEqualTo((int)expected, $"{Name(element)} after {change}");
             }
         }
 
