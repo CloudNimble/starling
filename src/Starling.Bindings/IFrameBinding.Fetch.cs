@@ -91,6 +91,12 @@ public static partial class IFrameBinding
     // A script of a frame document, fetched for the frame's own origin while
     // the event loop waits. ct carries the load's blocking deadline.
     private static string FetchFrameScript(
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct) =>
+        FetchFrameScriptAsync(ctx, parent, frameUrl, url, script, mode, ct).GetAwaiter().GetResult();
+
+    /// <summary>The text of a frame document's script.</summary>
+    /// <exception cref="IOException">The URL does not parse or the fetch failed.</exception>
+    private static async Task<string> FetchFrameScriptAsync(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct)
     {
         if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
@@ -104,9 +110,9 @@ public static partial class IFrameBinding
             Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document),
             Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document));
-        var fetched = GuardedFetch.FetchSubresourceAsync(
+        var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-            target, client, mode, "*/*", metadata, ct).GetAwaiter().GetResult();
+            target, client, mode, "*/*", metadata, ct).ConfigureAwait(false);
         return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
     }
 

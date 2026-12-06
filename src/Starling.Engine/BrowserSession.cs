@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Js.Hosting;
-using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 
@@ -24,8 +23,7 @@ public sealed class BrowserSession : IDisposable
     /// <summary>Creates a session with its own history.</summary>
     /// <param name="loggerFactory">Receives engine and page console logs.</param>
     /// <param name="cookieJar">The cookies the session sends, or null for a new jar.</param>
-    /// <param name="scriptCache">See the parameter of the same name on <see cref="StarlingEngine(ILoggerFactory?, Starling.Paint.Painter?, Func{StarlingHttpClient}?, ParsedSourceCache?)"/>.</param>
-    public BrowserSession(ILoggerFactory? loggerFactory = null, CookieJar? cookieJar = null, ParsedSourceCache? scriptCache = null)
+    public BrowserSession(ILoggerFactory? loggerFactory = null, CookieJar? cookieJar = null)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         Cookies = cookieJar ?? new CookieJar();
@@ -37,7 +35,7 @@ public sealed class BrowserSession : IDisposable
             LoggerFactory = _loggerFactory,
         });
         _http = NewClient();
-        _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient, scriptCache: scriptCache);
+        _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient);
     }
 
     public SessionHistory History { get; private set; } = new();

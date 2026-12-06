@@ -577,6 +577,15 @@ internal sealed class StarlingDynamicScriptRunner
                         _jsConsoleLog, label, StarlingScriptSession.DescribeThrow(ex.Value));
                 }
             }
+            catch (Starling.Js.Parse.JsParseException ex)
+            {
+                StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
+                var canceled = source.MutedErrors ? ErrorReporting.FireMutedError(_runtime.Realm) : ErrorReporting.FireParseError(_runtime.Realm, ex, label);
+                if (!canceled)
+                {
+                    StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(_jsConsoleLog, label, "SyntaxError: " + ex.Message);
+                }
+            }
             catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
                 StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
