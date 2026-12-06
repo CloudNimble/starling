@@ -246,11 +246,11 @@ public interface IScriptSession : IDisposable
     bool PumpFrame(long elapsedMs);
 
     /// <summary>Runs the IntersectionObserver "update intersection observations"
-    /// step of a rendering update for a viewport of the given CSS-px size,
-    /// delivering records to observers whose targets crossed a threshold.
-    /// Returns <c>true</c> when a callback mutated the DOM (the shell should
-    /// re-render).</summary>
-    bool UpdateIntersectionObservations(double viewportWidth, double viewportHeight);
+    /// step of a rendering update for the page and its frames, delivering
+    /// entries to observers whose targets crossed a threshold or changed
+    /// intersecting state. Returns <c>true</c> when a callback mutated the DOM
+    /// (the shell should re-render).</summary>
+    bool UpdateIntersectionObservations();
 
     /// <summary>HTML event loop "run the scroll steps": dispatch this frame's
     /// coalesced <c>scroll</c> events, drained from the engine session's scroll
