@@ -2835,7 +2835,10 @@ public sealed partial class DisplayListBuilder
     }
 
     private static double EffectiveOpacity(Box box, Func<Box, ComputedStyle?>? styleOverride)
-        => EffectiveStyle(box, styleOverride)?.Get(PropertyId.Opacity) switch
+        => EffectiveStyle(box, styleOverride) is { } style ? OpacityOf(style) : 1d;
+
+    private static double OpacityOf(ComputedStyle style)
+        => style.Get(PropertyId.Opacity) switch
         {
             CssNumber n => Math.Clamp(n.Value, 0d, 1d),
             CssPercentage p => Math.Clamp(p.Value / 100d, 0d, 1d),
@@ -2867,7 +2870,20 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        Emit(list, new DrawBackdropFilter(bounds, radii, filters), bounds, current, cull);
+        // The element's own blend group and filter-and-opacity group, which
+        // Visit opens around everything the element paints.
+        var ownGroups = 0;
+        if (BlendModes.FromCss(style.Get(PropertyId.MixBlendMode)) != BlendMode.Normal)
+        {
+            ownGroups++;
+        }
+
+        if (OpacityOf(style) < 1 || ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color)) is not null)
+        {
+            ownGroups++;
+        }
+
+        Emit(list, new DrawBackdropFilter(bounds, radii, filters, ownGroups), bounds, current, cull);
     }
 
     /// <summary>
