@@ -176,9 +176,9 @@ public interface IScriptSession : IDisposable
     /// the promise job that will resolve it.</summary>
     bool HasPendingHostAsyncWork { get; }
 
-    /// <summary>Completes when the script-inserted external scripts that a
-    /// frame pump started fetching have run and fired <c>load</c> or
-    /// <c>error</c>, whatever their outcome.</summary>
+    /// <summary>Completes when the fetches of the script-inserted external
+    /// scripts in flight now have finished, whatever their outcome. The next
+    /// <see cref="PumpFrame"/> runs those scripts and fires <c>load</c> or <c>error</c>.</summary>
     Task WhenInsertedScriptsSettle();
 
     /// <summary>Completes when the frame document fetches in flight now, at any frame
