@@ -20,11 +20,11 @@ public sealed class RetainedCascadeAgreementTests
 {
     private const int Rounds = 120;
 
-    private static readonly string[] Tags = ["div", "span", "p", "section", "li", "input"];
+    private static readonly string[] Tags = ["div", "span", "p", "section", "li", "input", "details"];
 
     private static readonly (string Name, string[] Values)[] FormAttributes =
     [
-        ("type", ["checkbox", "text", "email"]),
+        ("type", ["checkbox", "text", "email", "CHECKBOX"]),
         ("checked", [""]),
         ("disabled", [""]),
         ("required", [""]),
@@ -41,7 +41,8 @@ public sealed class RetainedCascadeAgreementTests
         ":nth-child(2n+1)", ":nth-of-type(2)", ":nth-last-child(2)", ":not(.b)", ":is(.c, .d)", ":is(.c .d)",
         ":has(> .a)", ":has(.b)", ":has(+ .c)", ":has(~ [data-x])", ":has(:hover)", ":defined", ":nth-child(odd of .a)",
         ":lang(fr)", ":dir(rtl)", "[dir=rtl]", ":checked", ":disabled", ":enabled", ":required", ":invalid",
-        ":placeholder-shown", ":read-only", ":host", "[part]",
+        ":placeholder-shown", ":read-only", ":host", "[part]", ":open", ":scope", "[type=checkbox]", "[type=checkbox s]",
+        ":host(.a)", ":host-context(.b)",
     ];
 
     private static readonly string[] Combinators = [" ", " > ", " + ", " ~ "];
@@ -89,6 +90,7 @@ public sealed class RetainedCascadeAgreementTests
 
     private const string ShadowSheet = """
         :host { margin-right: 2px } :host(.b) { padding-left: 3px } .a { color: rgb(3, 4, 5) } span:hover { padding-bottom: 6px }
+        :host-context(.c) { margin-top: 1px } :host-context(section.a) span { padding-top: 2px } :host(.d) .a { margin-bottom: 3px }
         ::slotted(.c) { margin-left: 5px } ::slotted(*) { line-height: 3 } slot[name=s] { color: rgb(5, 0, 5) }
         """;
 
@@ -291,6 +293,128 @@ public sealed class RetainedCascadeAgreementTests
         engine.Compute(form, context: null, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
     }
 
+    // <body><section id=s class=k><details id=d><p id=dp/></details>
+    //   <div id=h class=x>#shadow(<span id=sa class=a part=p exportparts=q/><slot id=sl/><slot id=sn name=n/>
+    //     <article id=nh>#shadow(<i id=ni part=q/>)</article>)<em id=e1/><em id=e2 slot=n/></div></section></body>
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#cascading", section: "6")]
+    [TestMethod]
+    [DataRow(":open > p { color: rgb(255, 0, 0) }", "", "d", "open", "", "dp")]
+    [DataRow("details:open { color: rgb(255, 0, 0) }", "", "d", "open", "", "d")]
+    [DataRow("", ":host(.y) span { color: rgb(255, 0, 0) }", "h", "class", "x y", "sa")]
+    [DataRow("", ":host-context(.z) { color: rgb(255, 0, 0) }", "s", "class", "z", "h")]
+    [DataRow("", ":host-context(section.z) span { color: rgb(255, 0, 0) }", "s", "class", "k z", "sa")]
+    public void An_attribute_write_restyles_a_retained_cascade_like_a_fresh_one(
+        string documentRules, string shadowRules, string target, string name, string? value, string red)
+    {
+        var document = new Document();
+        var body = document.CreateElement("body");
+        document.AppendChild(body);
+        var section = Add(body, "section", "s");
+        section.SetAttribute("class", "k");
+        Add(Add(section, "details", "d"), "p", "dp");
+        var host = Add(section, "div", "h");
+        host.SetAttribute("class", "x");
+        var shadow = host.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        var span = Add(shadow, "span", "sa");
+        span.SetAttribute("class", "a");
+        span.SetAttribute("part", "p");
+        Add(shadow, "slot", "sl");
+        Add(shadow, "slot", "sn").SetAttribute("name", "n");
+        var nestedHost = Add(shadow, "article", "nh");
+        nestedHost.SetAttribute("exportparts", "q");
+        var nestedShadow = nestedHost.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        Add(nestedShadow, "i", "ni").SetAttribute("part", "q");
+        Add(host, "em", "e1");
+        Add(host, "em", "e2").SetAttribute("slot", "n");
+
+        var documentSheet = CssParser.ParseStyleSheet(documentRules);
+        var shadowSheet = CssParser.ParseStyleSheet(shadowRules);
+        StyleEngine NewEngine()
+        {
+            var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+            engine.AddStyleSheet(documentSheet);
+            engine.AddStyleSheet(shadowSheet, shadow);
+            return engine;
+        }
+
+        var retained = NewEngine();
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        retained.PrecomputeTree(body, cache);
+        var inputs = retained.CaptureRuleInputs();
+        var all = ShadowIncludingElements(body).ToList();
+        retained.Compute(all.Single(e => e.Id == red), context: null, cache).GetPropertyValue("color")
+            .Should().NotBe("rgb(255, 0, 0)");
+
+        var element = all.Single(e => e.Id == target);
+        if (value is null)
+        {
+            element.RemoveAttribute(name);
+        }
+        else
+        {
+            element.SetAttribute(name, value);
+        }
+
+        var complete = document.TryDrainStyleChanges(out var changes);
+        retained.InvalidateSince(cache, document, inputs, complete, changes);
+        retained.PrecomputeTree(body, cache);
+
+        var fresh = NewEngine();
+        foreach (var each in all)
+        {
+            retained.Compute(each, context: null, cache).GetPropertyValue("color")
+                .Should().Be(fresh.Compute(each, context: null).GetPropertyValue("color"), each.Id);
+        }
+
+        fresh.Compute(all.Single(e => e.Id == red), context: null).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+    }
+
+    private static Element Add(Node parent, string tag, string id)
+    {
+        var element = (parent.OwnerDocument ?? (Document)parent).CreateElement(tag);
+        element.SetAttribute("id", id);
+        parent.AppendChild(element);
+        return element;
+    }
+
+    private static IEnumerable<Element> ShadowIncludingElements(Element root)
+    {
+        yield return root;
+        if (root.ShadowRoot is { } shadow)
+        {
+            foreach (var child in shadow.ChildNodes.OfType<Element>())
+            {
+                foreach (var each in ShadowIncludingElements(child))
+                {
+                    yield return each;
+                }
+            }
+        }
+
+        foreach (var child in root.ChildNodes.OfType<Element>())
+        {
+            foreach (var each in ShadowIncludingElements(child))
+            {
+                yield return each;
+            }
+        }
+    }
+
     private sealed class World
     {
         private readonly Random _random;
@@ -394,7 +518,7 @@ public sealed class RetainedCascadeAgreementTests
         {
             _moved.Clear();
             var element = RandomElement();
-            switch (_random.Next(24))
+            switch (_random.Next(25))
             {
                 case 0:
                 case 1:
@@ -582,6 +706,8 @@ public sealed class RetainedCascadeAgreementTests
                     // Layout restyles what a container's new size reaches; the cascade alone cannot see it.
                     Engine.InvalidateSubtrees(Cache, [container]);
                     return $"container {Name(container)} width {_containers[container]}";
+                case 23:
+                    return Toggle(element, "open", [""]);
                 default:
                     return Toggle(element, "data-x", ["1", "7"]);
             }

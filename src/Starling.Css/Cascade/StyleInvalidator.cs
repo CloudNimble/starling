@@ -382,6 +382,9 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                 }
 
                 break;
+            case "open":
+                Key(element, SelectorKeyKind.PseudoClass, "open");
+                break;
             case "lang" or "dir" or "contenteditable":
                 // Descendants inherit language, direction and editability.
                 if (dependencies.UsesPseudoClass("lang") || dependencies.UsesPseudoClass("dir")

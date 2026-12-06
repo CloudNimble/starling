@@ -371,7 +371,7 @@ public sealed class ShadowScopingTests
     }
 
     [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#host-selector", section: "3.2.3")]
-    [PendingFact("The selector matcher does not match :host() with an argument or :host-context()")]
+    [SpecFact]
     public void Host_function_and_host_context_match_the_host_from_inside_its_shadow_tree()
     {
         var (_, body) = MakeDocument();
@@ -381,11 +381,21 @@ public sealed class ShadowScopingTests
         var root = host.AttachShadow(Open);
 
         var engine = NoUa();
-        engine.AddStyleSheet(Sheet(":host(.c) { margin-left: 6px; } :host-context(.theme) { margin-top: 3px; } :host(.other) { margin-right: 9px; }"), root);
+        var inner = Append(root, "p");
+        engine.AddStyleSheet(Sheet("""
+            :host(.c) { margin-left: 6px; } :host-context(.theme) { margin-top: 3px; } :host(.other) { margin-right: 9px; }
+            :host(div.c) p { margin-left: 4px; } :host-context(body.theme) p { margin-top: 2px; } :host(.c) { padding-left: 1px; }
+            div:host(.c) { padding-left: 9px; } :host-context(.other) { margin-bottom: 5px; }
+            """), root);
 
-        engine.Compute(host).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
-        engine.Compute(host).GetLength(PropertyId.MarginTop).Value.Should().Be(3);
-        engine.Compute(host).GetLength(PropertyId.MarginRight).Value.Should().Be(0);
+        var style = engine.Compute(host);
+        style.GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        style.GetLength(PropertyId.MarginTop).Value.Should().Be(3);
+        style.GetLength(PropertyId.MarginRight).Value.Should().Be(0);
+        style.GetLength(PropertyId.MarginBottom).Value.Should().Be(0);
+        style.GetLength(PropertyId.PaddingLeft).Value.Should().Be(1, "the host is featureless to a type selector beside :host()");
+        engine.Compute(inner).GetLength(PropertyId.MarginLeft).Value.Should().Be(4);
+        engine.Compute(inner).GetLength(PropertyId.MarginTop).Value.Should().Be(2);
     }
 
     [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#slotted-pseudo", section: "3.2.4")]

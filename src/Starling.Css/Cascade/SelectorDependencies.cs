@@ -163,6 +163,13 @@ internal sealed partial class SelectorDependencies
             return IdChangeReach(element, oldValue);
         }
 
+        // :open reads the open attribute of details and dialog.
+        if (string.Equals(name, "open", StringComparison.Ordinal))
+        {
+            return Reach(_hasAttributeNames.Contains(name) || _hasPseudoClasses.Contains(name),
+                _siblingAttributeNames.Contains(name) || _siblingPseudoClasses.Contains(name));
+        }
+
         if (!string.Equals(name, "class", StringComparison.Ordinal))
         {
             return Reach(_hasAttributeNames.Contains(name), _siblingAttributeNames.Contains(name));
@@ -633,6 +640,10 @@ internal sealed partial class SelectorDependencies
                             var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
                             Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false);
+                            break;
+                        // An ancestor of the host can make :host-context() match.
+                        case SelectorList nested when pseudo.Name == "host-context":
+                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false);
                             break;
                         case SelectorList nested:
                             Walk(nested, has, hasArgument: false, sibling, subject);
