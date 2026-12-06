@@ -97,7 +97,7 @@ public sealed partial class PageSession
             // A frame whose animations change only transforms, opacities and
             // filters takes the last frame's display list with the new values.
             var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
-            var builtFrom = (page.DisplayListVersion, page.LayoutVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
+            var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
             frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
                 page.WebFonts, page.ScrollState, page.FrameStyleLookup);
         }
