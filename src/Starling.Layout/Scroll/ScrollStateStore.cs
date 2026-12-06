@@ -577,6 +577,17 @@ public sealed class ScrollStateStore
         return true;
     }
 
+    /// <summary>Re-clamp one entry's offset against the geometry last recorded for it, after a
+    /// relayout of that container alone.</summary>
+    internal void ClampEntry(Element element)
+    {
+        if (_entries.TryGetValue(element, out var e) && ClampEntry(ref e))
+        {
+            _entries[element] = e;
+            OffsetVersion++;
+        }
+    }
+
     /// <summary>Re-clamp <paramref name="e"/>'s offset against its own
     /// geometry. Returns true when the offset moved (flag set).</summary>
     private static bool ClampEntry(ref Entry e)

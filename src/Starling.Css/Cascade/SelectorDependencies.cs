@@ -63,6 +63,7 @@ internal sealed partial class SelectorDependencies
     private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
     private bool _usesFormValidity;
+    private bool _usesFormValue;
     private bool _usesFocusWithin;
     private readonly List<ComplexSelector> _hoverPrefixes = [];
     private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
@@ -116,6 +117,7 @@ internal sealed partial class SelectorDependencies
         _hasSiblings |= other._hasSiblings;
         UsesEmpty |= other.UsesEmpty;
         _usesFormValidity |= other._usesFormValidity;
+        _usesFormValue |= other._usesFormValue;
         _usesFocusWithin |= other._usesFocusWithin;
     }
 
@@ -318,6 +320,10 @@ internal sealed partial class SelectorDependencies
     /// stops matching the pseudo-class <paramref name="name"/>.</summary>
     public StyleChangeReach PseudoClassChangeReach(string name)
         => Reach(_hasPseudoClasses.Contains(name), _siblingPseudoClasses.Contains(name));
+
+    /// <summary>True when a selector matches on a control's value, so a value
+    /// change can restyle some element.</summary>
+    public bool ReadsFormValue => _usesFormValidity || _usesFormValue;
 
     /// <summary>The elements whose style can change when a control's value
     /// changes. A form or fieldset ancestor can change while any selector reads
@@ -583,6 +589,7 @@ internal sealed partial class SelectorDependencies
 
                     UsesEmpty |= pseudo.Name == "empty";
                     _usesFormValidity |= pseudo.Name is "valid" or "invalid" or "user-valid" or "user-invalid";
+                    _usesFormValue |= s_formValuePseudoClasses.Contains(pseudo.Name);
                     _usesFocusWithin |= pseudo.Name == "focus-within";
                     if (pseudo.Name == "hover")
                     {

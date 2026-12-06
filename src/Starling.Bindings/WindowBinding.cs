@@ -85,7 +85,7 @@ public static class WindowBinding
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
             ?? AboutBlankUrl);
-        HtmlIFrameElements.Attach(document, frame => IFrameBinding.OnSrcdocChanged(realm, frame));
+        HtmlIFrameElements.Attach(document, frame => IFrameBinding.OnSrcdocChanged(realm, frame), IFrameBinding.OnNameChanged);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -740,13 +740,28 @@ public static class WindowBinding
     }
 
     /// <summary>HTML activation notification for an input event the host is about to
-    /// dispatch. Only activation triggering input events change the state.</summary>
+    /// dispatch. Only activation triggering input events change the state. The window's
+    /// ancestors, and the frames within it of the same origin, are activated too.</summary>
     public static void NotifyUserActivation(JsRuntime runtime, Event inputEvent)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        if (RealmParts.TryGetValue(runtime.Realm, out var parts))
+        var realm = runtime.Realm;
+        if (!RealmParts.TryGetValue(realm, out var parts) || !parts.Host.Navigator.UserActivation.Notify(inputEvent))
         {
-            parts.Host.Navigator.UserActivation.Notify(inputEvent);
+            return;
+        }
+
+        for (var ancestor = IFrameBinding.ParentWindow(realm); ancestor is not null; ancestor = IFrameBinding.ParentWindow(ancestor))
+        {
+            NavigatorFor(ancestor)?.UserActivation.Notify(inputEvent);
+        }
+
+        foreach (var frame in IFrameBinding.DescendantWindows(realm))
+        {
+            if (WindowProxies.SameOrigin(realm, frame))
+            {
+                NavigatorFor(frame)?.UserActivation.Notify(inputEvent);
+            }
         }
     }
 

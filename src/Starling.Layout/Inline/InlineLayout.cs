@@ -1286,6 +1286,10 @@ internal sealed partial class InlineLayout
         var lineHeight = ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style));
         var (lineTop, lineBaseline) = ControlTextLine(box, contentHeight);
         Place(box);
+        if (box.Element is { } control && HtmlFormControls.IsTextControl(control))
+        {
+            RecordInputLine(box, control, lineTop, lineHeight);
+        }
 
         void Place(Box.Box parent)
         {
@@ -1344,18 +1348,13 @@ internal sealed partial class InlineLayout
                 tb.Fragments.Clear();
                 if (textControl && !tb.IsPlaceholder)
                 {
-                    // A text control's value keeps every character, one fragment character per value
-                    // character, so caret and selection offsets index the fragment directly.
-                    var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(tb.Text), tb.Style ?? box.Style);
-                    if (value.Length == 0)
+                    if (ControlValueFragment(tb, box.Style, width, fontSize, spec, baseline) is { } fragment)
                     {
-                        continue;
+                        tb.Fragments.Add(fragment);
+                        width += fragment.Width;
+                        height = Math.Max(height, fontSize);
                     }
 
-                    var shaped = _measurer.Shape(value, fontSize, spec);
-                    tb.Fragments.Add(new TextFragment(value, width, 0, shaped.Advance, fontSize, baseline, shaped));
-                    width += shaped.Advance;
-                    height = Math.Max(height, fontSize);
                     continue;
                 }
 
@@ -1372,8 +1371,24 @@ internal sealed partial class InlineLayout
             }
         }
 
-        // <input size=N> asks for N average character widths (HTML §15.5.15).
-        return Math.Max(width, InputContentWidth(box));
+        // [Spec] HTML §15.5.15: <input size=N> asks for N average character widths. A text field's
+        // width does not grow with its value, which scrolls inside it, as in Chrome and Firefox.
+        return IsTextEntryInput(box.Element) ? InputContentWidth(box) : Math.Max(width, InputContentWidth(box));
+    }
+
+    /// <summary>The one fragment of a single-line text control's value run at pen position
+    /// <paramref name="x"/>, or null for an empty value. It keeps every character, one fragment
+    /// character per shown character, so caret and selection offsets index it directly.</summary>
+    private TextFragment? ControlValueFragment(TextBox run, ComputedStyle? controlStyle, double x, double fontSize, FontSpec spec, double baseline)
+    {
+        var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(run.Text), run.Style ?? controlStyle);
+        if (value.Length == 0)
+        {
+            return null;
+        }
+
+        var shaped = _measurer.Shape(value, fontSize, spec);
+        return new TextFragment(value, x, 0, shaped.Advance, fontSize, baseline, shaped);
     }
 
     /// <summary>

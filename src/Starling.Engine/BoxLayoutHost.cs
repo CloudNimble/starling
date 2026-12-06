@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using Starling.Bindings;
 using Starling.Js.Hosting;
 using Starling.Css.Animations;
@@ -10,6 +12,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Paint.Svg;
 
 namespace Starling.Engine;
 
@@ -71,6 +74,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private BlockBox? _root;
     private StyleEngine? _style;
     private int _laidOutVersion;
+    // Lays out in place the text control values written since the held layout; null for a host that
+    // always lays out again. With the document's LayoutVersionOutsideControlValues when the held
+    // layout was made.
+    private Func<BlockBox, bool>? _relayoutValues;
+    private int _laidOutOutsideValues;
     // The animation state the held layout sampled; null before a page adopts the host.
     private Func<AnimationInputs>? _animationInputs;
     private AnimationInputs _laidOutAnimations;
@@ -245,8 +253,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     internal void EnsureLaidOut() => EnsureFresh("font-loading");
 
     internal void AdoptLayout(BlockBox root, StyleEngine style,
-        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs)
+        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs,
+        Func<BlockBox, bool>? relayoutValues = null)
     {
+        _relayoutValues = relayoutValues;
         _animationInputs = animationInputs;
         _laidOutAnimations = animationInputs();
         // Live sessions replace the load-time callback, which captured the
@@ -261,6 +271,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Index(root);
         _cascadeCache = new CascadeCache();
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
+        _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
         _cascadeReadyVersion = _laidOutVersion;
         _laidOut = true;
         _layoutGeneration++;
@@ -286,6 +297,18 @@ internal sealed class BoxLayoutHost : ILayoutHost
             FreshHits++;
             return;
         }
+        if (_relayoutValues is not null && _root is not null && _document is not null && _laidOut
+            && _document.LayoutVersionOutsideControlValues == _laidOutOutsideValues
+            && (_animationInputs is null || _animationInputs() == _laidOutAnimations)
+            && _relayoutValues(_root))
+        {
+            // The boxes stay the same objects, so the index holds.
+            _laidOutVersion = _document.LayoutInvalidationVersion;
+            _cascadeReadyVersion = _laidOutVersion;
+            _layoutGeneration++;
+            return;
+        }
+
         RelayoutCount++;
 
         var (root, style) = _relayout(trigger);
@@ -301,6 +324,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _cascadeCache = new CascadeCache();
         Index(root);
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
+        _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
         _layoutGeneration++;
@@ -407,6 +431,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         EnsureFresh("getClientRects");
         if (!_boxByElement.TryGetValue(element, out var box))
         {
+            AppendSvgClientRect(element, rects);
             return;
         }
 
@@ -431,6 +456,91 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
         }
+    }
+
+    // An element inside an inline svg has no box: its client rect is its
+    // bounding box in the svg's content box, through the svg box's map.
+    private void AppendSvgClientRect(Element element, List<ViewportRect> rects)
+    {
+        if (TryGetSvgChildBounds(element, out var svgBox, out var local))
+        {
+            rects.Add(_geometry.ToViewport(svgBox, local));
+        }
+    }
+
+    // The bounding box of an element inside an inline svg, in the border-box
+    // space of the svg's box.
+    private bool TryGetSvgChildBounds(Element element, [NotNullWhen(true)] out Box? svgBox, out Rect bounds)
+    {
+        bounds = default;
+        svgBox = null;
+        if (InlineSvgScene.OutermostSvg(element) is not { } svg || ReferenceEquals(svg, element)
+            || svg.OwnerDocument is not { } document || !_boxByElement.TryGetValue(svg, out svgBox))
+        {
+            return false;
+        }
+
+        var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
+        if (InlineSvgScene.For(document).Geometry(element, width, height) is not { } geometry)
+        {
+            return false;
+        }
+
+        var local = geometry.Bounds;
+        bounds = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
+        return true;
+    }
+
+    public ISvgGeometry? GetSvgGeometry(Element element)
+    {
+        EnsureFresh("getBBox");
+        if (InlineSvgScene.OutermostSvg(element) is not { } svg || svg.OwnerDocument is not { } document
+            || !_boxByElement.TryGetValue(svg, out var svgBox))
+        {
+            return null;
+        }
+
+        var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
+        return InlineSvgScene.For(document).Geometry(element, width, height) is { } geometry
+            ? new SvgGeometry(geometry, ContentToViewport(svgBox, x, y))
+            : null;
+    }
+
+    // The svg box's map as an affine matrix, from its content box origin.
+    private Matrix3x2 ContentToViewport(Box box, double contentX, double contentY)
+    {
+        var map = _geometry.ToViewport(box);
+        if (map.TryMapPoint(contentX, contentY, out var ox, out var oy)
+            && map.TryMapPoint(contentX + 1, contentY, out var xx, out var xy)
+            && map.TryMapPoint(contentX, contentY + 1, out var yx, out var yy))
+        {
+            return new Matrix3x2((float)(xx - ox), (float)(xy - oy), (float)(yx - ox), (float)(yy - oy), (float)ox, (float)oy);
+        }
+
+        return Matrix3x2.CreateTranslation((float)contentX, (float)contentY);
+    }
+
+    private sealed class SvgGeometry(SvgElementGeometry geometry, Matrix3x2 svgToViewport) : ISvgGeometry
+    {
+        public ViewportRect BoundingBox => new(geometry.BoundingBox.X, geometry.BoundingBox.Y, geometry.BoundingBox.Width, geometry.BoundingBox.Height);
+
+        public AffineMatrix Ctm => ToAffine(geometry.UserToSvg);
+
+        public AffineMatrix ScreenCtm => ToAffine(geometry.UserToSvg * svgToViewport);
+
+        public double TotalLength => geometry.TotalLength;
+
+        public (double X, double Y) PointAtLength(double distance)
+        {
+            var point = geometry.PointAtLength(distance);
+            return (point.X, point.Y);
+        }
+
+        public bool IsPointInFill(double x, double y) => geometry.IsPointInFill(x, y);
+
+        public bool IsPointInStroke(double x, double y) => geometry.IsPointInStroke(x, y);
+
+        private static AffineMatrix ToAffine(Matrix3x2 m) => new(m.M11, m.M12, m.M21, m.M22, m.M31, m.M32);
     }
 
     public void GetBoxQuads(Node node, QuadBox edge, Node? relativeTo, List<GeometryQuad> quads)
@@ -761,7 +871,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // containing block chain and clipped in each container's space.
     public IntersectionGeometry? ComputeIntersection(Element target, Element? root, Starling.Js.Hosting.IntersectionMargin scrollMargin)
     {
-        if (!TryGetBoundingClientRect(target, out var targetRect) || !_boxByElement.TryGetValue(target, out var box))
+        if (!TryGetBoundingClientRect(target, out var targetRect))
+        {
+            return null;
+        }
+
+        Rect rect;
+        if (_boxByElement.TryGetValue(target, out var box))
+        {
+            _fragmentScratch.Clear();
+            BoxGeometry.AppendFragments(box, _fragmentScratch);
+            rect = LocalBounds(_fragmentScratch);
+        }
+        else if (!TryGetSvgChildBounds(target, out box, out rect))
         {
             return null;
         }
@@ -772,9 +894,6 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return null;
         }
 
-        _fragmentScratch.Clear();
-        BoxGeometry.AppendFragments(box, _fragmentScratch);
-        var rect = LocalBounds(_fragmentScratch);
         var current = box;
         for (var container = current.ContainingBlockBox; container is not null; container = container.ContainingBlockBox)
         {
@@ -1186,15 +1305,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             ? BoxHitTester.HitTest(_root, x, y)
             : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
                 _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style);
-        for (var box = hit.Box; box is not null; box = box.Parent)
-        {
-            if (box.Element is { } element)
-            {
-                return element;
-            }
-        }
-
-        return null;
+        return InlineSvgHitTest.Target(hit.Box, x, y, static box => box.Style, _scrollState);
     }
 
     public Starling.Dom.Editing.ICaretLayout? CaretLayout

@@ -140,7 +140,7 @@ public sealed partial class PageInput
             return;
         }
 
-        if (start == end && TextareaPositionAt(control, x, y) is { } position)
+        if (start == end && TextControlPositionAt(control, x, y) is { } position)
         {
             HtmlFormControls.CollapseSelectionFromUser(control, position.Offset, position.Affinity);
             RevealTextControlCaret(control);
@@ -212,19 +212,7 @@ public sealed partial class PageInput
         }
     }
 
-    private int? ControlOffsetAt(Element control, double x, double y)
-    {
-        if (TextareaPositionAt(control, x, y) is { } position)
-        {
-            return position.Offset;
-        }
-
-        var page = _laidOut();
-        var scroll = page.ScrollState.Root;
-        return ControlTextLayout.Find(page.Root, control) is { } layout
-            ? layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, _controlScrollX(control))
-            : null;
-    }
+    private int? ControlOffsetAt(Element control, double x, double y) => TextControlPositionAt(control, x, y)?.Offset;
 
     // A word is the UAX #29 word segment at the offset; a paragraph is the value's line between line breaks.
     private static (int Start, int End) ControlUnitAround(string value, int offset, SelectUnit unit)

@@ -93,6 +93,15 @@ public sealed class ComputedStyle
     /// <summary>The specified values a frame's font resolves again; null when nothing depends on the font.</summary>
     internal FontDependents? FontDependents { get; init; }
 
+    /// <summary>The declarations a frame's animated custom properties resolve again; null when nothing reads a custom property.</summary>
+    internal VarDependents? VarDependents { get; init; }
+
+    /// <summary>The registered custom properties the cascade computed this style with.</summary>
+    internal IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Registrations { get; init; } = NoRegistrations;
+
+    private static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
+        new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(StringComparer.Ordinal);
+
     public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
@@ -141,6 +150,8 @@ public sealed class ComputedStyle
             && Equals(LengthContext, other.LengthContext)
             && Equals(FontSizeContext, other.FontSizeContext)
             && SameFontDependents(FontDependents, other.FontDependents)
+            && VarDependents.Same(VarDependents, other.VarDependents)
+            && ReferenceEquals(Registrations, other.Registrations)
             && SameCustomProperties(CustomProperties, other.CustomProperties)
             && ValuesEqual(other);
     }
@@ -197,7 +208,7 @@ public sealed class ComputedStyle
         return true;
     }
 
-    private static bool SameComponents(IReadOnlyList<CssComponentValue> a, IReadOnlyList<CssComponentValue> b)
+    internal static bool SameComponents(IReadOnlyList<CssComponentValue> a, IReadOnlyList<CssComponentValue> b)
     {
         if (ReferenceEquals(a, b))
         {
@@ -264,8 +275,21 @@ public sealed class ComputedStyle
             LengthContext = LengthContext,
             FontSizeContext = FontSizeContext,
             FontDependents = FontDependents?.Without(overrides),
+            VarDependents = VarDependents,
+            Registrations = Registrations,
         };
     }
+
+    /// <summary>
+    /// <see cref="WithOverrides"/> for an animation frame that also gives the
+    /// element <paramref name="customProperties"/>. The font- and
+    /// custom-property-dependent values stay, so the next frame resolves them
+    /// again.
+    /// </summary>
+    internal ComputedStyle WithFrame(
+        IReadOnlyDictionary<PropertyId, CssValue> overrides,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        => WithFrameFont(overrides, LengthContext, FontSizeContext, customProperties);
 
     /// <summary>
     /// <see cref="WithOverrides"/> for a frame whose font differs from the
@@ -274,7 +298,10 @@ public sealed class ComputedStyle
     /// values stay, so the next frame resolves them again.
     /// </summary>
     internal ComputedStyle WithFrameFont(
-        IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext, CssResolutionContext fontSizeContext)
+        IReadOnlyDictionary<PropertyId, CssValue> overrides,
+        CssResolutionContext lengthContext,
+        CssResolutionContext fontSizeContext,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
         var merged = (CssValue[])_values.Clone();
         foreach (var kv in overrides)
@@ -282,13 +309,15 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties)
+        return new ComputedStyle(merged, customProperties)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeightPx = RootLineHeightPx,
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
             FontDependents = FontDependents,
+            VarDependents = VarDependents,
+            Registrations = Registrations,
         };
     }
 
@@ -527,7 +556,7 @@ public sealed class ComputedStyle
     }
 
     /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
-    /// consecutive tokens that would re-tokenize differently (CSS Syntax §8.1
+    /// consecutive tokens that would re-tokenize differently (CSS Syntax 3 §9
     /// serialization table). A run of white space tokens keeps the first
     /// token's text.</summary>
     private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
@@ -548,7 +577,7 @@ public sealed class ComputedStyle
 
                 continue;
             }
-            if (prev.HasValue && NeedsComment(prev.Value, t))
+            if (prev.HasValue && SubstitutionText.NeedsComment(prev.Value, t))
             {
                 sb.Append("/**/");
             }
@@ -557,179 +586,6 @@ public sealed class ComputedStyle
             prev = t;
         }
         return sb.ToString();
-    }
-
-    /// <summary>CSS Syntax §8.1 serialization table: returns true if a comment
-    /// must be inserted between <paramref name="a"/> and <paramref name="b"/>
-    /// to prevent them from re-tokenizing as a single token.</summary>
-    private static bool NeedsComment(
-        Starling.Css.Tokenizer.CssToken a,
-        Starling.Css.Tokenizer.CssToken b)
-    {
-        var aType = a.Type;
-        var bType = b.Type;
-
-        // ident / at-keyword / hash / dimension start with a name code point.
-        var aIsIdent = aType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.AtKeyword or
-            Starling.Css.Tokenizer.CssTokenType.Hash or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        var bIsIdentStart = bType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.Function or
-            Starling.Css.Tokenizer.CssTokenType.Url or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-
-        // ident followed by: ident, function, url, dimension, number, percentage,
-        // Cdc (-->), or '(' or '-'.
-        if (aIsIdent && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.Delim && (b.Delimiter == '-' || b.Delimiter == '('))
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // number / percentage followed by: ident, function, url, %, dimension,
-        // number, '('.
-        var aIsNum = aType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        if (aIsNum && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '%')
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // hash / delim('#') followed by ident-start tokens.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '#' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '-' delim followed by: ident, function, url, number, percentage, dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '-')
-        {
-            if (bIsIdentStart || bType is
-                Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-
-            if (bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '@' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '@')
-        {
-            if (bIsIdentStart || bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '.' delim followed by number/percentage/dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '.')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '+' delim followed by number/percentage/dimension — "+123" is a signed number.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '+')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '/' delim followed by '*' delim — "/*" starts a CSS block comment.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '/' &&
-            bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '*')
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private static string ComponentValueToText(CssComponentValue value) => value switch
@@ -846,6 +702,8 @@ public sealed class ComputedStyle
                 ? $"var({var.Name})"
                 : $"var({var.Name}, {ToCssText(var.Fallback)})",
             CssPendingSubstitution pending => string.Concat(pending.Values.Select(ComponentValueToText)).Trim(),
+            CssCustomPropertyValue custom => custom.Text,
+            PropertiesValues.RegisteredPropertyValue registered => registered.Text,
             _ => value.ToString() ?? string.Empty,
         };
 }

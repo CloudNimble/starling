@@ -136,6 +136,9 @@ public sealed class StyleEngine
     /// stops matching <c>:defined</c>.</summary>
     public StyleChangeReach DefinedChangeReach() => Dependencies.PseudoClassChangeReach("defined");
 
+    /// <summary>True when some rule matches on a control's value, so a value change can restyle an element.</summary>
+    public bool ReadsFormValue => Dependencies.ReadsFormValue;
+
     /// <summary>The elements whose style can change when an element starts or
     /// stops matching <paramref name="pseudoClass"/>.</summary>
     public StyleChangeReach StatePseudoClassChangeReach(ElementStatePseudoClass pseudoClass) => pseudoClass switch
@@ -286,7 +289,7 @@ public sealed class StyleEngine
 
     /// <summary>The animation engine fed by <c>@keyframes</c> rules in every
     /// stylesheet attached via <see cref="AddStyleSheet(StyleSheet)"/>. Sample with
-    /// <see cref="AnimationEngine.GetEffective(Element, PropertyId, Func{CssValue, CssValue})"/> after
+    /// <see cref="AnimationEngine.GetEffective(Element, AnimatedProperty, Func{CssValue, CssValue})"/> after
     /// cascaded declarations have been fed to it. Lives on the
     /// <see cref="AnimationTimeline"/> so it outlives this engine.</summary>
     public AnimationEngine AnimationEngine => _timeline.Animations;
@@ -2130,12 +2133,18 @@ public sealed class StyleEngine
 
         var values = new CssValue[PropertyRegistry.All.Count];
         List<PropertyId>? inheritedDependents = null;
+        List<VarDependent>? varDependents = null;
+        List<PropertyId>? inheritedVarDependents = null;
         foreach (var property in PropertyRegistry.All)
         {
             CssValue value;
             if (winners.TryGetValue(property, out var cascaded))
             {
                 value = ResolveSpecialKeywords(cascaded, property, parentStyle, allCandidates, element, ref substitution);
+                if (cascaded.Value is CssPendingSubstitution pending)
+                {
+                    (varDependents ??= []).Add(new VarDependent(property, pending, VarReferences.Of(pending.Values)));
+                }
             }
             else if (PropertyRegistry.Inherits(property) && parentStyle is not null)
             {
@@ -2150,6 +2159,12 @@ public sealed class StyleEngine
                 && property != PropertyId.FontSize && parentDependents.Covers(property))
             {
                 (inheritedDependents ??= []).Add(property);
+            }
+
+            if (parentStyle?.VarDependents is { } parentVarDependents && ReferenceEquals(value, parentStyle.Get(property))
+                && parentVarDependents.Covers(property))
+            {
+                (inheritedVarDependents ??= []).Add(property);
             }
 
             values[(int)property] = value;
@@ -2177,6 +2192,8 @@ public sealed class StyleEngine
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
             FontDependents = fontDependents,
+            VarDependents = CollectVarDependents(varDependents, inheritedVarDependents, customWinners),
+            Registrations = CustomPropertyRegistrations,
         };
         if (t_containerRead is { } read)
         {
@@ -3035,7 +3052,7 @@ public sealed class StyleEngine
         "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
         "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
         "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
-        "font-style", "font-weight", "transform",
+        "font-style", "font-weight", "transform", "pointer-events",
     ];
 
     private static void AddDeclarations(
@@ -3141,6 +3158,79 @@ public sealed class StyleEngine
             default:
                 return value;
         }
+    }
+
+    /// <summary>
+    /// The computed value of <paramref name="dependent"/> with its references
+    /// substituted from <paramref name="customProperties"/>, the custom
+    /// properties of <paramref name="element"/> for one animation frame. The
+    /// value computes as the cascade computed it, against the contexts of
+    /// <paramref name="style"/>. <paramref name="parentValue"/> is the
+    /// parent's value for the frame, which <c>inherit</c> takes.
+    /// </summary>
+    internal static CssValue ComputeFrameValue(
+        VarDependent dependent,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        Element element,
+        ComputedStyle style,
+        CssValue? parentValue)
+    {
+        var property = dependent.Property;
+
+        // CSS Variables 1 §3.2: invalid at computed-value time acts as unset.
+        var value = ArbitrarySubstitution.ResolveForFrame(dependent.Value, customProperties, element) ?? UnsetKeyword;
+        switch (value)
+        {
+            case CssKeyword { Name: "initial" }:
+                return PropertyRegistry.InitialValue(property);
+            case CssKeyword { Name: "inherit" }:
+            case CssKeyword { Name: "unset" } when PropertyRegistry.Inherits(property):
+                return parentValue ?? PropertyRegistry.InitialValue(property);
+            case CssKeyword { Name: "unset" }:
+                return PropertyRegistry.InitialValue(property);
+            case CssKeyword { Name: "revert" or "revert-layer" }:
+                // Rolling back needs the element's cascade; the frame keeps its value.
+                return style.Get(property);
+        }
+
+        switch (property)
+        {
+            case PropertyId.FontSize:
+                return new CssLength(ResolveFontSizeValue(value, style.FontSizeContext.FontSizePx, style.FontSizeContext), CssLengthUnit.Px);
+            case PropertyId.LineHeight:
+                return CssCalcResolver.Resolve(value, style.LengthContext with { LineHeightPx = style.FontSizeContext.LineHeightPx });
+            case PropertyId.FontWeight:
+                var inheritedWeight = parentValue is CssNumber weight ? weight.Value : FontWeightValue.Normal;
+                return FontWeightValue.Compute(value, inheritedWeight) is { } computedWeight ? new CssNumber(computedWeight) : value;
+        }
+
+        value = CssCalcResolver.Resolve(value, style.LengthContext);
+        return Array.IndexOf(TransformListProperties, property) >= 0
+            ? TransformParser.ToComputedValue(property, value) ?? PropertyRegistry.InitialValue(property)
+            : value;
+    }
+
+    private static VarDependents? CollectVarDependents(
+        List<VarDependent>? properties,
+        List<PropertyId>? inherited,
+        Dictionary<string, IReadOnlyList<CssComponentValue>> declaredCustomProperties)
+    {
+        var declaresReference = false;
+        foreach (var value in declaredCustomProperties.Values)
+        {
+            if (CssValueParser.ContainsSubstitutionFunction(value))
+            {
+                declaresReference = true;
+                break;
+            }
+        }
+
+        return properties is null && inherited is null && !declaresReference
+            ? null
+            : new VarDependents(
+                (IReadOnlyList<VarDependent>?)properties ?? [],
+                (IReadOnlyList<PropertyId>?)inherited ?? [],
+                declaresReference ? declaredCustomProperties : null);
     }
 
     private static readonly CssKeyword UnsetKeyword = new("unset");
