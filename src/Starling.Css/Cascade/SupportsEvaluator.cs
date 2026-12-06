@@ -201,6 +201,13 @@ public static class SupportsEvaluator
     // still parse normally while `@supports (color: <garbage>)` reports false.
     private static bool IsSupportedValue(PropertyDeclaration d)
     {
+        // CSS Variables 1 §3: a value with a substitution function is valid
+        // at parse time.
+        if (d.Value is CssPendingSubstitution)
+        {
+            return true;
+        }
+
         if (d.Id == PropertyId.Color)
         {
             return d.Value is CssColor

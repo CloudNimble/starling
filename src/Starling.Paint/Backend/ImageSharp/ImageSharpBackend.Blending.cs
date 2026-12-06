@@ -24,7 +24,7 @@ internal sealed partial class ImageSharpBackend
         PushBlendGroup group, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var current = transforms.Peek();
-        var aabb = TransformedAabb(UnionGroupBounds(items, start, end, group.Bounds), current);
+        var aabb = TransformedAabb(DisplayItemBounds.UnionGroupBounds(items, start, end, group.Bounds), current);
         var window = Rectangle.Intersect(
             Rectangle.FromLTRB(
                 (int)Math.Floor(aabb.X * scale), (int)Math.Floor(aabb.Y * scale),
@@ -37,10 +37,13 @@ internal sealed partial class ImageSharpBackend
 
         if (IsOversizedLayer(window))
         {
-            var j = start;
-            while (j < end)
+            using (EnterSurface(pendingImageSources, group, null, Matrix3x2.Identity))
             {
-                j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                var j = start;
+                while (j < end)
+                {
+                    j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                }
             }
 
             return;
@@ -53,19 +56,10 @@ internal sealed partial class ImageSharpBackend
         // with the backdrop pixel for pixel under any transform.
         var layerTransform = Matrix2D.Translate(-window.X / (double)scale, -window.Y / (double)scale).Multiply(current);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        layer.Image.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, group, layer.Image, Matrix3x2.CreateTranslation(window.X, window.Y)))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerTransform, scale) });
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
-
-            c.Restore();
-        }));
+            PaintSurface(layer.Image, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
+        }
 
         var mode = group.Mode;
         canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });

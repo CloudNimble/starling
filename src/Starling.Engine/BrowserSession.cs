@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Js.Hosting;
+using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 
@@ -20,7 +21,11 @@ public sealed class BrowserSession : IDisposable
     private readonly StarlingHttpClient _http;
     private readonly Lock _commitLock = new();
 
-    public BrowserSession(ILoggerFactory? loggerFactory = null, CookieJar? cookieJar = null)
+    /// <summary>Creates a session with its own history.</summary>
+    /// <param name="loggerFactory">Receives engine and page console logs.</param>
+    /// <param name="cookieJar">The cookies the session sends, or null for a new jar.</param>
+    /// <param name="scriptCache">See the parameter of the same name on <see cref="StarlingEngine(ILoggerFactory?, Starling.Paint.Painter?, Func{StarlingHttpClient}?, ParsedSourceCache?)"/>.</param>
+    public BrowserSession(ILoggerFactory? loggerFactory = null, CookieJar? cookieJar = null, ParsedSourceCache? scriptCache = null)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         Cookies = cookieJar ?? new CookieJar();
@@ -32,18 +37,18 @@ public sealed class BrowserSession : IDisposable
             LoggerFactory = _loggerFactory,
         });
         _http = NewClient();
-        _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient);
+        _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient, scriptCache: scriptCache);
     }
 
     public SessionHistory History { get; private set; } = new();
     public CookieJar Cookies { get; }
 
-    private (RenderOptions Options, Action Commit) BeginNavigation(RenderOptions options)
+    private (RenderOptions Options, Action Commit) BeginNavigation(RenderOptions options, DocumentRequest request)
     {
         var pending = new SessionHistory();
         SessionHistory OpenDocument(string url)
         {
-            pending.Navigate(url);
+            pending.Navigate(url, request);
             pending.RebaseNavigation(History);
             return pending;
         }
@@ -58,14 +63,14 @@ public sealed class BrowserSession : IDisposable
         return (options with { HistoryForDocument = OpenDocument }, Commit);
     }
 
-    private (string Url, RenderOptions Options) BeginTraversal(RenderOptions options, Func<SessionHistory, string> move)
+    private (string Url, DocumentRequest Request, RenderOptions Options) BeginTraversal(RenderOptions options, Func<SessionHistory, string> move)
     {
         lock (_commitLock)
         {
             var pending = History.Fork();
             var url = move(pending);
             History = pending;
-            return (url, options with { HistoryForDocument = _ => pending });
+            return (url, pending.CurrentEntry.Request, options with { HistoryForDocument = _ => pending });
         }
     }
 
@@ -77,7 +82,7 @@ public sealed class BrowserSession : IDisposable
     {
         return await TrackAsync("navigate", url, async () =>
         {
-            var navigation = BeginNavigation(options);
+            var navigation = BeginNavigation(options, new DocumentRequest.Host());
             var result = await _engine.RenderAsync(url, navigation.Options, outputPath, ct).ConfigureAwait(false);
             if (result.IsOk)
             {
@@ -108,15 +113,15 @@ public sealed class BrowserSession : IDisposable
         => NavigateWithHistoryAsync(
             "navigate",
             url,
+            new DocumentRequest.Host(),
             options,
             onFirstPaint,
             (navigationOptions, onCommit) => _engine.LayoutPageAsync(url, navigationOptions, ct, sharedHttp: _http, onFirstPaint: onCommit));
 
     /// <summary>
     /// Navigates by posting a form to <paramref name="url"/>, with the same
-    /// history commit as <see cref="NavigateInteractiveAsync"/>. History keeps
-    /// only the URL, so Back, Forward and Reload to that entry load it with GET.
-    /// The initiator is the page that submitted the form, from <see cref="LaidOutPage.InitiatorFor"/>.
+    /// history commit as <see cref="NavigateInteractiveAsync"/>. Back, Forward
+    /// and Reload to that entry post the same body again. The initiator is the page that submitted the form, from <see cref="LaidOutPage.InitiatorFor"/>.
     /// </summary>
     public Task<Result<LaidOutPage, RenderError>> PostInteractiveAsync(
         string url,
@@ -128,6 +133,10 @@ public sealed class BrowserSession : IDisposable
         => NavigateWithHistoryAsync(
             "post",
             url,
+            new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
+            {
+                Post = new PostResource(post.Body, post.ContentType),
+            },
             options,
             onFirstPaint,
             (navigationOptions, onCommit) => _engine.LayoutPostedPageAsync(url, post, initiator, navigationOptions, _http, onCommit, ct));
@@ -146,6 +155,7 @@ public sealed class BrowserSession : IDisposable
         => NavigateWithHistoryAsync(
             "follow",
             url,
+            new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy),
             options,
             onFirstPaint,
             (navigationOptions, onCommit) => _engine.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));
@@ -153,6 +163,7 @@ public sealed class BrowserSession : IDisposable
     private async Task<Result<LaidOutPage, RenderError>> NavigateWithHistoryAsync(
         string operation,
         string url,
+        DocumentRequest request,
         RenderOptions options,
         Action<LaidOutPage>? onFirstPaint,
         Func<RenderOptions, Action<LaidOutPage>, Task<Result<LaidOutPage, RenderError>>> layout)
@@ -160,7 +171,7 @@ public sealed class BrowserSession : IDisposable
         return await TrackAsync(operation, url, async () =>
         {
             var committed = false;
-            var navigation = BeginNavigation(options);
+            var navigation = BeginNavigation(options, request);
             void Commit()
             {
                 if (committed)
@@ -194,8 +205,8 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Back());
-        return TrackAsync("back", url, () => _engine.LayoutPageAsync(url, traversal, ct, sharedHttp: _http, onFirstPaint: onFirstPaint));
+        var (url, request, traversal) = BeginTraversal(options, static h => h.Back());
+        return TrackAsync("back", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     public Task<Result<LaidOutPage, RenderError>> ForwardInteractiveAsync(
@@ -203,8 +214,8 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Forward());
-        return TrackAsync("forward", url, () => _engine.LayoutPageAsync(url, traversal, ct, sharedHttp: _http, onFirstPaint: onFirstPaint));
+        var (url, request, traversal) = BeginTraversal(options, static h => h.Forward());
+        return TrackAsync("forward", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     public Task<Result<LaidOutPage, RenderError>> ReloadInteractiveAsync(
@@ -212,8 +223,8 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Reload());
-        return TrackAsync("reload", url, () => _engine.LayoutPageAsync(url, traversal, ct, sharedHttp: _http, onFirstPaint: onFirstPaint));
+        var (url, request, traversal) = BeginTraversal(options, static h => h.Reload());
+        return TrackAsync("reload", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     /// <summary>
@@ -253,7 +264,7 @@ public sealed class BrowserSession : IDisposable
         string outputPath,
         CancellationToken ct = default)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Back());
+        var (url, _, traversal) = BeginTraversal(options, static h => h.Back());
         return TrackAsync("back", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
     }
 
@@ -262,7 +273,7 @@ public sealed class BrowserSession : IDisposable
         string outputPath,
         CancellationToken ct = default)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Forward());
+        var (url, _, traversal) = BeginTraversal(options, static h => h.Forward());
         return TrackAsync("forward", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
     }
 
@@ -271,7 +282,7 @@ public sealed class BrowserSession : IDisposable
         string outputPath,
         CancellationToken ct = default)
     {
-        var (url, traversal) = BeginTraversal(options, static h => h.Reload());
+        var (url, _, traversal) = BeginTraversal(options, static h => h.Reload());
         return TrackAsync("reload", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
     }
 

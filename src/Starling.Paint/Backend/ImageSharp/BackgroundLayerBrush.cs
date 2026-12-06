@@ -12,16 +12,19 @@ using Starling.Paint.Gradients;
 namespace Starling.Paint.Backend;
 
 /// <summary>
-/// Fills a shape with a tiled background layer. Each device pixel maps back
-/// to page CSS px and then into the tile grid, so one fill covers every tile.
-/// The tile is a raster at about device resolution, built once per
-/// image and size, or for a large gradient tile the gradient itself.
+/// Fills a shape with a tiled background layer or border image region. Each
+/// device pixel maps back to page CSS px and then into the tile grid, so one
+/// fill covers every tile. The tile is a raster at about device resolution,
+/// built once per image and size, or for a large gradient tile the gradient
+/// itself. A <see cref="TileWindow"/> makes each tile show one part of the
+/// image instead of all of it.
 /// </summary>
 internal sealed class BackgroundLayerBrush : Brush
 {
     // Above this many device pixels a gradient tile is evaluated per pixel
-    // instead of rasterized, so a page-sized gradient allocates nothing.
-    private const long MaxGradientTilePixels = 1L << 20;
+    // instead of rasterized, so a page-sized gradient allocates nothing. A
+    // smaller one is rasterized once and reused by later frames.
+    private const long MaxGradientTilePixels = 1L << 22;
 
     // A raster tile larger than this many device pixels samples the decoded
     // image at its own resolution.
@@ -31,24 +34,33 @@ internal sealed class BackgroundLayerBrush : Brush
     private readonly BackgroundTiling _tiling;
     private readonly BackgroundTileCache _cache;
     private readonly IResampler _resampler;
+    private readonly TileWindow? _window;
     private readonly Matrix4x4 _toDevice;
 
+    /// <summary>A brush whose every tile shows the whole of <paramref name="image"/>.</summary>
     public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler)
-        : this(image, tiling, cache, resampler, Matrix4x4.Identity)
+        : this(image, tiling, cache, resampler, window: null, Matrix4x4.Identity)
     {
     }
 
-    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler, Matrix4x4 toDevice)
+    /// <summary>A brush whose every tile shows the part <paramref name="window"/> of <paramref name="image"/>.</summary>
+    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler, TileWindow window)
+        : this(image, tiling, cache, resampler, (TileWindow?)window, Matrix4x4.Identity)
+    {
+    }
+
+    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler, TileWindow? window, Matrix4x4 toDevice)
     {
         _image = image;
         _tiling = tiling;
         _cache = cache;
         _resampler = resampler;
+        _window = window;
         _toDevice = toDevice;
     }
 
     public override Brush Transform(Matrix4x4 matrix, Rectangle sourceInterest, Rectangle preparedInterest)
-        => new BackgroundLayerBrush(_image, _tiling, _cache, _resampler, _toDevice * matrix);
+        => new BackgroundLayerBrush(_image, _tiling, _cache, _resampler, _window, _toDevice * matrix);
 
     public override BrushRenderer<TPixel> CreateRenderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth, RectangleF region)
     {
@@ -59,7 +71,11 @@ internal sealed class BackgroundLayerBrush : Brush
         var deviceHeight = Math.Max(1, (int)Math.Round(_tiling.Y.Size * scaleY));
 
         TileSource source;
-        if (_image is BackgroundTileImage.Raster raster)
+        if (_window is { } window)
+        {
+            source = WindowSource(window, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
+        }
+        else if (_image is BackgroundTileImage.Raster raster)
         {
             source = (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
                 ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
@@ -68,13 +84,32 @@ internal sealed class BackgroundLayerBrush : Brush
         else
         {
             var gradient = ((BackgroundTileImage.Gradient)_image).Value;
-            var repeats = _tiling.X.Repeats || _tiling.Y.Repeats;
-            source = repeats && (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
+            source = (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
                 ? _cache.GetGradient(gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
                 : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, Math.Max(scaleX, scaleY)));
         }
 
         return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m);
+    }
+
+    private TileSource WindowSource(TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
+    {
+        if (_image is BackgroundTileImage.Raster raster)
+        {
+            var image = raster.Source;
+            var crop = window.PixelRect(image.Width, image.Height);
+            if (crop.Width <= 0 || crop.Height <= 0)
+            {
+                return TileSource.Empty;
+            }
+
+            return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
+                ? _cache.GetRaster(image, deviceWidth, deviceHeight, _resampler, crop)
+                : _cache.GetRaster(image, crop.Width, crop.Height, _resampler, crop);
+        }
+
+        var gradient = ((BackgroundTileImage.Gradient)_image).Value;
+        return TileSource.FromShader(GradientShader.Create(gradient, window.ImageWidth, window.ImageHeight, deviceScale), window.Area);
     }
 
     public override bool Equals(Brush? other) => ReferenceEquals(this, other);
@@ -173,24 +208,31 @@ internal sealed class TileSource
     private readonly int _width;
     private readonly int _height;
     private readonly GradientShader? _shader;
+    private readonly Layout.Rect _shaderArea;
 
-    private TileSource(Rgba32[]? pixels, int width, int height, GradientShader? shader)
+    private TileSource(Rgba32[]? pixels, int width, int height, GradientShader? shader, Layout.Rect shaderArea)
     {
         _pixels = pixels;
         _width = width;
         _height = height;
         _shader = shader;
+        _shaderArea = shaderArea;
     }
 
-    public static TileSource Empty { get; } = new(null, 0, 0, null);
+    public static TileSource Empty { get; } = new(null, 0, 0, null, default);
 
     public long Bytes => _pixels is null ? 0 : _pixels.LongLength * 4;
 
     /// <summary>A straight-alpha raster of <paramref name="width"/> by <paramref name="height"/> pixels.</summary>
-    public static TileSource FromPixels(Rgba32[] pixels, int width, int height) => new(pixels, width, height, null);
+    public static TileSource FromPixels(Rgba32[] pixels, int width, int height) => new(pixels, width, height, null, default);
 
     /// <summary>The gradient evaluated per sample; empty when <paramref name="shader"/> is null.</summary>
-    public static TileSource FromShader(GradientShader? shader) => shader is null ? Empty : new(null, 0, 0, shader);
+    public static TileSource FromShader(GradientShader? shader)
+        => shader is null ? Empty : new(null, 0, 0, shader, new Layout.Rect(0, 0, shader.Width, shader.Height));
+
+    /// <summary>The part <paramref name="area"/> of the gradient's box, evaluated per sample; empty when <paramref name="shader"/> is null.</summary>
+    public static TileSource FromShader(GradientShader? shader, Layout.Rect area)
+        => shader is null ? Empty : new(null, 0, 0, shader, area);
 
     /// <summary>The straight-alpha color at fractions <paramref name="fx"/>, <paramref name="fy"/> (0..1) of the tile.</summary>
     public Rgba32 Sample(double fx, double fy)
@@ -204,7 +246,7 @@ internal sealed class TileSource
 
         if (_shader is not null)
         {
-            return ToStraight(_shader.Sample(fx * _shader.Width, fy * _shader.Height));
+            return ToStraight(_shader.Sample(_shaderArea.X + (fx * _shaderArea.Width), _shaderArea.Y + (fy * _shaderArea.Height)));
         }
 
         return default;
@@ -227,99 +269,301 @@ internal sealed class TileSource
 }
 
 /// <summary>
-/// Tile rasters for one backend, keyed by image and device size. A page that
-/// repeats the same image or gradient in many boxes rasterizes it once.
+/// Tile rasters keyed by image and device size, bounded by bytes and evicted
+/// least recently used first. Identical gradients on different boxes share a
+/// tile. Owners that outlive one frame, such as <see cref="Painter"/>, keep
+/// one so repeat frames reuse the rasters.
 /// </summary>
 internal sealed class BackgroundTileCache
 {
-    private const long BudgetBytes = 64L * 1024 * 1024;
+    /// <summary>The budget a <see cref="Painter"/> gives its cache.</summary>
+    public const long DefaultBudgetBytes = 128L * 1024 * 1024;
 
+    private readonly long _budgetBytes;
     private readonly object _gate = new();
-    private readonly Dictionary<RasterKey, TileSource> _rasters = [];
-    private readonly Dictionary<GradientKey, TileSource> _gradients = [];
+    private readonly Dictionary<object, LinkedListNode<Entry>> _entries = [];
+    private readonly LinkedList<Entry> _recency = new();
+    private readonly Dictionary<object, Lazy<TileSource>> _building = [];
     private long _bytes;
 
-    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
+    /// <summary>A cache keeping at most <paramref name="budgetBytes"/> bytes of pixels; a larger tile is not kept.</summary>
+    public BackgroundTileCache(long budgetBytes)
     {
-        var key = new RasterKey(image, width, height);
-        lock (_gate)
+        ArgumentOutOfRangeException.ThrowIfNegative(budgetBytes);
+        _budgetBytes = budgetBytes;
+    }
+
+    /// <summary>Bytes of pixels held now.</summary>
+    public long Bytes
+    {
+        get
         {
-            if (_rasters.TryGetValue(key, out var cached))
+            lock (_gate)
             {
-                return cached;
+                return _bytes;
             }
         }
+    }
 
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
+        => GetRaster(image, width, height, resampler, new Rectangle(0, 0, image.Width, image.Height));
+
+    /// <summary>The pixels <paramref name="crop"/> of <paramref name="image"/> resized to <paramref name="width"/> by <paramref name="height"/>.</summary>
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    {
+        var key = new RasterKey(image, width, height, crop);
+        if (TryGet(key, out var cached))
+        {
+            return cached;
+        }
+
+        return GetOrBuild(key, () =>
+        {
+            // A whole vector image draws afresh at the tile's device size; a
+            // slice of one is cut from its pixels.
+            var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
+            if (whole && image.Vector is { } vector && (width != image.Width || height != image.Height))
+            {
+                using var drawn = vector.Rasterize(width, height);
+                return Resample(drawn, width, height, resampler, new Rectangle(0, 0, drawn.Width, drawn.Height));
+            }
+
+            return Resample(image, width, height, resampler, crop);
+        });
+    }
+
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
-        if (width == image.Width && height == image.Height)
+        var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
+        if (whole && width == image.Width && height == image.Height)
         {
             source[..pixels.Length].CopyTo(pixels);
         }
         else
         {
             using var decoded = Image.LoadPixelData<Rgba32>(source[..(image.Width * image.Height)], image.Width, image.Height);
-            decoded.Mutate(ctx => ctx.Resize(new ResizeOptions
+            decoded.Mutate(ctx =>
             {
-                Size = new Size(width, height),
-                Mode = ResizeMode.Stretch,
-                Sampler = resampler,
-                PremultiplyAlpha = true,
-            }));
+                if (!whole)
+                {
+                    ctx.Crop(crop);
+                }
+
+                if (width != crop.Width || height != crop.Height)
+                {
+                    ctx.Resize(new ResizeOptions
+                    {
+                        Size = new Size(width, height),
+                        Mode = ResizeMode.Stretch,
+                        Sampler = resampler,
+                        PremultiplyAlpha = true,
+                    });
+                }
+            });
             decoded.CopyPixelDataTo(pixels);
         }
 
-        return Remember(_rasters, key, TileSource.FromPixels(pixels, width, height));
+        return TileSource.FromPixels(pixels, width, height);
     }
 
     public TileSource GetGradient(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
     {
         var key = new GradientKey(gradient, width, height, deviceWidth, deviceHeight);
-        lock (_gate)
+        if (TryGet(key, out var cached))
         {
-            if (_gradients.TryGetValue(key, out var cached))
+            return cached;
+        }
+
+        return GetOrBuild(key, () =>
+        {
+            var shader = GradientShader.Create(gradient, width, height, Math.Max(deviceWidth / width, deviceHeight / height));
+            if (shader is null)
             {
-                return cached;
+                return TileSource.Empty;
             }
-        }
 
-        var shader = GradientShader.Create(gradient, width, height, Math.Max(deviceWidth / width, deviceHeight / height));
-        if (shader is null)
-        {
-            return TileSource.Empty;
-        }
-
-        var pixels = new Rgba32[deviceWidth * deviceHeight];
-        var stepX = width / deviceWidth;
-        var stepY = height / deviceHeight;
-        for (var row = 0; row < deviceHeight; row++)
-        {
-            var cy = (row + 0.5) * stepY;
-            for (var col = 0; col < deviceWidth; col++)
+            var pixels = new Rgba32[deviceWidth * deviceHeight];
+            var stepX = width / deviceWidth;
+            var stepY = height / deviceHeight;
+            Parallel.For(0, deviceHeight, row =>
             {
-                pixels[(row * deviceWidth) + col] = TileSource.ToStraight(shader.Sample((col + 0.5) * stepX, cy));
-            }
-        }
+                var cy = (row + 0.5) * stepY;
+                var line = pixels.AsSpan(row * deviceWidth, deviceWidth);
+                for (var col = 0; col < line.Length; col++)
+                {
+                    line[col] = TileSource.ToStraight(shader.Sample((col + 0.5) * stepX, cy));
+                }
+            });
 
-        return Remember(_gradients, key, TileSource.FromPixels(pixels, deviceWidth, deviceHeight));
+            return TileSource.FromPixels(pixels, deviceWidth, deviceHeight);
+        });
     }
 
-    private TileSource Remember<TKey>(Dictionary<TKey, TileSource> map, TKey key, TileSource tile)
-        where TKey : notnull
+    // Builds a missing tile once: concurrent renderers that miss the same key
+    // wait for the first one's raster instead of each rasterizing it.
+    private TileSource GetOrBuild(object key, Func<TileSource> build)
+    {
+        Lazy<TileSource> pending;
+        bool owner;
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out var node))
+            {
+                return node.Value.Tile;
+            }
+
+            owner = !_building.TryGetValue(key, out pending!);
+            if (owner)
+            {
+                pending = new Lazy<TileSource>(build, LazyThreadSafetyMode.ExecutionAndPublication);
+                _building[key] = pending;
+            }
+        }
+
+        if (!owner)
+        {
+            return pending.Value;
+        }
+
+        try
+        {
+            return Remember(key, pending.Value);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _building.Remove(key);
+            }
+        }
+    }
+
+    private bool TryGet(object key, out TileSource tile)
     {
         lock (_gate)
         {
-            if (_bytes + tile.Bytes <= BudgetBytes)
+            if (_entries.TryGetValue(key, out var node))
             {
-                map[key] = tile;
-                _bytes += tile.Bytes;
+                _recency.Remove(node);
+                _recency.AddFirst(node);
+                tile = node.Value.Tile;
+                return true;
             }
+        }
+
+        tile = TileSource.Empty;
+        return false;
+    }
+
+    private TileSource Remember(object key, TileSource tile)
+    {
+        if (tile.Bytes > _budgetBytes)
+        {
+            return tile;
+        }
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out var existing))
+            {
+                return existing.Value.Tile;
+            }
+
+            while (_bytes + tile.Bytes > _budgetBytes && _recency.Last is { } oldest)
+            {
+                _recency.RemoveLast();
+                _entries.Remove(oldest.Value.Key);
+                _bytes -= oldest.Value.Tile.Bytes;
+            }
+
+            _entries[key] = _recency.AddFirst(new Entry(key, tile));
+            _bytes += tile.Bytes;
         }
 
         return tile;
     }
 
-    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height);
+    private sealed record Entry(object Key, TileSource Tile);
 
-    private readonly record struct GradientKey(Css.Values.CssGradient Gradient, double Width, double Height, int DeviceWidth, int DeviceHeight);
+    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height, Rectangle Crop);
+
+    // Compares the gradient by value: the stop lists of equal gradients on
+    // different boxes are different list instances.
+    private sealed class GradientKey(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
+        : IEquatable<GradientKey>
+    {
+        private readonly int _hash = Hash(gradient, width, height, deviceWidth, deviceHeight);
+
+        public bool Equals(GradientKey? other)
+            => other is not null
+                && _hash == other._hash
+                && width == other.Width
+                && height == other.Height
+                && deviceWidth == other.DeviceWidth
+                && deviceHeight == other.DeviceHeight
+                && gradient.Kind == other.Gradient.Kind
+                && gradient.Repeating == other.Gradient.Repeating
+                && Equals(gradient.Line, other.Gradient.Line)
+                && Equals(gradient.Position, other.Gradient.Position)
+                && Equals(gradient.Interpolation, other.Gradient.Interpolation)
+                && Equals(gradient.Shape, other.Gradient.Shape)
+                && gradient.Stops.SequenceEqual(other.Gradient.Stops);
+
+        public override bool Equals(object? obj) => obj is GradientKey other && Equals(other);
+
+        public override int GetHashCode() => _hash;
+
+        private Css.Values.CssGradient Gradient => gradient;
+
+        private double Width => width;
+
+        private double Height => height;
+
+        private int DeviceWidth => deviceWidth;
+
+        private int DeviceHeight => deviceHeight;
+
+        private static int Hash(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
+        {
+            var hash = new HashCode();
+            hash.Add(gradient.Kind);
+            hash.Add(gradient.Repeating);
+            hash.Add(gradient.Line);
+            hash.Add(gradient.Position);
+            hash.Add(gradient.Interpolation);
+            hash.Add(gradient.Shape);
+            foreach (var stop in gradient.Stops)
+            {
+                hash.Add(stop);
+            }
+
+            hash.Add(width);
+            hash.Add(height);
+            hash.Add(deviceWidth);
+            hash.Add(deviceHeight);
+            return hash.ToHashCode();
+        }
+    }
+}
+
+/// <summary>
+/// The part <see cref="Area"/> of an image of <see cref="ImageWidth"/> by
+/// <see cref="ImageHeight"/> CSS px that each tile shows. A gradient is drawn
+/// at that size; a raster maps it onto its pixels.
+/// </summary>
+internal readonly record struct TileWindow(Layout.Rect Area, double ImageWidth, double ImageHeight)
+{
+    /// <summary>The window in the pixels of a <paramref name="width"/> by <paramref name="height"/> raster.</summary>
+    public Rectangle PixelRect(int width, int height)
+    {
+        var sx = width / ImageWidth;
+        var sy = height / ImageHeight;
+        var left = Math.Clamp((int)Math.Round(Area.X * sx), 0, width);
+        var top = Math.Clamp((int)Math.Round(Area.Y * sy), 0, height);
+        var right = Math.Clamp((int)Math.Round(Area.Right * sx), left, width);
+        var bottom = Math.Clamp((int)Math.Round(Area.Bottom * sy), top, height);
+        return new Rectangle(left, top, right - left, bottom - top);
+    }
 }

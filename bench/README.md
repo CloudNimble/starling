@@ -13,7 +13,10 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoo
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
-`PaintBench` measures display-list build, not raster. `IncrementalFlexRootBench`
+`PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
+times CPU raster of one full-viewport background at a 2x device scale: a 20px
+grid, a `cover` image, a repeating-linear stripe and a conic gradient, each
+with a cold and a warm tile cache. `IncrementalFlexRootBench`
 fails in setup when a deep text change makes half or more of the full build's
 text measurements. The JS suite compares
 cold runs with prepared scripts and with reloads, and times parse alone and
@@ -25,10 +28,32 @@ call. A cold run includes the bodies that the script calls. Its vendored workloa
 parses and compiles generated modules at two sizes. Linear front-end work takes
 about four times as long at the larger size. `PrototypeChainReadBench` times
 property reads that resolve four prototypes above the receiver.
+`BundleStartupBench` generates a bundle shaped like a bundler's output and
+times its parse, the compile of its top-level code from a tree compiled
+before, and its run. Its `startup` mode prints the same in one process, where
+the first pass is cold, and the size of the bundle's parsed-source cache entry.
 `WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
 declared, inherited and named globals, `typeof` of a missing name, and the
 unforgeable `window`, `document`, `location` and `top`. The HTML suite
 compares Starling with AngleSharp on the same inputs.
+
+## Page load
+
+`Starling.PageLoadBench` writes pages that load generated multi-megabyte
+bundles to a temporary folder, loads each through the engine from a `file:`
+URL, and prints the time to first paint and to the end of the load. Pass 0 is
+the first load in a fresh engine; later passes reload in the same engine.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- all 2097152 4
+dotnet run -c Release --project bench/Starling.JsEngineBench -- startup 2097152 4
+```
+
+Pages: `plain` (no script), `blocking`, `defer`, `module`, and `three`, which
+has three blocking bundles. Run each page in its own process to see its cold
+first load.
+
+The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
 
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working
 directory. A new run overwrites reports with the same name. Copy the baseline

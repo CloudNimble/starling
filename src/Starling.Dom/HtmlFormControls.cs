@@ -98,6 +98,10 @@ public static partial class HtmlFormControls
         _ => element.InputValue ?? element.GetAttribute("value") ?? string.Empty,
     };
 
+    /// <summary>The text a text control shows and the user edits: the typed text while it differs from the
+    /// sanitized value, else the value. Selection offsets count in it.</summary>
+    public static string EditText(Element element) => element.UserText ?? Value(element);
+
     private static string InputValue(Element input)
     {
         var type = HtmlInputTypes.TypeOf(input);
@@ -158,14 +162,12 @@ public static partial class HtmlFormControls
     // Sets the dirty value and moves the cursor to the end when the value changed.
     private static void SetTextValue(Element control, string stored)
     {
-        var old = Value(control);
+        var old = EditText(control);
         control.InputValue = stored;
-        var current = Value(control);
-        if (!string.Equals(old, current, StringComparison.Ordinal))
+        var current = EditText(control);
+        if (!string.Equals(old, current, StringComparison.Ordinal) && ApplySelection(control, current.Length, current.Length, "none"))
         {
-            control.SelectionStart = current.Length;
-            control.SelectionEnd = current.Length;
-            control.SelectionDirection = "none";
+            NoteSelectionChanged(control, fireSelect: false);
         }
     }
 
@@ -177,7 +179,14 @@ public static partial class HtmlFormControls
         if (element.LocalName == "input")
         {
             var type = HtmlInputTypes.TypeOf(element);
-            element.InputValue = HtmlInputTypes.ValueMode(type) == InputValueMode.Value ? HtmlInputTypes.Sanitize(element, type, value) : value;
+            if (HtmlInputTypes.ValueMode(type) == InputValueMode.Value)
+            {
+                element.SetUserInput(HtmlInputTypes.Sanitize(element, type, value), value);
+            }
+            else
+            {
+                element.InputValue = value;
+            }
         }
         else
         {

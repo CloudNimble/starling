@@ -823,6 +823,25 @@ internal sealed class BlockLayout
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
     }
 
+    /// <summary>The outside marker of list item <paramref name="box"/>, its
+    /// first child or the first child of its first anonymous block, with
+    /// that parent's content origin in the item's content box.</summary>
+    private static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
+    {
+        if (box.Children.Count == 0)
+        {
+            return null;
+        }
+
+        return box.Children[0] switch
+        {
+            MarkerBox { Position: MarkerPosition.Outside } marker => (marker, 0, 0),
+            { Kind: BoxKind.AnonymousBlock, Children: [MarkerBox { Position: MarkerPosition.Outside } marker, ..] } holder
+                => (marker, holder.Frame.X, holder.Frame.Y),
+            _ => null,
+        };
+    }
+
     /// <summary>
     /// Lays out a non-replaced block's contents at content width
     /// <paramref name="width"/>, sets the margins it passes to its parent's
@@ -834,6 +853,11 @@ internal sealed class BlockLayout
         // its items inside the container's content box; the result replaces
         // what block stacking would have produced.
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight, floats);
+        if (OutsideMarker(child) is var (marker, parentX, parentY))
+        {
+            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY));
+        }
+
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);
         if (!measure)
         {

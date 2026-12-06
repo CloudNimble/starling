@@ -107,6 +107,52 @@ public sealed class InsertedScriptTaskTests
 
     [SpecFact]
     [Spec("html", Prepare, "4.12.1.1")]
+    public void Setting_src_on_an_inserted_empty_script_applies_the_prepare_rules()
+    {
+        using var page = new Page();
+        page.Run("""
+            function empty(name, configure) {
+                var s = document.createElement('script');
+                configure(s);
+                s.onload = function () { log('load:' + name); };
+                document.head.appendChild(s);
+                s.src = name;
+            }
+            empty('nomodule.js', function (s) { s.noModule = true; });
+            empty('event.js', function (s) { s.setAttribute('event', 'onclick'); s.setAttribute('for', 'window'); });
+            empty('data.js', function (s) { s.type = 'text/plain'; });
+            empty('runs.js', function () {});
+            var detached = document.createElement('script');
+            detached.src = 'detached.js';
+            """);
+        page.Release("nomodule.js", "log('nomodule');");
+        page.Release("event.js", "log('event');");
+        page.Release("data.js", "log('data');");
+        page.Release("detached.js", "log('detached');");
+        page.Release("runs.js", "log('runs');");
+        page.Session.PumpFrame(0);
+
+        page.Log.Should().Equal("runs", "load:runs.js");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
+    public void An_inserted_inline_script_with_async_runs_at_once()
+    {
+        using var page = new Page();
+        page.Run("""
+            var s = document.createElement('script');
+            s.async = true;
+            s.textContent = "log('inline')";
+            document.head.appendChild(s);
+            log('after');
+            """);
+
+        page.Log.Should().Equal("inline", "after");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
     public async Task A_fetched_script_counts_as_settled_and_runs_at_the_next_pump()
     {
         using var page = new Page();
@@ -137,6 +183,68 @@ public sealed class InsertedScriptTaskTests
         page.ConsoleThreads("chunk-thread").Should().Equal(pumpThread);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#fetch-the-descendants-of-and-link-a-module-script", "8.1.4.2")]
+    public void Timers_run_while_an_inserted_module_waits_for_an_import()
+    {
+        using var page = new Page();
+        page.Run("""
+            insert('main.mjs', undefined, 'module');
+            setTimeout(function () { log('timer'); }, 0);
+            """);
+        page.Release("main.mjs", "import './dep.mjs'; log('main');");
+
+        var frame = Task.Run(() => page.Session.PumpFrame(16));
+
+        frame.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        page.Log.Should().Equal("timer");
+
+        page.Release("dep.mjs", "log('dep');");
+        page.PumpUntil(() => page.Log.Length == 4);
+        page.Log.Should().Equal("timer", "dep", "main", "load:main.mjs");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ContinueDynamicImport", "16.2.1.9")]
+    public void Dynamic_import_settles_from_a_task_while_timers_keep_running()
+    {
+        using var page = new Page();
+        page.Run("""
+            import('./lazy.mjs').then(function (ns) { log('import:' + ns.v); });
+            setTimeout(function () { log('timer'); }, 0);
+            """);
+
+        var frame = Task.Run(() => page.Session.PumpFrame(16));
+
+        frame.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        page.Log.Should().Equal("timer");
+
+        page.Release("lazy.mjs", "export const v = 'lazy';");
+        page.PumpUntil(() => page.Log.Length == 2);
+        page.Log.Should().Equal("timer", "import:lazy");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#creating-a-css-module-script", "8.1.4.6")]
+    public void A_css_module_exports_a_constructed_style_sheet()
+    {
+        using var page = new Page();
+        page.Run("""
+            import('./theme.css', { with: { type: 'css' } }).then(function (ns) {
+                var sheet = ns.default;
+                log(sheet instanceof CSSStyleSheet);
+                log(sheet.cssRules.length + ':' + sheet.cssRules[0].selectorText);
+                document.adoptedStyleSheets = [sheet];
+                log(document.adoptedStyleSheets.length);
+            }, function (e) { log('rejected:' + e.name); });
+            """);
+        page.Release("theme.css", "@import url(other.css); p { color: red; }");
+
+        page.PumpUntil(() => page.Log.Length == 3);
+
+        page.Log.Should().Equal("true", "1:p", "1");
+    }
+
     private sealed class Page : IDisposable
     {
         private const string Base = "https://example.test/app/";
@@ -154,7 +262,7 @@ public sealed class InsertedScriptTaskTests
             _html.AppendChild(document.CreateElement("head"));
             _html.AppendChild(document.CreateElement("body"));
 
-            Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: document,
                 BaseUrl: UrlParser.Parse(Base + "index.html").Value,
                 Fetcher: Fetch,
@@ -176,9 +284,10 @@ public sealed class InsertedScriptTaskTests
                     var root = document.documentElement, previous = root.getAttribute('data-log');
                     root.setAttribute('data-log', previous === null ? String(value) : previous + ';' + value);
                 };
-                globalThis.insert = function (name, async) {
+                globalThis.insert = function (name, async, type) {
                     var s = document.createElement('script');
                     if (async === false) { s.async = false; }
+                    if (type) { s.type = type; }
                     s.onload = function () { log('load:' + name); };
                     s.onerror = function () { log('error:' + name); };
                     s.src = name;
@@ -195,6 +304,24 @@ public sealed class InsertedScriptTaskTests
 
         public void Run(string source) => Session.RunClassicScript(source, Base + "test.js");
 
+        /// <summary>Pumps frames on one thread until <paramref name="done"/> holds.</summary>
+        public void PumpUntil(Func<bool> done)
+        {
+            Task.Run(() =>
+            {
+                for (var now = 32; !done(); now += 16)
+                {
+                    Session.PumpFrame(now);
+                    if (now > 32 * 1000)
+                    {
+                        throw new TimeoutException("The page never reached the expected state.");
+                    }
+
+                    Thread.Sleep(1);
+                }
+            }).Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        }
+
         public int[] ConsoleThreads(string message) =>
             [.. _console.Where(entry => entry.Message == message).Select(static entry => entry.Thread)];
 
@@ -204,7 +331,7 @@ public sealed class InsertedScriptTaskTests
         private TaskCompletionSource<ScriptSource?> Gate(string url) => _fetches.GetOrAdd(url, static _ => new());
 
         private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata,
-            Starling.Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct) => Gate(url.ToString()).Task;
+            Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, LocalFileGuard localFiles, CancellationToken ct) => Gate(url.ToString()).Task;
 
         public void Dispose()
         {

@@ -56,6 +56,9 @@ public enum ElementStatePseudoClass
     /// <c>:invalid</c>, their user forms, <c>:in-range</c>, <c>:out-of-range</c>
     /// and <c>:placeholder-shown</c>.</summary>
     FormValue,
+
+    /// <summary><c>:focus</c>, <c>:focus-visible</c> and <c>:focus-within</c>.</summary>
+    Focus,
 }
 
 /// <summary>The element may have started or stopped matching

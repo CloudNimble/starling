@@ -247,8 +247,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         return false;
     }
 
-    public async Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct).ConfigureAwait(false);
+    public async Task FetchAllAsync(Document document, CancellationToken ct)
+        => await FetchAllAsync(document, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct).ConfigureAwait(false);
 
     /// <summary>
     /// Fetch every <c>&lt;img&gt;</c> and <c>&lt;video poster&gt;</c> in the document. When an element has
@@ -259,11 +259,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// candidate's pixel density.
     /// </summary>
     public async Task FetchAllAsync(
-        Document document, StarlingUrl? baseUrl,
+        Document document,
         double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
+        StarlingUrl baseUrl = document.BaseUrl;
 
         // Two-pass fetch so the images download in parallel instead of one
         // round-trip after another. Pass 1 walks the document and kicks off each
@@ -365,11 +366,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     public async Task FetchBackgroundsAsync(
         Document? document,
         IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
-        StarlingUrl? documentBaseUrl,
         double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
+        var documentBaseUrl = document?.BaseUrl;
         _cssDeviceScale = deviceScale;
 
         // (raw url, base url used to resolve relative references). External
@@ -491,7 +492,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls, double deviceScale)
     {
         // Prefetch url() images referenced by background-image, mask-image (and
-        // the -webkit-mask-* aliases / mask shorthand), and custom properties.
+        // the -webkit-mask-* aliases / mask shorthand), border-image,
+        // list-style-image, and custom properties.
         // Custom properties are included because a mask-image: var(--x) reads its
         // url() from the --x declaration, not from the mask-image declaration
         // itself, so the raw url() only appears on the custom property.
@@ -524,6 +526,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private static bool WantsImagePrefetch(string name)
         => name.Contains("background", StringComparison.OrdinalIgnoreCase)
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("border-image", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
     private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)

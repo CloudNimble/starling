@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Html;
 using Starling.Js.Runtime;
 using Starling.Loop;
 using Starling.Net.Csp;
@@ -35,9 +36,7 @@ namespace Starling.Bindings;
 /// pump (<see cref="JsRuntime.DrainMicrotasks"/> or another script Run).</para>
 ///
 /// <para><b>Simplifications.</b> Synchronous XHR (<c>async === false</c>)
-/// throws. <c>responseXML</c> always null. <c>responseType = 'document'</c>
-/// resolves the same as <c>'text'</c>. <c>overrideMimeType</c> is accepted
-/// and ignored. The body uploads and downloads in one piece, so each
+/// throws. The body uploads and downloads in one piece, so each
 /// direction reports one <c>progress</c> event.</para>
 /// </remarks>
 public static class XhrBinding
@@ -98,6 +97,9 @@ internal sealed class XhrObject(JsObject prototype, XhrRequest request, JsRuntim
         get; set;
     }
 
+    /// <summary>[XHR] the response object of a done request; null until a getter creates it.</summary>
+    public JsValue? ResponseObject { get; set; }
+
     /// <summary>[XHR] the upload listener flag of the current send.</summary>
     public bool UploadListening { get; set; }
 
@@ -156,14 +158,12 @@ internal static partial class WebXhrBindings
         }
 
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
-        var baseUrl = WindowBinding.UrlForDocumentOrNull(wrapper.Document) is { } documentUrl && UrlParser.Parse(documentUrl) is { IsOk: true } b
-            ? b.Value
-            : null;
-        var parsed = UrlParser.Parse(url, baseUrl) is { IsOk: true } p
-            ? p.Value
+        var parsed = wrapper.Document.ResolveUrl(url) is { } p
+            ? p
             : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to parse URL from {url}.");
 
         wrapper.Cancel();
+        wrapper.ResponseObject = null;
         self.Open(FetchHeaderRules.NormalizeMethod(method), parsed);
         FireEvent(wrapper, "readystatechange");
         return JsValue.Undefined;
@@ -284,15 +284,139 @@ internal static partial class WebXhrBindings
         RequestError(x.Runtime.Realm, x, "timeout");
     }
 
-    private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.String(self.ResponseType);
-    private static partial void SetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value) => self.ResponseType = IdlMarshal.ToDomString(realm, value);
-    private static partial JsValue XMLHttpRequestResponseXML(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.Null;
-    private static partial JsValue XMLHttpRequestResponse(JsRealm realm, XhrRequest self, JsObject wrapper) => self.ResponseType switch
+    private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper) =>
+        JsValue.String(self.ResponseType switch
+        {
+            XhrResponseType.ArrayBuffer => "arraybuffer",
+            XhrResponseType.Blob => "blob",
+            XhrResponseType.Document => "document",
+            XhrResponseType.Json => "json",
+            XhrResponseType.Text => "text",
+            _ => "",
+        });
+
+    private static partial void SetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value)
     {
-        "json" => SafeJsonParse(realm, self.ResponseText),
-        "arraybuffer" => JsValue.Object(Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ResponseBytes.Span)),
-        _ => JsValue.String(self.ResponseText),
-    };
+        XhrResponseType? type = IdlMarshal.ToDomString(realm, value) switch
+        {
+            "" => XhrResponseType.Default,
+            "arraybuffer" => XhrResponseType.ArrayBuffer,
+            "blob" => XhrResponseType.Blob,
+            "document" => XhrResponseType.Document,
+            "json" => XhrResponseType.Json,
+            "text" => XhrResponseType.Text,
+            _ => null,
+        };
+
+        // [WebIDL] An enumeration attribute ignores other strings. [XHR] A worker ignores "document".
+        if (type is not { } valid || (valid == XhrResponseType.Document && IdlInterfaces.IsWorker(realm)))
+        {
+            return;
+        }
+
+        if (!self.TrySetResponseType(valid))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The response type cannot be set while the state is LOADING or DONE.");
+        }
+    }
+
+    private static partial JsValue XMLHttpRequestOverrideMimeType(JsRealm realm, XhrRequest self, JsObject wrapper, string mime)
+    {
+        if (!self.TryOverrideMimeType(mime))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The MIME type cannot be overridden while the state is LOADING or DONE.");
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue XMLHttpRequestResponseText(JsRealm realm, XhrRequest self, JsObject wrapper)
+    {
+        if (self.ResponseType is not (XhrResponseType.Default or XhrResponseType.Text))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "responseText is only available when responseType is '' or 'text'.");
+        }
+
+        return JsValue.String(self.ResponseText);
+    }
+
+    private static partial JsValue XMLHttpRequestResponseXML(JsRealm realm, XhrRequest self, JsObject wrapper)
+    {
+        if (self.ResponseType is not (XhrResponseType.Default or XhrResponseType.Document))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "responseXML is only available when responseType is '' or 'document'.");
+        }
+
+        return ResponseObject(realm, self, (XhrObject)wrapper);
+    }
+
+    private static partial JsValue XMLHttpRequestResponse(JsRealm realm, XhrRequest self, JsObject wrapper) =>
+        self.ResponseType is XhrResponseType.Default or XhrResponseType.Text
+            ? JsValue.String(self.ResponseText)
+            : ResponseObject(realm, self, (XhrObject)wrapper);
+
+    private static JsValue ResponseObject(JsRealm realm, XhrRequest self, XhrObject x)
+    {
+        if (!self.IsDone || self.Failed)
+        {
+            return JsValue.Null;
+        }
+
+        return x.ResponseObject ??= self.ResponseType switch
+        {
+            XhrResponseType.ArrayBuffer => JsValue.Object(Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ResponseBytes.Span)),
+            XhrResponseType.Blob => IdlInterfaces.Wrap(realm, new WebBlob(self.ResponseBytes.ToArray(), self.FinalMimeType.Serialize())),
+            XhrResponseType.Json => SafeJsonParse(realm, Utf8Text(self.ResponseBytes.Span)),
+            _ => DocumentResponse(realm, x),
+        };
+    }
+
+    // [Encoding] "UTF-8 decode": JSON ignores the charset and drops only a UTF-8 byte order mark.
+    private static string Utf8Text(ReadOnlySpan<byte> bytes) =>
+        System.Text.Encoding.UTF8.GetString(bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes);
+
+    /// <summary>[XHR] "set a document response". Only a <c>document</c> response type parses HTML.
+    /// XML that is not well-formed gives null.</summary>
+    private static JsValue DocumentResponse(JsRealm realm, XhrObject x)
+    {
+        var request = x.Request;
+        var type = request.FinalMimeType;
+        var isHtml = MimeSniffing.IsHtml(type);
+        if ((!isHtml && !MimeSniffing.IsXml(type)) || (isHtml && request.ResponseType == XhrResponseType.Default))
+        {
+            return JsValue.Null;
+        }
+
+        Document document;
+        if (isHtml)
+        {
+            var decoded = request.DecodeHtmlDocument();
+            document = DomParser.ParseFromString(decoded.Text, DomParserSupportedType.TextHtml);
+            document.CharacterSet = decoded.EncodingName;
+        }
+        else
+        {
+            var decoded = request.DecodeXmlDocument();
+            if (FrameDocumentParser.ParseWellFormedXml(decoded.Text) is not { } xml)
+            {
+                return JsValue.Null;
+            }
+
+            document = xml;
+            document.CharacterSet = decoded.EncodingName;
+        }
+
+        document.ContentType = type.Essence;
+        WindowBinding.SetParsedDocumentUrl(document, request.ResponseURL is "" ? "about:blank" : request.ResponseURL);
+        EnvironmentOrigins.Set(document, EnvironmentOrigins.Of(realm, x.Document));
+        var wrapper = DomWrappers.Wrap(realm, document);
+        if (realm.DocumentPrototype is { } documentPrototype)
+        {
+            wrapper.SetPrototypeOf(documentPrototype);
+        }
+
+        return JsValue.Object(wrapper);
+    }
 
     /// <summary>The fetch that <c>send()</c> starts: a CORS-mode request whose
     /// credentials follow <c>withCredentials</c>. The whole body arrives before
@@ -313,6 +437,7 @@ internal static partial class WebXhrBindings
             return;
         }
 
+        x.ResponseObject = null;
         var networkRequest = new NetworkRequest
         {
             Method = request.Method,

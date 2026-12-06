@@ -111,7 +111,7 @@ public sealed class ModuleGraphFetchTests
             _html.AppendChild(_head);
             _html.AppendChild(_document.CreateElement("body"));
 
-            _session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            _session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: _document,
                 BaseUrl: s_documentUrl,
                 Fetcher: FetchAsync,
@@ -173,7 +173,7 @@ public sealed class ModuleGraphFetchTests
         }
 
         public Task RunInlineModuleAsync(string source) =>
-            _session.RunModuleScriptAsync(s_documentUrl, source, _document.CreateElement("script"), CancellationToken.None);
+            _session.RunModuleScriptAsync(new ModuleScriptBody.Inline(s_documentUrl, source), _document.CreateElement("script"), CancellationToken.None);
 
         public void Dispose()
         {
@@ -181,7 +181,7 @@ public sealed class ModuleGraphFetchTests
             _http.Dispose();
         }
 
-        private async Task<ScriptSource?> FetchAsync(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
+        private async Task<ScriptSource?> FetchAsync(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
         {
             var key = url.ToString();
             var first = false;

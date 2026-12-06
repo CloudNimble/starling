@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Starling.Js.Bytecode;
 using Starling.Js.Intrinsics;
 using Starling.Js.Parse;
@@ -14,8 +13,15 @@ namespace Starling.Js.Modules;
 /// <remarks>
 /// <para>
 /// A loader belongs to the thread that owns its runtime. Loading a graph
-/// starts the host fetch of each statically imported module as soon as its
-/// importer is parsed, and blocks that thread until every fetch finishes.
+/// follows ECMA-262 LoadRequestedModules and HTML "fetch the descendants of a
+/// module script": the host fetch of each statically imported module starts as
+/// soon as its importer is parsed, and the fetches run on other threads. A
+/// finished fetch waits until the host's event loop calls
+/// <see cref="RunCompletedFetches"/>, which parses the module and starts the
+/// fetches it needs. Once nothing in a graph is left to fetch, the same task
+/// links and evaluates it, so a dynamic <c>import()</c> settles from that task.
+/// <see cref="LoadAndEvaluate"/> instead drives the loads on its own thread,
+/// for a host that pumps no event loop.
 /// </para>
 /// <para>
 /// The loader is host-agnostic: a <see cref="IModuleHost"/> supplies specifier
@@ -64,18 +70,26 @@ public sealed partial class ModuleLoader
     /// <paramref name="referrer"/>). Returns the evaluated record. Re-entrant:
     /// an already-evaluated module is returned from the registry without
     /// re-running.</summary>
+    /// <exception cref="OperationCanceledException">The runtime's abort token
+    /// was cancelled while a fetch was in flight.</exception>
     public ModuleRecord LoadAndEvaluate(string specifier, string? referrer = null)
     {
-        var record = LoadGraph(specifier, ModuleType.JavaScript, referrer);
+        var loaded = false;
+        var load = StartLoad(new ModuleKey(ResolveOrThrow(specifier, referrer), ModuleType.JavaScript),
+            withDependencies: true, hostDefined: null, _ => loaded = true);
+        DriveUntil(() => loaded);
+        var record = Walk(load);
         Link(record);
 
-        // wp:M3-03b — kick off evaluation (returns a Promise for a TLA graph,
-        // null for a fully synchronous graph), then drain the microtask queue to
-        // quiescence so an async root settles synchronously from the host's
-        // point of view. A synchronous graph completes inside Evaluate and the
-        // drain is a near no-op (it still runs any reactions the body queued).
+        // Evaluate, then run jobs and the fetches of dynamic imports until
+        // nothing is left, so an async root settles from the host's point of view.
         EvaluateToPromise(record);
-        _runtime.Realm.Microtasks.DrainAll();
+        var microtasks = _runtime.Realm.Microtasks;
+        DriveUntil(() =>
+        {
+            microtasks.DrainAll();
+            return microtasks.PendingCount == 0 && _inFlight.Count == 0 && !HasCompletedFetches;
+        });
 
         // Surface a top-level-await rejection / synchronous throw as the module
         // graph's evaluation error (matching the synchronous contract).
@@ -138,26 +152,46 @@ public sealed partial class ModuleLoader
     {
         var realm = _runtime.Realm;
         var result = new JsPromise(realm.PromisePrototype);
-
-        ModuleRecord record;
-        JsPromise evalPromise;
+        ModuleKey key;
         try
         {
             // ToString(specifier) and the options checks reject the promise;
             // they never throw synchronously.
             var specifier = AbstractOperations.ToStringJs(realm.ActiveVm, specifierValue);
             var type = ReadImportAttributesType(options);
+            key = new ModuleKey(ResolveOrThrow(specifier, referrer), type);
+        }
+        catch (JsThrow ex)
+        {
+            PromiseCtor.Reject(realm, result, ex.Value);
+            return result;
+        }
 
-            // GetModuleSource runs before the module's dependencies load. A
-            // source text module and a JSON module have no source phase.
+        // GetModuleSource runs before the module's dependencies load.
+        StartLoad(key, withDependencies: phase != Ast.ImportPhase.Source, hostDefined: null,
+            load => ContinueDynamicImport(load, phase, result));
+        return result;
+    }
+
+    /// <summary>§16.2.1.9 ContinueDynamicImport, once nothing in the graph is
+    /// left to fetch: link and evaluate it, then settle <paramref name="result"/>
+    /// with its namespace or the first error in import order.</summary>
+    private void ContinueDynamicImport(GraphLoad load, Ast.ImportPhase phase, JsPromise result)
+    {
+        var realm = _runtime.Realm;
+        ModuleRecord record;
+        JsPromise evalPromise;
+        try
+        {
+            // A source text module and a JSON module have no source phase.
             if (phase == Ast.ImportPhase.Source)
             {
-                LoadModule(specifier, type, referrer);
+                LoadFromGraph(load, load.Root);
                 throw new JsThrow(realm.NewSyntaxError(
-                    $"Module '{specifier}' has no source phase representation"));
+                    $"Module '{load.Root.Url}' has no source phase representation"));
             }
 
-            record = LoadGraph(specifier, type, referrer);
+            record = Walk(load);
             Link(record);
             evalPromise = phase == Ast.ImportPhase.Defer
                 ? EvaluateAsynchronousDependencies(record)
@@ -165,21 +199,25 @@ public sealed partial class ModuleLoader
         }
         catch (JsThrow ex)
         {
-            // Synchronous resolve/fetch/link/sync-eval failure → rejected promise.
             PromiseCtor.Reject(realm, result, ex.Value);
-            return result;
+            return;
         }
         catch (Parse.JsParseException ex)
         {
             // A target module that fails to parse (including module-goal early
-            // errors, §16.2.1.6) rejects the import() promise with a
-            // SyntaxError — never a synchronous host throw.
+            // errors, §16.2.1.6) rejects the import() promise with a SyntaxError.
             PromiseCtor.Reject(realm, result, realm.NewSyntaxError(ex.Message));
-            return result;
+            return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // HTML: a module the host failed to fetch rejects with a TypeError.
+            PromiseCtor.Reject(realm, result, realm.NewTypeError($"Failed to fetch module: {ex.Message}"));
+            return;
         }
 
-        // Chain on the evaluation promise: fulfil with the namespace once the
-        // subtree (incl. any top-level await) settles; reject with its error.
+        // Fulfil with the namespace once the subtree (incl. any top-level
+        // await) settles; reject with its error.
         var onFulfill = new JsNativeFunction("", (_, _) =>
         {
             try
@@ -200,11 +238,9 @@ public sealed partial class ModuleLoader
             PromiseCtor.Reject(realm, result, args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         }, isConstructor: false);
-        // §16.2.1.9 ContinueDynamicImport — PerformPromiseThen, so a replaced
-        // Promise.prototype.then is never called.
+        // PerformPromiseThen, so a replaced Promise.prototype.then is never called.
         PromiseCtor.PerformPromiseThen(realm, evalPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
             PromiseCtor.NewPromiseCapability(realm));
-        return result;
     }
 
     /// <summary>The evaluation that <c>import.defer()</c> waits for: only the
@@ -274,28 +310,22 @@ public sealed partial class ModuleLoader
     // Phase 1 — load + parse + compile the whole graph (§16.2.1.5.1 step graph)
     // -----------------------------------------------------------------------
 
-    private ModuleRecord LoadGraph(string specifier, ModuleType type, string? referrer)
+    /// <summary>The root of a load whose fetches have all finished, after
+    /// visiting every module it depends on. Throws the failure of the first
+    /// module in import order that could not be fetched, parsed or resolved.</summary>
+    private ModuleRecord Walk(GraphLoad load)
     {
-        var key = new ModuleKey(ResolveOrThrow(specifier, referrer), type);
-        FetchGraph(key, withDependencies: true);
-        try
-        {
-            var record = LoadModule(key);
-            LoadDependencies(record, new HashSet<ModuleRecord>());
-            return record;
-        }
-        finally
-        {
-            _loadFailures.Clear();
-        }
+        var record = LoadFromGraph(load, load.Root);
+        LoadDependencies(load, record, new HashSet<ModuleRecord>());
+        return record;
     }
 
-    /// <summary>Load every module that <paramref name="record"/> depends on,
+    /// <summary>Visit every module that <paramref name="record"/> depends on,
     /// transitively. A module that has started linking already has its whole
     /// graph loaded. An unlinked module in the registry may have been loaded
     /// without its dependencies (a source phase import), so the walk continues
     /// through it.</summary>
-    private void LoadDependencies(ModuleRecord record, HashSet<ModuleRecord> visited)
+    private void LoadDependencies(GraphLoad load, ModuleRecord record, HashSet<ModuleRecord> visited)
     {
         if (record.Status != ModuleStatus.Unlinked || !visited.Add(record))
         {
@@ -304,33 +334,47 @@ public sealed partial class ModuleLoader
 
         foreach (var dep in record.RequestedModules)
         {
-            var module = LoadModule(dep.Specifier, ModuleTypeFor(dep.Attributes), record.Url);
+            var module = LoadFromGraph(load, new ModuleKey(ResolveOrThrow(dep.Specifier, record.Url), ModuleTypeFor(dep.Attributes)));
 
             // A source phase import needs the module itself, not its graph.
             if (dep.Phase != Ast.ImportPhase.Source)
             {
-                LoadDependencies(module, visited);
+                LoadDependencies(load, module, visited);
             }
         }
     }
 
-    /// <summary>Resolve, fetch, parse and register one module, without its
-    /// dependencies. Returns the registered record when the (URL, type) pair
-    /// is already loaded.</summary>
-    private ModuleRecord LoadModule(string specifier, ModuleType type, string? referrer)
-        => LoadModule(new ModuleKey(ResolveOrThrow(specifier, referrer), type));
+    private ModuleRecord LoadFromGraph(GraphLoad load, ModuleKey key)
+    {
+        if (_registry.TryGetValue(key, out var existing))
+        {
+            return existing;
+        }
+
+        if (load.Failures.TryGetValue(key, out var failure))
+        {
+            failure.Throw();
+        }
+
+        throw FetchFailed(key.Url);
+    }
 
     /// <summary>Fetches, parses and registers the JavaScript module at the
     /// absolute <paramref name="url"/> without its dependencies, and does not
     /// link or evaluate it, so a later import reuses the record (HTML
     /// §8.1.4.2 "fetch a modulepreload module script graph"). The URL bypasses
     /// the import map. Returns false when the fetch or the parse fails; a
-    /// failed parse is not registered.</summary>
+    /// failed parse is not registered. This thread waits for the fetch, so a
+    /// host that runs an event loop serves the module at once, such as from a
+    /// source it primed.</summary>
     public bool Preload(string url)
     {
+        var loaded = false;
+        var load = StartLoad(new ModuleKey(url, ModuleType.JavaScript), withDependencies: false, hostDefined: null, _ => loaded = true);
         try
         {
-            LoadModule(new ModuleKey(url, ModuleType.JavaScript));
+            DriveUntil(() => loaded);
+            LoadFromGraph(load, load.Root);
             return true;
         }
         catch (Exception ex) when (ex is JsThrow or Parse.JsParseException)
@@ -339,45 +383,27 @@ public sealed partial class ModuleLoader
         }
     }
 
-    private ModuleRecord LoadModule(ModuleKey key)
-    {
-        if (!_registry.ContainsKey(key) && !_loadFailures.ContainsKey(key))
-        {
-            FetchGraph(key, withDependencies: false);
-        }
-
-        if (_registry.TryGetValue(key, out var existing))
-        {
-            return existing;
-        }
-
-        _loadFailures.Remove(key, out var failure);
-        failure!.Throw();
-        throw new UnreachableException();
-    }
-
     /// <summary>Builds the unregistered record of <paramref name="key"/> from
     /// what the host returned. Content that is unavailable, or not of the
     /// kind the module type needs, is a failed fetch.</summary>
     private ModuleRecord CreateModule(ModuleKey key, ModuleContent content) => (key.Type, content) switch
     {
-        (ModuleType.JavaScript, ModuleContent.Text text) => CreateSourceTextModule(key.Url, text.Source),
+        (ModuleType.JavaScript, ModuleContent.Script script) => CreateSourceTextModule(key.Url, script.Compile.Take()),
         (ModuleType.Json, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, text.Source)),
         (ModuleType.Text, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsValue.String(text.Source)),
         (ModuleType.Bytes, ModuleContent.Bytes bytes) => CreateDefaultExportModule(key.Url, JsValue.Object(
             Uint8ArrayBase64.CreateImmutable(_runtime.Realm, bytes.Data))),
+        (ModuleType.Css, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, CssModuleFactory!(text.Source)),
         _ => throw FetchFailed(key.Url),
     };
 
-    private ModuleRecord CreateSourceTextModule(string url, string source)
+    /// <summary>A module record from code that <see cref="BackgroundCompile.Module"/>
+    /// parsed under the Module goal (§16.2.1.6): module code is strict and an
+    /// implicit [+Await] context at top level, and the Module-specific early
+    /// errors (duplicate exports, escaped reserved words in import/export,
+    /// unresolvable exports, top-level new.target/super, …) ran there.</summary>
+    private ModuleRecord CreateSourceTextModule(string url, ModuleCompilation compiled)
     {
-        // §16.2.1.6 — parse under the Module goal: module code is strict and an
-        // implicit [+Await] context at top level, and the Module-specific early
-        // errors (duplicate exports, escaped reserved words in import/export,
-        // unresolvable exports, top-level new.target/super, …) run here.
-        var program = ParsedSourceCache.Shared.ParseModule(source);
-        var compiled = JsCompiler.CompileModule(program, url);
-
         var record = new ModuleRecord(
             url, compiled.Chunk, compiled.Imports, compiled.Exports, compiled.RequestedModules)
         {
@@ -1433,7 +1459,8 @@ public sealed partial class ModuleLoader
 
     /// <summary>The module type that a <c>with</c> clause asks for. A key other
     /// than <c>type</c> is a SyntaxError (the static import rule); a type other
-    /// than <c>json</c>, <c>text</c> or <c>bytes</c> is a TypeError.</summary>
+    /// than <c>json</c>, <c>text</c> or <c>bytes</c> is a TypeError, and so is
+    /// <c>css</c> without a <see cref="CssModuleFactory"/>.</summary>
     private ModuleType ModuleTypeFor(IReadOnlyList<Ast.ImportAttribute> attributes)
     {
         string? type = null;
@@ -1453,6 +1480,7 @@ public sealed partial class ModuleLoader
             "json" => ModuleType.Json,
             "text" => ModuleType.Text,
             "bytes" => ModuleType.Bytes,
+            "css" when CssModuleFactory is not null => ModuleType.Css,
             _ => throw new JsThrow(_runtime.Realm.NewTypeError($"Unsupported module type '{type}'")),
         };
     }
@@ -1467,6 +1495,9 @@ internal enum ModuleType
     Json,
     Text,
     Bytes,
+
+    /// <summary>HTML CSS module script: the default export is a constructed style sheet.</summary>
+    Css,
 }
 
 internal readonly record struct ModuleKey(string Url, ModuleType Type);
@@ -1478,9 +1509,9 @@ internal readonly record struct ModuleKey(string Url, ModuleType Type);
 /// A <see cref="ModuleLoader"/> calls every member on the thread that owns its
 /// runtime, so an implementation needs no locking for state that only these
 /// calls touch. The loader starts the fetches of a module graph without
-/// waiting for earlier ones, so several are pending at once, and it blocks its
-/// thread until they finish. A fetch task must therefore complete without that
-/// thread: it must not post its continuation back to the caller's context.
+/// waiting for earlier ones, so several are pending at once. A fetch task must
+/// complete without that thread, which may wait for it: it must not post its
+/// continuation back to the caller's context.
 /// </remarks>
 public interface IModuleHost
 {

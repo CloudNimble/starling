@@ -322,9 +322,11 @@ internal sealed class PageDriver : IDisposable
 
         var down = MouseInput("mousedown", point, relatedTarget: null);
         var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!down.DefaultPrevented)
         {
-            domChanged |= Focus(page, target);
+            var before = page.Document.MutationVersion;
+            HtmlFocus.FocusFromPointer(page.Document, target);
+            domChanged |= page.Document.MutationVersion != before;
         }
 
         domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
@@ -439,7 +441,7 @@ internal sealed class PageDriver : IDisposable
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
         }
 
-        if (LinkResolver.Resolve(href, open.Page.Url) is not { } resolved)
+        if (open.Page.Document.ResolveUrl(href)?.ToString() is not { } resolved)
         {
             return new DriveResult.Failed($"Cannot resolve link \"{href}\".");
         }
@@ -483,7 +485,7 @@ internal sealed class PageDriver : IDisposable
     }
 
     private async Task<DriveResult> SubmitAsync(LaidOutPage page, Element form, Element submitter, CancellationToken ct) =>
-        FormSubmission.Build(form, submitter, page.Url) switch
+        FormSubmission.Build(form, submitter) switch
         {
             FormSubmission.Navigate navigate => await FollowLinkAsync(navigate.Url, page.InitiatorFor(form), ct).ConfigureAwait(false),
             FormSubmission.Post post => await PostAsync(post.Url, post.Body, page.InitiatorFor(form), ct).ConfigureAwait(false),
@@ -548,17 +550,10 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        Focus(open.Page, field.Element);
-        HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
+        HtmlFocus.FocusFromUser(field.Element, FocusTrigger.Keyboard);
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
-    }
-
-    private static bool Focus(LaidOutPage page, Element element)
-    {
-        var before = page.Document.MutationVersion;
-        HtmlFocus.FocusFromUser(element);
-        return page.Document.MutationVersion != before;
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
@@ -635,6 +630,18 @@ internal sealed class PageDriver : IDisposable
 
     private static bool Dispatch(LaidOutPage page, Element target, Event evt)
         => page.Scripting?.DispatchEvent(target, evt) ?? false;
+
+    private static void DispatchAny(LaidOutPage page, EventTarget target, Event evt)
+    {
+        if (page.Scripting is { } scripting)
+        {
+            scripting.DispatchEvent(target, evt);
+        }
+        else
+        {
+            target.DispatchEvent(evt);
+        }
+    }
 
     // A page without scripting still gets the click's activation behavior.
     private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)

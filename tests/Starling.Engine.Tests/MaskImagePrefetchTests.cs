@@ -35,7 +35,7 @@ public sealed class MaskImagePrefetchTests
     {
         var sheet = CssParser.ParseStyleSheet(css, StyleOrigin.Author);
         await fetcher.FetchBackgroundsAsync(
-            document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, deviceScale: 1, CancellationToken.None);
+            document: null, [(sheet, (StarlingUrl?)null)], deviceScale: 1, CancellationToken.None);
     }
 
     [TestMethod]
@@ -76,6 +76,22 @@ public sealed class MaskImagePrefetchTests
     }
 
     [TestMethod]
+    [DataRow("border-image: url(\"{0}\") 1 round")]
+    [DataRow("border-image-source: url(\"{0}\")")]
+    [DataRow("list-style-image: url(\"{0}\")")]
+    [DataRow("list-style: square url(\"{0}\") inside")]
+    public async Task Border_and_list_marker_image_urls_are_prefetched(string declaration)
+    {
+        // CSS Backgrounds 3 §6.2 and CSS Lists 3 §3.1: these images paint
+        // from the first frame, so the prefetch pass fetches them too.
+        var uri = SvgDataUri();
+        using var fetcher = NewFetcher();
+        await PrefetchAsync(fetcher, ".x { " + string.Format(System.Globalization.CultureInfo.InvariantCulture, declaration, uri) + "; }");
+
+        fetcher.TryResolveUrl(uri, out _).Should().BeTrue();
+    }
+
+    [TestMethod]
     public async Task Background_image_set_candidate_is_prefetched()
     {
         // CSS Images 4 §2.4: the url inside image-set() is the image paint uses.
@@ -98,7 +114,7 @@ public sealed class MaskImagePrefetchTests
         var sheet = CssParser.ParseStyleSheet(
             $".x {{ background-image: image-set(url(\"{oneX}\") 1x, url(\"{twoX}\") 2x, url(\"data:image/x-none;base64,AA==\") type(\"image/x-none\") 3x); }}",
             StyleOrigin.Author);
-        await fetcher.FetchBackgroundsAsync(document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, deviceScale: 3, CancellationToken.None);
+        await fetcher.FetchBackgroundsAsync(document: null, [(sheet, (StarlingUrl?)null)], deviceScale: 3, CancellationToken.None);
 
         fetcher.TryResolveUrl(twoX, out var image).Should().BeTrue();
         image.Width.Should().Be(8);

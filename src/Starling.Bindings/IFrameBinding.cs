@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
-using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -299,7 +298,7 @@ public static partial class IFrameBinding
         }
         else
         {
-            runtime = new JsRuntime();
+            runtime = new JsRuntime { SourceCache = parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared };
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {
@@ -386,7 +385,7 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
@@ -558,7 +557,7 @@ public static partial class IFrameBinding
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
-        var document = FrameDocumentParser.Parse(HtmlEncodingSniffer.Decode(body.ContentType, body.Bytes), body.ContentType, sandboxingFlags);
+        var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
         EnsureRuntime(ctx, parent);
@@ -679,7 +678,7 @@ public static partial class IFrameBinding
         string? resolved = null;
         if (src is not null)
         {
-            resolved = src.Length == 0 ? null : FrameResources.ResolveUrl(frameUrl, src);
+            resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
             if (resolved is not null && !MayEmbed(ctx.Runtime!.Realm, sc, resolved))
             {
                 IFrameBindingLog.SubframeRefused(parent.Log, resolved);
@@ -716,9 +715,11 @@ public static partial class IFrameBinding
             {
                 if (isModule)
                 {
-                    // An inline module registers under the document URL; the session checks its CSP.
-                    var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    session.RunModuleScriptAsync(moduleUrl, source, sc, ct).GetAwaiter().GetResult();
+                    // The session checks an inline module's CSP.
+                    Js.Hosting.ModuleScriptBody body = src is not null
+                        ? new Js.Hosting.ModuleScriptBody.External(ParseUrl(resolved ?? "") ?? throw new IOException($"'{src}' is not a URL."), source)
+                        : new Js.Hosting.ModuleScriptBody.Inline(sc.OwnerDocument?.BaseUrl ?? throw new IOException("The frame script has no document."), source);
+                    session.RunModuleScriptNow(body, sc);
                 }
                 else
                 {
@@ -747,7 +748,7 @@ public static partial class IFrameBinding
 
         try
         {
-            var program = ParsedSourceCache.Shared.ParseScript(source);
+            var program = ctx.Runtime!.SourceCache.ParseScript(source);
             var chunk = JsCompiler.Compile(program);
             ctx.Runtime!.WithActiveVm(() =>
             {
@@ -789,7 +790,7 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
@@ -887,6 +888,10 @@ public static partial class IFrameBinding
     }
 
     public static Document BuildBlankDocument() => FrameContext.BuildBlankDocument();
+
+    // A URL that does not parse stays as written, and the fetch refuses it.
+    private static string ResolveAgainstDocument(Element element, string url) =>
+        element.OwnerDocument?.ResolveUrl(url)?.ToString() ?? url;
 }
 
 internal static partial class IFrameBindingLog

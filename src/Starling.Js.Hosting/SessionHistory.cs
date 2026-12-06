@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Immutable;
 using Starling.Js.Hosting.IndexedDb;
+using Starling.Net.Fetch;
 
 namespace Starling.Js.Hosting;
 
@@ -16,6 +17,9 @@ public enum ScrollRestoration
 public sealed record SessionHistoryEntry
 {
     public required string Url { get; init; }
+
+    /// <summary>How the entry's document was requested. A reload or traversal that loads it again repeats it.</summary>
+    public required DocumentRequest Request { get; init; }
 
     /// <summary>The load that created the entry's document. Entries that share it share one document.</summary>
     internal object DocumentId { get; init; } = new();
@@ -34,6 +38,31 @@ public sealed record SessionHistoryEntry
 
     public bool IsSameDocument(SessionHistoryEntry other) => ReferenceEquals(DocumentId, other.DocumentId);
 }
+
+/// <summary>HTML document state's request fields: who requested a document, and the referrer, policy and
+/// POST resource the request carried. Same-document entries share their document's request.</summary>
+public abstract record DocumentRequest
+{
+    private DocumentRequest()
+    {
+    }
+
+    /// <summary>The user, through the host, as by typing an address. No initiator origin and no referrer.</summary>
+    public sealed record Host : DocumentRequest;
+
+    /// <summary>A document, as by a link, form or location change.</summary>
+    /// <param name="Origin">The initiator origin, which <c>Origin</c> and <c>Sec-Fetch-Site</c> report.</param>
+    /// <param name="Referrer">The request's referrer URL before the policy applies, or null for none.</param>
+    /// <param name="ReferrerPolicy">The request's referrer policy.</param>
+    public sealed record Page(Url.Origin Origin, Url.Url? Referrer, ReferrerPolicy ReferrerPolicy) : DocumentRequest
+    {
+        /// <summary>The POST resource that a reload sends again, or null for a GET.</summary>
+        public PostResource? Post { get; init; }
+    }
+}
+
+/// <summary>HTML POST resource: a request body and its <c>Content-Type</c>, including any multipart boundary.</summary>
+public sealed record PostResource(ReadOnlyMemory<byte> Body, string ContentType);
 
 /// <summary>How a document became active: the navigation type and the entry that was active before it.</summary>
 public sealed record SessionActivation(NavigationType NavigationType, SessionHistoryEntry? Previous);
@@ -68,43 +97,41 @@ public sealed class SessionHistory
         Activation = Index < 0 ? null : new SessionActivation(NavigationType.Reload, _entries[Index]),
     };
 
-    public string Navigate(string url)
+    public string Navigate(string url, DocumentRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        ArgumentNullException.ThrowIfNull(request);
         Activation = new SessionActivation(NavigationType.Push, Index < 0 ? null : _entries[Index]);
-        Append(new SessionHistoryEntry { Url = url, State = new SerializedValue.Null() });
+        Append(new SessionHistoryEntry { Url = url, Request = request, State = new SerializedValue.Null() });
         return url;
     }
 
     /// <summary>Replace the current entry with one for a new document. The entry keeps its navigation API key.</summary>
-    public string Replace(string url)
+    public string Replace(string url, DocumentRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        ArgumentNullException.ThrowIfNull(request);
         var previous = _entries[Index];
         Activation = new SessionActivation(NavigationType.Replace, previous);
-        _entries = _entries.SetItem(Index, new SessionHistoryEntry { Url = url, State = new SerializedValue.Null(), Key = previous.Key });
+        _entries = _entries.SetItem(Index, new SessionHistoryEntry { Url = url, Request = request, State = new SerializedValue.Null(), Key = previous.Key });
         return url;
     }
 
-    public void Redirect(string url)
+    /// <summary>Point the current entry at the URL a redirect led to. <paramref name="request"/> is the
+    /// request as its last hop made it, which has no POST resource after a redirect changed the method.</summary>
+    public void Redirect(string url, DocumentRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        ArgumentNullException.ThrowIfNull(request);
         _entries = _entries.SetItem(Index, new SessionHistoryEntry
         {
             Url = url,
+            Request = request,
             DocumentId = new object(),
             State = new SerializedValue.Null(),
             Key = _entries[Index].Key,
             Id = _entries[Index].Id,
         });
-    }
-
-    /// <summary>Resolve a reference against the active entry. An empty reference keeps its URL.</summary>
-    public string ResolveUrl(string? reference)
-    {
-        var current = Reload();
-        return !string.IsNullOrEmpty(reference) && Uri.TryCreate(current, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, reference, out var target) ? target.AbsoluteUri : current;
     }
 
     /// <summary>HTML "can have its URL rewritten" for the active entry's document.</summary>
@@ -140,6 +167,7 @@ public sealed class SessionHistory
         var entry = new SessionHistoryEntry
         {
             Url = url,
+            Request = active.Request,
             DocumentId = active.DocumentId,
             State = state,
             NavigationState = navigationState,
@@ -265,6 +293,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// host cannot load another document for the window. A frame's window never has one.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
+    /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
+    /// browsing session hosts the window, so keepalive requests end with the document.</summary>
+    public KeepaliveGroup? Keepalive { get; init; }
+
     /// <summary>The timing of the navigation that created the document.</summary>
     public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));
 
@@ -280,14 +312,16 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         ArgumentNullException.ThrowIfNull(frame);
         var url = frame.DocumentUrl;
         var history = new SessionHistory();
-        history.Navigate(url);
+        history.Navigate(url, new DocumentRequest.Host());
         var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
+        var keepalive = Keepalive?.Session.NewGroup();
         if (frame.Document.SandboxedOrigin is { } sandboxed)
         {
             return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
             {
                 Identity = new DocumentIdentity(sandboxed, null),
                 IsNested = true,
+                Keepalive = keepalive,
             };
         }
 
@@ -298,14 +332,15 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 LocalStorageArea = LocalStorageArea,
                 SessionStorageArea = SessionStorageArea,
                 IsNested = true,
+                Keepalive = keepalive,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, Keepalive = keepalive };
     }
 
     public static WindowState Create(string url)
     {
         var history = new SessionHistory();
-        history.Navigate(url);
+        history.Navigate(url, new DocumentRequest.Host());
         return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new(),
             NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }

@@ -466,14 +466,14 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     [DataRow("conic", 1f)]
     [DataRow("text-clip", 1f)]
-    [DataRow("masked-background", 1f)]
+    [DataRow("mask-group-gradient", 1f)]
     [DataRow("mask-group-repeat", 1f)]
     [DataRow("mask-group-space", 1f)]
     [DataRow("mask-group-round", 1f)]
     [DataRow("filter-group", 1f)]
     [DataRow("conic", 2f)]
     [DataRow("text-clip", 2f)]
-    [DataRow("masked-background", 2f)]
+    [DataRow("mask-group-gradient", 2f)]
     [DataRow("mask-group-repeat", 2f)]
     [DataRow("mask-group-space", 2f)]
     [DataRow("mask-group-round", 2f)]
@@ -517,7 +517,7 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     [DataRow("conic")]
     [DataRow("text-clip")]
-    [DataRow("masked-background")]
+    [DataRow("mask-group-gradient")]
     [DataRow("mask-group-repeat")]
     [DataRow("filter-group")]
     public void Offscreen_layer_is_skipped_and_later_items_still_paint(string kind)
@@ -561,23 +561,21 @@ public sealed class ImageSharpBackendTests
                 list.Add(BackgroundLayerItems.Gradient(box, conic, radii));
                 break;
             case "text-clip":
-                list.Add(new FillBackgroundTextClip(box, null, green,
-                    [new ClipGlyphRun("Hello", box.X + 100, box.Y + 110, 48, new FontSpec(["sans-serif"], new FontSelection(700f, 100f, FontStyleRequest.Normal), []), null)]));
+                list.Add(new PushMask(box, CornerRadii.None,
+                    new MaskSource.Glyphs([new ClipGlyphRun("Hello", box.X + 100, box.Y + 110, 48, new FontSpec(["sans-serif"], new FontSelection(700f, 100f, FontStyleRequest.Normal), []), null)]),
+                    MaskModeKind.Alpha));
+                list.Add(new FillRect(box, green, FillRectPixelAlignment.Preserve));
+                list.Add(PopMask.Instance);
                 break;
-            case "masked-background":
-                list.Add(new FillMaskedBackground(box, conic, new CssColor(0, 0, 0, 0), null, radii, mask, null,
-                    MaskRenderWidth: 30, MaskRenderHeight: 30, MaskOffsetX: 7, MaskOffsetY: 11, MaskRepeat: MaskRepeatMode.Repeat));
+            case "mask-group-gradient":
+                list.Add(new PushMask(box, radii, new MaskSource.Tiled(new BackgroundTileImage.Gradient(conic), MaskTiling(box, "repeat")), MaskModeKind.Alpha));
+                AddGroupChildren(list, box, green);
+                list.Add(PopMask.Instance);
                 break;
             case "mask-group-repeat":
             case "mask-group-space":
             case "mask-group-round":
-                var mode = kind switch
-                {
-                    "mask-group-space" => MaskRepeatMode.Space,
-                    "mask-group-round" => MaskRepeatMode.Round,
-                    _ => MaskRepeatMode.Repeat,
-                };
-                list.Add(new PushMask(box, radii, mask, null, 30, 30, 7, 11, mode));
+                list.Add(new PushMask(box, radii, new MaskSource.Tiled(new BackgroundTileImage.Raster(mask), MaskTiling(box, kind)), MaskModeKind.MatchSource));
                 AddGroupChildren(list, box, green);
                 list.Add(PopMask.Instance);
                 break;
@@ -590,6 +588,15 @@ public sealed class ImageSharpBackendTests
 
         return list;
     }
+
+    // 30 px tiles offset by (7, 11): repeated, spaced 6 to the 200 px box
+    // with 4 px gaps, or rounded to 7 tiles of 200 / 7 px.
+    private static BackgroundTiling MaskTiling(LayoutRect box, string kind) => kind switch
+    {
+        "mask-group-space" => new(new BackgroundTileAxis(box.X, 30, 34, repeats: true), new BackgroundTileAxis(box.Y, 30, 34, repeats: true)),
+        "mask-group-round" => new(new BackgroundTileAxis(box.X + 7, 200 / 7d, 200 / 7d, repeats: true), new BackgroundTileAxis(box.Y + 11, 200 / 7d, 200 / 7d, repeats: true)),
+        _ => new(new BackgroundTileAxis(box.X + 7, 30, 30, repeats: true), new BackgroundTileAxis(box.Y + 11, 30, 30, repeats: true)),
+    };
 
     /// <summary>Group content with its own transform and clip brackets, so a
     /// skipped group must skip whole brackets to keep the stacks balanced.</summary>

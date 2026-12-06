@@ -145,7 +145,7 @@ public sealed class WindowSurfaceTests
         var doc = HtmlParser.Parse("<!doctype html><html><head><title>surface</title></head><body></body></html>");
         using var http = new StarlingHttpClient();
         var options = new ScriptSessionOptions(doc, UrlParser.Parse(url).Value,
-            (_, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null), http, null, NullLoggerFactory.Instance)
+            (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null), http, null, NullLoggerFactory.Instance)
         {
             CanvasHost = null,
             WindowState = WindowState.Create(url),
@@ -153,7 +153,7 @@ public sealed class WindowSurfaceTests
             ViewportWidth = 1280,
             ViewportHeight = 720,
         };
-        using var session = new StarlingScriptEngineFactory().CreateSession(options);
+        using var session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(options);
         var lines = new List<string>();
         session.ConsoleSink = (_, message) => lines.Add(message);
 

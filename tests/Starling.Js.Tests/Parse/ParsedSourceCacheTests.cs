@@ -158,8 +158,7 @@ public class ParsedSourceCacheTests
     [TestMethod]
     public void More_sources_than_the_cache_holds_all_run_as_written()
     {
-        // Room for two of the padded sources.
-        var cache = new ParsedSourceCache((Padding.Length * 2) + 200);
+        var cache = new ParsedSourceCache(BudgetForAbout(2));
         var runtime = new JsRuntime();
 
         for (var round = 0; round < 3; round++)
@@ -167,8 +166,62 @@ public class ParsedSourceCacheTests
             for (var i = 0; i < 6; i++)
             {
                 Load(cache, runtime, $"function f() {{ return 'value {i}'; }} f();", "a.js").Should().Be($"value {i}");
+                cache.HeldBytes.Should().BeLessThanOrEqualTo(cache.BudgetBytes);
             }
         }
+    }
+
+    [TestMethod]
+    public void A_bundle_of_more_than_a_million_characters_parses_once()
+    {
+        var bundle = "var big = [" + string.Join(",", Enumerable.Range(0, 260_000)) + "];";
+        bundle.Length.Should().BeGreaterThan(1 << 20);
+
+        var first = ParsedSourceCache.Shared.ParseScript(bundle);
+
+        ParsedSourceCache.Shared.ParseScript(new string(bundle.AsSpan())).Should().BeSameAs(first);
+    }
+
+    [TestMethod]
+    public void Identical_source_text_gives_the_same_tree()
+    {
+        var cache = new ParsedSourceCache(1 << 20);
+        var source = Padding + "var same = 1;";
+
+        var first = cache.ParseScript(source);
+        var copy = cache.ParseScript(new string(source.AsSpan()));
+
+        copy.Should().BeSameAs(first);
+        cache.ParseModule(source).Should().NotBeSameAs(first);
+    }
+
+    [TestMethod]
+    public void The_trees_unused_for_longest_leave_when_the_budget_is_full()
+    {
+        var cache = new ParsedSourceCache(BudgetForAbout(3));
+        string Source(int i) => Padding + $"var v{i} = {i};";
+        var first = cache.ParseScript(Source(0));
+        var kept = cache.ParseScript(Source(1));
+
+        for (var i = 2; i < 12; i++)
+        {
+            cache.ParseScript(Source(1)).Should().BeSameAs(kept);
+            cache.ParseScript(Source(i));
+            cache.HeldBytes.Should().BeLessThanOrEqualTo(cache.BudgetBytes);
+        }
+
+        cache.HeldBytes.Should().BePositive();
+        cache.ParseScript(Source(0)).Should().NotBeSameAs(first);
+        cache.ParseScript(Source(1)).Should().BeSameAs(kept);
+    }
+
+    // The bytes that hold about n entries of the padded sources: each entry
+    // counts what its parse allocated and its text.
+    private static long BudgetForAbout(int n)
+    {
+        var probe = new ParsedSourceCache(long.MaxValue);
+        probe.ParseScript(Padding + "var probe = 0;");
+        return (probe.HeldBytes * n) + (probe.HeldBytes / 2);
     }
 
     [TestMethod]
@@ -193,5 +246,17 @@ public class ParsedSourceCacheTests
         });
 
         results.Should().Equal("40", "41", "40", "41", "40", "41", "40", "41");
+    }
+
+    [TestMethod]
+    public void Threads_that_ask_for_one_new_source_together_share_one_tree()
+    {
+        var cache = new ParsedSourceCache(64L << 20);
+        var source = "var big = [" + string.Join(",", Enumerable.Range(0, 50_000)) + "];";
+        var trees = new Starling.Js.Ast.Program[8];
+
+        Parallel.For(0, trees.Length, i => trees[i] = cache.ParseScript(source));
+
+        trees.Should().AllSatisfy(tree => tree.Should().BeSameAs(trees[0]));
     }
 }

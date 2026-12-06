@@ -11,6 +11,7 @@ using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 using StarlingUrl = global::Starling.Url.Url;
@@ -41,6 +42,9 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
     /// <summary>[HTML] Whether the worker is a secure context: a dedicated
     /// worker is one exactly when its creator is.</summary>
     public required bool IsSecureContext { get; init; }
+
+    /// <summary>The cache of the window that creates the worker.</summary>
+    public required ParsedSourceCache SourceCache { get; init; }
 }
 
 /// <summary>
@@ -75,11 +79,16 @@ internal sealed class DedicatedWorkerScope
         // [HTML] "run a worker": a data: worker has a new opaque origin. A
         // blob: worker takes its entry's origin, as the blob URL's origin.
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
-        _runtime = new JsRuntime { AbortToken = thread.Termination };
+        _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
         DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
-        _modules = new ModuleLoader(_runtime, _moduleHost);
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http,
+            () => new FetchClient(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset)));
+        _modules = new ModuleLoader(_runtime, _moduleHost)
+        {
+            // A worker has no window event loop, so the take-up runs as a job, which wakes its thread.
+            FetchCompleted = () => WindowEventLoop.Post(Realm, () => _runtime.WithActiveVm(() => _modules!.RunCompletedFetches())),
+        };
         // Violation events fire only in windows.
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
     }
@@ -364,7 +373,7 @@ internal sealed class DedicatedWorkerScope
         Chunk chunk;
         try
         {
-            chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), label);
+            chunk = JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
         }
         catch (JsParseException ex)
         {

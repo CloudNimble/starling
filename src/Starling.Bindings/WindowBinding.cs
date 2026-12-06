@@ -80,6 +80,10 @@ public static class WindowBinding
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
         var address = Hosting.DocumentAddress.Attach(document, state.History);
+        document.BaseUrlCheck = DocumentDirectives.AllowsBase;
+        document.SetUrlSource(() =>
+            (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
+            ?? AboutBlankUrl);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -261,9 +265,11 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` go to the same EventTarget impl.
 
         // 5) B5-3: optional fetch + XHR install when an HTTP client is supplied.
+        BeaconBinding.Install(runtime, IdlInterfaces.ExistingPrototype(realm, "Navigator"), document, state.Keepalive, options.HttpClient);
         if (options.HttpClient is { } httpClient)
         {
             FetchBinding.Install(runtime, httpClient, document);
+            FetchBinding.UseKeepaliveGroup(realm, state.Keepalive);
             XhrBinding.Install(runtime, httpClient, document);
             WebSocketBinding.Install(runtime, httpClient, document);
         }
@@ -420,6 +426,7 @@ public static class WindowBinding
 
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
+            () => (JsVm.RunningRealm is { } running && RealmToDocument.TryGetValue(running, out var entry) ? entry : doc).BaseUrl,
             // Only script of the window's own origin reaches this Location: other origins get a CrossOriginLocation.
             (url, replace) =>
             {
@@ -477,7 +484,13 @@ public static class WindowBinding
 
     /// <summary>Gives a document made by DOMParser its URL. The document stays
     /// without a browsing context.</summary>
-    internal static void SetParsedDocumentUrl(Document doc, string url) => ParsedDocumentUrls.AddOrUpdate(doc, url);
+    internal static void SetParsedDocumentUrl(Document doc, string url)
+    {
+        ParsedDocumentUrls.AddOrUpdate(doc, url);
+        doc.SetUrl(global::Starling.Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlankUrl, aboutBaseUrl: null);
+    }
+
+    private static readonly global::Starling.Url.Url AboutBlankUrl = global::Starling.Url.UrlParser.Parse("about:blank").Value;
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
     private static readonly ConditionalWeakTable<JsRealm, Func<JsValue>> TopResolvers = new();
@@ -580,12 +593,6 @@ public static class WindowBinding
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
         ActiveRealms.TryGetValue(doc, out var active) && ReferenceEquals(active, realm);
 
-    /// <summary>Get the document's base URL (without falling back to
-    /// about:blank). Returns null when the document was installed without one;
-    /// the fetch binding uses this for relative-URL resolution.</summary>
-    public static string? UrlForDocumentOrNull(Document doc)
-        => Hosting.DocumentAddress.For(doc)?.InitialUrl;
-
     // Web IDL §3.7.3 and §3.7.4: Window.prototype inherits from the named properties
     // object, which inherits from EventTarget.prototype and has no interface object.
     private static JsObject InstallWindowInterface(JsRealm realm)
@@ -620,8 +627,6 @@ public static class WindowBinding
         // The pinned IDL has no WebDriver or Beacon fragment for the generator to read.
         EventTargetBinding.DefineAccessor(realm, prototype, "webdriver", (thisValue, _) =>
             JsValue.Boolean(IdlMarshal.Receiver<Hosting.WindowNavigator>(realm, thisValue, "Navigator", "webdriver").Webdriver));
-        // sendBeacon has no background send: it reports that nothing was queued.
-        EventTargetBinding.DefineMethod(realm, prototype, "sendBeacon", (_, _) => JsValue.False, length: 2);
 
         // HTML "navigator compatibility mode": taintEnabled() and oscpu exist only in Gecko
         // mode, a condition the generator cannot express.
@@ -733,8 +738,7 @@ public static class WindowBinding
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
 
-    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
-    /// it to the window target for host-driven document loading.</summary>
+    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -742,18 +746,8 @@ public static class WindowBinding
         {
             return;
         }
-        // Dispatch on the document so `document.addEventListener('DOMContentLoaded')`
-        // fires (and bubbles through the DOM ancestor chain).
+        // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
-
-        // Per HTML, DOMContentLoaded's propagation path includes the Window, so
-        // `window.addEventListener('DOMContentLoaded', …)` must also fire.
-        // The Window is a separate host EventTarget that is not part of the DOM
-        // node tree, so EventDispatcher's ParentNode walk never reaches it —
-        // fire a sibling event on the window host target to cover it. Deferred-
-        // bundle loaders very commonly register on window, not document.
-        var windowTarget = EventTargetBinding.ResolveHost(JsValue.Object(runtime.Realm.GlobalObject));
-        windowTarget?.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: false, Cancelable: false)));
 
         // HTML §iframe "process the iframe attributes": iframes that carry a src
         // straight from the parser never ran the attribute setter, so kick off
@@ -798,11 +792,13 @@ public static class WindowBinding
         FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
     }
 
-    /// <summary>Dispatches <c>pagehide</c>, then <c>unload</c>.</summary>
+    /// <summary>HTML "unload a document": <c>pagehide</c>, then the visibility state becomes hidden, which fires
+    /// <c>visibilitychange</c> at a visible document, then <c>unload</c>.</summary>
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         FirePageTransition(runtime.Realm, "pagehide");
+        AssociatedDocument(runtime.Realm).UpdateVisibilityState(DocumentVisibilityState.Hidden);
         FireWindowEvent(runtime.Realm, new Event("unload"));
     }
 

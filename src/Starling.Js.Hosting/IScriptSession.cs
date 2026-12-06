@@ -37,16 +37,41 @@ public enum ConsoleLevel
 /// classic script, and at least <see cref="CorsSettings.Anonymous"/> for a module.</param>
 /// <param name="metadata">The request's destination, nonce and parser metadata.</param>
 /// <param name="csp">The CSP list of the document or worker that fetches.</param>
+/// <param name="referrerPolicy">The script element's <c>referrerpolicy</c>, else its document's policy.</param>
 /// <param name="localFiles">The local file guard of the document that fetches.</param>
 /// <param name="ct">Cancels the fetch.</param>
 public delegate Task<ScriptSource?> ScriptFetcherDelegate(
-    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct);
+    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, Net.Fetch.ReferrerPolicy referrerPolicy,
+    LocalFileGuard localFiles, CancellationToken ct);
 
 /// <summary>The text of a fetched script.</summary>
 /// <param name="Text">The decoded source.</param>
 /// <param name="MutedErrors">True when the response was not CORS-same-origin. A classic script with
 /// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
 public sealed record ScriptSource(string Text, bool MutedErrors);
+
+/// <summary>A classic script whose parse and compile started when its text
+/// arrived, from <see cref="IScriptEngineFactory.PrepareClassicScript"/>. Run it
+/// once, through <see cref="IScriptSession.RunClassicScript(PreparedClassicScript, Element?, bool)"/>.</summary>
+public abstract class PreparedClassicScript
+{
+    /// <summary>Holds the text and the label of a script whose compile has started.</summary>
+    /// <param name="source">The text being compiled.</param>
+    /// <param name="label">The script's URL, or <c>"&lt;inline&gt;"</c>.</param>
+    protected PreparedClassicScript(string source, string label)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(label);
+        Source = source;
+        Label = label;
+    }
+
+    /// <summary>The text being compiled.</summary>
+    public string Source { get; }
+
+    /// <summary>The script's URL, or <c>"&lt;inline&gt;"</c>.</summary>
+    public string Label { get; }
+}
 
 /// <summary>
 /// Construction inputs for an <see cref="IScriptSession"/>. The
@@ -114,13 +139,28 @@ public interface IScriptSession : IDisposable
     /// an error the script throws reaches script only as "Script error.".</summary>
     void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false);
 
-    /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
-    /// graph rooted at <paramref name="url"/>. Imported modules are fetched via
-    /// the session's <see cref="ScriptFetcherDelegate"/>. When a module in the
-    /// graph cannot be fetched, <paramref name="element"/> gets an
-    /// <c>error</c> event and nothing runs. An external module fires
-    /// <c>load</c> at it after evaluation.</summary>
-    Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct);
+    /// <summary>Runs <paramref name="script"/> as
+    /// <see cref="RunClassicScript(string, string, Element?, bool)"/> runs its
+    /// text, with the compile that started when the text arrived. A compile
+    /// still running is awaited, not repeated. When script must run other text,
+    /// such as the result of a Trusted Types default policy, that text compiles
+    /// here.</summary>
+    void RunClassicScript(PreparedClassicScript script, Element? element, bool mutedErrors);
+
+    /// <summary>Evaluate <paramref name="body"/> as the entry of an ES module
+    /// graph. Imported modules are fetched via the session's
+    /// <see cref="ScriptFetcherDelegate"/>. When a module in the graph cannot be
+    /// fetched, <paramref name="element"/> gets an <c>error</c> event and nothing
+    /// runs. An external module fires <c>load</c> at it after evaluation.</summary>
+    Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct);
+
+    /// <summary>Run, in order, the deferred classic and module scripts that
+    /// <c>document.write</c> calls made by the page parser script
+    /// <paramref name="writer"/> inserted. HTML adds them to the list of
+    /// scripts that run when parsing ends, at the writer's place, so the host
+    /// calls this when its walk of that list reaches the writer. Each script
+    /// runs once its fetch finishes and fires <c>load</c> or <c>error</c>.</summary>
+    Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct);
 
     /// <summary>Add the JavaScript module at <paramref name="url"/> to the
     /// module map without linking or evaluating it, fetching it through the
@@ -143,8 +183,12 @@ public interface IScriptSession : IDisposable
     /// <summary>Fire <c>beforeunload</c> on the window.</summary>
     void FireBeforeUnload();
 
-    /// <summary>Fire <c>unload</c> on the window.</summary>
+    /// <summary>HTML "unload a document": <c>pagehide</c>, the visibility state becomes hidden, then <c>unload</c>.</summary>
     void FireUnload();
+
+    /// <summary>HTML "update the visibility state" of the document and of every frame document in it, after the
+    /// host's own visibility changed. Fires <c>visibilitychange</c> where the state changes.</summary>
+    void UpdateVisibility(DocumentVisibilityState state);
 
     /// <summary>Traverse and dispatch popstate, or return false if the target is outside this document.</summary>
     bool TryTraverseHistory(int delta);
@@ -214,7 +258,7 @@ public interface IScriptSession : IDisposable
     /// <summary>Mark a parser-batch <c>&lt;script&gt;</c> element as "already
     /// started" (HTML §4.12.1) so a later <c>src</c> write from JS never re-runs
     /// a script the engine already executed. The engine calls this for every
-    /// element it ran via <see cref="RunClassicScript"/> /
+    /// element it ran via <see cref="RunClassicScript(PreparedClassicScript, Element?, bool)"/> /
     /// <see cref="RunModuleScriptAsync"/>, since those entry points are
     /// element-agnostic.</summary>
     void MarkScriptStarted(Node scriptEl);
@@ -279,6 +323,21 @@ public interface IScriptEngineFactory
     /// <summary>Stand up a fresh session (realm + bindings + hooks) for one
     /// page render.</summary>
     IScriptSession CreateSession(ScriptSessionOptions options);
+
+    /// <summary>Starts parsing and compiling a classic script on a background
+    /// thread. Call it as soon as the text arrives. The result belongs to no
+    /// session until one runs it.</summary>
+    /// <param name="source">The script text.</param>
+    /// <param name="label">The script's URL, or <c>"&lt;inline&gt;"</c>.</param>
+    /// <param name="ct">Stops work that has not started, such as for a
+    /// navigation that ends.</param>
+    PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct);
+
+    /// <summary>Starts parsing a module on a background thread, so the module
+    /// loader finds its syntax tree when the module's turn comes.</summary>
+    /// <param name="source">The module text.</param>
+    /// <param name="ct">Stops the parse if it has not started.</param>
+    void PrepareModuleScript(string source, CancellationToken ct);
 }
 
 /// <summary>
@@ -307,4 +366,15 @@ public sealed class ScriptThrow : Exception
 
     /// <summary>The JS-side stack trace, if the backend produced one.</summary>
     public string? JsStack { get; }
+}
+
+/// <summary>The entry module of a module script element.</summary>
+public abstract record ModuleScriptBody(string Source)
+{
+    /// <summary>A module fetched from <paramref name="Url"/>, which its imports resolve against.</summary>
+    public sealed record External(StarlingUrl Url, string Source) : ModuleScriptBody(Source);
+
+    /// <summary>An inline module. Its imports resolve against <paramref name="BaseUrl"/>,
+    /// the document base URL when the script element was prepared.</summary>
+    public sealed record Inline(StarlingUrl BaseUrl, string Source) : ModuleScriptBody(Source);
 }

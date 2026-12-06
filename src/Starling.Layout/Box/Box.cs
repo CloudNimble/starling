@@ -49,6 +49,9 @@ public abstract class Box
     /// </summary>
     public bool IsInlineSplitPiece { get; internal set; }
 
+    /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
+    internal Css.Selectors.PseudoElement? GeneratedFor { get; set; }
+
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
     /// viewport, so paint and hit testing move it with the scroll position.
@@ -56,6 +59,26 @@ public abstract class Box
     /// containing block. Set by the positioning pass.
     /// </summary>
     public bool FixedToViewport { get; internal set; }
+
+    /// <summary>
+    /// The box whose padding or content box is this box's containing block:
+    /// the parent for an in-flow box, and for a <c>position: absolute</c> or
+    /// <c>fixed</c> box the ancestor the positioning pass chose. Null for the
+    /// root, and for an out-of-flow box whose containing block is the initial
+    /// containing block or, when <see cref="FixedToViewport"/> holds, the viewport.
+    /// </summary>
+    public Box? ContainingBlockBox => _outOfFlow ? _outOfFlowContainingBlock : Parent;
+
+    private bool _outOfFlow;
+    private Box? _outOfFlowContainingBlock;
+
+    /// <summary>Records the positioning pass's containing block for an
+    /// out-of-flow box, or clears it with <paramref name="outOfFlow"/> false.</summary>
+    internal void SetContainingBlock(bool outOfFlow, Box? containingBlock)
+    {
+        _outOfFlow = outOfFlow;
+        _outOfFlowContainingBlock = outOfFlow ? containingBlock : null;
+    }
 
     public Edges Margin { get; internal set; }
     public Edges Padding { get; internal set; }
@@ -264,7 +287,7 @@ public sealed class AnonymousBlockBox : Box
     public AnonymousBlockBox(ComputedStyle? parentStyle) : base(BoxKind.AnonymousBlock, parentStyle, element: null) { }
 }
 
-public sealed class InlineBox : Box
+public class InlineBox : Box
 {
     public InlineBox(ComputedStyle? style, Element? element) : base(BoxKind.Inline, style, element) { }
 

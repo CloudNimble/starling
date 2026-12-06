@@ -303,6 +303,85 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Point_over_a_3d_context_hits_the_nearest_plane()
+    {
+        // A cube turned 30deg: the front face covers x 78..172 in front of
+        // the back face (x 35..116) and the right face (x 116..172), and the
+        // left face covers x 35..78. The back face comes last in tree order.
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div style="position:relative;width:200px;height:200px;perspective:400px">
+                <div id="cube" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;transform:rotateY(30deg)">
+                  <div id="left" style="position:absolute;inset:0;transform:rotateY(-90deg) translateZ(50px)"></div>
+                  <div id="front" style="position:absolute;inset:0;transform:translateZ(50px)"></div>
+                  <div id="right" style="position:absolute;inset:0;transform:rotateY(90deg) translateZ(50px)"></div>
+                  <div id="back" style="position:absolute;inset:0;transform:rotateY(180deg) translateZ(50px)"></div>
+                </div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("front");
+        Target(BoxHitTester.HitTest(root, 150, 100)).Should().Be("front");
+        Target(BoxHitTester.HitTest(root, 55, 100)).Should().Be("left");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Coplanar_planes_are_hit_in_painting_order()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div style="position:relative;width:200px;height:200px;transform-style:preserve-3d">
+                <div style="position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(0)">
+                  <div id="grandchild" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform:translateZ(0)"></div>
+                </div>
+                <div id="later" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform:translateZ(0)"></div>
+                <div style="position:absolute;left:0;top:180px;width:20px;height:20px;transform:rotateX(30deg)"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("later");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
+    [DataRow("rotateY(0deg)", "front")]
+    [DataRow("rotateY(180deg)", "back")]
+    public void Card_flip_is_hit_on_the_face_turned_to_the_viewer(string turn, string face)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;height:600px">
+              <div style="position:relative;width:200px;height:200px;perspective:600px">
+                <div style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;transform:{{turn}}">
+                  <div id="front" style="position:absolute;inset:0;backface-visibility:hidden"></div>
+                  <div id="back" style="position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg)"></div>
+                </div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be(face);
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transformable-element")]
+    public void Transformed_non_atomic_inline_is_hit_in_place()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px;font-size:20px;line-height:20px">
+              <div><span id="inline" style="transform:translateX(100px)">XX</span></div>
+              <div><span id="block" style="display:inline-block;width:20px;height:20px;transform:translateX(100px)"></span></div>
+            </body>
+            """, new Size(800, 600));
+
+        BoxHitTester.HitTest(root, 5, 10).Box?.Parent?.Element?.Id.Should().Be("inline", "an inline box is not transformable");
+        Target(BoxHitTester.HitTest(root, 110, 30)).Should().Be("block", "an inline-block is transformable");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
     public void Hidden_back_face_is_not_hit()
     {

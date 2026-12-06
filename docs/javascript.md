@@ -11,7 +11,7 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 | Temporal | `Instant`, `ZonedDateTime`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `Duration` and `Temporal.Now`. Calendars: `iso8601`, `gregory`, `japanese`, `buddhist`, `roc`, `coptic`, `ethiopic`, `ethioaa`, `indian`, `persian`, `islamic-civil`, `islamic-tbla`, `islamic-umalqura`, `hebrew`, `chinese` and `dangi`. Time zones: `UTC`, fixed offsets and IANA zones. `Intl.DateTimeFormat`, `Intl.DurationFormat` and `toLocaleString` format Temporal values. | IANA zones come from the host through `TimeZoneInfo`. On Linux and macOS, offsets with seconds come from the TZif files in `/usr/share/zoneinfo`, or in `$TZDIR` when it is set. `Temporal.Now` uses the system clock and `TimeZoneInfo.Local`. `chinese` and `dangi` use ICU4X's tables for related ISO years 1900 to 2102. Outside that range they use a mean new moon and mean solar term rule, which approximates the astronomical calendar, so those dates can differ from other implementations. |
 | ShadowRealm | `ShadowRealm.prototype.evaluate` and `importValue`. Each realm has its own global object and intrinsics. Values cross the boundary only as primitives or wrapped callables. | `importValue` loads modules through the module host of the realm that created the ShadowRealm. |
 | Explicit resource management | `using` and `await using` declarations, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`, `Symbol.dispose` and `Symbol.asyncDispose`. | None known. |
-| Module types | Import attributes with `type: "json"`, `"text"` or `"bytes"`. A bytes module exports an immutable `Uint8Array`. Another attribute key is a `SyntaxError`, and another type is a `TypeError`. | Bytes modules need `IModuleHost.FetchBytesAsync`. Page sessions read the raw bytes of `data:` and HTTP(S) module URLs. |
+| Module types | Import attributes with `type: "json"`, `"text"`, `"bytes"` or `"css"`. A bytes module exports an immutable `Uint8Array`. A CSS module exports a constructed `CSSStyleSheet` without its `@import` rules. Another attribute key is a `SyntaxError`, and another type is a `TypeError`. | Bytes modules need `IModuleHost.FetchBytesAsync`. Page sessions read the raw bytes of `data:` and HTTP(S) module URLs in CORS mode and follow redirects. CSS modules need `ModuleLoader.CssModuleFactory`, which page sessions set; elsewhere `"css"` is a `TypeError`. |
 | Deferred and source-phase imports | `import defer * as ns from "m"` and `import.defer()` load the module graph and evaluate the deferred module when its namespace is first used. `import source` and `import.source()` parse. | No module type has a source-phase form yet, so a source-phase import throws a `SyntaxError`. |
 | Proper tail calls | In strict functions, a call in a `return` statement replaces the caller's frame (ECMAScript §15.10) when the callee is an ordinary, non-class bytecode function of the same realm. | The caller's frame stays for async functions and generators, for bound, native, Proxy and cross-realm callees, and while a `catch` or `finally` of the caller is still pending. |
 | Set methods | `Set.prototype` `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and `isDisjointFrom`. | None known. |
@@ -35,15 +35,27 @@ The compiler emits a script or module without compiling most nested function bod
 
 ## Parsed-source cache
 
-Page sessions and the module loader parse through `ParsedSourceCache.Shared`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
+Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
 
-- **Key:** the whole source text and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
-- **Scope:** one cache for the process. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
-- **Bound:** 1,048,576 source characters in total. The trees unused for longest leave first. A source shorter than 1,024 characters, or longer than the bound, is parsed on every load.
+- **Key:** the source text, found by its hash and confirmed by comparing the text, and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
+- **Scope:** `JsRuntime.SourceCache`, which is `ParsedSourceCache.Shared` unless the host sets another. An engine gives its windows, frames and workers one cache. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
+- **Budget:** a number of bytes, 256 MiB by default. An entry counts the bytes its parse allocated plus the source text, about 55 bytes per source character for a bundle. When the entries pass the budget, the trees unused for longest leave first. A source shorter than 1,024 characters, or whose entry alone passes the budget, is parsed on every load.
+- **One parse at a time:** a thread that asks for a source another thread is parsing waits for that parse.
 - **Not cached:** bytecode, direct and indirect `eval` code, `Function` constructor bodies, and sources that fail to parse.
-- **Memory:** a cached tree stays alive until it is evicted, including the nodes of functions that have already compiled. The tree of the minified `linq-js.js` benchmark script takes 31 to 34 bytes for each source character.
+- **Memory:** a cached tree stays alive until it is evicted, including the nodes of functions that have already compiled.
+- **Compile facts:** the first compile of a tree records the free names of each nested function and whether the function can compile at its first call. A later compile of the same tree reuses them, so it walks only the code it emits.
 
 Bytecode is not shared between loads. A `Chunk` holds inline caches that point at one realm's objects and are written without synchronization, and its constant pool holds function templates that are JavaScript objects.
+
+## Background compilation
+
+`BackgroundCompile.Script` and `BackgroundCompile.Module` parse and compile a source on a background thread and return a `PendingCompile`. Its `Take` gives the bytecode to the one runtime that runs it. If the background thread has not started, `Take` compiles on the calling thread. If it is compiling, `Take` waits for that result. A source shorter than 2,048 characters compiles in `Take`.
+
+- **Errors:** `Take` throws the `JsParseException` that a parse on the calling thread throws, with the same message and position. Source nested too deeply for the background thread parses again on the calling thread.
+- **Threads:** up to four threads, one fewer than the processor count, each with a 16 MiB stack. The work reads no realm.
+- **Cancellation:** a cancelled token stops work that has not started, and `Take` then throws `OperationCanceledException`. A compile that has started finishes, and its result is dropped if no one takes it.
+- **Modules:** the module loader compiles each fetched JavaScript module in the background while it fetches the rest of the graph. `BackgroundCompile.ParseModule` parses module text into a cache ahead of its load, so the loader finds the tree.
+- **One caller:** a second `Take` throws `InvalidOperationException`.
 
 ## RegExp backends
 
@@ -60,7 +72,9 @@ The JIT needs dynamic code, so NativeAOT builds such as `Starling.Native` only i
 ## Host responsibilities
 
 - Implement `IModuleHost` to resolve and fetch modules. Implement `FetchBytesAsync` to allow bytes modules.
-- Return a task from `FetchSourceAsync` and `FetchBytesAsync` that completes without the runtime's thread. The loader starts the fetch of each statically imported module as soon as it has parsed the importer, so the fetches of a graph overlap. It then blocks the runtime's thread until every fetch of the graph has finished. A dynamic `import()` loads its graph the same way before it returns its promise. Parsing, linking and evaluation stay on the runtime's thread.
+- Return a task from `FetchSourceAsync` and `FetchBytesAsync` that completes without the runtime's thread. The loader starts the fetch of each statically imported module as soon as it has parsed the importer, so the fetches of a graph overlap. Each module parses and compiles in the background as soon as its fetch finishes.
+- A host with an event loop calls `ModuleLoader.RunCompletedFetches` as a task. `FetchCompleted` runs on the fetching thread when a fetch finishes, so the host can queue that task. The task parses the finished modules and starts the fetches they need. When nothing in a graph is left to fetch, the same task links and evaluates it. A dynamic `import()` returns its promise at once and settles from that task, so timers and other tasks run while its graph loads. `FetchScriptGraph` starts the graph of a module script, and `EvaluateScriptGraph` runs it once `ModuleScriptGraph.Loaded` completes. Linking and evaluation stay on the runtime's thread.
+- `LoadAndEvaluate` instead waits on the runtime's thread for each fetch, for a host without an event loop. It returns once the graph's jobs and the `import()` calls they make have settled.
 - A null fetch result is a `TypeError` for that import. The loader reports the first failed import in source order, and it does not remember a failed fetch. When one import fails, the loader may already have fetched other modules of the graph. It keeps those that loaded, and a later import uses them without a second fetch.
 - Honor the fetch `CancellationToken`. It fires when `JsRuntime.AbortToken` does, and the load then throws `OperationCanceledException`.
 - Apply specifier rules in `IModuleHost.Resolve`; the engine has none of its own. A null result is a `TypeError`. Page sessions resolve through the document's import maps, which inline `<script type="importmap">` elements supply. There, a bare specifier that no rule maps is a `TypeError` and is not fetched. `import.meta.resolve` is not implemented.

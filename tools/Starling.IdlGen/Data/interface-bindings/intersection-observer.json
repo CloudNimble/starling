@@ -5,5 +5,5 @@
   "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": ["IntersectionObserver.constructor", "IntersectionObserver.observe", "IntersectionObserver.root", "IntersectionObserver.thresholds", "IntersectionObserver.takeRecords", "IntersectionObserverEntry.constructor"],
-  "notImplemented": ["IntersectionObserver.scrollMargin", "IntersectionObserver.delay", "IntersectionObserver.trackVisibility"]
+  "notImplemented": ["IntersectionObserver.delay", "IntersectionObserver.trackVisibility"]
 }

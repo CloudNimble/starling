@@ -28,7 +28,7 @@ public static class HtmlKeyboard
     /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
     /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
     /// page for caret moves by line in an editing host, and is called only for them. <paramref name="dispatch"/>
-    /// fires the input events of an editing host, so that the host can run a microtask checkpoint after
+    /// fires <c>keypress</c> and the input events, so that the host can run a microtask checkpoint after
     /// each.</summary>
     public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
         Action<EventTarget, Event> dispatch)
@@ -39,14 +39,19 @@ public static class HtmlKeyboard
         ArgumentNullException.ThrowIfNull(caretLayout);
         ArgumentNullException.ThrowIfNull(dispatch);
         SpacePressed.Remove(document);
+        var key = keydown.Key;
+        var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
+        if (!command && key is not ("Control" or "Alt" or "Meta" or "AltGraph"))
+        {
+            HtmlFocus.NoteKeyboardInput(document);
+        }
+
         if (keydown.DefaultPrevented)
         {
             return;
         }
 
-        var key = keydown.Key;
         var element = target as Element;
-        var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
         switch (key)
         {
             case "Escape":
@@ -57,13 +62,18 @@ public static class HtmlKeyboard
                 return;
         }
 
-        if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey)
+        if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey && KeyboardKeys.IsCharacter(key))
         {
             HtmlAccessKeys.Trigger(document, key);
             return;
         }
 
-        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command))
+        if (element is not null && !command && HtmlControlKeys.Run(element, key))
+        {
+            return;
+        }
+
+        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, dispatch))
         {
             return;
         }
@@ -116,12 +126,44 @@ public static class HtmlKeyboard
     }
 
     // Editing and caret keys of a focused text control. Returns true when the key needs no further default.
-    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command)
+    // The engine has no platform, so word keys follow the modifier: Control moves and deletes as on Windows
+    // and Linux, and Alt as on macOS.
+    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Action<EventTarget, Event> dispatch)
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
-            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.Value(control).Length, "none");
+            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.EditText(control).Length, "none");
             return true;
+        }
+
+        // Control or Meta with Z undoes; with Shift+Z, or Control+Y, redoes.
+        if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && (keydown.Key is "z" or "Z" || (keydown.CtrlKey && keydown.Key is "y" or "Y"))
+            && control.OwnerDocument is { } document)
+        {
+            document.Editor.StepHistoryFromUser(control, undo: keydown.Key is "z" or "Z" && !keydown.ShiftKey, dispatch);
+            return true;
+        }
+
+        var extend = keydown.ShiftKey;
+        var ctrl = keydown.CtrlKey && !keydown.AltKey && !keydown.MetaKey;
+        var alt = keydown.AltKey && !keydown.CtrlKey && !keydown.MetaKey;
+        if (ctrl || alt)
+        {
+            switch (keydown.Key)
+            {
+                case "ArrowLeft":
+                    HtmlTextEditing.MoveCaret(control, CaretMove.WordStartBackward, extend);
+                    return true;
+                case "ArrowRight":
+                    HtmlTextEditing.MoveCaret(control, ctrl ? CaretMove.WordStartForward : CaretMove.WordEndForward, extend);
+                    return true;
+                case "Backspace":
+                    HtmlTextEditing.Edit(control, TextEdit.DeleteWordBackward, string.Empty, EditOrigin.User, dispatch);
+                    return true;
+                case "Delete":
+                    HtmlTextEditing.Edit(control, ctrl ? TextEdit.DeleteWordForward : TextEdit.DeleteWordForwardToEnd, string.Empty, EditOrigin.User, dispatch);
+                    return true;
+            }
         }
 
         if (command)
@@ -129,14 +171,17 @@ public static class HtmlKeyboard
             return false;
         }
 
-        var extend = keydown.ShiftKey;
         switch (keydown.Key)
         {
+            case "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown":
+                HtmlTextEditing.MoveCaretVertically(control, forward: keydown.Key is "ArrowDown" or "PageDown",
+                    page: keydown.Key is "PageUp" or "PageDown", extend);
+                return true;
             case "Backspace":
-                HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty);
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, EditOrigin.User, dispatch);
                 return true;
             case "Delete":
-                HtmlTextEditing.Edit(control, TextEdit.DeleteContentForward, string.Empty);
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentForward, string.Empty, EditOrigin.User, dispatch);
                 return true;
             case "ArrowLeft":
                 HtmlTextEditing.MoveCaret(control, CaretMove.Left, extend);
@@ -177,7 +222,7 @@ public static class HtmlKeyboard
     {
         var target = KeyTarget(document);
         var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View);
-        target.DispatchEvent(keypress);
+        dispatch(target, keypress);
         if (keypress.DefaultPrevented || KeyTarget(document) is not Element focused)
         {
             return;
@@ -194,13 +239,13 @@ public static class HtmlKeyboard
 
         if (keydown.Key != "Enter")
         {
-            HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key);
+            HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key, EditOrigin.User, dispatch);
             return;
         }
 
         if (focused.LocalName == "textarea")
         {
-            HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n");
+            HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n", EditOrigin.User, dispatch);
         }
         else if (HtmlFormControls.IsTextControl(focused))
         {

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting.Workers;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Url;
@@ -213,7 +214,7 @@ public static class WorkerBinding
         var nameValue = IdlMarshal.DictionaryMember(realm, options, "name");
         var name = nameValue.IsUndefined ? "" : IdlMarshal.ToDomString(realm, nameValue);
 
-        var baseUrl = WebSocketBinding.BaseUrl(realm, page.Document);
+        var baseUrl = page.Document.BaseUrl;
         var parsed = baseUrl is null ? UrlParser.Parse(text) : UrlParser.Parse(text, baseUrl);
         if (parsed.IsErr)
         {
@@ -229,6 +230,7 @@ public static class WorkerBinding
             CreatorPolicies = EnvironmentPolicies.ForRequest(realm, page.Document),
             CreatorLocalFiles = EnvironmentLocalFiles.Of(realm, page.Document),
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
+            SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared,
         };
         return () =>
         {

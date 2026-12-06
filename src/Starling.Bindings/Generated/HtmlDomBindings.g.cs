@@ -334,12 +334,7 @@ internal static partial class HtmlDomBindings
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "execCommand");
             IdlMarshal.RequireArguments(realm, args, 1, null, "execCommand");
-            var arg0 = IdlMarshal.RequireString(realm, args, 0, "execCommand", 1);
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? false : JsValue.ToBoolean(value1);
-            var value2 = IdlMarshal.Argument(args, 2);
-            var arg2 = value2.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value2);
-            return DocumentExecCommand(realm, self, thisValue.AsObject, arg0, arg1, arg2);
+            return DocumentExecCommand(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "queryCommandEnabled", 1, (thisValue, args) =>
         {
@@ -463,6 +458,11 @@ internal static partial class HtmlDomBindings
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getClientRects");
             return ElementGetClientRects(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getBoxQuads", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getBoxQuads");
+            return ElementGetBoxQuads(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "checkVisibility", 0, (thisValue, args) =>
         {
@@ -1255,7 +1255,7 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper);
 
-    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string @commandId, bool @showUI, string @value);
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsValue[] args);
 
     private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string @commandId);
 
@@ -1276,6 +1276,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
 

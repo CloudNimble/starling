@@ -9,6 +9,7 @@ using Starling.Dom;
 using Starling.Engine.Accessibility;
 using Starling.Html;
 using Starling.Js.Hosting;
+using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 using Starling.Paint;
@@ -28,6 +29,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly StarlingEngine _engine;
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
+    private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new();
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
@@ -41,7 +43,12 @@ public sealed partial class PageSession : IAsyncDisposable
     // What the current call's last navigation did with its response; null until a call loads one.
     private NavigationResult? _lastNavigation;
 
-    public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
+    /// <summary>Creates a session with no page loaded.</summary>
+    /// <param name="options">The viewport and render settings, or null for an 800 by 600 viewport.</param>
+    /// <param name="loggerFactory">Receives engine and page console logs.</param>
+    /// <param name="scriptCache">See the parameter of the same name on <see cref="StarlingEngine(ILoggerFactory?, Painter?, Func{StarlingHttpClient}?, ParsedSourceCache?)"/>.
+    /// Reloads and later pages of one session reuse its cache.</param>
+    public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null, ParsedSourceCache? scriptCache = null)
     {
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
@@ -56,8 +63,10 @@ public sealed partial class PageSession : IAsyncDisposable
             Languages = _options.Languages,
         });
         _http = NewClient();
+        _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
+        _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
-        _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
+        _engine = new StarlingEngine(_diagnostics, _painter, NewClient, scriptCache);
     }
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
@@ -74,10 +83,36 @@ public sealed partial class PageSession : IAsyncDisposable
         => NavigatingAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => NavigatingAsync(() => LoadAsync(_history.Fork(), null, null, ct), ct);
+        => NavigatingAsync(() => LoadAsync(_history.Fork(), userActivation: true, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
+
+    /// <summary>Shows or hides the page, as a browser does when its tab is shown or hidden. The page's
+    /// <c>document.visibilityState</c> follows, and a change fires <c>visibilitychange</c>. A document loaded
+    /// while the page is hidden starts hidden. Before the first navigation it sets the state the first page
+    /// loads with.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibility"/> is not a defined state.</exception>
+    public Task<PageState> SetVisibilityAsync(PageVisibility visibility, CancellationToken ct = default)
+    {
+        var state = visibility switch
+        {
+            PageVisibility.Visible => DocumentVisibilityState.Visible,
+            PageVisibility.Hidden => DocumentVisibilityState.Hidden,
+            _ => throw new ArgumentOutOfRangeException(nameof(visibility)),
+        };
+        return StateAsync(() =>
+        {
+            _options = _options with { Visibility = state };
+            if (_page?.Scripting is { } scripting)
+            {
+                scripting.UpdateVisibility(state);
+                RelayoutIfNeeded();
+            }
+
+            return State();
+        }, ct);
+    }
 
     /// <summary>
     /// Sets the viewport in CSS pixels and lays out the loaded page again. Before the first navigation it sets
@@ -115,6 +150,8 @@ public sealed partial class PageSession : IAsyncDisposable
             page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
+            RelayoutIfNeeded();
+            FixUpFocus();
             RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
@@ -155,7 +192,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {
-        var fetches = await ReadAsync(() => _page?.Scripting?.WhenFetchesSettle() ?? Task.CompletedTask, ct).ConfigureAwait(false);
+        var fetches = await ReadAsync(() => Task.WhenAll(_page?.Scripting?.WhenFetchesSettle() ?? Task.CompletedTask, _keepalive.WhenIdle()), ct)
+            .ConfigureAwait(false);
         await fetches.WaitAsync(ct).ConfigureAwait(false);
     }
 
@@ -172,7 +210,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         var pending = _history.Fork();
         pending.Go(delta);
-        return LoadAsync(pending, null, null, ct);
+        return LoadAsync(pending, userActivation: true, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
@@ -186,8 +224,8 @@ public sealed partial class PageSession : IAsyncDisposable
         }
 
         var pending = _history.Fork();
-        pending.Navigate(url);
-        return LoadAsync(pending, null, null, ct);
+        pending.Navigate(url, new DocumentRequest.Host());
+        return LoadAsync(pending, userActivation: true, ct);
     }
 
     /// <summary>When true, the session loads no navigation to another document that the page starts, including link
@@ -209,15 +247,19 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             case DocumentNavigationRequest.Load load:
                 var pending = _history.Fork();
-                _ = load.Replace ? pending.Replace(load.Url) : pending.Navigate(load.Url);
-                var post = load.Post is { } body ? new FormPost(body.Body, body.ContentType) : null;
-                return LoadAsync(pending, post, load.Initiator, ct);
-            case DocumentNavigationRequest.Reload:
-                return LoadAsync(_history.Fork(), null, null, ct);
+                var initiator = load.Initiator;
+                var documentRequest = new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
+                {
+                    Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
+                };
+                _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
+                return LoadAsync(pending, initiator.UserActivation, ct);
+            case DocumentNavigationRequest.Reload reload:
+                return LoadAsync(_history.Fork(), reload.UserActivation, ct);
             case DocumentNavigationRequest.Traverse traverse:
                 var target = _history.Fork();
                 target.Go(traverse.Delta);
-                return LoadAsync(target, null, null, ct);
+                return LoadAsync(target, traverse.UserActivation, ct);
             default:
                 throw new InvalidOperationException($"Unknown navigation request {request}.");
         }
@@ -258,11 +300,13 @@ public sealed partial class PageSession : IAsyncDisposable
         };
     }
 
-    // initiator is the document that started the navigation, or null for the host, a reload or a traversal.
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, FormPost? post,
-        NavigationInitiator? initiator, CancellationToken ct)
+    // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
+    // and a traversal all send the request the entry keeps. userActivation is true when the user started the load.
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, bool userActivation,
+        CancellationToken ct)
     {
         var url = pending.Reload();
+        var request = pending.CurrentEntry.Request;
         LaidOutPage? firstPaint = null;
         LaidOutPage? loaded = null;
         var outgoing = _page;
@@ -297,7 +341,7 @@ public sealed partial class PageSession : IAsyncDisposable
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.NavigateDocumentAsync(url, post, initiator, options, _http, page => firstPaint = page, navigation.Token)
+            var result = await _engine.NavigateDocumentAsync(url, request, userActivation, options, _http, page => firstPaint = page, navigation.Token)
                 .ConfigureAwait(false);
             if (result.IsErr)
             {
@@ -406,7 +450,6 @@ public sealed partial class PageSession : IAsyncDisposable
         old.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = old.Style.InteractionContext?.HoveredElement,
-            FocusedElement = old.Document.FocusedElement,
         };
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
@@ -530,6 +573,8 @@ public sealed partial class PageSession : IAsyncDisposable
             try
             {
                 _page?.Dispose();
+                // Beacons and keepalive fetches outlive the page, as they outlive a closed browser tab.
+                await _keepalive.WhenIdle().ConfigureAwait(false);
             }
             finally
             {
@@ -558,3 +603,11 @@ public sealed record PageState(string? Url, string? Title, ViewportSize Viewport
 }
 
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);
+
+/// <summary>Whether the host shows the page, which <c>document.visibilityState</c> reports.</summary>
+public enum PageVisibility
+{
+    Unset = 0,
+    Visible,
+    Hidden,
+}

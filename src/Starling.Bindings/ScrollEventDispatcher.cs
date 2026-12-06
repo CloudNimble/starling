@@ -28,12 +28,6 @@ public static class ScrollEventDispatcher
     /// method never re-reads the store. Returns the number of scroll events
     /// dispatched.
     /// </summary>
-    /// <remarks>
-    /// The host event path stops at the Document (the window is a separate
-    /// host EventTarget outside the node tree), so the document's bubble to
-    /// window is modelled the same way <c>WindowBinding.FireDomContentLoaded</c>
-    /// models it: a sibling event on the window host target.
-    /// </remarks>
     public static int Dispatch(
         JsRealm realm, Document document, IReadOnlyList<Element> scrolledElements, bool documentScrolled)
     {
@@ -55,14 +49,6 @@ public static class ScrollEventDispatcher
             var ev = new Event("scroll", new EventInit(Bubbles: true, Cancelable: false));
             ev.IsTrusted = true;
             document.DispatchEvent(ev);
-
-            var windowTarget = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
-            if (windowTarget is not null)
-            {
-                var wev = new Event("scroll", new EventInit(Bubbles: false, Cancelable: false));
-                wev.IsTrusted = true;
-                windowTarget.DispatchEvent(wev);
-            }
             count++;
         }
 

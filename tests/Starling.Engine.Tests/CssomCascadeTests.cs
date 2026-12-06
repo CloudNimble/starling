@@ -118,6 +118,29 @@ public sealed class CssomCascadeTests
             "false|false rgb(0, 128, 0)|true true rgb(0, 0, 0) false|false rgb(0, 128, 0)|rgb(0, 0, 255) true|true rgb(0, 128, 0)");
     }
 
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#invalid-at-computed-value-time", section: "3.2")]
+    [SpecFact]
+    public async Task Get_computed_style_serializes_values_computed_after_substitution()
+    {
+        const string Html = """
+            <!doctype html><html><head><style>
+            #d { --m: bogus; --ok: screen; --w: 3px; mix-blend-mode: var(--m); isolation: var(--missing, isolate); border-top: var(--w) solid var(--c, rgb(1, 2, 3)); }
+            #e { mix-blend-mode: var(--ok); }
+            </style></head>
+            <body><div id="d"><p id="e"></p></div><p id="out">?</p>
+            <script>
+                var d = getComputedStyle(document.getElementById('d'));
+                var e = getComputedStyle(document.getElementById('e'));
+                document.getElementById('out').textContent =
+                    [d.mixBlendMode, d.isolation, d.borderTopWidth, d.borderTopStyle, d.borderTopColor, e.mixBlendMode].join('|');
+            </script></body></html>
+            """;
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, Html);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be("normal|isolate|3px|solid|rgb(1, 2, 3)|screen");
+    }
+
     [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
     [SpecFact]
     public async Task Github_constructed_sheet_snippets_run_and_the_adopted_rule_paints()

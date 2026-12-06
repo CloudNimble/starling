@@ -213,10 +213,20 @@ internal sealed class InlineLayout
                     var start = metrics.Padding.Left + metrics.Border.Left;
                     cursorX += start;
                     pendingStartEdge += start;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right);
+                    }
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    cursorX += metrics.Padding.Right + metrics.Border.Right;
+                    var end = metrics.Padding.Right + metrics.Border.Right;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                    }
+
+                    cursorX += end;
                     edge.Box.EndEdgeX = cursorX;
                     endEdges.Add((edge.Box, fragments.Count));
                 }
@@ -243,6 +253,7 @@ internal sealed class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case AtomicRun atomic:
                     LayoutAtomic(atomic.Box, availableWidth, lineHeight,
@@ -253,6 +264,7 @@ internal sealed class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case LineBreakRun:
                     // <br>: a forced line break. Close the current line and
@@ -261,6 +273,7 @@ internal sealed class InlineLayout
                     cursorX = LineLeft;
                     firstLine = false;
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
             }
 
@@ -359,6 +372,7 @@ internal sealed class InlineLayout
                 cursorX = LineLeft;
                 firstLine = false;
                 pendingStartEdge = 0;
+                _lineStates.Peek().PlaceContent();
                 openWords = null;
             }
 
@@ -486,6 +500,7 @@ internal sealed class InlineLayout
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
             cursorX += spaceWidth;
             pendingStartEdge = 0;
+            _lineStates.Peek().PlaceContent();
             return;
         }
 
@@ -545,6 +560,7 @@ internal sealed class InlineLayout
         }
 
         pendingStartEdge = 0;
+        _lineStates.Peek().PlaceContent();
         if (ws.Wrap && breakMode != BreakMode.None && width > LineRight - LineLeft && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
@@ -1049,6 +1065,16 @@ internal sealed class InlineLayout
         ref double cursorY,
         ref double currentLineHeight)
     {
+        if (box is MarkerBox marker)
+        {
+            var (markerWidth, markerHeight, margin) = InsideMarkerGeometry(marker);
+            box.Margin = margin;
+            box.Padding = Edges.Zero;
+            box.Border = Edges.Zero;
+            PlaceAtomic(box, markerWidth, markerHeight, placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight, strutLineHeight);
+            return;
+        }
+
         ResolveAtomicBoxModel(box, availableWidth);
 
         // CSS 2.1 §10.3.9: shrink-to-fit is
@@ -1203,6 +1229,20 @@ internal sealed class InlineLayout
             PlaceControlTextLine(box, contentHeight);
         }
 
+        PlaceAtomic(box, contentWidth, contentHeight, placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight, strutLineHeight);
+    }
+
+    /// <summary>Places a laid-out atomic inline with the given content size on the current line.</summary>
+    private void PlaceAtomic(
+        InlineBox box,
+        double contentWidth,
+        double contentHeight,
+        List<InlineBox> placedAtomics,
+        ref double cursorX,
+        ref double cursorY,
+        ref double currentLineHeight,
+        double strutLineHeight)
+    {
         var outerWidth = contentWidth + box.Padding.Horizontal + box.Border.Horizontal;
         var outerHeight = contentHeight + box.Padding.Vertical + box.Border.Vertical;
 
@@ -1325,11 +1365,29 @@ internal sealed class InlineLayout
         double width = 0;
         double height = 0;
 
+        var textControl = box.Element is { } control && HtmlFormControls.IsTextControl(control);
         foreach (var child in box.Children)
         {
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
+                if (textControl && !tb.IsPlaceholder)
+                {
+                    // A text control's value keeps every character, one fragment character per value
+                    // character, so caret and selection offsets index the fragment directly.
+                    var value = TextTransformer.Apply(PreserveControlWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                    if (value.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var shaped = _measurer.Shape(value, fontSize, spec);
+                    tb.Fragments.Add(new TextFragment(value, width, 0, shaped.Advance, fontSize, baseline, shaped));
+                    width += shaped.Advance;
+                    height = Math.Max(height, fontSize);
+                    continue;
+                }
+
                 var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
                 if (text.Length == 0)
                 {
@@ -1959,6 +2017,40 @@ internal sealed class InlineLayout
 
         public double Right { get; private set; } = width;
 
+        /// <summary>
+        /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start
+        /// edges of open cloned boxes that begin the current line, and the end
+        /// edges every line of an open cloned box keeps room for.
+        /// </summary>
+        public double CloneStart { get; private set; }
+
+        public double CloneEnd { get; private set; }
+
+        // The start edges of open cloned boxes, and the part of them placed
+        // since the last word, which moves with that word when it wraps.
+        private double _openCloneStart;
+        private double _pendingCloneStart;
+
+        public void OpenClone(double start, double end)
+        {
+            _openCloneStart += start;
+            _pendingCloneStart += start;
+            CloneEnd += end;
+        }
+
+        public void CloseClone(double start, double end)
+        {
+            _openCloneStart -= start;
+            _pendingCloneStart = Math.Max(0, _pendingCloneStart - start);
+            CloneEnd -= end;
+        }
+
+        /// <summary>Content was placed: the open start edges stay on this line.</summary>
+        public void PlaceContent() => _pendingCloneStart = 0;
+
+        /// <summary>A new line starts with the edges of the cloned boxes still open.</summary>
+        public void StartLine() => CloneStart = _openCloneStart - _pendingCloneStart;
+
         /// <summary>Floats that did not fit on the current line. They go
         /// below it (CSS 2.2 §9.5.1).</summary>
         public List<Box.Box> PendingFloats { get; } = [];
@@ -1986,9 +2078,9 @@ internal sealed class InlineLayout
         }
     }
 
-    private double LineLeft => _lineStates.Peek().Left;
+    private double LineLeft => _lineStates.Peek() is var line ? line.Left + line.CloneStart : 0;
 
-    private double LineRight => _lineStates.Peek().Right;
+    private double LineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
 
     /// <summary>
     /// CSS 2.2 §9.5: moves an empty line down past floats until content
@@ -2118,6 +2210,7 @@ internal sealed class InlineLayout
         currentLineHeight = nextLineHeight;
         line.PlacePendingFloats(cursorY);
         line.FitEdges(cursorY);
+        line.StartLine();
     }
 
     /// <summary>The index of the line that holds content at <paramref name="y"/>.</summary>
@@ -2369,7 +2462,7 @@ internal sealed class InlineLayout
                 continue;
             }
 
-            if (Block.BlockLayout.IsOutOfFlow(child.Style))
+            if (Block.BlockLayout.IsOutOfFlow(child.Style) || child is MarkerBox { Position: MarkerPosition.Outside })
             {
                 continue;
             }
@@ -2387,6 +2480,109 @@ internal sealed class InlineLayout
 
         baseline = 0;
         return false;
+    }
+
+    // Chrome's marker geometry (LayoutNG list_marker.cc): the padding between
+    // an outside marker and the content edge, and a symbol's size from the
+    // marker font's rounded ascent.
+    private const double MarkerPadding = 7;
+
+    private (double Ascent, double Offset, double Bullet) SymbolMetrics(double fontSize, FontSpec spec)
+    {
+        var ascent = Math.Round(_measurer.Baseline(fontSize, spec), MidpointRounding.AwayFromZero);
+        var offset = Math.Floor(ascent * 2 / 3);
+        return (ascent, offset, Math.Floor((offset + 1) / 2));
+    }
+
+    /// <summary>
+    /// The content size and margins of an inside shape or image marker, an
+    /// atomic inline whose bottom margin edge sits on the baseline. A
+    /// symbol's box starts 1px before the line, draws 1px in and is followed
+    /// by a 1em gap; an image is followed by the marker padding.
+    /// </summary>
+    private (double Width, double Height, Edges Margin) InsideMarkerGeometry(MarkerBox marker)
+    {
+        var fontSize = ResolveFontSize(marker.Style);
+        var spec = ResolveFontSpec(marker.Style);
+        switch (marker.Content)
+        {
+            case MarkerContent.Symbol:
+                {
+                    var (ascent, offset, bullet) = SymbolMetrics(fontSize, spec);
+                    var below = ascent - Math.Floor(3 * (ascent - offset) / 2) - bullet;
+                    return (bullet, bullet, new Edges(0, 1 + fontSize, below, 0));
+                }
+
+            case MarkerContent.Image image:
+                return (image.Width, image.Height, new Edges(0, MarkerPadding, 0, 0));
+            case MarkerContent.Gradient gradient:
+                return (gradient.Size, gradient.Size, new Edges(0, MarkerPadding, 0, 0));
+            default:
+                return (0, 0, Edges.Zero);
+        }
+    }
+
+    /// <summary>
+    /// Places outside <paramref name="marker"/> before the content edge of
+    /// <paramref name="item"/> on the baseline of its first line. The marker's
+    /// parent box has its content box at (<paramref name="parentX"/>,
+    /// <paramref name="parentY"/>) in the item's content box. Returns the
+    /// content height the marker needs when the item has no line of its
+    /// own, else 0.
+    /// </summary>
+    internal double PlaceOutsideMarker(Box.Box item, MarkerBox marker, double parentX, double parentY)
+    {
+        var fontSize = ResolveFontSize(marker.Style);
+        var spec = ResolveFontSpec(marker.Style);
+        var ascent = _measurer.Baseline(fontSize, spec);
+        var hasLine = TryFindBaseline(item, 0, last: false, out var baseline);
+        double minHeight = 0;
+        if (!hasLine)
+        {
+            var lineHeight = ResolveLineHeight(marker.Style, fontSize, spec);
+            baseline = HalfLeading(lineHeight, fontSize, spec) + ascent;
+            minHeight = lineHeight;
+        }
+
+        Rect frame;
+        switch (marker.Content)
+        {
+            case MarkerContent.Symbol:
+                {
+                    var (roundedAscent, offset, bullet) = SymbolMetrics(fontSize, spec);
+                    var top = baseline - roundedAscent + Math.Floor(3 * (roundedAscent - offset) / 2);
+                    frame = new Rect(-(offset + MarkerPadding), top, bullet, bullet);
+                    break;
+                }
+
+            case MarkerContent.Text text:
+                {
+                    var shaped = _measurer.Shape(text.Value, fontSize, spec);
+                    var width = _measurer.MeasureWidth(text.Value, fontSize, spec);
+                    var height = _measurer.NormalLineHeight(fontSize, spec);
+                    var label = marker.Label!;
+                    label.Fragments.Clear();
+                    label.Fragments.Add(new TextFragment(text.Value, 0, 0, width, height, ascent, shaped));
+                    frame = new Rect(-width, baseline - ascent, width, height);
+                    break;
+                }
+
+            case MarkerContent.Image image:
+                frame = new Rect(-(image.Width + MarkerPadding), baseline - image.Height, image.Width, image.Height);
+                break;
+            case MarkerContent.Gradient gradient:
+                frame = new Rect(-(gradient.Size + MarkerPadding), baseline - gradient.Size, gradient.Size, gradient.Size);
+                break;
+            default:
+                frame = default;
+                break;
+        }
+
+        marker.Margin = Edges.Zero;
+        marker.Padding = Edges.Zero;
+        marker.Border = Edges.Zero;
+        marker.Frame = frame with { X = frame.X - parentX, Y = frame.Y - parentY };
+        return minHeight;
     }
 
     private static bool ClipsOverflow(ComputedStyle? style)
@@ -2851,6 +3047,12 @@ internal sealed class InlineLayout
     {
         foreach (var child in box.Children)
         {
+            // Block layout places an outside marker.
+            if (child is MarkerBox { Position: MarkerPosition.Outside })
+            {
+                continue;
+            }
+
             // A text box shares its parent's style, so only the parent can be
             // out of flow.
             var outOfFlow = child is not TextBox && Block.BlockLayout.IsOutOfFlow(child.Style);
@@ -2965,6 +3167,18 @@ internal sealed class InlineLayout
         }
         return false;
     }
+
+    // Text controls lay out on one line, so each line break or tab shows as one space.
+    private static string PreserveControlWhitespace(string text)
+        => text.AsSpan().IndexOfAny('\n', '\r', '\t') < 0
+            ? text
+            : string.Create(text.Length, text, static (span, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    span[i] = source[i] is '\n' or '\r' or '\t' ? ' ' : source[i];
+                }
+            });
 
     private static string NormalizeWhitespace(string text)
     {

@@ -157,13 +157,17 @@ public static class HtmlPopover
         HideAllUntil(TopmostPopoverAncestor(element, popovers, invoker: null) is { } ancestor ? ancestor : document, fireEvents: true, focusPrevious: false);
     }
 
-    /// <summary>Queues an element task on the document's task queue.</summary>
-    internal static void QueueTask(Document document, Action task)
+    /// <summary>Queues an element task on the document's task queue. Returns false, and drops the task, when the
+    /// document has no task queue.</summary>
+    internal static bool QueueTask(Document document, Action task)
     {
-        if (Documents.TryGetValue(document, out var popovers))
+        if (Documents.TryGetValue(document, out var popovers) && popovers.QueueTask is { } queue)
         {
-            popovers.QueueTask?.Invoke(task);
+            queue(task);
+            return true;
         }
+
+        return false;
     }
 
     /// <summary>The popover attribute changed: a showing popover whose state

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using System.Numerics;
 using System.Xml;
@@ -65,7 +66,10 @@ public static class SvgImageDecoder
     public static DecodedImage Decode(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
         => DecodeText(DecodeText(utf8), currentColor);
 
-    /// <summary>Decode from an already-decoded SVG source string.</summary>
+    /// <summary>
+    /// Decode from an already-decoded SVG source string. The result carries a
+    /// <see cref="VectorImageSource"/> that redraws the document at any size.
+    /// </summary>
     public static DecodedImage DecodeText(string svg, CssColor? currentColor = null)
     {
         var root = ParseRoot(svg);
@@ -74,6 +78,8 @@ public static class SvgImageDecoder
         ViewBox? viewBox = ParseViewBox(Attr(root, "viewBox"));
         float? widthAttr = ParseLength(Attr(root, "width"));
         float? heightAttr = ParseLength(Attr(root, "height"));
+        float? naturalW = Positive(widthAttr);
+        float? naturalH = Positive(heightAttr);
 
         float intrinsicW = widthAttr ?? viewBox?.Width ?? DefaultDimension;
         float intrinsicH = heightAttr ?? viewBox?.Height ?? DefaultDimension;
@@ -81,6 +87,22 @@ public static class SvgImageDecoder
         int pxW = Math.Clamp((int)MathF.Ceiling(intrinsicW <= 0 ? DefaultDimension : intrinsicW), 1, MaxDimension);
         int pxH = Math.Clamp((int)MathF.Ceiling(intrinsicH <= 0 ? DefaultDimension : intrinsicH), 1, MaxDimension);
 
+        // [Spec] SVG 2 §8.2 and CSS Images 3 §5.1: width and height give the
+        // natural size; without both, a viewBox gives the natural ratio.
+        double? ratio = naturalW is { } w && naturalH is { } h ? w / (double)h
+            : viewBox is { Width: > 0, Height: > 0 } box ? box.Width / (double)box.Height
+            : null;
+        var vector = new VectorImageSource(naturalW, naturalH, ratio,
+            (width, height) => Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor,
+                Math.Clamp(width, 1, MaxDimension), Math.Clamp(height, 1, MaxDimension), vector: null));
+        return Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor, pxW, pxH, vector);
+    }
+
+    private static float? Positive(float? length) => length is > 0 and < float.PositiveInfinity ? length : null;
+
+    private static DecodedImage Rasterize(XElement root, ViewBox? viewBox, float intrinsicW, float intrinsicH, CssColor? currentColor,
+        int pxW, int pxH, VectorImageSource? vector)
+    {
         // Map the viewBox into the viewport. preserveAspectRatio defaults to
         // "xMidYMid meet": a uniform scale that fits, then centering.
         Matrix3x2 viewportTransform = Matrix3x2.Identity;
@@ -138,7 +160,7 @@ public static class SvgImageDecoder
 
         var buffer = new byte[checked(pxW * pxH * 4)];
         image.CopyPixelDataTo(buffer);
-        return DecodedImage.FromBuffer(pxW, pxH, buffer);
+        return vector is null ? DecodedImage.FromBuffer(pxW, pxH, buffer) : DecodedImage.FromVector(pxW, pxH, buffer, vector);
     }
 
     /// <summary>
@@ -234,10 +256,8 @@ public static class SvgImageDecoder
 
         // Compose this element's local transform onto the inherited one. SVG
         // applies the local transform first to a point, so for row-vector
-        // matrices (point * M) the composition is local * parent. transform-origin
-        // (when present) pivots that local transform about the given point.
-        var localTransform = ApplyTransformOrigin(SvgTransform.Parse(Attr(el, "transform")), el);
-        var transform = localTransform * parentTransform;
+        // matrices (point * M) the composition is local * parent.
+        var transform = LocalTransform(el, ctx) * parentTransform;
 
         // clip-path="url(#id)": restrict this element and its subtree to the
         // referenced <clipPath> geometry (intersected with any enclosing clip).
@@ -484,30 +504,124 @@ public static class SvgImageDecoder
     /// around the given point rather than the user-space origin. Only length
     /// origins (numbers / <c>px</c>) are honoured; keywords are ignored.
     /// </summary>
-    private static Matrix3x2 ApplyTransformOrigin(Matrix3x2 local, XElement el)
+    /// <summary>
+    /// CSS Transforms 1 §7: the element's local transform. A <c>transform</c>
+    /// declaration in the style attribute overrides the <c>transform</c>
+    /// attribute, and <c>none</c> removes it. Either applies about
+    /// <c>transform-origin</c>, which defaults to 0 0 for SVG elements, within
+    /// the <c>transform-box</c> reference box.
+    /// </summary>
+    private static Matrix3x2 LocalTransform(XElement el, SvgRenderContext ctx)
     {
-        var raw = ReadInlineProperty(el, "transform-origin");
-        if (raw is null)
+        var css = SvgElementTransform.ParseValue(ReadStyleDeclaration(el, "transform"));
+        if (css is not null && TransformParser.IsNone(css))
         {
-            return local;
+            return Matrix3x2.Identity;
         }
 
-        var parts = raw.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0)
+        RectangleF? reference = null;
+        TransformMatrix local;
+        if (css is not null && TransformParser.TryParseList(css, out var list))
         {
-            return local;
+            reference = ReferenceBox(el, ctx);
+            local = list.ToMatrix(new TransformContext(reference.Value.Width, reference.Value.Height));
+        }
+        else
+        {
+            local = SvgElementTransform.ParseAttribute(Attr(el, "transform"));
         }
 
-        float? ox = ParseLength(parts[0]);
-        float? oy = parts.Length > 1 ? ParseLength(parts[1]) : 0f;
-        if (ox is null || oy is null)
+        if (local.IsIdentity)
         {
-            return local;
+            return Matrix3x2.Identity;
         }
 
-        return Matrix3x2.CreateTranslation(-ox.Value, -oy.Value)
-             * local
-             * Matrix3x2.CreateTranslation(ox.Value, oy.Value);
+        var box = reference ?? ReferenceBox(el, ctx);
+        var origin = SvgElementTransform.ParseValue(ReadInlineProperty(el, "transform-origin"));
+        var (originX, originY, _) = origin is null ? (0d, 0d, 0d) : TransformOrigin.Resolve(origin, box.Width, box.Height);
+        return SvgElementTransform.About(local, box.X + originX, box.Y + originY);
+    }
+
+    /// <summary>
+    /// The <c>transform-box</c> reference box in user space: the nearest
+    /// viewport for <c>view-box</c>, the initial value, and the object
+    /// bounding box for the other values. The stroke boxes use the object
+    /// bounding box without the stroke.
+    /// </summary>
+    private static RectangleF ReferenceBox(XElement el, SvgRenderContext ctx)
+        => ReadInlineProperty(el, "transform-box")?.Trim().ToLowerInvariant() is "fill-box" or "content-box" or "stroke-box" or "border-box"
+            ? ObjectBoundingBox(el, ctx, depth: 0) ?? RectangleF.Empty
+            : new RectangleF(0, 0, ctx.Viewport.X, ctx.Viewport.Y);
+
+    /// <summary>
+    /// SVG 2 §8.10 object bounding box: a shape's geometry bounds, or for a
+    /// container the union of its children's boxes after their transforms.
+    /// Null when nothing has geometry.
+    /// </summary>
+    private static RectangleF? ObjectBoundingBox(XElement el, SvgRenderContext ctx, int depth)
+    {
+        if (GetShapePath(el, ctx) is { } path)
+        {
+            return GetPathBounds(path);
+        }
+
+        if (depth > MaxBoundingBoxDepth || el.Name.LocalName is not ("g" or "a" or "svg" or "switch"))
+        {
+            return null;
+        }
+
+        RectangleF? union = null;
+        foreach (var child in el.Elements())
+        {
+            if (ObjectBoundingBox(child, ctx, depth + 1) is not { } bounds)
+            {
+                continue;
+            }
+
+            var mapped = TransformBounds(bounds, LocalTransform(child, ctx));
+            union = union is { } u ? RectangleF.Union(u, mapped) : mapped;
+        }
+
+        return union;
+    }
+
+    private const int MaxBoundingBoxDepth = 64;
+
+    private static RectangleF TransformBounds(RectangleF bounds, Matrix3x2 transform)
+    {
+        if (transform.IsIdentity)
+        {
+            return bounds;
+        }
+
+        var a = Vector2.Transform(new Vector2(bounds.Left, bounds.Top), transform);
+        var b = Vector2.Transform(new Vector2(bounds.Right, bounds.Top), transform);
+        var c = Vector2.Transform(new Vector2(bounds.Left, bounds.Bottom), transform);
+        var d = Vector2.Transform(new Vector2(bounds.Right, bounds.Bottom), transform);
+        var min = Vector2.Min(Vector2.Min(a, b), Vector2.Min(c, d));
+        var max = Vector2.Max(Vector2.Max(a, b), Vector2.Max(c, d));
+        return RectangleF.FromLTRB(min.X, min.Y, max.X, max.Y);
+    }
+
+    /// <summary>A declaration from the element's style attribute only, or null.</summary>
+    private static string? ReadStyleDeclaration(XElement el, string property)
+    {
+        var styleStr = Attr(el, "style");
+        if (styleStr is null)
+        {
+            return null;
+        }
+
+        foreach (var decl in styleStr.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = decl.IndexOf(':');
+            if (colon > 0 && decl.AsSpan(0, colon).Trim().Equals(property, StringComparison.OrdinalIgnoreCase))
+            {
+                return decl[(colon + 1)..].Trim();
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -515,26 +629,7 @@ public static class SvgImageDecoder
     /// back to a presentation attribute of the same name. Returns null if absent.
     /// </summary>
     private static string? ReadInlineProperty(XElement el, string property)
-    {
-        var styleStr = Attr(el, "style");
-        if (styleStr is not null)
-        {
-            foreach (var decl in styleStr.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                int colon = decl.IndexOf(':');
-                if (colon <= 0)
-                {
-                    continue;
-                }
-
-                if (decl.AsSpan(0, colon).Trim().Equals(property, StringComparison.OrdinalIgnoreCase))
-                {
-                    return decl[(colon + 1)..].Trim();
-                }
-            }
-        }
-        return Attr(el, property);
-    }
+        => ReadStyleDeclaration(el, property) ?? Attr(el, property);
 
     /// <summary>Parse a <c>url(#id)</c> reference into its fragment id, or null.</summary>
     private static string? ParseUrlRef(string? value)
@@ -596,7 +691,7 @@ public static class SvgImageDecoder
                 continue;
             }
 
-            var childT = SvgTransform.Parse(Attr(child, "transform"));
+            var childT = LocalTransform(child, ctx);
             if (childT != Matrix3x2.Identity)
             {
                 p = p.Transform(To4x4(childT));
@@ -1531,7 +1626,7 @@ public static class SvgImageDecoder
 
         // gradientTransform: an additional user-space transform for the gradient
         // coordinate system. We compose it onto the element transform.
-        var gradTransform = SvgTransform.Parse(GAttr(gradEl, "gradientTransform", ctx));
+        var gradTransform = SvgElementTransform.About(SvgElementTransform.ParseAttribute(GAttr(gradEl, "gradientTransform", ctx)), 0, 0);
 
         // Compute the element bounding box in user space (before element transform).
         RectangleF bbox = GetPathBounds(path);

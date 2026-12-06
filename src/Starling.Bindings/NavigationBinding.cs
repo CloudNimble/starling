@@ -582,10 +582,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // A navigation this document starts from its own links, forms, refresh or navigation API has its origin as initiator.
     private Url.Origin OwnOrigin => WindowProxies.OriginOf(Realm);
 
-    public string? Resolve(string url) =>
-        UrlParser.Parse(History.Reload()) is { IsOk: true } current && UrlParser.Parse(url, current.Value) is { IsOk: true } resolved
-            ? resolved.Value.ToString()
-            : null;
+    // Links, refresh and the navigation API all parse against the document base URL.
+    public string? Resolve(string url) => Document.ResolveUrl(url)?.ToString();
 
     // ---- Entry points ------------------------------------------------------------
 
@@ -754,7 +752,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     {
         var proceed = FirePushReplaceReload(NavigationType.Reload, History.Reload(), false, involvement, null, null,
             navigationState ?? History.CurrentEntry.NavigationState, null, tracker);
-        return proceed ? RequestDocument(new DocumentNavigationRequest.Reload()) : NavigationOutcome.Handled;
+        return proceed ? RequestDocument(new DocumentNavigationRequest.Reload(involvement is UserInvolvement.Activation)) : NavigationOutcome.Handled;
     }
 
     /// <summary>Following a hyperlink. Returns false when the host should load another document.</summary>
@@ -786,7 +784,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
-        if (FormNavigation.Build(form, submitter, History.Reload()) is not { } target)
+        if (FormNavigation.Build(form, submitter) is not { } target)
         {
             return false;
         }
@@ -914,7 +912,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             // The host's own back and forward controls load the document themselves.
             return involvement != UserInvolvement.BrowserUI
-                && RequestDocument(new DocumentNavigationRequest.Traverse(delta)) == NavigationOutcome.Handled;
+                && RequestDocument(new DocumentNavigationRequest.Traverse(delta, involvement is UserInvolvement.Activation)) == NavigationOutcome.Handled;
         }
 
         ApplySameDocumentTraversal(target);
@@ -1327,7 +1325,14 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         // Focusing the body element, which is not focusable, focuses the viewport instead.
-        Document.FocusedElement = autofocus;
+        if (autofocus is not null && HtmlFocus.IsFocusable(autofocus))
+        {
+            autofocus.Focus(default);
+        }
+        else
+        {
+            HtmlFocus.FocusViewport(Document);
+        }
     }
 
     // HTML "process scroll behavior". Starling keeps no scroll position in session history
@@ -1619,14 +1624,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         // A frame window has no task queue of its own; its tasks run on its ancestor's loop.
-        if (WindowEventLoop.For(Realm) is { } loop)
-        {
-            loop.Post(() => Run(task));
-        }
-        else
-        {
-            Realm.Microtasks.Enqueue(() => Run(task));
-        }
+        WindowEventLoop.Post(Realm, () => Run(task));
     }
 
     private SessionHistoryEntry? ClosestEntryWithKey(string key)

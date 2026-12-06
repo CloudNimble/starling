@@ -12,6 +12,10 @@ public static class UaStyleSheet
           display: block;
         }
 
+        /* CSS Transforms 1 §15: an SVG element inside an svg transforms about
+           its user-space origin. */
+        svg * { transform-origin: 0 0; }
+
         /* WHATWG HTML §15.3.8 "Tables". */
         table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }
         caption { display: table-caption; text-align: center; }
@@ -113,6 +117,7 @@ public static class UaStyleSheet
         dd { margin-left: 40px; }
         dir, menu, ol, ul { padding-left: 40px; }
         ol { list-style-type: decimal; }
+        dir, menu, ol, ul { counter-reset: list-item; }
         dir, menu, ul { list-style-type: disc; }
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
@@ -167,6 +172,8 @@ public static class UaStyleSheet
         center { display: block; text-align: center; }
         font { display: inline; }
         nobr { white-space: nowrap; }
+        /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
+        [contenteditable="plaintext-only" i] { white-space: pre-wrap; }
         tt, code, kbd, samp { font-family: monospace; }
 
         /* Form controls. Real browsers render these as platform-native widgets;

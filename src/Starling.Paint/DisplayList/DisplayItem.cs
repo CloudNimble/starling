@@ -79,14 +79,30 @@ public sealed record PopTransform : DisplayItem
 }
 
 /// <summary>
-/// Opens a group painted on a plane that <paramref name="Matrix"/> maps with
-/// perspective, so no 2D matrix can draw it. The backend renders the items up
+/// Opens a group painted on a plane that <paramref name="Matrix"/> maps in
+/// 3D, so no 2D matrix can draw it. The backend renders the items up
 /// to the matching <see cref="PopPlane"/> flat into a layer covering
 /// <paramref name="Bounds"/> and the items' painted extent, then warps the
 /// layer onto the canvas through <c>current × Matrix</c>. Points behind the
 /// viewer paint nothing.
 /// </summary>
-public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem;
+public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem
+{
+    /// <summary>The part of the plane to paint, in the items' coordinates; null paints all of it.</summary>
+    public PlaneClip? Clip { get; init; }
+
+    /// <summary>
+    /// The plane this group is a piece of. Pieces with the same layer hold
+    /// the same items, so a render rasterizes them once; null when the group
+    /// is the whole plane.
+    /// </summary>
+    public PlaneLayer? Layer { get; init; }
+}
+
+/// <summary>Identifies one plane whose pieces share a rendered layer.</summary>
+public sealed class PlaneLayer
+{
+}
 
 /// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
 public sealed record PopPlane : DisplayItem
@@ -131,6 +147,23 @@ public sealed record PopClip : DisplayItem
 /// what is already painted with source-over.
 /// </summary>
 public sealed record DrawBackgroundLayer(Rect PaintingArea, CornerRadii Radii, BackgroundTileImage Image, BackgroundTiling Tiling) : DisplayItem;
+
+/// <summary>
+/// A border image (CSS Backgrounds 3 §6): each of up to nine
+/// <see cref="Regions"/> is filled with tiles that show one slice of
+/// <see cref="Image"/>. <see cref="ImageWidth"/> and <see cref="ImageHeight"/>
+/// are the image's size in CSS px, the units of each region's slice; a
+/// gradient is drawn at that size. <see cref="Bounds"/> is the border image
+/// area, which the outset can extend past the border box.
+/// </summary>
+public sealed record DrawBorderImage(Rect Bounds, BackgroundTileImage Image, double ImageWidth, double ImageHeight, IReadOnlyList<BorderImageRegion> Regions) : DisplayItem;
+
+/// <summary>
+/// One border image region: <see cref="Area"/> in page CSS px, filled with
+/// tiles placed per <see cref="Tiling"/>, each showing the part
+/// <see cref="Slice"/> of the image.
+/// </summary>
+public readonly record struct BorderImageRegion(Rect Area, Rect Slice, BackgroundTiling Tiling);
 
 /// <summary>The image one background tile shows, stretched to the tile size.</summary>
 public abstract record BackgroundTileImage
@@ -384,47 +417,10 @@ public readonly record struct ClipGlyphRun(
     FontSpec Font,
     ShapedRun? Shaped);
 
-/// <summary>
-/// Paints a box's background (a <see cref="CssGradient"/> when
-/// <paramref name="Gradient"/> is non-null, otherwise the solid
-/// <paramref name="Color"/>) clipped to the union of the element's text glyphs
-/// (CSS Backgrounds 3 §3.8 <c>background-clip: text</c>, with the
-/// <c>-webkit-background-clip: text</c> alias). The backend renders the
-/// background into an offscreen layer, keeps only the pixels covered by a glyph
-/// in <paramref name="Glyphs"/> (an alpha mask), then composites the result.
-/// The matching plain background fill and the now-transparent foreground text
-/// are not emitted, so the gradient shows through the glyph shapes and the rest
-/// of the box stays transparent.
-/// </summary>
-public sealed record FillBackgroundTextClip(
-    Rect Bounds,
-    CssGradient? Gradient,
-    CssColor Color,
-    IReadOnlyList<ClipGlyphRun> Glyphs) : DisplayItem;
 // ---------------------------------------------------------------------------
 // CSS Masking 1 §6 — `mask-image` (and the `-webkit-mask-*` aliases). Appended
 // at the end per the shared-paint-file etiquette.
 // ---------------------------------------------------------------------------
-
-/// <summary>
-/// How a mask image repeats across the box (CSS Masking 1 §6.5
-/// <c>mask-repeat</c>).
-/// </summary>
-public enum MaskRepeatMode
-{
-    /// <summary>Tile the mask image on both axes (default).</summary>
-    Repeat,
-    /// <summary>Paint the mask image once, no tiling.</summary>
-    NoRepeat,
-    /// <summary>Tile with uniform gap so tiles fill the box exactly (CSS Masking 1 §6.5 <c>space</c>).</summary>
-    Space,
-    /// <summary>Stretch each tile so an integer number of tiles fills the box exactly (CSS Masking 1 §6.5 <c>round</c>).</summary>
-    Round,
-    /// <summary>Tile on the X axis only.</summary>
-    RepeatX,
-    /// <summary>Tile on the Y axis only.</summary>
-    RepeatY,
-}
 
 /// <summary>
 /// How the mask's alpha is derived from the mask source (CSS Masking 1 §6.1
@@ -443,28 +439,29 @@ public enum MaskModeKind
 }
 
 /// <summary>
-/// Opens an offscreen compositing layer for CSS Masking 1 mask-image applied to
-/// a whole element (background + border + content + descendants). All display
-/// items between this push and the matching <see cref="PopMask"/> are rendered
-/// into an offscreen surface; the result is then masked by the alpha (or
-/// luminance, per <paramref name="Mode"/>) of the mask source and composited onto
-/// the main canvas. The mask source is either the decoded raster image
-/// <paramref name="Mask"/> or the CSS gradient <paramref name="MaskGradient"/>
-/// (exactly one non-null). Mask geometry (render size, repeat, offset) matches
-/// the <c>FillMaskedBackground</c> fields of the same names — sizes are in CSS
-/// px relative to the element's top-left.
+/// Opens an offscreen compositing layer limited to <paramref name="Bounds"/>,
+/// whose corners <paramref name="Radii"/> round. The items up to the matching
+/// <see cref="PopMask"/> render into it; the layer is then multiplied by the
+/// mask value of <paramref name="Source"/> (its alpha, or its luminance per
+/// <paramref name="Mode"/>) and composited onto the canvas. CSS Masking 1 §5
+/// uses it for <c>mask-image</c> on a whole element, and CSS Backgrounds 4
+/// §3.8 for <c>background-clip: text</c>.
 /// </summary>
-public sealed record PushMask(
-    Rect Bounds,
-    CornerRadii Radii,
-    DecodedImage? Mask,
-    CssGradient? MaskGradient,
-    double MaskRenderWidth,
-    double MaskRenderHeight,
-    double MaskOffsetX,
-    double MaskOffsetY,
-    MaskRepeatMode MaskRepeat,
-    MaskModeKind Mode = MaskModeKind.MatchSource) : DisplayItem;
+public sealed record PushMask(Rect Bounds, CornerRadii Radii, MaskSource Source, MaskModeKind Mode) : DisplayItem;
+
+/// <summary>What a <see cref="PushMask"/> group is masked by.</summary>
+public abstract record MaskSource
+{
+    private MaskSource()
+    {
+    }
+
+    /// <summary>An image tiled like a background layer, in page CSS px.</summary>
+    public sealed record Tiled(BackgroundTileImage Image, BackgroundTiling Tiling) : MaskSource;
+
+    /// <summary>The coverage of text glyphs.</summary>
+    public sealed record Glyphs(IReadOnlyList<ClipGlyphRun> Runs) : MaskSource;
+}
 
 /// <summary>Pops the most recent <see cref="PushMask"/> off the mask stack.</summary>
 public sealed record PopMask : DisplayItem
@@ -498,37 +495,6 @@ public sealed record PopClipPath : DisplayItem
 {
     public static PopClipPath Instance { get; } = new();
 }
-
-/// <summary>
-/// Fills <paramref name="Bounds"/> with a box background (a
-/// <see cref="CssGradient"/> when <paramref name="Gradient"/> is non-null, then a
-/// background <see cref="BackgroundImage"/> when set, otherwise the solid
-/// <paramref name="Color"/>) masked by the resolved mask channel per
-/// <paramref name="Mode"/> (CSS Masking 1 §6). The mask source is either a
-/// decoded raster image in <paramref name="Mask"/> or a CSS gradient in
-/// <paramref name="MaskGradient"/> — exactly one is non-null. The backend renders
-/// the background into an offscreen layer, paints/rasterizes the mask source
-/// tiled/sized/positioned per <paramref name="MaskRenderWidth"/> /
-/// <paramref name="MaskRenderHeight"/> / <paramref name="MaskRepeat"/> /
-/// (<paramref name="MaskOffsetX"/>, <paramref name="MaskOffsetY"/>) into a mask
-/// layer, applies the mask channel per <paramref name="Mode"/>, then clips the
-/// result to <paramref name="Radii"/> before compositing. Sizes/offsets are in
-/// CSS px relative to the box top-left.
-/// </summary>
-public sealed record FillMaskedBackground(
-    Rect Bounds,
-    CssGradient? Gradient,
-    CssColor Color,
-    DecodedImage? BackgroundImage,
-    CornerRadii Radii,
-    DecodedImage? Mask,
-    CssGradient? MaskGradient,
-    double MaskRenderWidth,
-    double MaskRenderHeight,
-    double MaskOffsetX,
-    double MaskOffsetY,
-    MaskRepeatMode MaskRepeat,
-    MaskModeKind Mode = MaskModeKind.MatchSource) : DisplayItem;
 
 // ---------------------------------------------------------------------------
 // CSS Backgrounds 3 §4.2 border-style (dashed / dotted / double) and CSS UI 4
@@ -718,19 +684,21 @@ public sealed record PopBlendGroup : DisplayItem
 
 /// <summary>
 /// Applies `backdrop-filter` (Filter Effects 2 §6) at the element's paint
-/// position: the backend snapshots the CURRENT canvas content under the
-/// element's border box <see cref="Bounds"/> (expanded by the chain's blur
-/// halo so the Gaussian has real neighbours at the edge), runs
-/// <see cref="Filters"/> over the patch, and draws it back clipped to the
-/// border box rounded by <see cref="Radii"/>. The element's own background /
-/// content items follow this item in paint order, so they paint over the
-/// filtered backdrop and stay sharp.
-/// <para>
-/// The snapshot reads the flattened canvas painted so far. There is no
-/// backdrop-root isolation for overlapping stacking contexts.
-/// </para>
+/// position. The backend reads what the element's backdrop root painted so
+/// far under the border box <see cref="Bounds"/>, runs <see cref="Filters"/>
+/// over it, and draws the result clipped to the border box rounded by
+/// <see cref="Radii"/>. The element's own background and content follow this
+/// item, so they paint over the filtered backdrop and stay sharp.
 /// </summary>
+/// <param name="Bounds">The border box, in the item's local coordinates.</param>
+/// <param name="Radii">The border box's corner radii.</param>
+/// <param name="Filters">The resolved filter chain, applied in order.</param>
+/// <param name="EnclosingOwnGroups">How many offscreen groups the element
+/// itself opens around this item: its <c>mix-blend-mode</c> group and its
+/// <c>filter</c> and <c>opacity</c> group, 0 to 2. The backdrop is read
+/// outside them, and the filtered result composites inside them.</param>
 public sealed record DrawBackdropFilter(
     Rect Bounds,
     CornerRadii Radii,
-    IReadOnlyList<FilterFunction> Filters) : DisplayItem;
+    IReadOnlyList<FilterFunction> Filters,
+    int EnclosingOwnGroups) : DisplayItem;

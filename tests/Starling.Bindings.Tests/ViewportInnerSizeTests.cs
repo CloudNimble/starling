@@ -55,7 +55,7 @@ public sealed class ViewportInnerSizeTests
         var url = global::Starling.Url.UrlParser.Parse("https://example.com/").Value!;
         var http = new global::Starling.Net.StarlingHttpClient();
 
-        static Task<ScriptSource?> Fetch(global::Starling.Url.Url url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
+        static Task<ScriptSource?> Fetch(global::Starling.Url.Url url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
             => Task.FromResult<ScriptSource?>(null);
 
         var options = new ScriptSessionOptions(
@@ -73,6 +73,6 @@ public sealed class ViewportInnerSizeTests
             ViewportHeight = viewportHeight,
         };
 
-        return new StarlingScriptEngineFactory().CreateSession(options);
+        return new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(options);
     }
 }

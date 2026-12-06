@@ -140,11 +140,11 @@ public sealed class NavigationTimingBindingTests
         document.AppendChild(html);
         html.AppendChild(document.CreateElement("body"));
         var history = new SessionHistory();
-        history.Navigate(Url);
-        var session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+        history.Navigate(Url, new DocumentRequest.Host());
+        var session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(Url).Value,
-            Fetcher: static (_, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
+            Fetcher: static (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
             Http: new StarlingHttpClient(),
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)

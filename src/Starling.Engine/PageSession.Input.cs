@@ -19,6 +19,7 @@ public sealed partial class PageSession
     // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
+    private (LaidOutPage Page, Element Element, bool Rendered)? _focusRendered;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
@@ -45,7 +46,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            Focus(First(selector));
+            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
             Relayout();
             return State();
         }, ct);
@@ -80,7 +81,6 @@ public sealed partial class PageSession
         page.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = target,
-            FocusedElement = page.Document.FocusedElement,
         };
         _hoverStyleTarget = page.Style.HoverStyleTarget(target);
         return true;
@@ -343,6 +343,7 @@ public sealed partial class PageSession
         }
 
         _pressTargets[pointer.Button] = target;
+        HtmlFocus.NotePointerInput(document);
         if (first)
         {
             var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
@@ -362,10 +363,9 @@ public sealed partial class PageSession
             Dispatch(target, mouseDown);
         }
 
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary
-            && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
-            Focus(target);
+            HtmlFocus.FocusFromPointer(document, target);
         }
 
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
@@ -511,7 +511,41 @@ public sealed partial class PageSession
             };
     }
 
-    private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
+    // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
+    private void FixUpFocus()
+    {
+        var page = RequirePage();
+        if (page.Document.FocusedElement is not { } focused)
+        {
+            return;
+        }
+
+        // Only a relayout, which replaces the page, can change whether the element has a box.
+        if (_focusRendered is not { } known || !ReferenceEquals(known.Page, page) || !ReferenceEquals(known.Element, focused))
+        {
+            _focusRendered = known = (page, focused, HasBox(page.Root, focused));
+        }
+
+        HtmlFocus.FixUp(page.Document, known.Rendered);
+
+        static bool HasBox(Box box, Element element)
+        {
+            if (ReferenceEquals(box.Element, element))
+            {
+                return true;
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (HasBox(child, element))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     private void Dispatch(EventTarget target, Event evt)
     {

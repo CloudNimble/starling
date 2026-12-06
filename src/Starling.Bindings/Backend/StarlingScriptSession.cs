@@ -75,15 +75,20 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     private Action<ConsoleLevel, string> _consoleSink = static (_, _) => { };
 
-    public StarlingScriptSession(ScriptSessionOptions options)
-        : this(options, parent: null)
+    /// <summary>Creates the window of a page.</summary>
+    /// <param name="options">The page and its host services.</param>
+    /// <param name="sourceCache">The cache that the window, its frames and its
+    /// workers parse through.</param>
+    public StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache)
+        : this(options, sourceCache, parent: null)
     {
     }
 
     // A frame's window shares its parent's event loop: its clock reads the parent's
     // and one microtask checkpoint serves both realms.
-    private StarlingScriptSession(ScriptSessionOptions options, StarlingScriptSession? parent)
+    private StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache, StarlingScriptSession? parent)
     {
+        ArgumentNullException.ThrowIfNull(sourceCache);
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _parent = parent;
@@ -101,7 +106,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
-        _runtime = new JsRuntime();
+        _runtime = new JsRuntime { SourceCache = sourceCache };
         if (parent is not null)
         {
             _runtime.JoinEventLoop(parent.Root._runtime);
@@ -163,43 +168,55 @@ internal sealed class StarlingScriptSession : IScriptSession
         IdleCallbackBindings.Install(_runtime, _loop);
         FullscreenBindings.Install(_runtime, _loop);
 
+        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
+        // with the nonce of the script element whose graph is being fetched.
+        _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
+            (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
+            options.Http,
+            () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
+                EnvironmentPolicies.Of(_runtime.Realm, _document).Snapshot(), EnvironmentLocalFiles.Of(_runtime.Realm, _document),
+                DocumentReferrers.LivePolicyOf(_document)));
+        _moduleLoader = new ModuleLoader(_runtime, _moduleHost)
+        {
+            // [HTML] Each finished fetch is a networking task on this window's event loop.
+            FetchCompleted = () => WindowEventLoop.Post(_runtime.Realm, () => _runtime.WithActiveVm(() => _moduleLoader!.RunCompletedFetches())),
+            CssModuleFactory = CreateCssModuleSheet,
+        };
+
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
         // runner shares the session's fetch delegate; it is registered before
         // the NodeConnected hook so the hook can route script-inserted async /
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
-            _loggerFactory, _runtime, _baseUrl,
-            (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
+            _loggerFactory, _runtime,
+            (url, cors, metadata, csp, referrerPolicy, localFiles, token) => _fetcher(url, cors, metadata, csp, referrerPolicy, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
-            RunModuleScript,
+            StartModuleScript,
+            _moduleLoader,
             _lifetime.Token);
-        ScriptSrcHook.Register(_runtime.Realm, script =>
-        {
-            if (!_scriptingDisabled)
-            {
-                _dynamicRunner.OnSrcSet(script);
-            }
-        });
+        ScriptSrcHook.Register(_runtime.Realm, PrepareInsertedScript);
 
-        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
-        // with the nonce of the script element whose graph is being fetched.
-        _moduleHost = new StarlingModuleHost(_baseUrl,
-            async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
-                new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
-                EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
-            options.Http,
-            () => EnvironmentPolicies.Of(_runtime.Realm, _document),
-            () => EnvironmentLocalFiles.Of(_runtime.Realm, _document));
-        _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
+
+        // HTML "prepare the script element" for scripts that page script inserts. A
+        // host that also loads other resources replaces this with a handler that
+        // calls OnScriptElementConnected too.
+        _document.NodeConnected = node =>
+        {
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
+            }
+
+            OnScriptElementConnected(node);
+        };
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
     }
-
-    // The nonce of the module script whose graph is being fetched, "" otherwise.
-    private string _graphNonce = "";
 
     private StarlingScriptSession Root => _parent?.Root ?? this;
 
@@ -222,20 +239,9 @@ internal sealed class StarlingScriptSession : IScriptSession
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
-        }, this);
+        }, _runtime.SourceCache, this);
         _frames.Add(frame);
-        // HTML "prepare the script element" for scripts that frame script inserts.
-        context.Document.NodeConnected = node =>
-        {
-            if (node is Element element)
-            {
-                DocumentCsp.MetaInserted(element);
-                DocumentReferrers.MetaInserted(element);
-                InlineCsp.ElementConnected(element);
-            }
-
-            frame.OnScriptElementConnected(node);
-        };
+        context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
         return frame._runtime;
     }
 
@@ -403,11 +409,25 @@ internal sealed class StarlingScriptSession : IScriptSession
                 CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
             }
         },
-        QueueExternalScript = script =>
+        QueueAsyncScript = script =>
         {
-            if (!_scriptingDisabled && IsClassicJavascriptType(script))
+            if (!_scriptingDisabled)
             {
-                _dynamicRunner.EnqueueParserInserted(script);
+                _dynamicRunner.StartParserAsync(script);
+            }
+        },
+        QueueDeferredScript = (script, writer) =>
+        {
+            if (!_scriptingDisabled)
+            {
+                _dynamicRunner.StartParserDeferred(script, writer);
+            }
+        },
+        PrepareImportMap = script =>
+        {
+            if (!_scriptingDisabled)
+            {
+                PrepareImportMap(script);
             }
         },
         EraseEventListenersAndHandlers = targets =>
@@ -428,12 +448,15 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             // HTML §13.2.7 "the end": DOMContentLoaded and load are tasks.
             _runtime.WithActiveVm(() => _document.UpdateReadiness(DocumentReadyState.Interactive));
-            _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
-            _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+            _dynamicRunner.FinishScriptCreatedParsing(() =>
             {
-                _document.UpdateReadiness(DocumentReadyState.Complete);
-                WindowBinding.FireLoad(_runtime);
-            }), 0);
+                _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
+                _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+                {
+                    _document.UpdateReadiness(DocumentReadyState.Complete);
+                    WindowBinding.FireLoad(_runtime);
+                }), 0);
+            });
         },
     };
 
@@ -450,6 +473,20 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        RunClassic(source, compile: null, label, element, mutedErrors);
+    }
+
+    public void RunClassicScript(PreparedClassicScript script, Element? element, bool mutedErrors)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        var prepared = script as StarlingPreparedClassicScript
+            ?? throw new ArgumentException("The script was prepared by another backend.", nameof(script));
+        RunClassic(prepared.Source, prepared.Compile, prepared.Label, element, mutedErrors);
+    }
+
+    // The compile, when there is one, is used only if the text that runs is the text it compiled.
+    private void RunClassic(string source, PendingCompile<Chunk>? compile, string label, Element? element, bool mutedErrors)
+    {
         // HTML "run a classic script": a script does not run while scripting is disabled.
         if (_scriptingDisabled)
         {
@@ -504,11 +541,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _document.CurrentScript = element;
         try
         {
-            Starling.Js.Bytecode.Chunk chunk;
+            Chunk chunk;
             using (StarlingTelemetry.Span("js", "parse+compile"))
             {
-                var program = ParsedSourceCache.Shared.ParseScript(source);
-                chunk = JsCompiler.Compile(program, label);
+                chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                    ? compile.Take()
+                    : JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
             }
             var vm = new JsVm(_runtime);
             using (StarlingTelemetry.Span("js", "execute"))
@@ -578,43 +616,97 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
+    public async Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
-        RunModuleScript(url, source, element);
-        await Task.CompletedTask.ConfigureAwait(false);
-    }
-
-    private void RunModuleScript(StarlingUrl url, string source, Element element)
-    {
-        if (_scriptingDisabled)
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
             return;
         }
 
-        // Entry modules with a real URL load from that URL; an inline module
-        // (url == baseUrl with source provided) is registered under a synthetic
-        // key so its imports resolve against the document base.
-        var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
-        if (isInline)
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct, _abortToken);
+        while (!pending.Ready.IsCompleted)
         {
-            if (PrepareScriptText(element, source) is not { } prepared)
-            {
-                return;
-            }
+            await Task.WhenAny(pending.Ready, _moduleLoader.WhenFetchCompletes()).WaitAsync(cancel.Token).ConfigureAwait(false);
+            _runtime.WithActiveVm(() => _moduleLoader.RunCompletedFetches());
+        }
 
-            source = prepared;
-            if (!InlineCsp.AllowsScript(element, source))
-            {
-                return;
-            }
+        // Aborting the session fails its fetches, which can finish the graph:
+        // the load is cancelled, not a fetch error.
+        cancel.Token.ThrowIfCancellationRequested();
+        pending.Run();
+    }
+
+    /// <summary>Runs a module script before returning, waiting on this thread
+    /// for its graph. For a host that cannot return to the event loop first.</summary>
+    internal void RunModuleScriptNow(ModuleScriptBody body, Element element)
+    {
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
+        {
+            return;
+        }
+
+        _runtime.WithActiveVm(() => _moduleLoader.DriveScriptGraph(pending.Graph));
+        pending.Run();
+    }
+
+    private static ModuleEntry EntryOf(ModuleScriptBody body) => body switch
+    {
+        ModuleScriptBody.Inline inline => new ModuleEntry.Inline(inline.BaseUrl, inline.Source),
+        ModuleScriptBody.External external => new ModuleEntry.External(external.Url, Task.FromResult<string?>(external.Source)),
+        _ => throw new System.Diagnostics.UnreachableException(),
+    };
+
+    /// <summary>HTML "fetch an inline module script graph" or "fetch an
+    /// external module script graph" for <paramref name="element"/>. Returns
+    /// null when the script must not run: scripting is disabled, or CSP blocks
+    /// the inline module.</summary>
+    private PendingModuleScript? StartModuleScript(Element element, ModuleEntry entry)
+    {
+        if (_scriptingDisabled)
+        {
+            return null;
+        }
+
+        string key;
+        switch (entry)
+        {
+            case ModuleEntry.Inline inline:
+                if (PrepareScriptText(element, inline.Source) is not { } prepared || !InlineCsp.AllowsScript(element, prepared))
+                {
+                    return null;
+                }
+
+                key = _moduleHost.RegisterInlineModule(prepared, inline.BaseUrl);
+                break;
+            case ModuleEntry.External external:
+                key = external.Url.ToString();
+                _moduleHost.PrimeSource(key, external.Source);
+                break;
+            default:
+                throw new System.Diagnostics.UnreachableException();
+        }
+
+        var isInline = entry is ModuleEntry.Inline;
+        ModuleScriptGraph? graph = null;
+        _runtime.WithActiveVm(() => graph = _moduleLoader.FetchScriptGraph(key, new ModuleFetchOptions(Dom.ReflectedAttributes.GetNonce(element), DocumentReferrers.ForElement(element))));
+        return new PendingModuleScript(graph!, loaded => RunModuleGraph(element, loaded, isInline));
+    }
+
+    // HTML "execute the script element" for a module script whose graph has loaded.
+    private void RunModuleGraph(Element element, ModuleScriptGraph graph, bool isInline)
+    {
+        // HTML §8.1.4.2: a graph with a module that cannot be fetched has a
+        // null result, and the element gets error instead.
+        if (!graph.Fetched)
+        {
+            DispatchEvent(element, new Event("error"));
+            return;
         }
 
         Exception? captured = null;
-        var fetched = true;
         // HTML §4.12.1 "execute the script element": currentScript is null
         // while a module script runs.
         var previousScript = _document.CurrentScript;
@@ -624,33 +716,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
-                string key;
-                if (isInline)
-                {
-                    key = _moduleHost.RegisterInlineModule(source);
-                }
-                else
-                {
-                    _moduleHost.PrimeSource(url.ToString(), source);
-                    key = url.ToString();
-                }
-
-                // HTML §8.1.4.2: a graph with a module that cannot be fetched
-                // has a null result, and the element gets error instead.
-                // The fetch is synchronous, so the nonce belongs to this graph alone.
-                _graphNonce = Dom.ReflectedAttributes.GetNonce(element);
-                try
-                {
-                    fetched = _moduleLoader.FetchScriptGraph(key);
-                    if (fetched)
-                    {
-                        _moduleLoader.LoadAndEvaluate(key);
-                    }
-                }
-                finally
-                {
-                    _graphNonce = "";
-                }
+                _moduleLoader.EvaluateScriptGraph(graph);
             }
             catch (JsThrow ex)
             {
@@ -665,11 +731,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         });
 
-        if (!fetched)
-        {
-            DispatchEvent(element, new Event("error"));
-        }
-        else if (!isInline)
+        if (!isInline)
         {
             DispatchEvent(element, new Event("load"));
         }
@@ -680,10 +742,44 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
+    // HTML "create a CSS module script": a constructed sheet of this document,
+    // whose @import rules replaceSync drops.
+    private JsValue CreateCssModuleSheet(string source)
+    {
+        var sheet = Css.Cssom.CssomStyleSheet.Construct(_document, disabled: false);
+        sheet.ReplaceSync(source);
+        return JsValue.Object(CssomBindings.BuildStyleSheet(_runtime.Realm, sheet));
+    }
+
+    // A module that a module script imports, fetched with that script's nonce.
+    // HTML §8.1.5.2: descendants use the nonce and referrer policy of the element whose graph is fetched.
+    private async Task<string?> FetchModuleText(StarlingUrl url, ModuleFetchOptions? options, CancellationToken token) =>
+        (await _fetcher(url, CorsSettings.Anonymous,
+            new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, options?.Nonce ?? "", Net.Csp.ParserMetadata.NotParserInserted),
+            EnvironmentPolicies.Of(_runtime.Realm, _document), options?.ReferrerPolicy ?? DocumentReferrers.PolicyOf(_document),
+            EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text;
+
+    /// <summary>The fetch options a module script element gives its graph.</summary>
+    private sealed record ModuleFetchOptions(string Nonce, Net.Fetch.ReferrerPolicy ReferrerPolicy);
+
+    public Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return _dynamicRunner.RunWrittenDeferredAsync(writer, ct);
+    }
+
     public bool PreloadModule(StarlingUrl url)
     {
         ArgumentNullException.ThrowIfNull(url);
-        return !_disposed && _moduleLoader.Preload(url.ToString());
+        if (_disposed)
+        {
+            return false;
+        }
+
+        // Waiting for the fetch takes up other finished fetches, which can run a graph.
+        var preloaded = false;
+        _runtime.WithActiveVm(() => preloaded = _moduleLoader.Preload(url.ToString()));
+        return preloaded;
     }
 
     public void FireDomContentLoaded()
@@ -722,6 +818,15 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public void FireUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireUnload(_runtime));
+
+    public void UpdateVisibility(DocumentVisibilityState state)
+    {
+        _runtime.WithActiveVm(() => _document.UpdateVisibilityState(state));
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.UpdateVisibility(state);
+        }
+    }
 
     public bool TryTraverseHistory(int delta)
     {
@@ -898,7 +1003,8 @@ internal sealed class StarlingScriptSession : IScriptSession
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
     public bool HasPendingHostAsyncWork =>
-        FetchBinding.HasPendingFetches(_runtime) || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
+        FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight
+        || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
 
     /// <summary>One load-time pump step of a frame window at the page's clock time
     /// <paramref name="now"/>. Returns false when the frame and its own frames had nothing to run.</summary>
@@ -1003,77 +1109,60 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void OnScriptElementConnected(Node scriptEl)
     {
         ArgumentNullException.ThrowIfNull(scriptEl);
-        if (scriptEl is not Element { LocalName: "script" } script)
+        if (scriptEl is Element { LocalName: "script" } script)
         {
-            return;
+            PrepareInsertedScript(script);
         }
+    }
 
-        // HTML §4.12.1 "prepare the script element" step 1: a started script
-        // (parser batch, fragment parser, or an earlier insertion) never runs
-        // again.
-        // HTML "prepare the script element": a script of a document whose scripting is
+    /// <summary>HTML §4.12.1.1 "prepare the script element" for a script that is
+    /// not parser-inserted, when it becomes connected or gets a <c>src</c>.</summary>
+    private void PrepareInsertedScript(Element script)
+    {
+        // Step 1: a started script (parser batch, fragment parser, or an earlier
+        // insertion) never runs again. A script of a document whose scripting is
         // disabled is neither fetched nor run.
-        if (script.ScriptAlreadyStarted || _scriptingDisabled)
+        if (script.ScriptAlreadyStarted || _scriptingDisabled || !script.IsConnected)
         {
             return;
         }
 
-        switch (ScriptElementType.KindOf(script))
+        var external = script.HasAttribute("src");
+        if (!external && script.TextContent.Length == 0)
         {
+            return;
+        }
+
+        var kind = ScriptElementType.KindOf(script);
+        switch (kind)
+        {
+            case ScriptElementKind.None:
+                return;
             case ScriptElementKind.ImportMap:
                 PrepareImportMap(script);
                 return;
-            case ScriptElementKind.Module:
-                _dynamicRunner.EnqueueInjectedModule(script);
-                return;
-            case ScriptElementKind.Classic:
-                break;
-            default:
-                // Data blocks (ld+json etc.) and other types never run.
-                return;
-        }
-
-        // "Already started" is set before the nomodule and event/for checks, so
-        // the element never runs later either.
-        if (ScriptElementType.StopsAfterStart(script, ScriptElementKind.Classic))
-        {
-            if (script.HasAttribute("src") || script.TextContent.Length > 0)
-            {
-                script.ScriptAlreadyStarted = true;
-            }
-
-            return;
-        }
-
-        // Script-inserted external scripts (and any async-flagged script) are
-        // async by default — defer them to the dynamic-script pump rather than
-        // running them inline. EnqueueInjectedExternal is idempotent.
-        var hasSrc = !string.IsNullOrWhiteSpace(script.GetAttribute("src"));
-        if (hasSrc || script.HasAttribute("async"))
-        {
-            if (hasSrc)
-            {
-                _dynamicRunner.EnqueueInjectedExternal(script);
-            }
-
-            return;
-        }
-
-        // Inline non-async injected script: run synchronously on insertion so
-        // its side effects are visible to the code that appended it.
-        var inline = script.TextContent;
-        if (string.IsNullOrWhiteSpace(inline))
-        {
-            return;
         }
 
         script.ScriptAlreadyStarted = true;
+        if (ScriptElementType.StopsAfterStart(script, kind))
+        {
+            return;
+        }
+
+        // Steps 31 and 32: an external or module script waits for its fetch in
+        // the queue its async state picks. An inline classic script runs now,
+        // inside the insertion, so the code that appended it sees its effects.
+        if (external || kind == ScriptElementKind.Module)
+        {
+            _dynamicRunner.StartInserted(script);
+            return;
+        }
+
         var label = "<injected inline>";
         try
         {
-            // The script runs inside the insertion that connected it, but its
-            // own DOM calls run their custom element reactions when they return.
-            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(inline, label, script));
+            // Its own DOM calls run their custom element reactions when they return.
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.TextContent, label, script));
         }
         catch (ScriptThrow ex)
         {
@@ -1365,12 +1454,28 @@ internal sealed class StarlingScriptSession : IScriptSession
 /// The Starling backend's <see cref="IScriptEngineFactory"/>. Named
 /// <c>"starling"</c> — the one JS engine.
 /// </summary>
-public sealed class StarlingScriptEngineFactory : IScriptEngineFactory
+/// <summary>Creates Starling sessions that parse through one cache.</summary>
+/// <param name="sourceCache">The cache that every session, frame and worker of
+/// this factory parses through, and that prepared scripts compile from.</param>
+public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) : IScriptEngineFactory
 {
     public string Name => "starling";
 
     public IScriptSession CreateSession(ScriptSessionOptions options)
-        => new StarlingScriptSession(options);
+        => new StarlingScriptSession(options, sourceCache);
+
+    public PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct)
+        => new StarlingPreparedClassicScript(BackgroundCompile.Script(sourceCache, source, label, ct), label);
+
+    public void PrepareModuleScript(string source, CancellationToken ct)
+        => BackgroundCompile.ParseModule(sourceCache, source, ct);
+}
+
+/// <summary>A classic script with its <see cref="PendingCompile{T}"/>.</summary>
+internal sealed class StarlingPreparedClassicScript(PendingCompile<Chunk> compile, string label)
+    : PreparedClassicScript(compile.Source, label)
+{
+    public PendingCompile<Chunk> Compile { get; } = compile;
 }
 
 internal static partial class StarlingScriptSessionLog

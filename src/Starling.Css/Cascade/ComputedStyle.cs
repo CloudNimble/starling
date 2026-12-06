@@ -15,6 +15,10 @@ public sealed class ComputedStyle
     // Parsed once per style: paint reads the layers of every box each frame.
     private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
 
+    // Parsed once per style for the same reason; a style without a border
+    // image keeps the sentinel so the check stays one reference compare.
+    private object? _borderImage;
+
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
@@ -75,9 +79,16 @@ public sealed class ComputedStyle
     /// the root element's computed font size.</summary>
     internal double RootFontSizePx { get; init; } = 16d;
 
+    /// <summary>The px value <c>rlh</c> resolves to in this element's descendants: the root element's line height.</summary>
+    internal double RootLineHeightPx { get; init; } = CssResolutionContext.Default.RootLineHeightPx;
+
     /// <summary>The fonts, viewport and container that resolved this
     /// element's relative lengths. Keyframe values compute against it.</summary>
     internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
+
+    /// <summary>The context that resolved <c>font-size</c>: the parent's
+    /// font and line height, with percentages of the parent's font size.</summary>
+    internal CssResolutionContext FontSizeContext { get; init; } = CssResolutionContext.Default;
 
     public CssValue Get(PropertyId property) => _values[(int)property];
 
@@ -142,7 +153,22 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+    }
+
+    /// <summary>
+    /// <see cref="WithOverrides"/> for animation samples that also change the
+    /// font size, so <paramref name="lengthContext"/> resolved their lengths.
+    /// </summary>
+    internal ComputedStyle WithAnimatedFont(IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext)
+    {
+        var merged = (CssValue[])_values.Clone();
+        foreach (var kv in overrides)
+        {
+            merged[(int)kv.Key] = kv.Value;
+        }
+
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = lengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>
@@ -168,7 +194,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining
@@ -203,14 +229,7 @@ public sealed class ComputedStyle
         // serialize their component-value list back to text per CSSOM §6.7.4.
         if (name.StartsWith("--", StringComparison.Ordinal))
         {
-            if (!CustomProperties.TryGetValue(name, out var tokens))
-            {
-                return string.Empty;
-            }
-            // Substitute any var() references, then serialize with comment-insertion
-            // for consecutive tokens that would otherwise re-tokenize differently.
-            var flat = SubstituteVars(tokens, CustomProperties, depth: 0);
-            return SerializeWithComments(flat).Trim();
+            return CustomProperties.TryGetValue(name, out var tokens) ? SerializeCustomProperty(tokens) : string.Empty;
         }
         if (!PropertyRegistry.TryGetPropertyId(name, out var property))
         {
@@ -221,6 +240,26 @@ public sealed class ComputedStyle
         return property is PropertyId.BackgroundBlendMode && Get(property) is CssValueList modes
             ? string.Join(", ", modes.Values.Select(ToCssText))
             : ToCssText(Get(property));
+    }
+
+    /// <summary>
+    /// CSS Variables 1 §4.1: a custom property value serializes as the author
+    /// wrote it, and an empty one as a single space. A value built by
+    /// substitution serializes its tokens, with a comment between two tokens
+    /// that would otherwise tokenize as one.
+    /// </summary>
+    public static string SerializeCustomProperty(IReadOnlyList<CssComponentValue> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        if (tokens is SourcedComponentValues sourced)
+        {
+            return sourced.Text.Length == 0 ? " " : sourced.Text;
+        }
+
+        var flat = new List<Starling.Css.Tokenizer.CssToken>();
+        Flatten(tokens, flat);
+        var text = SerializeWithComments(flat).Trim();
+        return text.Length == 0 ? " " : text;
     }
 
     /// <summary>
@@ -275,6 +314,8 @@ public sealed class ComputedStyle
         PropertyId.BackgroundAttachment => CssBackground.SerializeAttachments(CssBackground.ParseAttachments(Get(property))),
         PropertyId.BackgroundOrigin => CssBackground.SerializeOrigins(CssBackground.ParseOrigins(Get(property))),
         PropertyId.BackgroundClip => CssBackground.SerializeClips(CssBackground.ParseClips(Get(property))),
+        PropertyId.BorderImageSource or PropertyId.BorderImageSlice or PropertyId.BorderImageWidth
+            or PropertyId.BorderImageOutset or PropertyId.BorderImageRepeat => CssBorderImage.Serialize(property, Get(property)),
         _ => null,
     };
 
@@ -290,6 +331,24 @@ public sealed class ComputedStyle
             Get(PropertyId.BackgroundAttachment),
             Get(PropertyId.BackgroundOrigin),
             Get(PropertyId.BackgroundClip));
+
+    /// <summary>The border image (CSS Backgrounds 3 §6), or null when
+    /// <c>border-image-source</c> is <c>none</c>.</summary>
+    public BorderImage? BorderImage
+    {
+        get
+        {
+            _borderImage ??= (object?)CssBorderImage.Resolve(
+                Get(PropertyId.BorderImageSource),
+                Get(PropertyId.BorderImageSlice),
+                Get(PropertyId.BorderImageWidth),
+                Get(PropertyId.BorderImageOutset),
+                Get(PropertyId.BorderImageRepeat)) ?? NoBorderImage;
+            return _borderImage as BorderImage;
+        }
+    }
+
+    private static readonly object NoBorderImage = new();
 
     // CSSOM resolved value and CSS Transforms 2: an element with a box resolves
     // transform to the matrix of its function list; without one it keeps the
@@ -315,24 +374,13 @@ public sealed class ComputedStyle
            && parentBox?.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
 
     // -----------------------------------------------------------------
-    // Custom-property var() substitution + serialization
-    // CSS Custom Properties §3.3 + CSS Syntax §8.1
+    // Custom-property serialization (CSS Syntax §8.1)
     // -----------------------------------------------------------------
 
-    /// <summary>Flatten a component-value list by substituting var() references.
-    /// Returns a flat list of leaf tokens (no functions / blocks for now;
-    /// blocks are preserved as block tokens). Depth-limits at 8 to avoid cycles.</summary>
-    private static IReadOnlyList<Starling.Css.Tokenizer.CssToken> SubstituteVars(
-        IReadOnlyList<CssComponentValue> values,
-        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProps,
-        int depth)
+    /// <summary>Appends the tokens of a component-value list, with functions
+    /// and blocks written as their opening and closing tokens.</summary>
+    private static void Flatten(IReadOnlyList<CssComponentValue> values, List<Starling.Css.Tokenizer.CssToken> result)
     {
-        if (depth > 8)
-        {
-            return Array.Empty<Starling.Css.Tokenizer.CssToken>();
-        }
-
-        var result = new List<Starling.Css.Tokenizer.CssToken>();
         foreach (var cv in values)
         {
             switch (cv)
@@ -340,87 +388,27 @@ public sealed class ComputedStyle
                 case CssTokenValue tv:
                     result.Add(tv.Token);
                     break;
-                case CssFunction func when func.Name.Equals("var", StringComparison.OrdinalIgnoreCase):
-                    {
-                        // Resolve the var(): first positional argument is the custom property name.
-                        var varName = ExtractVarName(func.Values);
-                        if (varName is not null && customProps.TryGetValue(varName, out var replacement))
-                        {
-                            result.AddRange(SubstituteVars(replacement, customProps, depth + 1));
-                        }
-                        else
-                        {
-                            // Try the fallback (everything after the first comma).
-                            var fallback = ExtractVarFallback(func.Values);
-                            if (fallback is not null)
-                            {
-                                result.AddRange(SubstituteVars(fallback, customProps, depth + 1));
-                            }
-                            // If neither, substitute with nothing (guaranteed-invalid token).
-                        }
-                        break;
-                    }
                 case CssFunction func:
-                    {
-                        // Non-var function: serialize as function token + inner content + ')'.
-                        result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.Function, func.Name));
-                        result.AddRange(SubstituteVars(func.Values, customProps, depth + 1));
-                        result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.RightParen));
-                        break;
-                    }
+                    result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.Function, func.Name));
+                    Flatten(func.Values, result);
+                    result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.RightParen));
+                    break;
                 case CssSimpleBlock block:
-                    {
-                        result.Add(new Starling.Css.Tokenizer.CssToken(block.StartToken));
-                        result.AddRange(SubstituteVars(block.Values, customProps, depth + 1));
-                        result.Add(new Starling.Css.Tokenizer.CssToken(
-                            block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftParen ? Starling.Css.Tokenizer.CssTokenType.RightParen :
-                            block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftSquare ? Starling.Css.Tokenizer.CssTokenType.RightSquare :
-                            Starling.Css.Tokenizer.CssTokenType.RightBrace));
-                        break;
-                    }
+                    result.Add(new Starling.Css.Tokenizer.CssToken(block.StartToken));
+                    Flatten(block.Values, result);
+                    result.Add(new Starling.Css.Tokenizer.CssToken(
+                        block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftParen ? Starling.Css.Tokenizer.CssTokenType.RightParen :
+                        block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftSquare ? Starling.Css.Tokenizer.CssTokenType.RightSquare :
+                        Starling.Css.Tokenizer.CssTokenType.RightBrace));
+                    break;
             }
         }
-        return result;
-    }
-
-    private static string? ExtractVarName(IReadOnlyList<CssComponentValue> args)
-    {
-        // First non-whitespace token should be the custom property ident.
-        foreach (var cv in args)
-        {
-            if (cv is CssTokenValue { Token.Type: Starling.Css.Tokenizer.CssTokenType.Whitespace })
-            {
-                continue;
-            }
-
-            if (cv is CssTokenValue tv && tv.Token.Type == Starling.Css.Tokenizer.CssTokenType.Ident
-                && tv.Token.Value.StartsWith("--", StringComparison.Ordinal))
-            {
-                return tv.Token.Value;
-            }
-
-            return null;
-        }
-        return null;
-    }
-
-    private static List<CssComponentValue>? ExtractVarFallback(IReadOnlyList<CssComponentValue> args)
-    {
-        // Everything after the first comma is the fallback.
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (args[i] is CssTokenValue { Token.Type: Starling.Css.Tokenizer.CssTokenType.Comma })
-            {
-                return args.Skip(i + 1).ToList();
-            }
-        }
-        return null;
     }
 
     /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
     /// consecutive tokens that would re-tokenize differently (CSS Syntax §8.1
-    /// serialization table). Skips whitespace tokens from the flat list since
-    /// the surrounding context manages spacing.</summary>
+    /// serialization table). A run of white space tokens keeps the first
+    /// token's text.</summary>
     private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
     {
         var sb = new System.Text.StringBuilder();
@@ -431,7 +419,12 @@ public sealed class ComputedStyle
             if (t.Type == Starling.Css.Tokenizer.CssTokenType.Whitespace)
             {
                 // Mark that a space was seen so we can insert it if no comment needed.
-                if (prev.HasValue) { sb.Append(' '); prev = null; }
+                if (prev.HasValue)
+                {
+                    sb.Append(t.Value.Length > 0 ? t.Value : " ");
+                    prev = null;
+                }
+
                 continue;
             }
             if (prev.HasValue && NeedsComment(prev.Value, t))
@@ -650,7 +643,7 @@ public sealed class ComputedStyle
         Starling.Css.Tokenizer.CssTokenType.RightSquare => "]",
         Starling.Css.Tokenizer.CssTokenType.LeftBrace => "{",
         Starling.Css.Tokenizer.CssTokenType.RightBrace => "}",
-        Starling.Css.Tokenizer.CssTokenType.Url => "url(" + t.Value + ")",
+        Starling.Css.Tokenizer.CssTokenType.Url => "url(" + Selectors.SelectorSerializer.SerializeString(t.Value) + ")",
         Starling.Css.Tokenizer.CssTokenType.Function => t.Value + "(",
         Starling.Css.Tokenizer.CssTokenType.Cdc => "-->",
         Starling.Css.Tokenizer.CssTokenType.Cdo => "<!--",
@@ -731,8 +724,7 @@ public sealed class ComputedStyle
             CssVarReference var => var.Fallback is null
                 ? $"var({var.Name})"
                 : $"var({var.Name}, {ToCssText(var.Fallback)})",
-            CssPendingSubstitution pending =>
-                $"{pending.Shorthand}({string.Join(" ", pending.Values.Select(ToCssText))})",
+            CssPendingSubstitution pending => string.Concat(pending.Values.Select(ComponentValueToText)).Trim(),
             _ => value.ToString() ?? string.Empty,
         };
 }

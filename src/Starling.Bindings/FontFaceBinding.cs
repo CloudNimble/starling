@@ -108,7 +108,7 @@ internal static class FontFaceBinding
         var page = PageOf(realm);
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
-            : WebSocketBinding.BaseUrl(realm, page.Document);
+            : page.Document.BaseUrl;
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
@@ -146,7 +146,7 @@ internal static class FontFaceBinding
             }
             finally
             {
-                PostTask(realm, () =>
+                WindowEventLoop.Post(realm, () =>
                 {
                     if (font is null || !face.CompleteLoad(font, accepts))
                     {
@@ -279,11 +279,6 @@ internal static class FontFaceBinding
         }
     }
 
-    // A thread-pool continuation cannot touch the task queue, so the task
-    // crosses through the thread-safe microtask queue first.
-    private static void PostTask(JsRealm realm, Action task) =>
-        realm.Microtasks.Enqueue(() => QueueTask(realm, task));
-
     /// <summary>The faces of <paramref name="set"/> as a fresh JS <c>Set</c>,
     /// whose iterators back the setlike iteration methods.</summary>
     internal static JsSet Snapshot(JsRealm realm, FontFaceSet set)
@@ -318,7 +313,7 @@ internal static class FontFaceBinding
         }
 
         var page = PageOf(realm);
-        var baseUrl = NodeBindings.DocumentBaseUri(realm, page.Document);
+        var baseUrl = page.Document.BaseUrl.ToString();
         return FontFaceModel.Create(family, IdlMarshal.ToDomString(realm, source), init, baseUrl);
     }
 }

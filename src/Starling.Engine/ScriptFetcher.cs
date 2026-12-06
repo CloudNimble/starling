@@ -38,10 +38,21 @@ internal sealed class ScriptFetcher : IDisposable
     private readonly bool _ownsHttp;
 
     private readonly FetchClient _client;
+    private readonly IScriptEngineFactory _scripting;
+    private readonly CancellationToken _lifetime;
 
-    public ScriptFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client)
+    /// <summary>A fetcher that owns its HTTP client.</summary>
+    /// <param name="loggerFactory">Logs fetch failures.</param>
+    /// <param name="httpFactory">Creates the client that fetches, which this fetcher owns.</param>
+    /// <param name="client">The document's fetch settings.</param>
+    /// <param name="scripting">Starts the compile of each classic script when its text arrives.</param>
+    /// <param name="lifetime">Ends with the document's load. Compiles that have not started stop.</param>
+    public ScriptFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client,
+        IScriptEngineFactory scripting, CancellationToken lifetime)
     {
         _client = client;
+        _scripting = scripting;
+        _lifetime = lifetime;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ScriptFetcher>();
         _httpFactory = httpFactory;
@@ -54,9 +65,12 @@ internal sealed class ScriptFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public ScriptFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client)
+    public ScriptFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client,
+        IScriptEngineFactory scripting, CancellationToken lifetime)
     {
         _client = client;
+        _scripting = scripting;
+        _lifetime = lifetime;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ScriptFetcher>();
         _sharedHttp = sharedHttp;
@@ -71,17 +85,17 @@ internal sealed class ScriptFetcher : IDisposable
     public FetchClient Client => _client;
 
     /// <summary>Prepares the document's scripts and waits for every fetch.</summary>
-    public Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    public Task FetchAllAsync(Document document, CancellationToken ct)
     {
-        Prepare(document, baseUrl, ct);
+        Prepare(document, ct);
         return WhenLoadedAsync(static _ => true);
     }
 
     /// <summary>Prepares the document's scripts and waits only for the parser-blocking ones. The other fetches
     /// keep running; the engine awaits each entry's <see cref="ParserScript.Loaded"/> when its turn comes.</summary>
-    public Task FetchBlockingAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    public Task FetchBlockingAsync(Document document, CancellationToken ct)
     {
-        Prepare(document, baseUrl, ct);
+        Prepare(document, ct);
         return WhenLoadedAsync(static script => script.Disposition == ScriptDisposition.None);
     }
 
@@ -117,12 +131,15 @@ internal sealed class ScriptFetcher : IDisposable
     // The walk is synchronous, so the DOM is read before any fetch continuation
     // runs. Fetch order is free (browsers fetch speculatively in parallel); the
     // list keeps document order for execution.
-    private void Prepare(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    private void Prepare(Document document, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         foreach (var script in document.GetElementsByTagName("script"))
         {
             ct.ThrowIfCancellationRequested();
+            // HTML "prepare the script element": a script's URL and its base URL
+            // come from the document base URL when it is prepared.
+            StarlingUrl baseUrl = document.BaseUrl;
             // A started script belongs to whoever started it, such as the
             // session's runner for a script that script inserted.
             if (script.ScriptAlreadyStarted || !_preparedElements.Add(script))
@@ -206,6 +223,7 @@ internal sealed class ScriptFetcher : IDisposable
             return new LoadedScript(script, inline, baseUrl, IsInline: true, ScriptDisposition.None)
             {
                 Kind = LoadedScriptKind.Classic,
+                Compile = _scripting.PrepareClassicScript(inline, LoadedScript.InlineLabel, _lifetime),
             };
         }
 
@@ -228,6 +246,7 @@ internal sealed class ScriptFetcher : IDisposable
         {
             Kind = LoadedScriptKind.Classic,
             MutedErrors = source.MutedErrors,
+            Compile = _scripting.PrepareClassicScript(source.Text, absolute.ToString(), _lifetime),
         };
     }
 
@@ -268,6 +287,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return null;
             }
 
+            _scripting.PrepareModuleScript(inline, _lifetime);
             return new LoadedScript(script, inline, baseUrl, IsInline: true, disposition)
             {
                 Kind = LoadedScriptKind.Module,
@@ -290,6 +310,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
+        _scripting.PrepareModuleScript(source.Text, _lifetime);
         return new LoadedScript(script, source.Text, absolute, IsInline: false, disposition)
         {
             Kind = LoadedScriptKind.Module,
@@ -533,6 +554,12 @@ internal sealed record LoadedScript(
 
     /// <summary>True for a classic script whose response was not CORS-same-origin.</summary>
     public bool MutedErrors { get; init; }
+
+    /// <summary>The compile of a classic script, started when its text arrived. Null for every other kind.</summary>
+    public PreparedClassicScript? Compile { get; init; }
+
+    /// <summary>The label of an inline classic script in errors.</summary>
+    public const string InlineLabel = "<inline>";
 }
 
 /// <summary>How the engine runs a collected <c>&lt;script&gt;</c>.</summary>

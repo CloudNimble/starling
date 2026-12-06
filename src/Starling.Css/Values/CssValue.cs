@@ -202,10 +202,14 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
     /// retains its full-precision components.</summary>
     public bool HasWideGamutData => Space != ColorSpace.Srgb || double.IsNaN(C1) || double.IsNaN(C2) || double.IsNaN(C3) || double.IsNaN(AlphaF);
 
-    public override string ToString()
-        => A == 255
-            ? $"rgb({R}, {G}, {B})"
-            : $"rgba({R}, {G}, {B}, {(A / 255d).ToString("0.###", CultureInfo.InvariantCulture)})";
+    /// <summary>True for an sRGB color written as <c>color(srgb …)</c> or mixed
+    /// in the <c>srgb</c> space, which serializes in the <c>color()</c> form
+    /// rather than the legacy <c>rgb()</c> form. Other spaces ignore it.</summary>
+    public bool IsColorFunction { get; init; }
+
+    /// <summary>The computed-value serialization (CSS Color 4 §15, CSSOM
+    /// "serialize a CSS component value").</summary>
+    public override string ToString() => ColorSerializer.Serialize(this);
 
     /// <summary>Construct from float sRGB components in 0..1, with metadata.
     /// NaN components are preserved (representing CSS "none").</summary>
@@ -242,6 +246,7 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
             C2 = c2,
             C3 = c3,
             AlphaF = alpha,
+            IsColorFunction = space == ColorSpace.Srgb,
         };
     }
 
@@ -324,45 +329,31 @@ public sealed record CssTextShadow(IReadOnlyList<CssTextShadowLayer> Layers) : C
 public sealed record CssVarReference(string Name, CssValue? Fallback) : CssValue;
 
 /// <summary>
-/// CSS Variables L1 §3.7 pending-substitution value. When a shorthand declaration
-/// uses <c>var()</c> the shorthand cannot be expanded at parse time, since the
-/// var() may resolve to any combination of components. Instead every longhand the
-/// shorthand maps to is set to a pending-substitution value carrying the raw
-/// shorthand components; at computed-value time the var() references are
-/// substituted and the shorthand is re-expanded, then the appropriate longhand
-/// value is extracted.
+/// The pending-substitution value of one longhand set by a declaration whose
+/// value contains <c>var()</c>, <c>env()</c> or <c>attr()</c> (CSS Variables 1
+/// §3, §3.7). <see cref="Property"/> is the declared property name, lowercase,
+/// and <see cref="Values"/> its unparsed tokens; every longhand of one
+/// declaration shares the same list. The cascade substitutes the tokens at
+/// computed-value time and only then parses the declaration.
 /// </summary>
 public sealed record CssPendingSubstitution(
-    string Shorthand,
-    IReadOnlyList<CssValue> Values,
+    string Property,
+    IReadOnlyList<Parser.CssComponentValue> Values,
     Properties.PropertyId Longhand) : CssValue;
 
 /// <summary>
 /// A math function whose arguments contain <c>var()</c>, <c>env()</c> or
-/// <c>attr()</c>. CSS Variables L1 §3 substitutes these at computed-value time,
-/// before the math function is parsed (CSS Values 4 §10), so the function keeps
-/// its component values until the cascade substitutes them.
+/// <c>attr()</c>, from <see cref="CssValueParser"/>. Its value is unknown until
+/// substitution, so the function keeps its component values unparsed.
 /// </summary>
 public sealed record CssUnsubstitutedMath(Parser.CssFunction Function) : CssValue;
 
 /// <summary>
 /// A color function whose arguments contain <c>var()</c>, <c>env()</c> or
-/// <c>attr()</c>, directly or inside a math function. The cascade substitutes
-/// them at computed-value time and only then parses the color (CSS Variables L1 §3).
+/// <c>attr()</c>, from <see cref="CssValueParser"/>. Its value is unknown until
+/// substitution, so the function keeps its component values unparsed.
 /// </summary>
 public sealed record CssUnsubstitutedColor(Parser.CssFunction Function) : CssValue;
-
-/// <summary>
-/// One longhand of a <c>font</c> or <c>font-family</c> declaration whose value
-/// contains <c>var()</c>, <c>env()</c> or <c>attr()</c>. Family names are parsed
-/// from tokens to keep their case and multi-word names, so the cascade
-/// substitutes <see cref="Values"/> as tokens at computed-value time and then
-/// parses the whole declaration (CSS Variables L1 §3, §3.7).
-/// </summary>
-public sealed record CssUnsubstitutedFont(
-    string Property,
-    IReadOnlyList<Parser.CssComponentValue> Values,
-    Properties.PropertyId Longhand) : CssValue;
 
 /// <summary>
 /// env(name indices*, fallback?) per CSS Environment Variables 1 §3. The cascade

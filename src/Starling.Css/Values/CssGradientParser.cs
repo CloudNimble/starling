@@ -98,13 +98,18 @@ public static class CssGradientParser
         GradientInterpolationMethod? interp = null;
         TryParseInterpolationPrelude(args, ref idx, out interp);
 
-        var shape = CssRadialShape.Ellipse;
-        var size = CssRadialSize.FarthestCorner;
-        CssGradientPosition? position = null;
+        var shape = CssRadialShape.Default;
+        BackgroundPosition? position = null;
 
-        // Next argument may describe the ending shape: `[<shape> || <size>] [at <position>]`.
-        if (idx < args.Count && TryParseRadialPrelude(args[idx], ref shape, ref size, ref position))
+        // `[<ending-shape> || <size>]? [at <position>]?` must consume its whole
+        // argument when it is there; a stop list starts with a color.
+        if (idx < args.Count && !LooksLikeColorStop(args[idx]))
         {
+            if (!TryParseRadialPrelude(args[idx], out shape, out position))
+            {
+                return false;
+            }
+
             idx++;
         }
 
@@ -113,7 +118,7 @@ public static class CssGradientParser
             return false;
         }
 
-        gradient = new CssGradient(CssGradientKind.Radial, repeating, stops, Shape: shape, Size: size, Position: position, Interpolation: interp);
+        gradient = new CssGradient(CssGradientKind.Radial, repeating, stops, Position: position, Interpolation: interp) { Shape = shape };
         return true;
     }
 
@@ -135,7 +140,7 @@ public static class CssGradientParser
         // The `from` angle is stored on Line (clockwise from straight up) and the
         // `at` position on Position, mirroring the linear/radial value shape.
         CssGradientLine? line = null;
-        CssGradientPosition? position = null;
+        BackgroundPosition? position = null;
         if (idx < args.Count && TryParseConicPrelude(args[idx], out line, out position))
         {
             idx++;
@@ -262,7 +267,7 @@ public static class CssGradientParser
         return name is "shorter" or "longer" or "increasing" or "decreasing";
     }
 
-    private static bool TryParseConicPrelude(CssValue value, out CssGradientLine? line, out CssGradientPosition? position)
+    private static bool TryParseConicPrelude(CssValue value, out CssGradientLine? line, out BackgroundPosition? position)
     {
         line = null;
         position = null;
@@ -297,7 +302,7 @@ public static class CssGradientParser
 
         if (i < tokens.Count && tokens[i] is CssKeyword { Name: "at" })
         {
-            if (!TryParsePosition(tokens, i + 1, out var pos))
+            if (!TryParseGradientPosition(tokens, i + 1, out var pos))
             {
                 return false;
             }
@@ -384,103 +389,122 @@ public static class CssGradientParser
 
     // --- radial prelude: shape / size / position ---
 
-    private static bool TryParseRadialPrelude(CssValue value, ref CssRadialShape shape, ref CssRadialSize size, ref CssGradientPosition? position)
+    /// <summary>
+    /// [Spec] CSS Images 3 §3.2.1: <c>[&lt;ending-shape&gt; || &lt;size&gt;]?
+    /// [at &lt;position&gt;]?</c>. A lone length is a circle and two
+    /// length-percentages an ellipse; a circle takes neither a percentage nor
+    /// two radii, and no radius is negative.
+    /// </summary>
+    private static bool TryParseRadialPrelude(CssValue value, out CssRadialShape shape, out BackgroundPosition? position)
     {
-        var tokens = value switch
-        {
-            CssValueList list => list.Values,
-            _ => new[] { value },
-        };
+        shape = CssRadialShape.Default;
+        position = null;
+        IReadOnlyList<CssValue> tokens = value is CssValueList list ? list.Values : [value];
 
-        // If the first token already looks like a color stop, this isn't a prelude.
-        if (LooksLikeColorStop(value))
+        bool? circle = null;
+        CssRadialExtent? extent = null;
+        var radii = new List<(LinearLengthPercentage Value, bool HasPercent)>(2);
+        var i = 0;
+        for (; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token is CssKeyword { Name: "at" })
+            {
+                break;
+            }
+
+            if (token is CssKeyword { Name: "circle" or "ellipse" } shapeKeyword && circle is null)
+            {
+                circle = shapeKeyword.Name == "circle";
+                continue;
+            }
+
+            if (token is CssKeyword keyword && extent is null && radii.Count == 0 && TryParseExtent(keyword.Name, out var parsedExtent))
+            {
+                extent = parsedExtent;
+                continue;
+            }
+
+            // The radii are one contiguous group.
+            var contiguous = radii.Count == 0 || tokens[i - 1] is not CssKeyword;
+            if (extent is null && radii.Count < 2 && contiguous
+                && CssBackground.TryLength(token, out var radius)
+                && radius.Px >= 0 && radius.Percent >= 0)
+            {
+                radii.Add((radius, radius.Percent != 0 || token is CssPercentage));
+                continue;
+            }
+
+            return false;
+        }
+
+        if (i < tokens.Count)
+        {
+            if (!TryParseGradientPosition(tokens, i + 1, out var parsed))
+            {
+                return false;
+            }
+
+            position = parsed;
+        }
+        else if (circle is null && extent is null && radii.Count == 0)
         {
             return false;
         }
 
-        var matchedAny = false;
-        var i = 0;
-        while (i < tokens.Count)
+        switch (radii.Count)
         {
-            var t = tokens[i];
-            if (t is CssKeyword kw)
-            {
-                switch (kw.Name)
-                {
-                    case "circle": shape = CssRadialShape.Circle; matchedAny = true; i++; continue;
-                    case "ellipse": shape = CssRadialShape.Ellipse; matchedAny = true; i++; continue;
-                    case "closest-side": size = CssRadialSize.ClosestSide; matchedAny = true; i++; continue;
-                    case "closest-corner": size = CssRadialSize.ClosestCorner; matchedAny = true; i++; continue;
-                    case "farthest-side": size = CssRadialSize.FarthestSide; matchedAny = true; i++; continue;
-                    case "farthest-corner": size = CssRadialSize.FarthestCorner; matchedAny = true; i++; continue;
-                    case "at":
-                        // Remaining tokens form the position.
-                        if (TryParsePosition(tokens, i + 1, out var pos))
-                        {
-                            position = pos;
-                            matchedAny = true;
-                        }
-                        return matchedAny;
-                    default:
-                        // Unknown keyword in prelude position — treat as not-a-prelude.
-                        return matchedAny;
-                }
-            }
-
-            // Explicit radius lengths (e.g. `100px 50px`) are accepted as a
-            // prelude marker but not yet honored for sizing; treat as ellipse.
-            if (t is CssLength or CssPercentage)
-            {
-                matchedAny = true;
-                i++;
-                continue;
-            }
-
-            return matchedAny;
+            case 1 when circle != false && !radii[0].HasPercent:
+                shape = new CssRadialShape.Circle(radii[0].Value.Px);
+                return true;
+            case 1:
+                return false;
+            case 2 when circle != true:
+                shape = new CssRadialShape.Ellipse(radii[0].Value, radii[1].Value);
+                return true;
+            case 2:
+                return false;
         }
-        return matchedAny;
+
+        var keywordExtent = extent ?? CssRadialExtent.FarthestCorner;
+        shape = circle == true
+            ? new CssRadialShape.CircleExtent(keywordExtent)
+            : new CssRadialShape.EllipseExtent(keywordExtent);
+        return true;
     }
 
-    private static bool TryParsePosition(IReadOnlyList<CssValue> tokens, int start, out CssGradientPosition position)
+    private static bool TryParseExtent(string name, out CssRadialExtent extent)
     {
-        position = CssGradientPosition.Center;
-        double? x = null, y = null;
-        for (var i = start; i < tokens.Count; i++)
+        extent = name switch
         {
-            switch (tokens[i])
-            {
-                case CssKeyword { Name: "left" }: x = 0; break;
-                case CssKeyword { Name: "right" }: x = 1; break;
-                case CssKeyword { Name: "top" }: y = 0; break;
-                case CssKeyword { Name: "bottom" }: y = 1; break;
-                case CssKeyword { Name: "center" }:
-                    if (x is null)
-                    {
-                        x = 0.5;
-                    }
-                    else
-                    {
-                        y = 0.5;
-                    }
+            "closest-side" => CssRadialExtent.ClosestSide,
+            "closest-corner" => CssRadialExtent.ClosestCorner,
+            "farthest-side" => CssRadialExtent.FarthestSide,
+            _ => CssRadialExtent.FarthestCorner,
+        };
+        return name is "closest-side" or "closest-corner" or "farthest-side" or "farthest-corner";
+    }
 
-                    break;
-                case CssPercentage pct:
-                    if (x is null)
-                    {
-                        x = pct.Value / 100.0;
-                    }
-                    else
-                    {
-                        y = pct.Value / 100.0;
-                    }
-
-                    break;
-                default:
-                    return false;
-            }
+    /// <summary>
+    /// [Spec] CSS Values 4 §9.5 <c>&lt;position&gt;</c>: one, two or four
+    /// components. Unlike <c>&lt;bg-position&gt;</c> it has no three-value form.
+    /// </summary>
+    private static bool TryParseGradientPosition(IReadOnlyList<CssValue> tokens, int start, out BackgroundPosition position)
+    {
+        position = default;
+        var count = tokens.Count - start;
+        if (count is not (1 or 2 or 4))
+        {
+            return false;
         }
-        position = new CssGradientPosition(x ?? 0.5, y ?? 0.5);
-        return true;
+
+        var components = new CssValue[count];
+        for (var i = 0; i < count; i++)
+        {
+            components[i] = tokens[start + i];
+        }
+
+        return CssBackground.TryParsePosition(components, out position);
     }
 
     // --- color stops ---
@@ -534,7 +558,7 @@ public static class CssGradientParser
                                 color = c;
                                 break;
                             // [Spec] CSS Values 4 §6.1: a unitless zero is a valid <length>.
-                            case CssLength or CssPercentage or CssAngle or CssNumber { Value: 0 } when TryStopPosition(item, out var p):
+                            case CssLength or CssPercentage or CssAngle or CssCalc or CssNumber { Value: 0 } when TryStopPosition(item, out var p):
                                 if (firstPos is null)
                                 {
                                     firstPos = p;
@@ -568,27 +592,11 @@ public static class CssGradientParser
                     return true;
                 }
             // CSS Images 4 §3.4 — transition hint: a bare <percentage> or absolute
-            // <length> between two color stops. The hint shifts the interpolation
+            // <length-percentage> between two color stops. The hint shifts the interpolation
             // midpoint toward or away from one of the surrounding stops.
-            case CssPercentage pct:
-                {
-                    var pos = new CssGradientStopPosition(pct.Value, IsPercent: true);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
-            case CssAngle ang:
-                {
-                    // Conic angle hints: treat angle as fraction of turn.
-                    var pos = new CssGradientStopPosition(ang.InDegrees / 360.0 * 100.0, IsPercent: true);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
-            case CssLength len when len.Unit.IsAbsolute():
-                {
-                    var pos = new CssGradientStopPosition(len.Unit.AbsoluteToPx(len.Value), IsPercent: false);
-                    into.Add(CssTransitionHint.Create(pos));
-                    return true;
-                }
+            case CssPercentage or CssAngle or CssLength or CssCalc when TryStopPosition(arg, out var pos):
+                into.Add(CssTransitionHint.Create(pos));
+                return true;
             default:
                 return false;
         }
@@ -598,25 +606,14 @@ public static class CssGradientParser
     {
         switch (value)
         {
-            case CssPercentage pct:
-                position = new CssGradientStopPosition(pct.Value, IsPercent: true);
-                return true;
             case CssAngle ang:
                 // Conic color-stop angle: a full turn (360deg) is 100% of the
                 // gradient, so store it as the equivalent percentage.
-                position = new CssGradientStopPosition(ang.InDegrees / 360.0 * 100.0, IsPercent: true);
+                position = CssGradientStopPosition.Percent(ang.InDegrees / 360.0 * 100.0);
                 return true;
-            case CssLength len when len.Unit.IsAbsolute():
-                position = new CssGradientStopPosition(len.Unit.AbsoluteToPx(len.Value), IsPercent: false);
+            case var other when CssBackground.TryLength(other, out var offset):
+                position = new CssGradientStopPosition(offset);
                 return true;
-            case CssNumber { Value: 0 }:
-                position = new CssGradientStopPosition(0, IsPercent: false);
-                return true;
-            case CssLength:
-                // Relative units need a resolution context we don't have here;
-                // treat as unset (auto) rather than rejecting the whole gradient.
-                position = default;
-                return false;
             default:
                 position = default;
                 return false;

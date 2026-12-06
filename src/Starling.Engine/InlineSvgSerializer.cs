@@ -1,6 +1,7 @@
 using System.Text;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -111,6 +112,18 @@ internal static class InlineSvgSerializer
             any = true;
         }
 
+        // CSS Transforms 1 §7: the cascade folds the transform attribute in
+        // as a presentation attribute, so the computed value, none included,
+        // replaces it. The origin and reference box apply to either.
+        var transform = style.Get(PropertyId.Transform);
+        if (TransformParser.AsList(transform) is not null || el.HasAttribute("transform"))
+        {
+            AppendDeclaration(sb, "transform", transform);
+            AppendDeclaration(sb, "transform-origin", style.Get(PropertyId.TransformOrigin));
+            AppendDeclaration(sb, "transform-box", style.Get(PropertyId.TransformBox));
+            any = true;
+        }
+
         if (!any)
         {
             sb.Length = start;
@@ -118,6 +131,12 @@ internal static class InlineSvgSerializer
         }
 
         sb.Append('"');
+    }
+
+    private static void AppendDeclaration(StringBuilder sb, string name, CssValue value)
+    {
+        sb.Append(';').Append(name).Append(':');
+        AppendEscaped(sb, ComputedStyle.ToCssText(value), attribute: true);
     }
 
     // currentColor resolves against the element's own color, which the

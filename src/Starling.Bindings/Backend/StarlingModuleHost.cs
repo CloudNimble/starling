@@ -2,6 +2,7 @@ using Starling.Js.Modules;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -18,55 +19,58 @@ namespace Starling.Bindings.Backend;
 /// <remarks>
 /// Inline <c>&lt;script type="module"&gt;</c> bodies have no URL of their own,
 /// so they register under a synthetic <c>about:inline-N</c> key whose import
-/// base is the document URL. The entry module's source is primed (so the
+/// base is the script's base URL. The entry module's source is primed (so the
 /// loader does not re-fetch it). Inline and primed sources complete at once;
 /// every other fetch runs on the session's fetch delegate or HTTP client.
 /// </remarks>
 internal sealed class StarlingModuleHost : IModuleHost
 {
-    private readonly StarlingUrl _documentUrl;
+    private readonly Func<StarlingUrl> _documentBaseUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
-    private readonly Func<CspList> _policies;
-    private readonly Func<LocalFileGuard> _localFiles;
+    private readonly Func<FetchClient> _client;
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _primed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<string?>> _primed = new(StringComparer.Ordinal);
     private readonly ImportMap _importMap = new();
     private int _inlineCounter;
 
     public StarlingModuleHost(
-        StarlingUrl documentUrl,
+        Func<StarlingUrl> documentBaseUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
         StarlingHttpClient http,
-        Func<CspList> policies,
-        Func<LocalFileGuard> localFiles)
+        Func<FetchClient> client)
     {
-        _documentUrl = documentUrl;
+        _documentBaseUrl = documentBaseUrl;
         _fetch = fetch;
         _http = http;
-        _policies = policies;
-        _localFiles = localFiles;
+        _client = client;
     }
 
-    /// <summary>Register an inline module body, returning its synthetic key.</summary>
-    public string RegisterInlineModule(string source)
+    /// <summary>Register an inline module body whose imports resolve against
+    /// <paramref name="baseUrl"/>, returning its synthetic key.</summary>
+    public string RegisterInlineModule(string source, StarlingUrl baseUrl)
     {
         var key = $"about:inline-{_inlineCounter++}";
         _inlineSources[key] = source;
-        _inlineBases[key] = _documentUrl;
+        _inlineBases[key] = baseUrl;
         return key;
     }
 
     /// <summary>Prime an already-fetched module body so the loader reuses it
     /// instead of re-fetching the entry URL.</summary>
-    public void PrimeSource(string resolvedUrl, string source) => _primed[resolvedUrl] = source;
+    public void PrimeSource(string resolvedUrl, string source) => _primed[resolvedUrl] = Task.FromResult<string?>(source);
+
+    /// <summary>Prime the entry fetch of a module script that is still on the
+    /// network, so the loader waits for it instead of fetching the URL again. A
+    /// null result means the fetch failed.</summary>
+    public void PrimeSource(string resolvedUrl, Task<string?> source) => _primed[resolvedUrl] = source;
 
     /// <summary>Merge the JSON of one <c>&lt;script type="importmap"&gt;</c>
     /// into the document's import map. Throws a <see cref="JsThrow"/> for an
     /// invalid map, which then adds no rules.</summary>
-    public void RegisterImportMap(JsRealm realm, string text) => _importMap.Register(realm, text, _documentUrl);
+    public void RegisterImportMap(JsRealm realm, string text) => _importMap.Register(realm, text, _documentBaseUrl());
 
     public string? Resolve(string specifier, string? referrer)
     {
@@ -80,11 +84,11 @@ internal sealed class StarlingModuleHost : IModuleHost
                 return specifier;
             }
 
-            var entry = UrlParser.Parse(specifier, _documentUrl);
+            var entry = UrlParser.Parse(specifier, _documentBaseUrl());
             return entry.IsOk ? entry.Value.ToString() : null;
         }
 
-        StarlingUrl baseUrl = _documentUrl;
+        StarlingUrl baseUrl;
         if (_inlineBases.TryGetValue(referrer, out var inlineBase))
         {
             baseUrl = inlineBase;
@@ -92,10 +96,7 @@ internal sealed class StarlingModuleHost : IModuleHost
         else
         {
             var parsedReferrer = UrlParser.Parse(referrer);
-            if (parsedReferrer.IsOk)
-            {
-                baseUrl = parsedReferrer.Value;
-            }
+            baseUrl = parsedReferrer.IsOk ? parsedReferrer.Value : _documentBaseUrl();
         }
 
         return _importMap.Resolve(specifier, baseUrl)?.ToString();
@@ -110,7 +111,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 
         if (_primed.TryGetValue(resolvedUrl, out var primed))
         {
-            return Task.FromResult<string?>(primed);
+            return primed;
         }
 
         var parsed = UrlParser.Parse(resolvedUrl);
@@ -128,34 +129,11 @@ internal sealed class StarlingModuleHost : IModuleHost
             return null;
         }
 
-        var url = parsed.Value;
-
-        // A bytes module has no fetch destination of its own, so connect-src governs it.
-        // GetAsync does not follow redirects, so the request URL is the only URL to check.
-        if (_policies().BlocksRequest(RequestMetadata.ScriptApi(RequestDestination.Empty), "", url, url, 0))
-        {
-            return null;
-        }
-
-        if (url.IsData)
-        {
-            return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
-        }
-
-        if (url.IsFile)
-        {
-            var file = await _localFiles().ReadAsync(url, GuardedFetch.MaxResponseBytes, cancellationToken).ConfigureAwait(false);
-            return file.IsOk ? file.Value : null;
-        }
-
-        if (url.IsHttp || url.IsHttps || url.IsBlob)
-        {
-            var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            return response.IsOk && response.Value.StatusCode is >= 200 and < 400
-                ? response.Value.Body.ToArray()
-                : null;
-        }
-
-        return null;
+        // HTML "fetch a single module script" uses cors mode. A bytes module has
+        // no fetch destination of its own, so connect-src governs it. The fetch
+        // follows redirects and checks every hop.
+        var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, parsed.Value, _client(), CorsSettings.Anonymous, "*/*",
+            RequestMetadata.ScriptApi(RequestDestination.Empty), cancellationToken).ConfigureAwait(false);
+        return fetched.IsOk ? fetched.Value.Bytes : null;
     }
 }

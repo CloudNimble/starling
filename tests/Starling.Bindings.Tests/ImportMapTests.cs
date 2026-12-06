@@ -343,7 +343,7 @@ public sealed class ImportMapTests
             _html.AppendChild(Head);
             _html.AppendChild(Document.CreateElement("body"));
 
-            Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: Document,
                 BaseUrl: s_documentUrl,
                 Fetcher: Fetch,
@@ -387,7 +387,7 @@ public sealed class ImportMapTests
         }
 
         public Task RunInlineModuleAsync(string source) =>
-            Session.RunModuleScriptAsync(s_documentUrl, source, Document.CreateElement("script"), CancellationToken.None);
+            Session.RunModuleScriptAsync(new ModuleScriptBody.Inline(s_documentUrl, source), Document.CreateElement("script"), CancellationToken.None);
 
         public void Dispose()
         {
@@ -395,7 +395,7 @@ public sealed class ImportMapTests
             _http.Dispose();
         }
 
-        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
+        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, Starling.Net.LocalFileGuard localFiles, CancellationToken ct)
         {
             var key = url.ToString();
             Fetched.Add(key);

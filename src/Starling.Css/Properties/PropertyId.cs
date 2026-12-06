@@ -332,4 +332,19 @@ public enum PropertyId
     // CSS 2.1 §17.5.2 and §17.6.1: table-layout and border-spacing.
     TableLayout,
     BorderSpacing,
+
+    // CSS Backgrounds 3 §6: border images.
+    BorderImageSource,
+    BorderImageSlice,
+    BorderImageWidth,
+    BorderImageOutset,
+    BorderImageRepeat,
+
+    // CSS Lists 3 §4.1: counters.
+    CounterReset,
+    CounterIncrement,
+    CounterSet,
+
+    // CSS Break 3 §5.4: box-decoration-break.
+    BoxDecorationBreak,
 }
