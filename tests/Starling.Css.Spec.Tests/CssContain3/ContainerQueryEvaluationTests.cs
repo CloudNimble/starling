@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssContain3;
 
@@ -26,7 +27,7 @@ public sealed class ContainerQueryEvaluationTests
         var child = doc.CreateElement("p");
         doc.AppendChild(container);
         container.AppendChild(child);
-        var engine = new StyleEngine
+        var engine = new StyleEngine(new CustomPropertyRegistry())
         {
             ContainerSizeLookup = el => el == container ? new QueryContainer(containerWidth, containerHeight) : null,
         };

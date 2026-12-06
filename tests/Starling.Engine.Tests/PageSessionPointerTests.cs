@@ -262,6 +262,36 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-direction-property", "5.1")]
+    public async Task Wheel_scrolls_a_reverse_flex_scroller_into_its_negative_range()
+    {
+        using var files = new Pages();
+        var url = files.Write("wheel-reverse.html", """
+            <style>html,body{margin:0}#box{display:flex;flex-direction:column-reverse;width:100px;height:100px;overflow:auto}#tall{flex:none;height:300px}#page{height:2000px}</style>
+            <div id=box><div id=tall></div></div><div id=page></div>
+            <p id=log></p>
+            <script>
+            var log = [];
+            document.getElementById('box').addEventListener('scroll', function () {
+              log.push(document.getElementById('box').scrollTop);
+              document.getElementById('log').textContent = log.join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ScrollAsync(10, 10, 0, -40);
+        await session.AdvanceAsync(50);
+        await session.ScrollAsync(10, 10, 0, -500);
+        await session.AdvanceAsync(50);
+        await session.ScrollAsync(10, 10, 0, 30);
+        await session.AdvanceAsync(50);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("-40 -200 -170");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-an-element-into-view", "6")]
     public async Task A_selector_click_scrolls_the_element_into_view_and_clicks_its_centre()
     {

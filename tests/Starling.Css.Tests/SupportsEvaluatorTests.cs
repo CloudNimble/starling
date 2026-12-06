@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -72,7 +73,7 @@ public sealed class SupportsEvaluatorTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @supports (does-not-exist: 1) { p { color: red; } }
             """));
@@ -86,7 +87,7 @@ public sealed class SupportsEvaluatorTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @supports (color: red) { p { color: red; } }
             """));

@@ -181,7 +181,7 @@ public ref partial struct JsParser
                 && _lex.Peek().Kind != JsTokenKind.Identifier)
             {
                 CheckModuleBindingName(sourceTok);
-                defaultLocal = new Identifier(sourceTok.Lexeme, sourceTok.Start, sourceTok.End);
+                defaultLocal = new Identifier(Name(sourceTok), sourceTok.Start, sourceTok.End);
             }
             else
             {
@@ -258,7 +258,7 @@ public ref partial struct JsParser
                 : ExpectIdentifierName("expected import attribute key").Lexeme;
             Expect(JsTokenKind.Colon, "expected ':' after import attribute key");
             var value = (string)Expect(JsTokenKind.StringLiteral, "import attribute value must be a string").Value!;
-            foreach (var a in attributes)
+            foreach (var a in NodeLists.Each(attributes))
             {
                 if (a.Key == key)
                 {
@@ -424,7 +424,7 @@ public ref partial struct JsParser
             else
             {
                 var name = ExpectIdentifierName("expected exported namespace name after 'as'");
-                exportedName = new Identifier(name.Lexeme, name.Start, name.End);
+                exportedName = new Identifier(Name(name), name.Start, name.End);
             }
         }
         ExpectContextualIdentifier("from", "expected 'from' after export *");
@@ -478,7 +478,7 @@ public ref partial struct JsParser
         // §16.2.2 ImportedBinding is a BindingIdentifier in strict (module) code:
         // `eval`/`arguments`/reserved words (incl. `await`) are SyntaxErrors.
         CheckModuleBindingName(tok);
-        return new Identifier(tok.Lexeme, tok.Start, tok.End);
+        return new Identifier(Name(tok), tok.Start, tok.End);
     }
 
     private Expression ParseModuleExportName(string message)
@@ -488,7 +488,7 @@ public ref partial struct JsParser
             return ParseStringModuleExportName();
         }
         var name = ExpectIdentifierName(message);
-        return new Identifier(name.Lexeme, name.Start, name.End);
+        return new Identifier(Name(name), name.Start, name.End);
     }
 
     /// <summary>§16.2.1.1 — a string ModuleExportName must be well-formed

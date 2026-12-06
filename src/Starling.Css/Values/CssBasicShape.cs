@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using System.Text;
+using Starling.Css.Cssom;
 
 namespace Starling.Css.Values;
 
@@ -55,6 +57,26 @@ public sealed record CssLengthPercentage
     public CssCalc? Calc { get; private init; }
 
     public bool IsZero => Length is { Value: 0 } || (IsPercentage && Percentage == 0);
+
+    public override string ToString()
+    {
+        if (IsPercentage)
+        {
+            return CssValueSerializer.SerializeNumber(Percentage) + "%";
+        }
+
+        if (Calc is { } calc)
+        {
+            // A top-level sum already prints its own parentheses.
+            var body = calc.Expression.ToString();
+            return calc.Expression is CalcBinary && body.StartsWith('(') && body.EndsWith(')')
+                ? "calc" + body
+                : "calc(" + body + ")";
+        }
+
+        var length = Length!;
+        return CssValueSerializer.SerializeNumber(length.Value) + length.Unit.ToCssText();
+    }
 }
 
 /// <summary>
@@ -67,6 +89,8 @@ public sealed record CssShapePosition(CssLengthPercentage X, CssLengthPercentage
     /// <summary>50% 50% — the default when <c>at &lt;position&gt;</c> is omitted.</summary>
     public static CssShapePosition Center { get; } =
         new(CssLengthPercentage.FromPercentage(50), CssLengthPercentage.FromPercentage(50));
+
+    public override string ToString() => X + " " + Y;
 }
 
 /// <summary>
@@ -90,7 +114,24 @@ public sealed record CssPolygonVertex(CssLengthPercentage X, CssLengthPercentage
 /// sealed record style. Callers switch on the concrete type.
 /// </para>
 /// </summary>
-public abstract record CssBasicShape : CssValue;
+public abstract record CssBasicShape : CssValue
+{
+    /// <summary>
+    /// The shape with <paramref name="map"/> applied to every
+    /// length-percentage, or this instance when none changes.
+    /// </summary>
+    internal abstract CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map);
+
+    private protected static CssLengthPercentage? MapOptional(CssLengthPercentage? value, Func<CssLengthPercentage, CssLengthPercentage> map, ref bool changed)
+        => value is null ? null : Map(value, map, ref changed);
+
+    private protected static CssLengthPercentage Map(CssLengthPercentage value, Func<CssLengthPercentage, CssLengthPercentage> map, ref bool changed)
+    {
+        var mapped = map(value);
+        changed |= !ReferenceEquals(mapped, value);
+        return mapped;
+    }
+}
 
 /// <summary>
 /// <c>circle( [&lt;shape-radius&gt;]? [at &lt;position&gt;]? )</c> — CSS Shapes 1 §4.2.
@@ -103,7 +144,22 @@ public abstract record CssBasicShape : CssValue;
 public sealed record CssCircleShape(
     CssLengthPercentage? Radius,
     string? RadiusKeyword,
-    CssShapePosition Position) : CssBasicShape;
+    CssShapePosition Position) : CssBasicShape
+{
+    // CSS Shapes 1 §4.2: closest-side, the default, is omitted.
+    public override string ToString()
+        => Radius is not null ? $"circle({Radius} at {Position})"
+            : RadiusKeyword is "farthest-side" ? $"circle(farthest-side at {Position})"
+            : $"circle(at {Position})";
+
+    internal override CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+    {
+        var changed = false;
+        var radius = MapOptional(Radius, map, ref changed);
+        var position = new CssShapePosition(Map(Position.X, map, ref changed), Map(Position.Y, map, ref changed));
+        return changed ? this with { Radius = radius, Position = position } : this;
+    }
+}
 
 /// <summary>
 /// <c>ellipse( [&lt;shape-radius&gt;{2}]? [at &lt;position&gt;]? )</c> — CSS Shapes 1 §4.3.
@@ -114,7 +170,27 @@ public sealed record CssEllipseShape(
     string? RadiusXKeyword,
     CssLengthPercentage? RadiusY,
     string? RadiusYKeyword,
-    CssShapePosition Position) : CssBasicShape;
+    CssShapePosition Position) : CssBasicShape
+{
+    // CSS Shapes 1 §4.3: two closest-side radii, the default, are omitted.
+    public override string ToString()
+    {
+        var rx = RadiusX?.ToString() ?? RadiusXKeyword ?? "closest-side";
+        var ry = RadiusY?.ToString() ?? RadiusYKeyword ?? "closest-side";
+        return rx == "closest-side" && ry == "closest-side"
+            ? $"ellipse(at {Position})"
+            : $"ellipse({rx} {ry} at {Position})";
+    }
+
+    internal override CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+    {
+        var changed = false;
+        var rx = MapOptional(RadiusX, map, ref changed);
+        var ry = MapOptional(RadiusY, map, ref changed);
+        var position = new CssShapePosition(Map(Position.X, map, ref changed), Map(Position.Y, map, ref changed));
+        return changed ? this with { RadiusX = rx, RadiusY = ry, Position = position } : this;
+    }
+}
 
 /// <summary>
 /// <c>inset( &lt;lp&gt;{1,4} [round &lt;border-radius&gt;]? )</c> — CSS Shapes 1 §4.1.
@@ -127,14 +203,95 @@ public sealed record CssInsetShape(
     CssLengthPercentage Right,
     CssLengthPercentage Bottom,
     CssLengthPercentage Left,
-    IReadOnlyList<CssRadiusPair>? Radii) : CssBasicShape;
+    IReadOnlyList<CssRadiusPair>? Radii) : CssBasicShape
+{
+    // CSS Shapes 1 §4.1: the shortest form of each list, and no round clause
+    // when every radius is zero.
+    public override string ToString()
+    {
+        var text = new StringBuilder("inset(");
+        text.Append(Shortest(Top.ToString(), Right.ToString(), Bottom.ToString(), Left.ToString()));
+        if (Radii is { Count: 4 } r && !r.All(p => p.H.IsZero && p.V.IsZero))
+        {
+            var h = Shortest(r[0].H.ToString(), r[1].H.ToString(), r[2].H.ToString(), r[3].H.ToString());
+            var v = Shortest(r[0].V.ToString(), r[1].V.ToString(), r[2].V.ToString(), r[3].V.ToString());
+            text.Append(" round ").Append(h);
+            if (v != h)
+            {
+                text.Append(" / ").Append(v);
+            }
+        }
+
+        return text.Append(')').ToString();
+    }
+
+    private static string Shortest(string top, string right, string bottom, string left)
+        => left != right ? $"{top} {right} {bottom} {left}"
+            : bottom != top ? $"{top} {right} {bottom}"
+            : right != top ? $"{top} {right}"
+            : top;
+
+    internal override CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+    {
+        var changed = false;
+        var top = Map(Top, map, ref changed);
+        var right = Map(Right, map, ref changed);
+        var bottom = Map(Bottom, map, ref changed);
+        var left = Map(Left, map, ref changed);
+        CssRadiusPair[]? radii = null;
+        if (Radii is not null)
+        {
+            radii = new CssRadiusPair[Radii.Count];
+            for (var i = 0; i < radii.Length; i++)
+            {
+                radii[i] = new CssRadiusPair(Map(Radii[i].H, map, ref changed), Map(Radii[i].V, map, ref changed));
+            }
+        }
+
+        return changed ? new CssInsetShape(top, right, bottom, left, radii) : this;
+    }
+}
 
 /// <summary>
 /// <c>polygon( [&lt;fill-rule&gt;,]? &lt;pair&gt;# )</c> — CSS Shapes 1 §4.4.
 /// </summary>
 public sealed record CssPolygonShape(
     CssFillRule FillRule,
-    IReadOnlyList<CssPolygonVertex> Vertices) : CssBasicShape;
+    IReadOnlyList<CssPolygonVertex> Vertices) : CssBasicShape
+{
+    public override string ToString()
+        => "polygon(" + (FillRule == CssFillRule.EvenOdd ? "evenodd, " : "")
+            + string.Join(", ", Vertices.Select(v => v.X + " " + v.Y)) + ")";
+
+    internal override CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+    {
+        var changed = false;
+        var vertices = new CssPolygonVertex[Vertices.Count];
+        for (var i = 0; i < vertices.Length; i++)
+        {
+            vertices[i] = new CssPolygonVertex(Map(Vertices[i].X, map, ref changed), Map(Vertices[i].Y, map, ref changed));
+        }
+
+        return changed ? this with { Vertices = vertices } : this;
+    }
+}
+
+/// <summary>
+/// <c>path( [&lt;fill-rule&gt;,]? &lt;string&gt; )</c> — CSS Shapes 1 §4.5. The
+/// coordinates are px in the reference box.
+/// </summary>
+public sealed record CssPathShape(
+    CssFillRule FillRule,
+    IReadOnlyList<CssPathSegment> Segments) : CssBasicShape
+{
+    /// <summary>The path data, serialised with one space between tokens.</summary>
+    public string Data => CssPathData.Serialize(Segments);
+
+    public override string ToString()
+        => "path(" + (FillRule == CssFillRule.EvenOdd ? "evenodd, " : "") + "\"" + Data + "\")";
+
+    internal override CssBasicShape MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map) => this;
+}
 
 /// <summary>
 /// A typed <c>clip-path</c> value that carries either a basic shape, a
@@ -176,6 +333,68 @@ public sealed record CssClipPath : CssValue
 
     /// <summary>Reference geometry box. <see cref="CssGeometryBox.None"/> means not set.</summary>
     public CssGeometryBox GeometryBox { get; private init; }
+
+    public override string ToString()
+    {
+        if (IsNone)
+        {
+            return "none";
+        }
+
+        if (IsUrl)
+        {
+            return "url(\"#" + UrlFragmentId + "\")";
+        }
+
+        var box = GeometryBox switch
+        {
+            CssGeometryBox.MarginBox => "margin-box",
+            CssGeometryBox.BorderBox => "border-box",
+            CssGeometryBox.PaddingBox => "padding-box",
+            CssGeometryBox.ContentBox => "content-box",
+            CssGeometryBox.FillBox => "fill-box",
+            CssGeometryBox.StrokeBox => "stroke-box",
+            CssGeometryBox.ViewBox => "view-box",
+            _ => null,
+        };
+        return Shape is null ? box ?? "none"
+            : box is null ? Shape.ToString()
+            : Shape + " " + box;
+    }
+
+    /// <summary>
+    /// This value with <paramref name="map"/> applied to every
+    /// length-percentage of its shape, or this instance when none changes.
+    /// </summary>
+    public CssClipPath MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        if (Shape is null)
+        {
+            return this;
+        }
+
+        var shape = Shape.MapLengths(map);
+        return ReferenceEquals(shape, Shape) ? this : this with { Shape = shape };
+    }
+
+    /// <summary>
+    /// CSS Shapes 1 §4.6: blends two clip paths whose shapes are the same
+    /// function with the same reference box, or returns null when they only
+    /// switch discretely.
+    /// </summary>
+    public static CssClipPath? Interpolate(CssClipPath start, CssClipPath end, double progress)
+    {
+        ArgumentNullException.ThrowIfNull(start);
+        ArgumentNullException.ThrowIfNull(end);
+        if (start.Shape is null || end.Shape is null || start.GeometryBox != end.GeometryBox)
+        {
+            return null;
+        }
+
+        var shape = CssBasicShapeInterpolation.Interpolate(start.Shape, end.Shape, progress);
+        return shape is null ? null : start with { Shape = shape };
+    }
 }
 
 /// <summary>
@@ -267,8 +486,143 @@ public static class CssBasicShapeParser
             "ellipse" => TryParseEllipse(FlattenArgs(fn.Arguments)),
             "inset" => TryParseInset(FlattenArgs(fn.Arguments)),
             "polygon" => TryParsePolygon(fn.Arguments), // polygon keeps comma groups
+            "path" => TryParsePath(fn.Arguments),
+            "rect" => TryParseRect(FlattenArgs(fn.Arguments)),
+            "xywh" => TryParseXywh(FlattenArgs(fn.Arguments)),
             _ => null,
         };
+
+    // path( [<fill-rule>,]? <string> ) — CSS Shapes 1 §4.5.
+    private static CssPathShape? TryParsePath(IReadOnlyList<CssValue> args)
+    {
+        var fillRule = CssFillRule.Nonzero;
+        var i = 0;
+        if (args.Count == 2)
+        {
+            if (Unwrap(args[0]) is not CssKeyword { Name: "nonzero" or "evenodd" } rule)
+            {
+                return null;
+            }
+
+            fillRule = rule.Name == "evenodd" ? CssFillRule.EvenOdd : CssFillRule.Nonzero;
+            i = 1;
+        }
+
+        if (args.Count - i != 1 || Unwrap(args[i]) is not CssString data
+            || CssPathData.TryParse(data.Value) is not { } segments)
+        {
+            return null;
+        }
+
+        return new CssPathShape(fillRule, segments);
+
+        static CssValue Unwrap(CssValue v) => v is CssValueList { Values.Count: 1 } list ? list.Values[0] : v;
+    }
+
+    // rect( [<length-percentage> | auto]{4} [round <border-radius>]? ) —
+    // CSS Shapes 1 §4.1. It computes to the equivalent inset(): top and left
+    // are the insets, right and bottom are measured from the left and top
+    // edges, and auto is the matching edge of the reference box.
+    private static CssInsetShape? TryParseRect(IReadOnlyList<CssValue> args)
+    {
+        var flat = args.Where(v => v is not CssKeyword { Name: "" }).ToList();
+        if (flat.Count < 4)
+        {
+            return null;
+        }
+
+        var edges = new CssLengthPercentage?[4];
+        for (var e = 0; e < 4; e++)
+        {
+            if (flat[e] is CssKeyword { Name: "auto" })
+            {
+                continue;
+            }
+
+            if (!TryParseLengthPercentage(flat[e], out var lp))
+            {
+                return null;
+            }
+
+            edges[e] = lp;
+        }
+
+        var zero = CssLengthPercentage.FromPercentage(0);
+        var top = edges[0] ?? zero;
+        var right = edges[1] is { } r ? HundredMinus(r) : zero;
+        var bottom = edges[2] is { } b ? HundredMinus(b) : zero;
+        var left = edges[3] ?? zero;
+        return TryParseRound(flat, 4, out var radii) ? new CssInsetShape(top, right, bottom, left, radii) : null;
+    }
+
+    // xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [round <border-radius>]? )
+    // — CSS Shapes 1 §4.1. It computes to the equivalent inset().
+    private static CssInsetShape? TryParseXywh(IReadOnlyList<CssValue> args)
+    {
+        var flat = args.Where(v => v is not CssKeyword { Name: "" }).ToList();
+        if (flat.Count < 4)
+        {
+            return null;
+        }
+
+        var values = new CssLengthPercentage[4];
+        for (var e = 0; e < 4; e++)
+        {
+            if (!TryParseLengthPercentage(flat[e], out values[e]))
+            {
+                return null;
+            }
+
+            if (e >= 2 && (values[e].Length is { Value: < 0 } || values[e] is { IsPercentage: true, Percentage: < 0 }))
+            {
+                return null;
+            }
+        }
+
+        var (x, y, w, h) = (values[0], values[1], values[2], values[3]);
+        return TryParseRound(flat, 4, out var radii)
+            ? new CssInsetShape(y, HundredMinus(x, w), HundredMinus(y, h), x, radii)
+            : null;
+    }
+
+    private static bool TryParseRound(List<CssValue> flat, int i, out IReadOnlyList<CssRadiusPair>? radii)
+    {
+        radii = null;
+        if (i == flat.Count)
+        {
+            return true;
+        }
+
+        if (flat[i] is not CssKeyword { Name: "round" })
+        {
+            return false;
+        }
+
+        i++;
+        radii = ParseBorderRadius(flat, ref i);
+        return radii.Count > 0 && i == flat.Count;
+    }
+
+    /// <summary>100% minus the sum of <paramref name="terms"/>, as a percentage when every term is one, else as calc().</summary>
+    private static CssLengthPercentage HundredMinus(params CssLengthPercentage[] terms)
+    {
+        var lengths = new Dictionary<CssLengthUnit, double>();
+        var percent = 100d;
+        foreach (var term in terms)
+        {
+            if (CssBasicShapeInterpolation.TryAddLinear(term, -1, lengths, out var termPercent))
+            {
+                percent += termPercent;
+                continue;
+            }
+
+            // A calc() with min(), max() or other functions stays a subtraction.
+            var rest = new CalcBinary(CalcOperator.Subtract, new CalcPercentage(percent), term.Calc!.Expression, NumericType.LengthPercentage);
+            return CssLengthPercentage.FromCalc(new CssCalc(rest));
+        }
+
+        return CssBasicShapeInterpolation.FromLinear(percent, lengths);
+    }
 
     /// <summary>
     /// Flatten a function's argument list. CssValueParser.ParseFunction groups

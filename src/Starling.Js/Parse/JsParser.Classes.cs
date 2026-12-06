@@ -33,7 +33,7 @@ public ref partial struct JsParser
         var decorators = ParseDecoratorList();
         Expect(JsTokenKind.Class, "expected 'class' after decorators");
         var nameTok = Expect(JsTokenKind.Identifier, "expected class name");
-        var name = new Identifier(nameTok.Lexeme, nameTok.Start, nameTok.End);
+        var name = new Identifier(Name(nameTok), nameTok.Start, nameTok.End);
         // §15.7.1 — a class definition is strict code, so its name binding may
         // not be `eval`/`arguments` or a strict reserved word, regardless of
         // the surrounding scope's strictness.
@@ -59,7 +59,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.Identifier)
         {
             var t = Advance();
-            name = new Identifier(t.Lexeme, t.Start, t.End);
+            name = new Identifier(Name(t), t.Start, t.End);
             CheckClassBindingName(name);
         }
         var (baseClass, body, end) = ParseClassTail(start);
@@ -616,14 +616,14 @@ public ref partial struct JsParser
             }
 
             if ((isYield && (_strict || _inGenerator))
-                || (head.Kind == JsTokenKind.Identifier && _strict && IsStrictReservedWord(head.Lexeme))
+                || (head.Kind == JsTokenKind.Identifier && _strict && IsStrictReservedWord(head.LexemeSpan))
                 || (head.TextEquals("await") && (_module || AwaitIsKeyword)))
             {
                 throw new JsParseException($"'{head.Lexeme}' is not a valid decorator reference here", head.Start);
             }
 
             Advance();
-            Expression node = new Identifier(head.Lexeme, head.Start, head.End);
+            Expression node = new Identifier(Name(head), head.Start, head.End);
             while (Match(JsTokenKind.Dot))
             {
                 if (_current.Kind == JsTokenKind.PrivateIdentifier)
@@ -635,7 +635,7 @@ public ref partial struct JsParser
                 }
 
                 var prop = ExpectIdentifierName("expected property name after '.' in decorator");
-                node = new MemberExpression(node, new Identifier(prop.Lexeme, prop.Start, prop.End),
+                node = new MemberExpression(node, new Identifier(Name(prop), prop.Start, prop.End),
                     Computed: false, Optional: false, node.Start, prop.End);
             }
 
@@ -784,7 +784,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.StringLiteral)
         {
             var t = Advance();
-            return (new StringLiteral((string)t.Value!, t.Start, t.End), false, false);
+            return (new StringLiteral(StringValue(t), t.Start, t.End), false, false);
         }
         if (_current.Kind == JsTokenKind.NumericLiteral)
         {
@@ -800,7 +800,7 @@ public ref partial struct JsParser
             || IsReservedNameAllowedAsPropertyName(_current.Kind))
         {
             var t = Advance();
-            return (new Identifier(t.Lexeme, t.Start, t.End), false, false);
+            return (new Identifier(Name(t), t.Start, t.End), false, false);
         }
         throw new JsParseException(
             $"expected class member name, got {_current.Kind}", _current.Start);
@@ -833,7 +833,7 @@ public ref partial struct JsParser
             }
             var prop = ExpectIdentifierName("expected property name after 'super.'");
             return new SuperPropertyExpression(
-                new Identifier(prop.Lexeme, prop.Start, prop.End),
+                new Identifier(Name(prop), prop.Start, prop.End),
                 Computed: false, start, prop.End);
         }
         if (Match(JsTokenKind.LBracket))

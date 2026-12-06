@@ -14,17 +14,70 @@ public static class PropertyRegistry
     private static readonly FrozenDictionary<string, PropertyId> Names =
         Enum.GetValues<PropertyId>().ToFrozenDictionary(ToCssName, id => id, StringComparer.OrdinalIgnoreCase);
 
-    // Build-once -webkit- prefix alias table. CSS Masking 1 / CSS Backgrounds 3:
-    // most real-world sites use prefixed forms (-webkit-mask-image,
-    // -webkit-background-clip, etc.). One FrozenDictionary lookup instead of
-    // a linear scan of Names.
-    private const string WebkitPrefix = "-webkit-";
-    private static readonly FrozenDictionary<string, PropertyId> WebkitAliases =
-        Enum.GetValues<PropertyId>()
-            .ToFrozenDictionary(
-                id => WebkitPrefix + ToCssName(id),
-                id => id,
-                StringComparer.OrdinalIgnoreCase);
+    // Compatibility Standard §3.4.1 legacy name aliases and §3.4.4 property
+    // mappings whose target the engine implements, and the -webkit-line-clamp
+    // legacy name of CSS Overflow 4 §4.2. -webkit-mask parses as its own
+    // shorthand. Any other -webkit- name is unknown.
+    private static readonly FrozenDictionary<string, string> LegacyAliases = new Dictionary<string, string>
+    {
+        ["-webkit-align-items"] = "align-items",
+        ["-webkit-align-content"] = "align-content",
+        ["-webkit-align-self"] = "align-self",
+        ["-webkit-animation-name"] = "animation-name",
+        ["-webkit-animation-duration"] = "animation-duration",
+        ["-webkit-animation-timing-function"] = "animation-timing-function",
+        ["-webkit-animation-iteration-count"] = "animation-iteration-count",
+        ["-webkit-animation-direction"] = "animation-direction",
+        ["-webkit-animation-play-state"] = "animation-play-state",
+        ["-webkit-animation-delay"] = "animation-delay",
+        ["-webkit-animation-fill-mode"] = "animation-fill-mode",
+        ["-webkit-animation"] = "animation",
+        ["-webkit-backface-visibility"] = "backface-visibility",
+        ["-webkit-background-clip"] = "background-clip",
+        ["-webkit-background-origin"] = "background-origin",
+        ["-webkit-background-size"] = "background-size",
+        ["-webkit-border-bottom-left-radius"] = "border-bottom-left-radius",
+        ["-webkit-border-bottom-right-radius"] = "border-bottom-right-radius",
+        ["-webkit-border-top-left-radius"] = "border-top-left-radius",
+        ["-webkit-border-top-right-radius"] = "border-top-right-radius",
+        ["-webkit-border-radius"] = "border-radius",
+        ["-webkit-box-shadow"] = "box-shadow",
+        ["-webkit-box-sizing"] = "box-sizing",
+        ["-webkit-flex"] = "flex",
+        ["-webkit-flex-basis"] = "flex-basis",
+        ["-webkit-flex-direction"] = "flex-direction",
+        ["-webkit-flex-flow"] = "flex-flow",
+        ["-webkit-flex-grow"] = "flex-grow",
+        ["-webkit-flex-shrink"] = "flex-shrink",
+        ["-webkit-flex-wrap"] = "flex-wrap",
+        ["-webkit-filter"] = "filter",
+        ["-webkit-justify-content"] = "justify-content",
+        ["-webkit-mask-clip"] = "mask-clip",
+        ["-webkit-mask-composite"] = "mask-composite",
+        ["-webkit-mask-image"] = "mask-image",
+        ["-webkit-mask-origin"] = "mask-origin",
+        ["-webkit-mask-position"] = "mask-position",
+        ["-webkit-mask-repeat"] = "mask-repeat",
+        ["-webkit-mask-size"] = "mask-size",
+        ["-webkit-order"] = "order",
+        ["-webkit-perspective"] = "perspective",
+        ["-webkit-perspective-origin"] = "perspective-origin",
+        ["-webkit-transform-origin"] = "transform-origin",
+        ["-webkit-transform-style"] = "transform-style",
+        ["-webkit-transform"] = "transform",
+        ["-webkit-transition-delay"] = "transition-delay",
+        ["-webkit-transition-duration"] = "transition-duration",
+        ["-webkit-transition-property"] = "transition-property",
+        ["-webkit-transition-timing-function"] = "transition-timing-function",
+        ["-webkit-transition"] = "transition",
+        ["-webkit-box-orient"] = "box-orient",
+        ["-webkit-line-clamp"] = "line-clamp",
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The property that a legacy <c>-webkit-</c> alias names, or
+    /// <paramref name="name"/> itself when it is not an alias.</summary>
+    public static string Unalias(string name)
+        => LegacyAliases.TryGetValue(name, out var target) ? target : name;
 
     // Build-once / read-many inheritance set, read on every cascade: FrozenSet.
     private static readonly FrozenSet<PropertyId> Inherited = FrozenSet.ToFrozenSet<PropertyId>(
@@ -76,6 +129,19 @@ public static class PropertyRegistry
         PropertyId.Fill,
         PropertyId.Stroke,
         PropertyId.StrokeWidth,
+        PropertyId.FillOpacity,
+        PropertyId.FillRule,
+        PropertyId.StrokeOpacity,
+        PropertyId.StrokeDasharray,
+        PropertyId.StrokeDashoffset,
+        PropertyId.StrokeLinecap,
+        PropertyId.StrokeLinejoin,
+        PropertyId.StrokeMiterlimit,
+        PropertyId.PaintOrder,
+        PropertyId.MarkerStart,
+        PropertyId.MarkerMid,
+        PropertyId.MarkerEnd,
+        PropertyId.ClipRule,
         PropertyId.BorderSpacing,
     ]);
 
@@ -126,6 +192,10 @@ public static class PropertyRegistry
         PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineOffset,
         // SVG painting — paint-time.
         PropertyId.Fill, PropertyId.Stroke, PropertyId.StrokeWidth, PropertyId.StopColor,
+        PropertyId.FillOpacity, PropertyId.FillRule, PropertyId.StrokeOpacity, PropertyId.StrokeDasharray,
+        PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin, PropertyId.StrokeMiterlimit,
+        PropertyId.StopOpacity, PropertyId.PaintOrder, PropertyId.MarkerStart, PropertyId.MarkerMid, PropertyId.MarkerEnd,
+        PropertyId.ClipRule, PropertyId.FloodColor, PropertyId.FloodOpacity,
     ]);
 
     public static IReadOnlyList<PropertyId> All { get; } = Enum.GetValues<PropertyId>();
@@ -137,17 +207,7 @@ public static class PropertyRegistry
             return true;
         }
 
-        // CSS Masking 1 / CSS Backgrounds 3: browsers ship mask-* and
-        // background-clip:text behind the -webkit- prefix. The WebkitAliases
-        // FrozenDictionary maps each "-webkit-<canonical>" to its PropertyId in
-        // a single O(1) lookup.
-        if (name.StartsWith(WebkitPrefix, StringComparison.Ordinal)
-            && WebkitAliases.TryGetValue(name, out id))
-        {
-            return true;
-        }
-
-        return false;
+        return LegacyAliases.TryGetValue(name, out var target) && Names.TryGetValue(target, out id);
     }
 
     public static string Name(PropertyId id) => ToCssName(id);
@@ -175,7 +235,7 @@ public static class PropertyRegistry
         or PropertyId.BorderInlineStartColor or PropertyId.BorderInlineEndColor
         or PropertyId.BorderBlockStartColor or PropertyId.BorderBlockEndColor
         or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
-        or PropertyId.TextDecorationColor or PropertyId.StopColor;
+        or PropertyId.TextDecorationColor or PropertyId.StopColor or PropertyId.FloodColor;
 
     /// <summary>
     /// True when a change to <paramref name="id"/> can alter box geometry and so
@@ -194,7 +254,7 @@ public static class PropertyRegistry
             yield break;
         }
 
-        var name = declaration.Name.ToLowerInvariant();
+        var name = Unalias(declaration.Name.ToLowerInvariant());
 
         // CSS Variables 1 §3: a value with a substitution function is valid at
         // parse time and is parsed only after substitution, so the grammar of
@@ -219,7 +279,7 @@ public static class PropertyRegistry
 
         // CSS Syntax 3 §8.2: a value that does not match the property's
         // grammar makes the declaration invalid.
-        if (!PropertyGrammar.Matches(GrammarName(name), declaration.Value))
+        if (!PropertyGrammar.Matches(name, declaration.Value))
         {
             yield break;
         }
@@ -273,12 +333,6 @@ public static class PropertyRegistry
             _ => new CssValueList(families),
         };
     }
-
-    // A -webkit- alias takes the grammar of the property it aliases.
-    private static string GrammarName(string name)
-        => name.StartsWith(WebkitPrefix, StringComparison.Ordinal) && !PropertyGrammars.Properties.ContainsKey(name)
-            ? name[WebkitPrefix.Length..]
-            : name;
 
     public static CssValue InitialValue(PropertyId id)
     {
@@ -524,9 +578,18 @@ public static class PropertyRegistry
             PropertyId.BoxOrient => new CssKeyword("inline-axis"),
 
             // SVG 2 painting and gradient stop initial values.
-            PropertyId.Fill or PropertyId.StopColor => CssColor.Black,
+            PropertyId.Fill or PropertyId.StopColor or PropertyId.FloodColor => CssColor.Black,
             PropertyId.Stroke => new CssKeyword("none"),
             PropertyId.StrokeWidth => new CssLength(1, CssLengthUnit.Px),
+            PropertyId.FillOpacity or PropertyId.StrokeOpacity or PropertyId.StopOpacity or PropertyId.FloodOpacity => new CssNumber(1),
+            PropertyId.FillRule or PropertyId.ClipRule => new CssKeyword("nonzero"),
+            PropertyId.StrokeDasharray => new CssKeyword("none"),
+            PropertyId.StrokeDashoffset => CssLength.Zero,
+            PropertyId.StrokeLinecap => new CssKeyword("butt"),
+            PropertyId.StrokeLinejoin => new CssKeyword("miter"),
+            PropertyId.StrokeMiterlimit => new CssNumber(4),
+            PropertyId.PaintOrder => new CssKeyword("normal"),
+            PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
@@ -937,6 +1000,13 @@ public static class PropertyRegistry
 
                 break;
 
+            // SVG 2 §13.7.3: marker sets the three marker longhands.
+            case "marker":
+                yield return new PropertyDeclaration(PropertyId.MarkerStart, values[0], important);
+                yield return new PropertyDeclaration(PropertyId.MarkerMid, values[0], important);
+                yield return new PropertyDeclaration(PropertyId.MarkerEnd, values[0], important);
+                break;
+
             // ---- Place-* shorthands ----
             case "place-items":
                 yield return new PropertyDeclaration(PropertyId.AlignItems, values[0], important);
@@ -1234,8 +1304,8 @@ public static class PropertyRegistry
                 }
                 break;
             // Compositing 1 §3.4.1 and §3.4.2: one keyword each.
-            // CSS Break 3 §5.4: slice | clone. The -webkit- alias maps here too.
-            case "box-decoration-break" or "-webkit-box-decoration-break":
+            // CSS Break 3 §5.4: slice | clone.
+            case "box-decoration-break":
                 if (values.Count == 1 && IsValidLonghandValue(PropertyId.BoxDecorationBreak, values[0]))
                 {
                     yield return new PropertyDeclaration(PropertyId.BoxDecorationBreak, values[0], important);
@@ -2481,6 +2551,7 @@ public static class PropertyRegistry
         ["grid-row"] = [PropertyId.GridRowStart, PropertyId.GridRowEnd],
         ["grid-area"] = [PropertyId.GridRowStart, PropertyId.GridColumnStart, PropertyId.GridRowEnd, PropertyId.GridColumnEnd],
         ["place-items"] = [PropertyId.AlignItems, PropertyId.JustifyItems],
+        ["marker"] = [PropertyId.MarkerStart, PropertyId.MarkerMid, PropertyId.MarkerEnd],
         ["place-content"] = [PropertyId.AlignContent, PropertyId.JustifyContent],
         ["place-self"] = [PropertyId.AlignSelf, PropertyId.JustifySelf],
         ["margin-inline"] = [PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd],
@@ -2544,12 +2615,12 @@ public static class PropertyRegistry
         [.. All.Select(ToCssName).Where(name => !ShorthandLonghands.ContainsKey(name)).Order(StringComparer.Ordinal)];
 
     /// <summary>Every property name that <see cref="Parse"/> accepts: the
-    /// longhands, the shorthands and the <c>-webkit-</c> alias of each longhand.</summary>
+    /// longhands, the shorthands and the legacy <c>-webkit-</c> aliases.</summary>
     public static IReadOnlyList<string> SupportedNames { get; } =
     [
         .. LonghandNames,
         .. ShorthandLonghands.Keys.Order(StringComparer.Ordinal),
-        .. LonghandNames.Select(name => WebkitPrefix + name),
+        .. LegacyAliases.Keys.Order(StringComparer.Ordinal),
     ];
 
     private static bool IsColorLike(CssValue value)

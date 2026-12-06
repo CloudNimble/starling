@@ -116,7 +116,7 @@ public sealed partial class JsCompiler
                 localNames.Add(varName);
             }
         }
-        foreach (var local in localNames)
+        foreach (var local in NodeLists.Each(localNames))
         {
             ReserveModuleBinding(local, isImport: false, bindingOrder,
                 isLexical: lexicalLocals.Contains(local),
@@ -126,7 +126,7 @@ public sealed partial class JsCompiler
         // 2) …then one per imported local name (each resolves to the exporting
         //    module's cell at instantiation). Imported bindings are immutable and
         //    are TDZ-checked (they mirror the source module's lexical binding).
-        foreach (var imp in imports)
+        foreach (var imp in NodeLists.Each(imports))
         {
             ReserveModuleBinding(imp.LocalName, isImport: true, bindingOrder, imp,
                 isLexical: true);
@@ -150,7 +150,7 @@ public sealed partial class JsCompiler
         initializer._b.Emit(Opcode.Halt);
         var initializerChunk = initializer._b.Build(name);
         var initializerBindings = new List<int>(initializer._upvalues.Count);
-        foreach (var up in initializer._upvalues)
+        foreach (var up in NodeLists.Each(initializer._upvalues))
         {
             initializerBindings.Add(up.Index);
         }
@@ -186,7 +186,7 @@ public sealed partial class JsCompiler
     /// <c>await</c> / <c>for await</c> not nested in any function boundary.</summary>
     private static bool ModuleBodyHasTopLevelAwait(IReadOnlyList<Statement> body)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             if (StatementHasTopLevelAwait(s))
             {
@@ -244,14 +244,14 @@ public sealed partial class JsCompiler
                     return true;
                 }
 
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (c.Test is not null && ExprHasTopLevelAwait(c.Test))
                     {
                         return true;
                     }
 
-                    foreach (var cs in c.Consequent)
+                    foreach (var cs in NodeLists.Each(c.Consequent))
                     {
                         if (StatementHasTopLevelAwait(cs))
                         {
@@ -271,7 +271,7 @@ public sealed partial class JsCompiler
                 // completeness so the traversal is total.
                 return ExprHasTopLevelAwait(ws2.Object) || StatementHasTopLevelAwait(ws2.Body);
             case VariableDeclaration vd:
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     if (d.Init is not null && ExprHasTopLevelAwait(d.Init))
                     {
@@ -341,7 +341,7 @@ public sealed partial class JsCompiler
             case ConditionalExpression c:
                 return ExprHasTopLevelAwait(c.Test) || ExprHasTopLevelAwait(c.Consequent) || ExprHasTopLevelAwait(c.Alternate);
             case SequenceExpression seq:
-                foreach (var x in seq.Expressions)
+                foreach (var x in NodeLists.Each(seq.Expressions))
                 {
                     if (ExprHasTopLevelAwait(x))
                     {
@@ -358,7 +358,7 @@ public sealed partial class JsCompiler
                     return true;
                 }
 
-                foreach (var arg in call.Arguments)
+                foreach (var arg in NodeLists.Each(call.Arguments))
                 {
                     if (ExprHasTopLevelAwait(arg))
                     {
@@ -373,7 +373,7 @@ public sealed partial class JsCompiler
                     return true;
                 }
 
-                foreach (var arg in ne.Arguments)
+                foreach (var arg in NodeLists.Each(ne.Arguments))
                 {
                     if (ExprHasTopLevelAwait(arg))
                     {
@@ -384,7 +384,7 @@ public sealed partial class JsCompiler
                 return false;
             case SpreadElement sp: return ExprHasTopLevelAwait(sp.Argument);
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is not null && ExprHasTopLevelAwait(el))
                     {
@@ -394,7 +394,7 @@ public sealed partial class JsCompiler
 
                 return false;
             case ObjectExpression obj:
-                foreach (var p in obj.Properties)
+                foreach (var p in NodeLists.Each(obj.Properties))
                 {
                     if (p.Computed && ExprHasTopLevelAwait(p.Key))
                     {
@@ -408,7 +408,7 @@ public sealed partial class JsCompiler
                 }
                 return false;
             case TemplateLiteral tl:
-                foreach (var x in tl.Expressions)
+                foreach (var x in NodeLists.Each(tl.Expressions))
                 {
                     if (ExprHasTopLevelAwait(x))
                     {
@@ -423,7 +423,7 @@ public sealed partial class JsCompiler
                     return true;
                 }
 
-                foreach (var x in tte.Quasi.Expressions)
+                foreach (var x in NodeLists.Each(tte.Quasi.Expressions))
                 {
                     if (ExprHasTopLevelAwait(x))
                     {
@@ -435,7 +435,7 @@ public sealed partial class JsCompiler
             case SuperPropertyExpression sup:
                 return sup.Computed && ExprHasTopLevelAwait(sup.Property);
             case SuperCallExpression sc:
-                foreach (var arg in sc.Arguments)
+                foreach (var arg in NodeLists.Each(sc.Arguments))
                 {
                     if (ExprHasTopLevelAwait(arg))
                     {
@@ -469,7 +469,7 @@ public sealed partial class JsCompiler
             return true;
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             if (m.Computed && ExprHasTopLevelAwait(m.Key))
             {
@@ -477,7 +477,7 @@ public sealed partial class JsCompiler
             }
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.Computed && ExprHasTopLevelAwait(f.Key))
             {
@@ -529,7 +529,7 @@ public sealed partial class JsCompiler
     private static void CollectImportEntries(
         IReadOnlyList<Statement> body, List<ModuleImportEntry> imports)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             if (s is not ImportDeclaration imp)
             {
@@ -537,7 +537,7 @@ public sealed partial class JsCompiler
             }
 
             var request = new ModuleRequest(imp.Source, imp.Attributes, imp.Phase);
-            foreach (var spec in imp.Specifiers)
+            foreach (var spec in NodeLists.Each(imp.Specifiers))
             {
                 switch (spec)
                 {
@@ -560,7 +560,7 @@ public sealed partial class JsCompiler
     private static void CollectExportEntries(
         IReadOnlyList<Statement> body, List<ModuleExportEntry> exports)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             switch (s)
             {
@@ -588,7 +588,7 @@ public sealed partial class JsCompiler
                     var namedRequest = named.Source is null
                         ? null
                         : new ModuleRequest(named.Source, named.Attributes, ImportPhase.Evaluation);
-                    foreach (var spec in named.Specifiers)
+                    foreach (var spec in NodeLists.Each(named.Specifiers))
                     {
                         var exportName = ModuleExportName(spec.Exported);
                         if (named.Source is null)
@@ -625,7 +625,7 @@ public sealed partial class JsCompiler
                 continue;
             }
 
-            foreach (var imp in imports)
+            foreach (var imp in NodeLists.Each(imports))
             {
                 if (imp.LocalName != e.LocalName)
                 {
@@ -648,7 +648,7 @@ public sealed partial class JsCompiler
     /// order.</summary>
     private static void CollectRequestedModules(IReadOnlyList<Statement> body, List<ModuleRequest> requested)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             switch (s)
             {
@@ -687,7 +687,7 @@ public sealed partial class JsCompiler
         switch (declaration)
         {
             case VariableDeclaration vd:
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     foreach (var n in PatternNames(d.Id))
                     {
@@ -715,7 +715,7 @@ public sealed partial class JsCompiler
 
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     var target = el switch
                     {
@@ -735,7 +735,7 @@ public sealed partial class JsCompiler
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     foreach (var n in PatternNames(prop.Target))
                     {
@@ -777,7 +777,7 @@ public sealed partial class JsCompiler
                 case VariableDeclaration vd:
                     var isConst = vd.Kind == "const";
                     var isLex = vd.Kind is "let" or "const";
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         foreach (var n in PatternNames(d.Id))
                         {
@@ -802,7 +802,7 @@ public sealed partial class JsCompiler
             }
         }
 
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             switch (s)
             {
@@ -852,7 +852,7 @@ public sealed partial class JsCompiler
     /// importers.</summary>
     private void HoistModuleFunctionDeclarations(IReadOnlyList<Statement> body)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             var fd = s switch
             {
@@ -999,7 +999,7 @@ public sealed partial class JsCompiler
     private void EmitModuleVarDecl(VariableDeclaration vd)
     {
         var isLexical = vd.Kind is "let" or "const";
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             if (d.Init is null)
             {

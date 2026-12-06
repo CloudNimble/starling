@@ -86,6 +86,12 @@ public readonly struct JsToken
         _ => _value,
     };
 
+    /// <summary>The <see cref="Value"/> of a string literal as a span, without allocating when
+    /// the literal has no escapes. Empty for a token that has no string value.</summary>
+    public ReadOnlySpan<char> StringValueSpan => _valueKind == JsTokenValueKind.StringLiteralNoEscapes
+        ? TextSpan(_offset + 1, _length - 2)
+        : (_value as string).AsSpan();
+
     /// <summary>True if this token was preceded by a line terminator in the
     /// source — needed by the parser's automatic-semicolon-insertion rules.</summary>
     public bool PrecededByLineTerminator => (_flags & TokenFlags.PrecededByLineTerminator) != 0;

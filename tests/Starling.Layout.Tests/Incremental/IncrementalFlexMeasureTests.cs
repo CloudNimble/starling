@@ -8,6 +8,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -54,7 +55,7 @@ public sealed class IncrementalFlexMeasureTests
     {
         var doc = HtmlParser.Parse(Html);
         doc.RecordLayoutMutations = true;
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
 
@@ -74,7 +75,7 @@ public sealed class IncrementalFlexMeasureTests
 
     private static BlockBox FullRebuild(Document doc, string css)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return new LayoutEngine(style).LayoutDocument(doc, Viewport);
     }

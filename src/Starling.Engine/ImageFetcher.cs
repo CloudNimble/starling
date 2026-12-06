@@ -53,7 +53,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     // The document state and serialization each inline-<svg> image was parsed
     // from. A script can change the subtree after the first layout.
-    private readonly Dictionary<Element, InlineSvgSource> _inlineSvgSources = [];
+    private readonly Dictionary<Element, string> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -155,35 +155,26 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
     /// with its computed painting properties to an SVG document and run the
     /// managed rasterizer, resolving <c>currentColor</c> against the element's
-    /// computed color. Cached per element and redrawn when a document or style
-    /// sheet change alters the serialization. Fail-soft — a malformed or empty SVG returns false and layout
+    /// computed color. Cached per element and redrawn when the serialization
+    /// changes. Fail-soft — a malformed or empty SVG returns false and layout
     /// falls back to the accessible name.
     /// </summary>
     public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
-        var document = svg.OwnerDocument;
-        var mutationVersion = document?.MutationVersion ?? 0;
-        var styleSheetVersion = document?.StyleSheetVersion ?? 0;
-        _inlineSvgSources.TryGetValue(svg, out var source);
-        if (_byElement.TryGetValue(svg, out image)
-            && source is { } cached && cached.MutationVersion == mutationVersion && cached.StyleSheetVersion == styleSheetVersion)
-        {
-            return true;
-        }
-
         try
         {
+            // Hover, animations and media change computed style without a DOM
+            // change, so only the serialized text tells whether the image holds.
             var doc = InlineSvgSerializer.Serialize(svg, styleOf);
-            if (source is not null && image.Source is not null && source.Text == doc)
+            if (_inlineSvgSources.TryGetValue(svg, out var source) && source == doc && _byElement.TryGetValue(svg, out image))
             {
-                _inlineSvgSources[svg] = source with { MutationVersion = mutationVersion, StyleSheetVersion = styleSheetVersion };
                 return true;
             }
 
             var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color), Pixels);
             image = new ResolvedImage(parsed.Natural, parsed);
             _byElement[svg] = image;
-            _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
+            _inlineSvgSources[svg] = doc;
             StarlingTelemetry.Counter("engine.inline_svg", 1);
             return true;
         }
@@ -197,8 +188,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return false;
         }
     }
-
-    private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
 
     // The display scale for image-set() when no live page tracks it.
     private double _cssDeviceScale = 1;

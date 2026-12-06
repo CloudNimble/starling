@@ -313,9 +313,8 @@ public enum PropertyId
     ListStyleImage,
     Quotes,
 
-    // CSS Overflow 4 (line-clamp; the -webkit- prefixed forms alias here via
-    // the registry's WebkitAliases table): -webkit-line-clamp + the legacy
-    // -webkit-box-orient companion that keys the clamp pattern.
+    // CSS Overflow 4: -webkit-line-clamp and the legacy -webkit-box-orient
+    // companion that keys the clamp pattern.
     LineClamp,
     BoxOrient,
 
@@ -325,6 +324,22 @@ public enum PropertyId
     Stroke,
     StrokeWidth,
     StopColor,
+    FillOpacity,
+    FillRule,
+    StrokeOpacity,
+    StrokeDasharray,
+    StrokeDashoffset,
+    StrokeLinecap,
+    StrokeLinejoin,
+    StrokeMiterlimit,
+    StopOpacity,
+    PaintOrder,
+    MarkerStart,
+    MarkerMid,
+    MarkerEnd,
+    ClipRule,
+    FloodColor,
+    FloodOpacity,
 
     // CSS Fonts 4 §7.9: font-optical-sizing.
     FontOpticalSizing,

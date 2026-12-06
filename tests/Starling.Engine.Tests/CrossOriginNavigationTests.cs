@@ -93,19 +93,34 @@ public sealed class CrossOriginNavigationTests
     }
 
     [TestMethod]
-    [DataRow("w.location = 'data:text/html,<script>parent.postMessage(1, \"*\")<\\/script>';", DisplayName = "data")]
-    [DataRow("w.location = URL.createObjectURL(new Blob(['<script>parent.postMessage(1, \"*\")<\\/script>'], { type: 'text/html' }));", DisplayName = "blob")]
+    [DataRow("'data:text/html,<script>parent.postMessage(self.origin, \"*\")<\\/script>'", "null", DisplayName = "data")]
+    [DataRow("URL.createObjectURL(new Blob(['<script>parent.postMessage(self.origin, \"*\")<\\/script>'], { type: 'text/html' }))", "parent", DisplayName = "blob")]
     [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
-    public async Task A_parent_data_or_blob_url_does_not_replace_a_cross_origin_frame(string attack)
+    [Spec("html", Html + "document-sequences.html#determining-the-origin", "7.3.1.1")]
+    public async Task A_parent_navigates_a_cross_origin_frame_to_a_data_or_blob_url_without_its_origin(string url, string origin)
     {
         using var server = RoutedHttpServer.Start();
         server.Page("/frame", Frame);
-        var parent = server.Page("/parent", Parent($"http://localhost:{server.Port}/frame", attack));
+        var parent = server.Page("/parent", $$"""
+            <title>parent</title>
+            <iframe id=f src="http://localhost:{{server.Port}}/frame"></iframe>
+            <script>
+            var f = document.getElementById('f');
+            var navigated = false;
+            addEventListener('message', function (e) { document.title += '|' + e.data; });
+            f.onload = function () {
+                if (navigated) { return; }
+                navigated = true;
+                f.contentWindow.location = {{url}};
+            };
+            </script>
+            """);
+        var parentOrigin = new Uri(parent).GetLeftPart(UriPartial.Authority);
         await using var session = new PageSession();
 
         var state = await Run(session, parent);
 
-        state.Title.Should().Be($"parent|frame http://localhost:{server.Port}/frame frame");
+        state.Title.Should().Be("parent|" + (origin == "parent" ? parentOrigin : origin));
     }
 
     private static async Task<PageState> Run(PageSession session, string url)

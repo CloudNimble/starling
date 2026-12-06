@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -20,7 +21,7 @@ public class PaintBench
     public void Setup()
     {
         var doc = HtmlParser.Parse(File.ReadAllText(Fixtures.NginxHtmlPath));
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(File.ReadAllText(Fixtures.NginxCssPath)));
         _layoutRoot = new LayoutEngine(style).LayoutDocument(doc, new Size(1024, 768));
     }

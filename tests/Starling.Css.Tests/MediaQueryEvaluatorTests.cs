@@ -6,6 +6,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -151,7 +152,7 @@ public sealed class MediaQueryEvaluatorTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(ViewportWidthPx: 400);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @media (min-width: 600px) { p { color: red; } }
@@ -168,7 +169,7 @@ public sealed class MediaQueryEvaluatorTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(ViewportWidthPx: 800);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @media (min-width: 600px) { p { color: red; } }
@@ -181,7 +182,7 @@ public sealed class MediaQueryEvaluatorTests
     [TestMethod]
     public void MatchMedia_string_api_works()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MatchMedia("(min-width: 600px)", new MediaContext(ViewportWidthPx: 800)).Should().BeTrue();
         engine.MatchMedia("(min-width: 600px)", new MediaContext(ViewportWidthPx: 400)).Should().BeFalse();
     }

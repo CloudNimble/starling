@@ -6,6 +6,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 namespace Starling.Paint.Tests;
 
@@ -133,7 +134,7 @@ public sealed class ImageSharpTextMeasurerTests
         // bounding box 3592 per 2048): size columns of the average width plus
         // the widest glyph less one average width.
         using var measurer = new ImageSharpTextMeasurer();
-        var root = new LayoutEngine(new StyleEngine(), measurer).LayoutDocument(
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer).LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0"><input size="{size}" style="font-family:'Open Sans'; font-size:{fontSize.ToString(CultureInfo.InvariantCulture)}px; padding:0; border:0"></body>"""),
             new Starling.Layout.Size(800, 600));
 

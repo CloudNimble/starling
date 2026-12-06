@@ -73,6 +73,8 @@ public static partial class GrammarGenerator
         ["box-orient"] = "horizontal | vertical | inline-axis | block-axis",
         // SVG 2 §13.2.2: stop-color.
         ["stop-color"] = "<color>",
+        // SVG 2 §13.2.2: stop-opacity.
+        ["stop-opacity"] = "<'opacity'>",
         // CSS Gaps 1 §4: the legacy grid gap names alias row-gap and column-gap.
         ["grid-gap"] = "<'row-gap'> <'column-gap'>?",
         ["grid-row-gap"] = "<'row-gap'>",
@@ -99,8 +101,26 @@ public static partial class GrammarGenerator
         ["counter-name"] = "<custom-ident>",
         // CSS UI 4 §3.2: <line-style> without hidden.
         ["outline-line-style"] = "none | dotted | dashed | solid | double | groove | ridge | inset | outset",
+        // CSS Fonts 4 §4.3, defined in prose.
+        ["font-src-list"] = "[ <url> [ format( <font-format> ) ]? [ tech( <font-tech># ) ]? | local( <family-name> ) ]#",
+        // CSS Fonts 4 §2.1.
+        ["family-name"] = "<string> | <custom-ident>+",
+        // CSS Paged Media 3 §7.1, defined in a table.
+        ["page-size"] = "a5 | a4 | a3 | b5 | b4 | jis-b5 | jis-b4 | letter | legal | ledger",
         // Scroll-driven Animations 1 §4.1.
         ["timeline-range-name"] = "cover | contain | entry | exit | entry-crossing | exit-crossing",
+    };
+
+    // The at-rules whose descriptors the CSSOM validates.
+    private static readonly string[] DescriptorRules = ["@font-face", "@page"];
+
+    // Descriptor grammars that replace or add to webref's. CSS Fonts 4 §4.4:
+    // font-stretch is a legacy alias of font-width, and the engine parses
+    // font-width values as font-stretch.
+    private static readonly Dictionary<string, string> DescriptorOverrides = new(StringComparer.Ordinal)
+    {
+        ["@font-face font-stretch"] = "auto | <'font-stretch'>{1,2}",
+        ["@font-face font-width"] = "auto | <'font-stretch'>{1,2}",
     };
 
     // Matched by the engine's own parsers, so their definitions are not emitted.
@@ -109,7 +129,7 @@ public static partial class GrammarGenerator
         "number", "integer", "length", "percentage", "angle", "time", "frequency", "resolution", "flex",
         "length-percentage", "angle-percentage", "time-percentage", "frequency-percentage", "dimension", "zero",
         "ident", "custom-ident", "dashed-ident", "string", "url", "declaration-value", "any-value",
-        "hex-color", "color", "transform-function", "basic-shape",
+        "hex-color", "color", "transform-function", "basic-shape", "unicode-range-token",
     };
 
     // Types and functions the engine does not implement. Grammars that reach
@@ -159,8 +179,33 @@ public static partial class GrammarGenerator
             }
         }
 
+        var descriptors = Collect(specs, s => s.Doc.AtRules?
+            .Where(r => DescriptorRules.Contains(r.Name))
+            .SelectMany(r => (r.Descriptors ?? []).Where(d => d.Value is not null).Select(d => ($"{r.Name} {d.Name}", d.Value!))));
+        var chosenDescriptors = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, definitions) in descriptors)
+        {
+            chosenDescriptors[key] = Choose(key, definitions)!;
+        }
+
+        foreach (var (key, grammar) in DescriptorOverrides)
+        {
+            chosenDescriptors[key] = grammar;
+        }
+
+        foreach (var grammar in chosenDescriptors.Values)
+        {
+            foreach (Match m in PropertyReference().Matches(grammar))
+            {
+                if (!chosenProperties.ContainsKey(m.Groups[1].Value))
+                {
+                    return Fail($"a descriptor refers to property {m.Groups[1].Value}, which the registry does not parse");
+                }
+            }
+        }
+
         var chosenTypes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        var typeQueue = new Queue<string>(chosenProperties.Values.SelectMany(TypeReferences));
+        var typeQueue = new Queue<string>(chosenProperties.Values.Concat(chosenDescriptors.Values).SelectMany(TypeReferences));
         while (typeQueue.TryDequeue(out var type))
         {
             if (chosenTypes.ContainsKey(type) || NativeTypes.Contains(type) || Unsupported.Contains(type))
@@ -190,8 +235,8 @@ public static partial class GrammarGenerator
             }
         }
 
-        File.WriteAllText(output, Emit(chosenProperties, chosenTypes));
-        Console.WriteLine($"wrote {chosenProperties.Count} properties and {chosenTypes.Count} types to {output}");
+        File.WriteAllText(output, Emit(chosenProperties, chosenDescriptors, chosenTypes));
+        Console.WriteLine($"wrote {chosenProperties.Count} properties, {chosenDescriptors.Count} descriptors and {chosenTypes.Count} types to {output}");
         return 0;
     }
 
@@ -273,7 +318,9 @@ public static partial class GrammarGenerator
 
     private static IEnumerable<WebrefValueType> NestedValues(WebrefCss doc)
     {
-        var roots = (doc.Values ?? []).Concat((doc.Properties ?? []).SelectMany(p => p.Values ?? []));
+        var roots = (doc.Values ?? [])
+            .Concat((doc.Properties ?? []).SelectMany(p => p.Values ?? []))
+            .Concat((doc.AtRules ?? []).SelectMany(r => r.Descriptors ?? []).SelectMany(d => d.Values ?? []));
         var stack = new Stack<WebrefValueType>(roots.Reverse());
         while (stack.TryPop(out var value))
         {
@@ -295,7 +342,10 @@ public static partial class GrammarGenerator
         }
     }
 
-    private static string Emit(SortedDictionary<string, string> properties, SortedDictionary<string, string> types)
+    private static string Emit(
+        SortedDictionary<string, string> properties,
+        SortedDictionary<string, string> descriptors,
+        SortedDictionary<string, string> types)
     {
         var sb = new StringBuilder();
         sb.AppendLine("// SPDX-License-Identifier: Apache-2.0");
@@ -309,6 +359,9 @@ public static partial class GrammarGenerator
         sb.AppendLine("internal static class PropertyGrammars");
         sb.AppendLine("{");
         EmitTable(sb, "Properties", properties);
+        sb.AppendLine();
+        sb.AppendLine("    // Keyed by the at-rule name, a space and the descriptor name.");
+        EmitTable(sb, "Descriptors", descriptors);
         sb.AppendLine();
         EmitTable(sb, "Types", types);
         sb.AppendLine("}");

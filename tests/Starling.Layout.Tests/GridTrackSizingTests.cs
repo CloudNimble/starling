@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -19,7 +20,7 @@ public sealed class GridTrackSizingTests
 {
     private static BlockBox Layout(string html, Size viewport, string? css = null)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         if (css is not null)
         {
             engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));

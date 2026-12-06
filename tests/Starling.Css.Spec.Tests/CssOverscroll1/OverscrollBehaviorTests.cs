@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssOverscroll1;
 
@@ -133,7 +134,7 @@ public sealed class OverscrollBehaviorTests
         html.AppendChild(body);
         body.AppendChild(div);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { overscroll-behavior: contain none; }"));
 
         var style = engine.Compute(div);
@@ -151,7 +152,7 @@ public sealed class OverscrollBehaviorTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         // Only the parent sets overscroll-behavior. Because the longhands are
         // not inherited, the child must fall back to the initial `auto`.
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { overscroll-behavior: none; }"));
