@@ -106,6 +106,15 @@ internal sealed class StarlingScriptSession : IScriptSession
             _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
+        if (parent is null && options.LateStartFrameMs is { } frameMs)
+        {
+            // The page has been shown on the host's frame clock since it loaded, so this realm's clock continues
+            // from that frame time.
+            _loop.AdvanceBy((int)Math.Clamp(frameMs - _loop.NowMilliseconds, 0, int.MaxValue));
+            _liveStarted = true;
+            _livePrevElapsedMs = frameMs;
+        }
+
         _runtime = new JsRuntime { SourceCache = sourceCache };
         if (parent is not null)
         {
@@ -867,6 +876,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             performance.NavigationEntry.RecordLoadEventEnd(performance.Now());
             performance.Timeline.QueueNavigationEntry();
+        }
+    }
+
+    public void StartDeclarativeRefresh(long delayMs)
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(() => navigation.StartDeclarativeRefresh(delayMs));
         }
     }
 

@@ -53,6 +53,23 @@ public sealed class PositionLayoutTests
         b.Frame.Y.Should().BeApproximately(50, 0.5);
     }
 
+    [SpecFact]
+    [Spec("css-position-3", "https://www.w3.org/TR/css-position-3/#relpos-insets", "3.4")]
+    [DataRow("absolute")]
+    [DataRow("fixed")]
+    public void Position_relative_shifts_a_box_inside_an_out_of_flow_box(string position)
+    {
+        var root = Layout($"""
+            <body><div style="position:{position}; top:0; left:0; width:200px">
+              <div id="a" style="height:20px"></div>
+              <div id="b" style="height:20px; position:relative; left:5px; top:3px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var b = ById(root, "b")!;
+        (b.Frame.X, b.Frame.Y).Should().Be((5d, 23d));
+    }
+
     [TestMethod]
     public void Position_absolute_with_top_left_positions_against_nearest_positioned_ancestor()
     {

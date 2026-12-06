@@ -527,6 +527,23 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>HTML "target element": the element that matches <c>:target</c>, or null. The "scroll to the
+    /// fragment" steps set it from the document's URL.</summary>
+    public Element? TargetElement
+    {
+        get;
+        set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                var old = field;
+                field = value;
+                old?.NoteStatePseudoClassChange(ElementStatePseudoClass.Target);
+                value?.NoteStatePseudoClassChange(ElementStatePseudoClass.Target);
+            }
+        }
+    }
+
     /// <summary>True when <see cref="FocusedElement"/> matches <c>:focus-visible</c>.</summary>
     public bool FocusVisible
     {

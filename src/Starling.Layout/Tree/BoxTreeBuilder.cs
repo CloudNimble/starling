@@ -27,9 +27,7 @@ internal sealed class BoxTreeBuilder
     // The counters of the build in progress, which visits elements in document order.
     private CounterScopes _counters = new();
 
-    // The top-layer elements of the document being built, which build under the root instead of in place, and
-    // the one whose boxes are being built there.
-    private HashSet<Element> _topLayer = [];
+    // The top-layer element whose boxes are being built under the root.
     private Element? _buildingTopLayer;
 
     public BoxTreeBuilder(
@@ -137,7 +135,6 @@ internal sealed class BoxTreeBuilder
 
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
         _counters = new CounterScopes();
-        _topLayer = [.. document.TopLayer];
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
         _counters.EnterChildren();
         BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
@@ -149,6 +146,30 @@ internal sealed class BoxTreeBuilder
 
         return rootBox;
     }
+
+    /// <summary>Builds again the boxes of <paramref name="element"/>, a top-layer element, as
+    /// <see cref="Build"/> puts them under <paramref name="rootBox"/>: its <c>::backdrop</c> box, if any, then
+    /// its own box. Returns them detached, or an empty list when the element renders nothing.
+    /// <paramref name="parentFrame"/> is the style its inheritance parent's box holds.</summary>
+    public IReadOnlyList<Box.Box> RebuildTopLayerElement(Element element, BlockBox rootBox, ComputedStyle? parentFrame, CascadeCache cache)
+    {
+        _style.PrecomputeTree(element, cache);
+        SeedParentFontFrame(element, parentFrame, cache);
+        var scratch = new BlockBox(rootBox.Style, element: null);
+        BuildTopLayerElement(element, scratch, cache);
+        var boxes = scratch.Children.ToArray();
+        foreach (var box in boxes)
+        {
+            box.Parent = null;
+        }
+
+        return boxes;
+    }
+
+    /// <summary>True when <paramref name="element"/> is in its document's top layer, so its boxes sit under the
+    /// root box instead of its parent's.</summary>
+    public static bool IsInTopLayer(Element element)
+        => element.OwnerDocument is { TopLayer.Count: > 0 } document && document.TopLayer.Contains(element);
 
     // [CSS Position 4] A top-layer element renders as a child of the root, after everything else and its
     // ::backdrop, whatever its ancestors' display.
@@ -187,6 +208,7 @@ internal sealed class BoxTreeBuilder
         for (var i = first; i < rootBox.Children.Count; i++)
         {
             rootBox.Children[i].InTopLayer = true;
+            WrapInlinesInAnonymousBlocks(rootBox.Children[i]);
         }
     }
 
@@ -352,7 +374,7 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     private void BuildElementInto(Element element, ComputedStyle? parentStyle, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
     {
-        if (_topLayer.Contains(element) && !ReferenceEquals(element, _buildingTopLayer))
+        if (!ReferenceEquals(element, _buildingTopLayer) && IsInTopLayer(element))
         {
             return;
         }
@@ -679,6 +701,8 @@ internal sealed class BoxTreeBuilder
         {
             switch (dom)
             {
+                case Element el when IsInTopLayer(el):
+                    break;
                 case Element el:
                     var style = Compute(el, cache);
                     var display = DisplayKeyword(style);
@@ -2082,7 +2106,21 @@ internal sealed class BoxTreeBuilder
         _counters = new CounterScopes();
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
         _counters.EnterChildren();
-        return RecountChildren(root, live, cache, changed);
+        if (!RecountChildren(root, live, cache, changed))
+        {
+            return false;
+        }
+
+        // Build counts the top layer after the root's children, in top-layer order.
+        foreach (var element in root.OwnerDocument?.TopLayer ?? [])
+        {
+            if (element.IsConnected && !RecountElement(element, live, cache, changed))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void CollectBoxes(Box.Box box, HashSet<Box.Box> live)
@@ -2098,7 +2136,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in FlatTree.Children(parent))
         {
-            if (child is Element element && !RecountElement(element, live, cache, changed))
+            if (child is Element element && !IsInTopLayer(element) && !RecountElement(element, live, cache, changed))
             {
                 return false;
             }

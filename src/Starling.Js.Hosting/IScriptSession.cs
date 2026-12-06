@@ -123,6 +123,11 @@ public sealed record ScriptSessionOptions(
 
     /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
     public required CanvasHost? CanvasHost { get; init; }
+
+    /// <summary>For a session that starts after its document loaded, the host's frame time at its start in
+    /// milliseconds. The session's clock starts no earlier, and its first live frame advances from it. Null for a
+    /// session that loads its document.</summary>
+    public long? LateStartFrameMs { get; init; }
 }
 
 /// <summary>
@@ -186,6 +191,10 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Fire <c>load</c> on the window.</summary>
     void FireLoad();
+
+    /// <summary>HTML "shared declarative refresh steps" for a document that completely loaded before this session
+    /// started: its refresh navigates after <paramref name="delayMs"/> more milliseconds on the session's clock.</summary>
+    void StartDeclarativeRefresh(long delayMs);
 
     /// <summary>Fire <c>beforeunload</c> on the window.</summary>
     void FireBeforeUnload();

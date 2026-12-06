@@ -42,6 +42,8 @@ public sealed class TextControlRelayoutTests
     [DataRow("<textarea id=c rows=3 cols=12 placeholder='two&#10;lines'>a</textarea><p>after</p>", "Backspace")]
     [DataRow("<textarea id=c style='field-sizing: content'>a much longer line\nab</textarea><p>after</p>", "c|Backspace|d")]
     [DataRow("<p><input id=c style='field-sizing: content; width: 80px' value=a> after</p>", "bc")]
+    [DataRow("<p>behind</p><dialog id=d><input id=c value=one><p>after</p></dialog><script>document.getElementById('d').showModal()</script>", "ab|wide wide wide")]
+    [DataRow("<p>behind</p><div id=d popover><textarea id=c rows=3 cols=12>one</textarea> after</div><script>document.getElementById('d').showPopover()</script>", "ab|Enter|wide wide wide")]
     public async Task Typing_changes_only_the_control_and_matches_a_page_loaded_with_the_value(string markup, string keys)
     {
         await using var typed = await Open(markup, "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
@@ -118,6 +120,9 @@ public sealed class TextControlRelayoutTests
     [DataRow("<textarea id=c rows=6 cols=12>a\nbb\nccc\ndd\ne</textarea>", "start", 2d)]
     [DataRow("<input id=c value=one oninput=\"document.getElementById('o').textContent = this.value\"><i id=o></i>", "type", 1d)]
     [DataRow("<div style='filter: blur(1px)'><input id=c value=one></div>", "type", 1d)]
+    [DataRow("<div style='position: fixed; top: 60px; left: 40px'><input id=c value=one></div>", "type", 1d)]
+    [DataRow("<dialog id=d><input id=c value=one></dialog><script>document.getElementById('d').showModal()</script>", "type", 1.5d)]
+    [DataRow("<dialog id=d><textarea id=c rows=3 cols=12>one\ntwo</textarea></dialog><script>document.getElementById('d').showModal()</script>", "select up", 1d)]
     [DataRow("<input id=c value=one style='box-shadow: 0 0 0 40px rgba(0, 0, 255, 0.3)'><input value=two>", "select", 1d)]
     public async Task A_frame_after_typing_or_moving_the_caret_matches_a_full_paint(string control, string action, double scale)
     {
