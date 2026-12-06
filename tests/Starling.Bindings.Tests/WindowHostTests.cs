@@ -153,7 +153,7 @@ public sealed class WindowHostTests
     {
         var env = new Env(options: new WindowInstallOptions(UserAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"));
         env.Eval("result = [navigator.productSub, navigator.taintEnabled(), JSON.stringify(navigator.oscpu)].join();")
-            .AsString.Should().Be("20100101,false,\"\"");
+            .AsString.Should().Be("20100101,false,\"Linux x86_64\"");
     }
 
     [SpecFact]
