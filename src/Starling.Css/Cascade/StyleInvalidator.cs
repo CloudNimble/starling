@@ -511,16 +511,28 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         }
     }
 
+    // :focus matches the focused element and the host of each shadow tree
+    // around it; :focus-within matches its flat-tree ancestors, which include
+    // the slots it is assigned to, and its shadow-including ancestors.
     private void Focus(Element element)
     {
-        Key(element, SelectorKeyKind.PseudoClass, "focus");
         Key(element, SelectorKeyKind.PseudoClass, "focus-visible");
+        for (Element? host = element; host is not null; host = (host.GetRootNode(default) as ShadowRoot)?.Host)
+        {
+            Key(host, SelectorKeyKind.PseudoClass, "focus");
+        }
+
         for (Node? n = element; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
         {
             if (n is Element ancestor)
             {
                 Key(ancestor, SelectorKeyKind.PseudoClass, "focus-within");
             }
+        }
+
+        for (var ancestor = FlatTree.InheritanceParent(element); ancestor is not null; ancestor = FlatTree.InheritanceParent(ancestor))
+        {
+            Key(ancestor, SelectorKeyKind.PseudoClass, "focus-within");
         }
     }
 
