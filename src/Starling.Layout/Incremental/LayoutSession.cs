@@ -344,6 +344,7 @@ public sealed class LayoutSession
                 && built is not null
                 && viewport == _viewport
                 && built.Holds(_style, measurer, _images)
+                && built.TopLayer.SequenceEqual(document.TopLayer)
                 && ResetRecount()
                 && RestyleChanged(changes, ruleChangeRoots, built.Styles)
                 && RecountIfNeeded(nowMs: null))
@@ -384,6 +385,7 @@ public sealed class LayoutSession
                     Drains = document.StyleChangeDrains,
                     Styles = builtStyles,
                     Interaction = _style.InteractionContext,
+                    TopLayer = [.. document.TopLayer],
                 };
             }
 
@@ -1332,6 +1334,10 @@ public sealed class LayoutSession
         /// <summary>The hover, focus, active and target state the tree was
         /// styled under.</summary>
         public required Starling.Css.Selectors.SelectorMatchContext? Interaction { get; init; }
+
+        /// <summary>The top layer the tree was built with. The style change log does not record its
+        /// changes.</summary>
+        public required Element[] TopLayer { get; init; }
 
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
