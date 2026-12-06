@@ -12,6 +12,7 @@ using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -30,18 +31,18 @@ public sealed class LayoutSessionTests
     // The reference: a full rebuild of the document as it stands now, the
     // always-correct output the incremental result must match.
     private static BlockBox FullRebuild(Document doc)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(doc, Viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, Viewport);
 
     private static BlockBox FullRebuildWith(Document doc, string css)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return new LayoutEngine(style).LayoutDocument(doc, Viewport);
     }
 
     private static (LayoutSession Session, MetricRecorder Metrics) SessionWith(string css)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var metrics = new MetricRecorder();
         return (new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance), metrics);
@@ -57,7 +58,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
 
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         var baselineFullRebuild = metrics.CountOf("layout.incremental.full_rebuild");
@@ -82,7 +83,7 @@ public sealed class LayoutSessionTests
     public void Unrelated_clean_siblings_keep_their_geometry_across_a_text_change()
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // #a precedes the change, so its position must be untouched; capture it.
@@ -102,7 +103,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b style='height:10px'>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // A layout-relevant attribute write — height grows, so #c shifts down.
@@ -120,7 +121,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=t>x</div></div></body>");
         var css = "#c { container-type: inline-size; } #t { width: 50cqw; }";
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var session = new LayoutSession(style);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
@@ -138,7 +139,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=f><div id=t></div></div></div></body>");
         var css = "#c { container-type: inline-size; } #f { font-size: 5cqw; } #t { width: 2em; height: 1px; }";
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var session = new LayoutSession(style);
         FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), "t")!.Frame.Width.Should().Be(20);
@@ -157,7 +158,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         var added = doc.CreateElement("div");
@@ -178,7 +179,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         var b = doc.GetElementById("b")!;
@@ -197,7 +198,7 @@ public sealed class LayoutSessionTests
         // §3a: a structural insert must reuse the unchanged siblings' box objects,
         // not rebuild them. Reference-identity across the relayout proves it.
         var doc = Parse("<body><main id=main><section id=a>alpha</section><section id=b>beta</section></main></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         var aBox = FindById(first, "a");
         var bBox = FindById(first, "b");
@@ -222,7 +223,7 @@ public sealed class LayoutSessionTests
         var doc = Parse(
             "<body style=\"margin:0\"><div id=base style=\"width:240px;height:200px\">base</div>" +
             "<div id=status style=\"position:absolute;left:0;top:170px;width:240px;height:20px\">running 16 ms</div></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
         var before = FindById(first, "status")!;
         var frame = before.Frame;
@@ -311,7 +312,7 @@ public sealed class LayoutSessionTests
     {
         // Mixed content: a block, then text — the text is in an anonymous block.
         var doc = Parse("<body><div id=host><p>block</p>tail text</div></body>");
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // Insert a bare text node before the <p> — changes how inline runs bucket.
@@ -330,7 +331,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         var baselineRelayout = metrics.CountOf("layout.incremental.relayout");
@@ -347,7 +348,7 @@ public sealed class LayoutSessionTests
         // split inline itself and to its children must give the same tree as a
         // full build.
         var doc = Parse("<body><p>x</p><span id=s>before<div id=d>block</div>after</span><p>y</p></body>");
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         FirstText(doc.GetElementById("d")!).Data = "block text that is long enough to wrap onto a second line in a 400px viewport";
@@ -378,7 +379,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance) { VerifyAgainstFullRebuild = true };
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance) { VerifyAgainstFullRebuild = true };
 
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
@@ -408,7 +409,7 @@ public sealed class LayoutSessionTests
         // never appears.
         var doc = Parse("<body><input id=field type=text></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
 
         var baselineFullRebuild = metrics.CountOf("layout.incremental.full_rebuild");
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);

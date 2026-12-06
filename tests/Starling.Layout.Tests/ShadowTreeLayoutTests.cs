@@ -10,6 +10,7 @@ using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -38,7 +39,7 @@ public sealed class ShadowTreeLayoutTests
         var root = doc.GetElementById("host")!.AttachShadow(Open with { Mode = ShadowRootMode.Closed });
         root.InnerHTML = "<p id=inner>shadow text</p>";
 
-        var box = Layout(doc, new StyleEngine());
+        var box = Layout(doc, new StyleEngine(new CustomPropertyRegistry()));
 
         LaidOutText(box).Should().Equal("shadow text", "after");
         FindById(box, "light").Should().BeNull();
@@ -54,7 +55,7 @@ public sealed class ShadowTreeLayoutTests
         var doc = HtmlParser.Parse("<body><div id=host>light text<b>bold</b></div></body>");
         doc.GetElementById("host")!.AttachShadow(Open);
 
-        var box = Layout(doc, new StyleEngine());
+        var box = Layout(doc, new StyleEngine(new CustomPropertyRegistry()));
 
         LaidOutText(box).Should().BeEmpty();
         FindById(box, "host")!.Frame.Height.Should().Be(0);
@@ -74,7 +75,7 @@ public sealed class ShadowTreeLayoutTests
             <footer id=footer><slot name=footer>fallback footer</slot></footer>
             """;
 
-        var box = Layout(doc, new StyleEngine());
+        var box = Layout(doc, new StyleEngine(new CustomPropertyRegistry()));
 
         LaidOutText(box).Should().Equal("Title", "Body", "bare text", "fallback footer");
         IsDescendant(FindById(box, "title")!, FindById(box, "header")!).Should().BeTrue();
@@ -93,7 +94,7 @@ public sealed class ShadowTreeLayoutTests
         var doc = HtmlParser.Parse("<body style='margin:0'><div id=host></div><div id=outer class=box></div></body>");
         var root = doc.GetElementById("host")!.AttachShadow(Open);
         root.InnerHTML = "<div id=inner class=box></div>";
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(":host { width: 200px; } .box { width: 100px; height: 40px; }"), root);
 
         var box = Layout(doc, style);
@@ -115,7 +116,7 @@ public sealed class ShadowTreeLayoutTests
         var innerRoot = outerRoot.GetElementById("inner")!.AttachShadow(Open);
         innerRoot.InnerHTML = "<b id=label>label: </b><slot></slot>";
 
-        var box = Layout(doc, new StyleEngine());
+        var box = Layout(doc, new StyleEngine(new CustomPropertyRegistry()));
 
         LaidOutText(box).Should().Equal("label: ", "content");
         IsDescendant(FindById(box, "content")!, FindById(box, "inner")!).Should().BeTrue();
@@ -129,7 +130,7 @@ public sealed class ShadowTreeLayoutTests
             "<body style=\"margin:0\"><div class=c><div id=host class=t><div id=s>slotted</div></div></div></body>");
         var root = doc.GetElementById("host")!.AttachShadow(Open);
         root.InnerHTML = "<div id=k>shadow</div><section style=\"line-height: 20cqw\"><slot></slot></section>";
-        var style = new StyleEngine
+        var style = new StyleEngine(new CustomPropertyRegistry())
         {
             MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
         };
@@ -148,7 +149,7 @@ public sealed class ShadowTreeLayoutTests
         var doc = HtmlParser.Parse("<body><p>before</p><div id=host><span>light text</span></div><p>after</p></body>");
         doc.RecordLayoutMutations = true;
         var host = doc.GetElementById("host")!;
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         LaidOutText(Relayout(session, doc)).Should().Equal("before", "light text", "after");
 
         var root = host.AttachShadow(Open);
@@ -191,7 +192,7 @@ public sealed class ShadowTreeLayoutTests
         var animatedShadow = HtmlParser.Parse("<body><div id=host></div></body>");
         var shadowRoot = animatedShadow.GetElementById("host")!.AttachShadow(Open);
         shadowRoot.InnerHTML = "<div class=grow></div>";
-        var shadowStyle = new StyleEngine();
+        var shadowStyle = new StyleEngine(new CustomPropertyRegistry());
         shadowStyle.AddStyleSheet(CssParser.ParseStyleSheet(keyframes), shadowRoot);
         var shadowTree = Layout(animatedShadow, shadowStyle);
 
@@ -201,7 +202,7 @@ public sealed class ShadowTreeLayoutTests
         // changes nothing in the tree.
         var animatedLight = HtmlParser.Parse("<body><div id=host><div class=grow></div></div></body>");
         animatedLight.GetElementById("host")!.AttachShadow(Open).InnerHTML = "<p>shadow</p>";
-        var lightStyle = new StyleEngine();
+        var lightStyle = new StyleEngine(new CustomPropertyRegistry());
         lightStyle.AddStyleSheet(CssParser.ParseStyleSheet(keyframes));
         var lightTree = Layout(animatedLight, lightStyle);
 
@@ -220,7 +221,7 @@ public sealed class ShadowTreeLayoutTests
     private static BlockBox RelayoutAndVerify(LayoutSession session, Document doc)
     {
         var retained = Relayout(session, doc);
-        LayoutVerifier.FindFirstDivergence(retained, Layout(doc, new StyleEngine())).Should().BeNull();
+        LayoutVerifier.FindFirstDivergence(retained, Layout(doc, new StyleEngine(new CustomPropertyRegistry()))).Should().BeNull();
         return retained;
     }
 

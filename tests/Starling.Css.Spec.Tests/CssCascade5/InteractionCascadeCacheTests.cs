@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssCascade5;
 
@@ -26,7 +27,7 @@ public sealed class InteractionCascadeCacheTests
     public void Cached_styles_match_uncached_styles_after_each_interaction_change()
     {
         var doc = List(30);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         var items = doc.GetElementsByTagName("li");
 
@@ -46,7 +47,7 @@ public sealed class InteractionCascadeCacheTests
     public void A_cache_filled_under_one_hover_state_does_not_answer_for_another()
     {
         var doc = List(2);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         var a = doc.GetElementById("i0")!;
         var span = a.FirstElementChild!;

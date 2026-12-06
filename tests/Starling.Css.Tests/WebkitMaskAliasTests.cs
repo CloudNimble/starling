@@ -156,21 +156,6 @@ public sealed class WebkitMaskAliasTests
     }
 
     // -----------------------------------------------------------------------
-    // -webkit-mask-mode
-    // -----------------------------------------------------------------------
-
-    [TestMethod]
-    public void WebkitMaskMode_parses_to_MaskMode_and_matches_unprefixed()
-    {
-        var webkit = Expand("-webkit-mask-mode: alpha;");
-        var plain = Expand("mask-mode: alpha;");
-
-        var wv = webkit.Single(d => d.Id == PropertyId.MaskMode).Value;
-        var pv = plain.Single(d => d.Id == PropertyId.MaskMode).Value;
-        wv.Should().Be(pv);
-    }
-
-    // -----------------------------------------------------------------------
     // -webkit-background-clip: text  (the classic gradient-text trick)
     // -----------------------------------------------------------------------
 

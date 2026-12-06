@@ -6,6 +6,7 @@ using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Css.Tests;
 
 [TestClass]
@@ -20,7 +21,7 @@ public sealed class StyleEngineTests
         var child = doc.CreateElement("p");
         div.AppendChild(child);
         doc.AppendChild(div);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div {
                 border-width: 5px; border-style: none hidden solid none;
@@ -48,7 +49,7 @@ public sealed class StyleEngineTests
         div.Id = "hero";
         div.ClassList.Add("card");
         doc.AppendChild(div);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div { color: red; margin: 1px 2px; }
             .card { color: green; }
@@ -70,7 +71,7 @@ public sealed class StyleEngineTests
         var p = doc.CreateElement("p");
         p.SetAttribute("style", "color: red; background-color: #036");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: blue !important; }"));
 
         var style = engine.Compute(p);
@@ -85,7 +86,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: blue !important; }"));
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: red !important; }", StyleOrigin.User));
 
@@ -103,7 +104,7 @@ public sealed class StyleEngineTests
         child.ClassList.Add("title");
         doc.AppendChild(root);
         root.AppendChild(child);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div { color: #036; --space: 12px; }
             p.title { margin-left: var(--space); }
@@ -121,7 +122,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var style = new StyleEngine().Compute(p);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(p);
 
         style.Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
         // `p { margin: 1em 0 }` from the UA sheet — computed-value time resolves
@@ -139,7 +140,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var body = doc.CreateElement("body");
         doc.AppendChild(body);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             :root { --ink: #0f1117; }
             body  { background: var(--ink); }
@@ -160,7 +161,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var body = doc.CreateElement("body");
         doc.AppendChild(body);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             :root { --ink: #0f1117; }
             body  { background-image: url(stale.png); background: var(--ink); }
@@ -182,7 +183,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var div = doc.CreateElement("div");
         doc.AppendChild(div);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             :root { --side: 2px solid red; }
             div   { border: var(--side); }
@@ -204,7 +205,7 @@ public sealed class StyleEngineTests
         var doc = new Document();
         var body = doc.CreateElement("body");
         doc.AppendChild(body);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("body { background: var(--missing, #abcdef); }"));
 
         var style = engine.Compute(body);
@@ -220,7 +221,7 @@ public sealed class StyleEngineTests
         a.SetAttribute("href", "#");
         doc.AppendChild(a);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             a { color: blue; }
             a:hover { color: red; }

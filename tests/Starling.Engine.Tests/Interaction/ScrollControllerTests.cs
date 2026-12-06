@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Scroll;
+using Starling.Css.PropertiesValues;
 using DomDocument = Starling.Dom.Document;
 using LayoutBox = Starling.Layout.Box.Box;
 
@@ -28,7 +29,7 @@ public sealed class ScrollControllerTests
     {
         var store = new ScrollStateStore();
         var doc = HtmlParser.Parse(html);
-        var root = new LayoutEngine(new StyleEngine()) { ScrollState = store }
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store }
             .LayoutDocument(doc, Viewport);
         return new Fixture(doc, root, store);
     }

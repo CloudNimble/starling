@@ -5,6 +5,7 @@ using Starling.Css.FontFace;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Paint.Tests;
 
@@ -146,7 +147,7 @@ public sealed class FontFaceNameKeyTests
         registry.TryAdd(new WebFontFace(rules[0].FamilyName, rules[0].Declared, rules[0].UnicodeRange, rules[0].Display), GeistBytes())
             .Should().BeTrue();
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(sheet);
         var doc = new Document();
         var html = doc.CreateElement("html");

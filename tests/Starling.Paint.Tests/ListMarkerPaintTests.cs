@@ -12,6 +12,7 @@ using Starling.Layout.Tree;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -192,7 +193,7 @@ public sealed class ListMarkerPaintTests
             <ul style="margin:0; padding-left:32px; list-style-position:{position}"><li>text</li></ul>
             </body>
             """);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
         var images = new Resolver(image);
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images);

@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -38,7 +39,7 @@ public sealed class MarginCollapseTests
     {
         // Chrome: each case sits in a flow-root container after a 30px box
         // with a 30px bottom margin. Y values are relative to the container.
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse($"""
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse($"""
             <body style="margin:0; font:16px/20px Arial"><div id="k" style="display:flow-root; width:300px">
             <div style="height:30px; margin-bottom:30px"></div><div id="p" style="{parentStyle}">{content}</div><div id="next" style="height:10px"></div>
             </div></body>

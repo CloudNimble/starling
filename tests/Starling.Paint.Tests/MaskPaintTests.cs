@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 using LayoutRect = Starling.Layout.Rect;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -49,7 +50,7 @@ public sealed class MaskPaintTests
     private static RenderedBitmap RenderHtml(string body, int width, int height)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));

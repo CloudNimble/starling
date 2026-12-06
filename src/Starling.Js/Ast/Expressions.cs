@@ -170,7 +170,7 @@ public sealed record FunctionExpression(
     bool Async = false,
     // ES strict mode: true when this function's body parses as strict.
     bool Strict = false,
-    string? SourceText = null,
+    ReadOnlyMemory<char> SourceText = default,
     // §13.2.5/§15.4 MethodDefinition-shaped: no `prototype`, not a constructor.
     bool IsMethod = false)
     : Expression(Start, End);
@@ -210,7 +210,7 @@ public sealed record ArrowFunctionExpression(
     bool Generator = false,
     // ES strict mode: true when this arrow's body parses as strict.
     bool Strict = false,
-    string? SourceText = null)
+    ReadOnlyMemory<char> SourceText = default)
     : Expression(Start, End);
 
 /// <summary>
@@ -256,7 +256,7 @@ public sealed record ClassBody(
 {
     /// <summary>§20.2.3.5 — the source text of the whole class, from its
     /// first decorator or <c>class</c> keyword to the closing brace.</summary>
-    public required string SourceText { get; init; }
+    public required ReadOnlyMemory<char> SourceText { get; init; }
 }
 
 /// <summary>
@@ -278,7 +278,7 @@ public sealed record MethodDefinition(
     // ES strict mode: class bodies are always strict (§15.7), so this is
     // always true for class methods/constructors.
     bool Strict = false,
-    string? SourceText = null)
+    ReadOnlyMemory<char> SourceText = default)
     : AstNode(Start, End)
 {
     /// <summary>The element's decorators, in source order.</summary>

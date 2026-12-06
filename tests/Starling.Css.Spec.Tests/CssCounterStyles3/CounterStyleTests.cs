@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.CounterStyle;
 using Starling.Css.Parser;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssCounterStyles3;
 
@@ -306,7 +307,7 @@ public sealed class CounterStyleTests
     [SpecFact]
     public void Style_engine_registers_counter_styles_from_sheets()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "@counter-style box { system: cyclic; symbols: 'x'; suffix: ''; }"));
         engine.CounterStyles.RenderCore("box", 7).Should().Be("x");

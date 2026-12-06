@@ -19,7 +19,6 @@ namespace Starling.Layout.Flex;
 /// <c>gap</c>/<c>row-gap</c>/<c>column-gap</c>.
 /// Out of scope (deferred):
 /// <list type="bullet">
-///   <item><c>wrap-reverse</c> cross-axis line reversal — wraps like <c>wrap</c>.</item>
 ///   <item>Baseline alignment in column containers — falls back to <c>flex-start</c>.</item>
 ///   <item>A line's cross size doesn't grow for baseline-shifted items
 ///   (max ascent + max descent), so a shifted item can overflow its line.</item>
@@ -278,7 +277,7 @@ internal sealed class FlexLayout
                 free = 0;
             }
             (leadingCross, betweenCross) = ResolveCrossAxisSpacing(
-                props.ContentAlign, free, lines.Count, props.CrossGap);
+                props.ContentAlign, free, lines.Count, props.CrossGap, props.Wrap == FlexWrap.WrapReverse);
         }
 
         // ---- step 6: position each line's items at the line's final cross
@@ -291,6 +290,21 @@ internal sealed class FlexLayout
             PositionLine(items, start, count, props, lineCross[li], crossCursor, lineJustifyMain[li], crossSize);
             crossCursor += lineCross[li] + betweenCross;
             totalCross += lineCross[li];
+        }
+
+        // CSS Flexbox §5.2: wrap-reverse swaps cross-start and cross-end. The
+        // lines were placed from the cross-end edge as if it were the start,
+        // so mirroring across the container's cross size puts them in place.
+        if (props.Wrap == FlexWrap.WrapReverse)
+        {
+            var extent = crossDefinite ? containerCross : totalCross;
+            foreach (var item in items)
+            {
+                var f = item.Box.Frame;
+                item.Box.Frame = props.IsRow
+                    ? f with { Y = extent - f.Y - f.Height }
+                    : f with { X = extent - f.X - f.Width };
+            }
         }
 
         // Row: consumed content height is the stacked line cross sizes,
@@ -313,7 +327,7 @@ internal sealed class FlexLayout
     /// would overflow the container's main size; the first item on a line is
     /// always kept even if it alone overflows. Everything else (nowrap, or a
     /// column sized by its content) is a single line. <c>wrap-reverse</c>
-    /// wraps like <c>wrap</c> — cross-axis line reversal is deferred.
+    /// breaks lines as <c>wrap</c> does; only their cross placement differs.
     /// </summary>
     private static List<(int Start, int Count)> BreakIntoLines(Item[] items, FlexContainerProps props, double mainSize, bool mainIsDefinite)
     {
@@ -477,7 +491,15 @@ internal sealed class FlexLayout
                 }
 
                 // Measured from the margin-box top, which is what aligns.
+                // Under wrap-reverse the line is laid out from its bottom
+                // edge and mirrored, so the distance from the margin-box
+                // bottom aligns instead.
                 items[i].Ascent = items[i].Box.Margin.Top + ItemFirstBaseline(ref items[i]);
+                if (props.Wrap == FlexWrap.WrapReverse)
+                {
+                    items[i].Ascent = items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin - items[i].Ascent;
+                }
+
                 if (items[i].Ascent > maxAscent)
                 {
                     maxAscent = items[i].Ascent;
@@ -525,6 +547,19 @@ internal sealed class FlexLayout
             var align = item.Props.AlignSelf ?? props.Align;
             var crossOuter = crossExtent + item.CrossMargin;
             var (crossAutoStart, crossAutoEnd) = AutoMargins(item.Box, props.IsRow, mainAxis: false);
+
+            // Under wrap-reverse the cross-start side is the bottom or right;
+            // the caller mirrors the line afterwards, so lay it out with that
+            // side's margin and auto margin first.
+            var reverseCross = props.Wrap == FlexWrap.WrapReverse;
+            if (reverseCross)
+            {
+                (crossAutoStart, crossAutoEnd) = (crossAutoEnd, crossAutoStart);
+            }
+
+            var crossStartMargin = props.IsRow
+                ? (reverseCross ? margin.Bottom : margin.Top)
+                : (reverseCross ? margin.Right : margin.Left);
             double crossInLine;
             if (crossAutoStart || crossAutoEnd)
             {
@@ -535,10 +570,10 @@ internal sealed class FlexLayout
             {
                 crossInLine = props.IsRow && align == AlignItems.Baseline
                     ? maxAscent - item.Ascent
-                    : ResolveCrossOffset(align, lineCrossSize, crossOuter);
+                    : ResolveCrossOffset(align, lineCrossSize, crossOuter, reverseCross);
             }
 
-            var cross = crossOffset + crossInLine + (props.IsRow ? margin.Top : margin.Left);
+            var cross = crossOffset + crossInLine + crossStartMargin;
 
             item.Box.Frame = props.IsRow
                 ? new Rect(mainPos, cross, mainExtent, crossExtent)
@@ -1371,12 +1406,14 @@ internal sealed class FlexLayout
         };
     }
 
-    private static double ResolveCrossOffset(AlignItems align, double lineCross, double itemCross)
+    private static double ResolveCrossOffset(AlignItems align, double lineCross, double itemCross, bool reverseCross)
     {
         var free = lineCross - itemCross;
         return align switch
         {
             AlignItems.FlexEnd => free,
+            AlignItems.Start => reverseCross ? free : 0,
+            AlignItems.End => reverseCross ? 0 : free,
             AlignItems.Center => free / 2d,
             AlignItems.Stretch => 0, // already resized to lineCross above
             // Row baseline items are positioned by the baseline pass in
@@ -1394,8 +1431,15 @@ internal sealed class FlexLayout
     /// the space-* distributions add on top. <c>stretch</c> consumed its free
     /// space growing the lines, so any remainder packs like flex-start.
     /// </summary>
-    private static (double Leading, double Between) ResolveCrossAxisSpacing(AlignContent align, double free, int lineCount, double gap)
+    private static (double Leading, double Between) ResolveCrossAxisSpacing(AlignContent align, double free, int lineCount, double gap, bool reverseCross)
     {
+        align = align switch
+        {
+            AlignContent.Start => reverseCross ? AlignContent.FlexEnd : AlignContent.FlexStart,
+            AlignContent.End => reverseCross ? AlignContent.FlexStart : AlignContent.FlexEnd,
+            _ => align,
+        };
+
         if (free < 0)
         {
             free = 0;

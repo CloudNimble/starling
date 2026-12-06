@@ -1191,16 +1191,17 @@ public sealed partial class DisplayListBuilder
 
         // CSS Masking 1 §7 — clip-path clips the ENTIRE element rendering
         // (background + border + content + descendants), unlike overflow which
-        // clips only descendants. Detect a non-none, non-url clip-path here and,
-        // when present, wrap all interior paint in PushClipPath/PopClipPath.
+        // clips only descendants. When it resolves to a region, wrap all
+        // interior paint in PushClipPath/PopClipPath.
         // box-shadows are NOT clipped by clip-path (they are outside the element).
         // CSS Masking 1 §5: clip-path clips the box and its descendants
         // whatever the box's own visibility.
-        CssClipPath? clipPathValue = null;
+        ClipShape? clipPathValue = null;
         if ((paintsBox || (!selfVisible && box.Kind is BoxKind.BlockContainer))
             && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
         {
-            clipPathValue = TryResolveClipPath(clipCheckStyle);
+            clipPathValue = ClipShape.FromStyle(
+                clipCheckStyle, box.Element, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding);
         }
 
         // When there is a mask, innerList is a scratch list that collects all
@@ -1285,9 +1286,6 @@ public sealed partial class DisplayListBuilder
         // The bracket that lands in the list sits between the split chains.
         void FlushBrackets()
         {
-            var refBox = clipPathValue is null
-                ? default
-                : ClipShape.ReferenceBox(clipPathValue.GeometryBox, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding);
             if (inside is not null)
             {
                 SwitchClips(activeList, inside, outside);
@@ -1296,12 +1294,12 @@ public sealed partial class DisplayListBuilder
             if (maskGeometry is null)
             {
                 SwitchClips(list, openClips, outside ?? openClips);
-                FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+                FlushClipPathBracket(innerList, activeList, clipPathValue);
                 SwitchClips(list, outside ?? openClips, openClips);
                 return;
             }
 
-            FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+            FlushClipPathBracket(innerList, activeList, clipPathValue);
             SwitchClips(list, openClips, outside ?? openClips);
             FlushMaskBracket(list, innerList, maskGeometry);
             SwitchClips(list, outside ?? openClips, openClips);
@@ -1309,32 +1307,6 @@ public sealed partial class DisplayListBuilder
     }
 
     // ---- CSS Masking 1 §7 — clip-path helpers --------------------------------
-
-    /// <summary>
-    /// Returns the <see cref="CssClipPath"/> for the box when it is a non-none,
-    /// non-url basic shape (or geometry-box-only) value. Returns null when
-    /// clip-path is none, unset, or a url() reference (which is deferred).
-    /// </summary>
-    private static CssClipPath? TryResolveClipPath(ComputedStyle style)
-    {
-        var v = style.Get(PropertyId.ClipPath);
-        if (v is not CssClipPath clip)
-        {
-            return null;
-        }
-
-        if (clip.IsNone)
-        {
-            return null;
-        }
-
-        if (clip.IsUrl)
-        {
-            return null; // url(#id) requires SVG DOM resolution — deferred
-        }
-
-        return clip;
-    }
 
     /// <summary>
     /// When <paramref name="clipPath"/> is non-null, wraps the items accumulated
@@ -1346,8 +1318,7 @@ public sealed partial class DisplayListBuilder
     private static void FlushClipPathBracket(
         DisplayList target,
         DisplayList activeList,
-        CssClipPath? clipPath,
-        Rect referenceBox)
+        ClipShape? clipPath)
     {
         if (clipPath is null || ReferenceEquals(target, activeList))
         {
@@ -1359,7 +1330,7 @@ public sealed partial class DisplayListBuilder
             return; // nothing to clip
         }
 
-        target.Add(new PushClipPath(referenceBox, clipPath));
+        target.Add(new PushClipPath(clipPath));
         foreach (var item in activeList.Items)
         {
             target.Add(item);

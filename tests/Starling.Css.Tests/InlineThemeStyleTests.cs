@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -29,7 +30,7 @@ public sealed class InlineThemeStyleTests
     private static (Document doc, StyleEngine engine) Setup(string css = "")
     {
         var doc = new Document();
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         if (css.Length > 0)
         {
             engine.AddStyleSheet(CssParser.ParseStyleSheet(css));

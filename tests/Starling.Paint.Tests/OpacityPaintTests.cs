@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using StyleEngine = Starling.Css.Cascade.StyleEngine;
@@ -24,7 +25,7 @@ public sealed class OpacityPaintTests
     private static RenderedBitmap Paint(string body)
     {
         var document = HtmlParser.Parse($"<body style='margin:0;background:#fff'>{body}</body>");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(document, new LayoutSize(200, 100));
         return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), 1f);
     }

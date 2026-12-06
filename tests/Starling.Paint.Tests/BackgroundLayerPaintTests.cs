@@ -11,6 +11,7 @@ using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Svg;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 
@@ -226,7 +227,7 @@ public sealed class BackgroundLayerPaintTests
               </div>
             </body>
             """);
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var scroller = document.GetElementById("s");
         var list = new DisplayListBuilder().Build(root, viewport: null, scrollOffsets: e => ReferenceEquals(e, scroller) ? (0, 50) : (0, 0));
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
@@ -246,7 +247,7 @@ public sealed class BackgroundLayerPaintTests
         var document = HtmlParser.Parse($"""
             <html><body style="margin:8px; background:{Solid} 0 0 / 10px 10px"></body></html>
             """);
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var canvas = new LayoutRect(0, 0, 100, 100);
         var list = new DisplayListBuilder().Build(root, viewport: null, canvasRect: canvas);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
@@ -278,7 +279,7 @@ public sealed class BackgroundLayerPaintTests
         var document = HtmlParser.Parse($"""
             <html><body style="margin:0; height:2000px; background:{Solid} 0 0 / 20px 20px no-repeat fixed"></body></html>
             """);
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var list = new DisplayListBuilder().Build(root, viewport, canvasRect: viewport);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, viewport);
@@ -307,7 +308,7 @@ public sealed class BackgroundLayerPaintTests
     public void Tiles_land_on_device_pixels_at_scale_two()
     {
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:40px; height:10px; background:{Halves} 0 0 / 10px 10px"></div></body>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(40, 10));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(40, 10));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(40, 10), scale: 2);
@@ -503,8 +504,8 @@ public sealed class BackgroundLayerPaintTests
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         var engine = images is null
-            ? new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
-            : new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images);
+            ? new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
+            : new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
@@ -514,7 +515,7 @@ public sealed class BackgroundLayerPaintTests
     private static RenderedBitmap RenderCanvas(string html, int width, int height)
     {
         var document = HtmlParser.Parse(html);
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, viewport: null, canvasRect: new LayoutRect(0, 0, width, height));
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
@@ -523,7 +524,7 @@ public sealed class BackgroundLayerPaintTests
     private static RenderedBitmap RenderViewport(string body, LayoutRect viewport)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(viewport.Width, viewport.Height));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(viewport.Width, viewport.Height));
         var list = new DisplayListBuilder().Build(root, viewport, canvasRect: viewport);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, viewport);

@@ -7,6 +7,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -143,7 +144,7 @@ public class GitHubStyleBench
 
     private StyleEngine CreateStyleEngine(Document doc, bool useCachedInlineSheets, ILoggerFactory? loggerFactory = null)
     {
-        var style = new StyleEngine(loggerFactory: loggerFactory);
+        var style = new StyleEngine(new CustomPropertyRegistry(), loggerFactory: loggerFactory);
         style.MediaContext = style.MediaContext with
         {
             ViewportWidthPx = Viewport.Width,

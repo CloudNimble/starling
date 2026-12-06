@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -18,7 +19,7 @@ namespace Starling.Layout.Tests;
 public sealed class BoxSizingLayoutTests
 {
     private static BlockBox Layout(string html)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
     [TestMethod]
     [DataRow("display:block")]
