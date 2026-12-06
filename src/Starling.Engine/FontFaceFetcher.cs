@@ -66,37 +66,55 @@ internal sealed class FontFaceFetcher : IDisposable
     }
 
     /// <summary>
-    /// Resolves every <c>@font-face</c> in <paramref name="sheets"/> and registers
-    /// the loaded typefaces under <paramref name="registry"/>. Each sheet entry
-    /// carries its own base URL so relative <c>url()</c> values resolve against
-    /// the sheet that declared them, not the document (per CSS Cascade §4).
+    /// Resolves the <c>@font-face</c> rules in <paramref name="sheets"/> that
+    /// the text in <paramref name="uses"/> draws with, and registers the loaded
+    /// typefaces under <paramref name="registry"/>. Other rules are not
+    /// fetched. Each sheet entry carries its own base URL so relative
+    /// <c>url()</c> values resolve against the sheet that declared them, not
+    /// the document (per CSS Cascade §4). <paramref name="uses"/> is called
+    /// once, and only when the sheets hold a <c>@font-face</c> rule.
     /// </summary>
-    /// <returns>Each rule with whether one of its sources loaded, in document order.</returns>
+    /// <returns>Each fetched rule with whether one of its sources loaded, in
+    /// document order.</returns>
     public async Task<IReadOnlyList<(FontFaceRule Rule, bool Loaded)>> FetchAllAsync(
         IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> sheets,
         MediaContext media,
         FontFaceRegistry registry,
+        Func<IReadOnlyList<FontUse>> uses,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sheets);
         ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(uses);
 
         // Flatten every @font-face rule with the base URL of the sheet that
         // declared it, enumerating the (possibly lazily-parsed) sheet sequence
         // exactly once.
-        var rules = new List<(FontFaceRule Rule, StarlingUrl? BaseUrl)>();
+        var declared = new List<FontFaceRule>();
+        var baseUrls = new List<StarlingUrl?>();
         foreach (var (sheet, baseUrl) in sheets)
         {
             foreach (var rule in FontFaceParser.ParseAll(sheet, media))
             {
-                rules.Add((rule, baseUrl));
+                declared.Add(rule);
+                baseUrls.Add(baseUrl);
             }
         }
 
-        if (rules.Count == 0)
+        if (declared.Count == 0)
         {
             return [];
+        }
+
+        var needed = FontFaceDemand.Needed(declared, static r => r.FamilyName, static r => r.UnicodeRange, uses());
+        var rules = new List<(FontFaceRule Rule, StarlingUrl? BaseUrl)>();
+        for (var i = 0; i < declared.Count; i++)
+        {
+            if (needed[i])
+            {
+                rules.Add((declared[i], baseUrls[i]));
+            }
         }
 
         // Pass 1: kick off the network fetch for each rule's first usable url()
@@ -177,8 +195,9 @@ internal sealed class FontFaceFetcher : IDisposable
 
     /// <summary>
     /// Loads the CSS-connected faces of <paramref name="document"/> that are
-    /// still unloaded and whose family text layout asked for (CSS Font Loading 3
-    /// §2.2: the user agent loads a face when it is needed to render content).
+    /// still unloaded and that font matching picks for a request text layout
+    /// made (CSS Font Loading 3 §2.2: the user agent loads a face when it is
+    /// needed to render content).
     /// Each face tries its sources in order and settles as <c>loaded</c> only
     /// when <paramref name="registry"/> decodes the data. Call between script
     /// session pumps.
@@ -190,13 +209,25 @@ internal sealed class FontFaceFetcher : IDisposable
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(baseUrl);
 
-        var faces = new List<CssFontFace>();
+        // Matching runs over every face of a family, loaded or not, so a
+        // loaded face that wins keeps an unloaded one from loading.
+        var connected = new List<CssFontFace>();
         foreach (var face in document.Fonts.Entries)
         {
-            if (face.IsCssConnected && face.Status == FontFaceLoadStatus.Unloaded
-                && registry.WasRequested(face.FamilyName) && face.TryBeginLoad())
+            if (face.IsCssConnected)
             {
-                faces.Add(face);
+                connected.Add(face);
+            }
+        }
+
+        var requested = registry.RequestedFonts().Select(static spec => new FontUse(spec, CodePoints: null));
+        var needed = FontFaceDemand.Needed(connected, static f => f.FamilyName, static f => f.UnicodeRanges, requested);
+        var faces = new List<CssFontFace>();
+        for (var i = 0; i < connected.Count; i++)
+        {
+            if (needed[i] && connected[i].Status == FontFaceLoadStatus.Unloaded && connected[i].TryBeginLoad())
+            {
+                faces.Add(connected[i]);
             }
         }
 
@@ -218,7 +249,7 @@ internal sealed class FontFaceFetcher : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             if (source is LocalFontSource local
-                && registry.TryAddLocal(face.FamilyName, face.IsBold, face.IsItalic, local.Name, face.UnicodeRanges))
+                && registry.TryAddLocal(new WebFontFace(face.FamilyName, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display)), local.Name))
             {
                 face.RecordUserAgentLoad(loaded: true);
                 return true;
@@ -249,7 +280,7 @@ internal sealed class FontFaceFetcher : IDisposable
         foreach (var source in rule.Sources)
         {
             if (source is LocalFontSource local
-                && registry.TryAddLocal(rule.FamilyName, rule.Bold, rule.Italic, local.Name, rule.UnicodeRange))
+                && registry.TryAddLocal(Descriptors(rule), local.Name))
             {
                 return true;
             }
@@ -266,7 +297,7 @@ internal sealed class FontFaceFetcher : IDisposable
                 continue;
             }
 
-            if (registry.TryAdd(rule.FamilyName, rule.Bold, rule.Italic, bytes, rule.UnicodeRange))
+            if (registry.TryAdd(Descriptors(rule), bytes))
             {
                 StarlingTelemetry.Counter("engine.fetch.font", 1);
                 return true;
@@ -286,6 +317,9 @@ internal sealed class FontFaceFetcher : IDisposable
 
         return false;
     }
+
+    private static WebFontFace Descriptors(FontFaceRule rule) =>
+        new(rule.FamilyName, rule.Declared, rule.UnicodeRange, rule.Display);
 
     private static bool IsSupported(UrlFontSource source) => FontSourceSupport.IsSupported(source);
 

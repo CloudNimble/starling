@@ -196,7 +196,11 @@ public sealed class LaidOutPage : IDisposable
         var origin = parsed.IsOk ? Starling.Url.Origin.Of(parsed.Value) : Starling.Url.Origin.NewOpaque();
         var referrer = parsed is { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } ? parsed.Value : null;
         var policy = source is null ? Js.Hosting.DocumentReferrers.PolicyOf(Document) : Js.Hosting.DocumentReferrers.ForHyperlink(source);
-        return new Js.Hosting.NavigationInitiator(origin, referrer, policy, UserActivation: true);
+        var url = parsed.IsOk ? parsed.Value : Starling.Url.UrlParser.Parse("about:blank").Value;
+        return new Js.Hosting.NavigationInitiator(origin, referrer, policy, UserActivation: true)
+        {
+            Creator = new Js.Hosting.CreatorEnvironment(origin, url, url),
+        };
     }
 
     /// <summary>

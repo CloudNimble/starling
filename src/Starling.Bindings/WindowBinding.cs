@@ -79,7 +79,8 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
-        var address = Hosting.DocumentAddress.Attach(document, state.History, () => EnvironmentOrigins.Of(realm, document));
+        var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin,
+            () => Hosting.FrameContext.FrameOf(document) is null ? null : EnvironmentOrigins.Of(realm, document));
         document.BaseUrlCheck = DocumentDirectives.AllowsBase;
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)

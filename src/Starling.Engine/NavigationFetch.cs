@@ -31,7 +31,30 @@ public sealed partial class StarlingEngine
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"Cannot post to '{url.Scheme}' URLs."));
         }
 
-        if (url.IsHttp || url.IsHttps)
+        if (MatchesAboutBlank(url))
+        {
+            return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(AboutBlankDocument(url, request)));
+        }
+
+        if (url.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase))
+        {
+            // HTML "navigate": about:srcdoc belongs only to an iframe with a srcdoc attribute.
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"A top-level document cannot load '{url}'."));
+        }
+
+        // Browsers refuse a page that puts a data: URL in the top-level document, where it could pose as another
+        // site. The host, like an address bar, may load one.
+        if (url.IsData && request is DocumentRequest.Page)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError("A page cannot navigate the top-level document to a data: URL."));
+        }
+
+        if (url.IsBlob && request is DocumentRequest.Page { Blob: { } blob, Origin: var initiator } && blob.Origin != initiator)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"A page of another origin cannot navigate to '{url}'."));
+        }
+
+        if (url.IsHttp || url.IsHttps || url.IsData || url.IsBlob)
         {
             return await FetchNavigationAsync(url, request, userActivation, http, ct).ConfigureAwait(false);
         }
@@ -63,8 +86,45 @@ public sealed partial class StarlingEngine
                 ReferrerPolicy = ReferrerPolicy.Unset,
                 Referrer = null,
                 Request = request,
+                Creator = null,
             }));
     }
+
+    /// <summary>HTML "matches about:blank": the about scheme, the path <c>blank</c> and no authority. A query or
+    /// fragment may follow.</summary>
+    private static bool MatchesAboutBlank(StarlingUrl url) =>
+        url.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase) && url.Path == "blank" && url.Host is null
+        && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password);
+
+    /// <summary>HTML "create navigation params from a srcdoc resource" for about:blank: an empty HTML document. A
+    /// page's navigation gives it the initiator's origin and base URL; the host's gives it an opaque origin.</summary>
+    private static FetchedDocument AboutBlankDocument(StarlingUrl url, DocumentRequest request) =>
+        new(new DocumentSource.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8)), url)
+        {
+            Status = null,
+            Security = null,
+            Timing = null,
+            Policies = [],
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            Referrer = null,
+            Request = request,
+            Creator = (request as DocumentRequest.Page)?.Creator,
+        };
+
+    /// <summary>HTML "evaluate a javascript: URL": the result string as a UTF-8 HTML response at the document's
+    /// own URL, in its creator's origin, sending no referrer.</summary>
+    private static FetchedDocument JavaScriptResultDocument(StarlingUrl url, DocumentContent.JavaScriptResult result, DocumentRequest request) =>
+        new(new DocumentSource.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8)), url)
+        {
+            Status = null,
+            Security = null,
+            Timing = null,
+            Policies = [],
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            Referrer = null,
+            Request = request,
+            Creator = result.Creator,
+        };
 
     /// <summary>Why a navigation that kept the current document shows nothing.</summary>
     private static string NoDocumentMessage(StarlingUrl url, NavigationResponse response) => response switch
@@ -96,10 +156,10 @@ public sealed partial class StarlingEngine
         {
             Method = post is null ? "GET" : "POST",
             Url = url,
-            BlobUrlEntry = null,
             Headers = headers,
             Body = post?.Body,
             Origin = origin,
+            BlobUrlEntry = page?.Blob,
             Referrer = page?.Referrer,
             ReferrerPolicy = page?.ReferrerPolicy ?? ReferrerPolicy.Unset,
             Mode = RequestMode.Navigate,
@@ -167,13 +227,14 @@ public sealed partial class StarlingEngine
 
         return new NavigationResponse.Document(new FetchedDocument(source, response.Url)
         {
-            Status = response.Status,
+            Status = response.Url.IsHttp || response.Url.IsHttps ? response.Status : null,
             Security = response.Security,
             Timing = response.Timing,
             Policies = CspList.PoliciesOf(headers),
             ReferrerPolicy = Referrers.ParseHeader(headers),
             Referrer = response.Referrer,
             Request = request,
+            Creator = null,
         });
     }
 
@@ -309,6 +370,27 @@ internal sealed record FetchedDocument(DocumentSource Source, StarlingUrl FinalU
 
     /// <summary>The request as its last hop made it, which the document's history entry keeps.</summary>
     public required DocumentRequest Request { get; init; }
+
+    /// <summary>The document whose origin an about:blank or javascript: result document takes, or null when the
+    /// document's origin comes from its URL.</summary>
+    public required CreatorEnvironment? Creator { get; init; }
+}
+
+/// <summary>What a top-level navigation loads.</summary>
+internal abstract record DocumentContent
+{
+    private DocumentContent()
+    {
+    }
+
+    /// <summary>The response to the navigation's URL.</summary>
+    public sealed record Fetched : DocumentContent
+    {
+        public static Fetched Instance { get; } = new();
+    }
+
+    /// <summary>The string a javascript: URL evaluated to, which replaces the document at its URL.</summary>
+    public sealed record JavaScriptResult(string Html, CreatorEnvironment Creator) : DocumentContent;
 }
 
 /// <summary>RFC 6266 <c>Content-Disposition</c> for a navigation response.</summary>

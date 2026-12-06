@@ -53,23 +53,26 @@ public static class FontFaceDescriptorParser
             return text;
         }
 
-        if (FontValueReader.Create(text) is not { } reader)
-        {
-            return null;
-        }
-
-        return descriptor switch
-        {
-            FontFaceDescriptor.Style => Style(reader),
-            FontFaceDescriptor.Weight => Weight(reader),
-            FontFaceDescriptor.Stretch => Width(reader),
-            FontFaceDescriptor.FeatureSettings => FeatureSettings(reader),
-            FontFaceDescriptor.VariationSettings => VariationSettings(reader),
-            FontFaceDescriptor.Display => Keyword(reader, s_displayKeywords),
-            FontFaceDescriptor.AscentOverride or FontFaceDescriptor.DescentOverride or FontFaceDescriptor.LineGapOverride => MetricOverride(reader),
-            _ => throw new ArgumentOutOfRangeException(nameof(descriptor)),
-        };
+        return FontValueReader.Create(text) is { } reader ? Parse(descriptor, reader) : null;
     }
+
+    /// <summary>The serialization of a descriptor other than family and
+    /// unicode-range given as component values, or null when they do not
+    /// match the grammar.</summary>
+    internal static string? Parse(FontFaceDescriptor descriptor, IReadOnlyList<Parser.CssComponentValue> values) =>
+        Parse(descriptor, FontValueReader.Over(values));
+
+    private static string? Parse(FontFaceDescriptor descriptor, FontValueReader reader) => descriptor switch
+    {
+        FontFaceDescriptor.Style => Style(reader),
+        FontFaceDescriptor.Weight => Weight(reader),
+        FontFaceDescriptor.Stretch => Width(reader),
+        FontFaceDescriptor.FeatureSettings => FeatureSettings(reader),
+        FontFaceDescriptor.VariationSettings => VariationSettings(reader),
+        FontFaceDescriptor.Display => Keyword(reader, s_displayKeywords),
+        FontFaceDescriptor.AscentOverride or FontFaceDescriptor.DescentOverride or FontFaceDescriptor.LineGapOverride => MetricOverride(reader),
+        _ => throw new ArgumentOutOfRangeException(nameof(descriptor)),
+    };
 
     /// <summary>The family name that <paramref name="serialized"/> names, for
     /// matching: the string's value or the identifiers joined by one space.</summary>
@@ -85,74 +88,76 @@ public static class FontFaceDescriptorParser
 
     /// <summary>The weight range of a serialized <c>font-weight</c>
     /// descriptor. <c>auto</c> is the initial range of the property.</summary>
-    internal static (double Min, double Max) WeightRange(string serialized)
+    internal static FontRange WeightRange(string serialized)
     {
         var parts = serialized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0 || parts[0].Equals("auto", StringComparison.OrdinalIgnoreCase))
         {
-            return (400, 400);
+            return FontRange.Single(400f);
         }
 
         var first = WeightNumber(parts[0]);
         var second = parts.Length > 1 ? WeightNumber(parts[1]) : first;
-        return (Math.Min(first, second), Math.Max(first, second));
+        return new FontRange(first, second);
 
-        static double WeightNumber(string part) => part.ToLowerInvariant() switch
+        static float WeightNumber(string part) => part.ToLowerInvariant() switch
         {
-            "normal" => 400,
-            "bold" => 700,
-            _ => double.Parse(part, CultureInfo.InvariantCulture),
+            "normal" => 400f,
+            "bold" => 700f,
+            _ => float.Parse(part, CultureInfo.InvariantCulture),
         };
     }
 
     /// <summary>The width range of a serialized <c>font-stretch</c>
     /// descriptor, in percent.</summary>
-    internal static (double Min, double Max) WidthRange(string serialized)
+    internal static FontRange WidthRange(string serialized)
     {
         var parts = serialized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0 || parts[0].Equals("auto", StringComparison.OrdinalIgnoreCase))
         {
-            return (100, 100);
+            return FontRange.Single(100f);
         }
 
         var first = WidthPercent(parts[0]);
         var second = parts.Length > 1 ? WidthPercent(parts[1]) : first;
-        return (Math.Min(first, second), Math.Max(first, second));
+        return new FontRange(first, second);
     }
 
-    internal static double WidthPercent(string keywordOrPercent) => keywordOrPercent.ToLowerInvariant() switch
+    /// <summary>The percentage that a <c>font-stretch</c> keyword or
+    /// percentage stands for (CSS Fonts 4 §2.3).</summary>
+    public static float WidthPercent(string keywordOrPercent) => keywordOrPercent.ToLowerInvariant() switch
     {
-        "ultra-condensed" => 50,
-        "extra-condensed" => 62.5,
-        "condensed" => 75,
-        "semi-condensed" => 87.5,
-        "normal" => 100,
-        "semi-expanded" => 112.5,
-        "expanded" => 125,
-        "extra-expanded" => 150,
-        "ultra-expanded" => 200,
-        var p => double.Parse(p.TrimEnd('%'), CultureInfo.InvariantCulture),
+        "ultra-condensed" => 50f,
+        "extra-condensed" => 62.5f,
+        "condensed" => 75f,
+        "semi-condensed" => 87.5f,
+        "normal" => 100f,
+        "semi-expanded" => 112.5f,
+        "expanded" => 125f,
+        "extra-expanded" => 150f,
+        "ultra-expanded" => 200f,
+        var p => float.Parse(p.TrimEnd('%'), CultureInfo.InvariantCulture),
     };
 
     /// <summary>The slope of a serialized <c>font-style</c> descriptor.</summary>
-    internal static FontSlope SlopeOf(string serialized)
+    internal static FontFaceSlope SlopeOf(string serialized)
     {
         var parts = serialized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0)
         {
-            return new FontSlope.Upright();
+            return FontFaceSlope.Upright;
         }
 
         switch (parts[0].ToLowerInvariant())
         {
             case "italic":
-                return new FontSlope.Italic();
+                return FontFaceSlope.Italic;
             case "oblique":
-                var min = parts.Length > 1 ? AngleDegrees(parts[1]) : 14;
-                var max = parts.Length > 2 ? AngleDegrees(parts[2]) : min;
-                return new FontSlope.Oblique(Math.Min(min, max), Math.Max(min, max));
+                var min = parts.Length > 1 ? (float)AngleDegrees(parts[1]) : FontStyleRequest.DefaultObliqueAngle;
+                var max = parts.Length > 2 ? (float)AngleDegrees(parts[2]) : min;
+                return FontFaceSlope.Oblique(new FontRange(min, max));
             default:
-                return new FontSlope.Upright();
+                return FontFaceSlope.Upright;
         }
     }
 
@@ -471,20 +476,4 @@ public static class FontFaceDescriptorParser
 
         return new Css.FontFace.UnicodeRangeSet(ranges);
     }
-}
-
-/// <summary>The slope a face covers, from its <c>font-style</c> descriptor.</summary>
-internal abstract record FontSlope
-{
-    private FontSlope()
-    {
-    }
-
-    public sealed record Upright : FontSlope;
-
-    public sealed record Italic : FontSlope;
-
-    /// <summary>An oblique face for the angles from <paramref name="Min"/> to
-    /// <paramref name="Max"/> degrees.</summary>
-    public sealed record Oblique(double Min, double Max) : FontSlope;
 }
