@@ -210,8 +210,14 @@ public sealed partial class StarlingHttpClient : IDisposable
             }
             return Result<HttpResponse, NetworkError>.Ok(result);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
         {
+            // The caller's token, not the linked timeout's, so the caller can tell its own cancellation apart.
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
             RecordError(NetworkError.RequestTimeout);
             return Result<HttpResponse, NetworkError>.Err(NetworkError.RequestTimeout);
         }

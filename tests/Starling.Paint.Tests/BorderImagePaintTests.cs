@@ -73,7 +73,7 @@ public sealed class BorderImagePaintTests
               <rect x="2" width="1" height="2" fill="#00ff00"/>
               <rect x="3" width="1" height="2" fill="#ff8000"/>
             </svg>
-            """);
+            """, currentColor: null, budget: null);
         using var bmp = Render("""<div style="width:60px; height:60px; border:20px solid; border-image:url(grid.png) 1 stretch"></div>""", 100, 100, svg);
 
         bmp.GetPixel(48, 10).Should().Be(TopA);

@@ -115,7 +115,7 @@ public class BackgroundPaintBench
             return false;
         }
 
-        public bool TryResolveUrl(string candidate, out DecodedImage decoded)
+        public bool TryResolveUrl(string candidate, out ImageSource decoded)
         {
             decoded = candidate == url ? image : null!;
             return decoded is not null;

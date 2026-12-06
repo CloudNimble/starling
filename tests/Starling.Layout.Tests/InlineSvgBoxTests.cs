@@ -25,6 +25,12 @@ public sealed class InlineSvgBoxTests
     /// <summary>Resolver that hands back a fixed 24×24 raster for any inline svg.</summary>
     private sealed class FakeSvgResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         public CssColor? LastCurrentColor;
         public bool TryResolve(Element element, out ResolvedImage image) { image = default; return false; }
         public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)

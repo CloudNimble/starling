@@ -1412,8 +1412,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        var width = (int)layerWidth;
-        var height = (int)layerHeight;
+        // A wide blur low-passes the glyphs so far that drawing them at a
+        // reduced size and scaling the blurred layer back up loses nothing
+        // visible, and both the glyph fill and the blur cost shrink with the
+        // square of the reduction.
+        var reduction = Math.Clamp((int)MathF.Floor((float)s.Blur / ShadowSigmaPerReducedPixel), 1, MaxShadowReduction);
+        var width = ((int)layerWidth + reduction - 1) / reduction;
+        var height = ((int)layerHeight + reduction - 1) / reduction;
 
         var glyphLayer = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
         // canvas.DrawImage records a command and rasterizes lazily when the
@@ -1421,17 +1426,19 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // Stage it in the bag that is disposed after readback (mirrors DrawImage).
         pendingImageSources.Add(glyphLayer);
 
-        // This offscreen glyph render + Gaussian blur is a full nested
-        // rasterization that the lazy outer command_record span never sees;
-        // its own span makes shadow-heavy pages attributable.
         // The layer's top is the ascent above the baseline, plus the padding.
         glyphLayer.Mutate(ctx => ctx.Paint(c =>
-            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null)));
-        glyphLayer.Mutate(ctx => ctx.GaussianBlur((float)s.Blur));
+        {
+            c.Save(new DrawingOptions { Transform = Matrix4x4.CreateScale(1f / reduction) });
+            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null);
+            c.Restore();
+        }));
+        LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
 
-        // Composite at the offset origin minus the padding we added.
-        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width, height);
-        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, _resampler);
+        // Composite at the offset origin minus the padding we added. A reduced
+        // layer holds no detail a bilinear upscale could lose.
+        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width * reduction, height * reduction);
+        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, reduction > 1 ? KnownResamplers.Triangle : _resampler);
     }
 
     private void DrawImage(DrawingCanvas canvas, DrawImage item, float scale, Matrix2D current, LayoutRect target,
@@ -1930,6 +1937,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     // upscale of an inherently low-passed image is visually exact.
     private const float MaxShadowSigmaPerRaster = 4f;
 
+    // A blurred text shadow draws its glyphs with at least this deviation, in
+    // layer pixels, left after the reduction.
+    private const float ShadowSigmaPerReducedPixel = 4f;
+
+    private const int MaxShadowReduction = 16;
+
     private Image<Rgba32> RasterizeBoxShadow(DrawBoxShadow shadow, BoxShadowRasterGeometry geometry)
     {
         // Grow each corner radius by the spread so the silhouette stays a
@@ -2064,7 +2077,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         if (shadow.Blur > 0)
         {
-            shadowImage.Mutate(ctx => ctx.GaussianBlur((float)(Math.Max(0, shadow.Blur) / 2d)));
+            LayerBlur.Blur(shadowImage, (float)(Math.Max(0, shadow.Blur) / 2d), BlurEdge.Clamp);
         }
 
         // Clip to the (rounded) padding box — this also clears the bleed

@@ -33,11 +33,15 @@ public class CpuBlurBench
         .filtered { filter: blur(40px); }
         .glass { position: absolute; left: 0; top: 100px; width: 1024px; height: 400px;
                  backdrop-filter: blur(40px); }
+        .shadowed { font: 120px/1 serif; text-shadow: 0 0 40px #000; }
+        .inset { width: 1024px; height: 600px; box-shadow: inset 0 0 80px 10px #000; }
         """;
 
     private ImageSharpBackend _backend = null!;
     private DisplayList _filter = null!;
     private DisplayList _backdrop = null!;
+    private DisplayList _textShadow = null!;
+    private DisplayList _insetShadow = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -45,6 +49,8 @@ public class CpuBlurBench
         _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         _filter = BuildList($"<div class=\"filtered\">{Content}</div>");
         _backdrop = BuildList($"{Content}<div class=\"glass\"></div>");
+        _textShadow = BuildList("<p class=\"shadowed\">Shadowed text<br>over two lines</p>");
+        _insetShadow = BuildList("<div class=\"inset\"></div>");
     }
 
     [GlobalCleanup]
@@ -55,6 +61,12 @@ public class CpuBlurBench
 
     [Benchmark]
     public int BackdropBlur40() => Render(_backdrop);
+
+    [Benchmark]
+    public int TextShadowBlur40() => Render(_textShadow);
+
+    [Benchmark]
+    public int InsetShadowBlur80() => Render(_insetShadow);
 
     private int Render(DisplayList list)
     {

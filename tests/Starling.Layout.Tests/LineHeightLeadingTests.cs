@@ -178,6 +178,12 @@ public sealed class LineHeightLeadingTests
 
     private sealed class SquareImages : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         public bool TryResolve(Element element, out ResolvedImage image)
         {
             image = new ResolvedImage(NaturalSize.Of(30, 30), DecodedImage.CreatePooled(30, 30, span => span.Fill(0xff)));

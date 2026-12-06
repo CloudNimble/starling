@@ -1204,17 +1204,27 @@ public sealed class StyleEngine
     /// Returns the static <see cref="ComputedStyle"/> unchanged when no
     /// animation or transition affects the element. <paramref name="parentFrame"/>,
     /// when given, is the parent's style for this frame, whose font the
-    /// element's font-relative values follow.
+    /// element's font-relative values follow, and
+    /// <paramref name="rootFrame"/> the root's font for this frame, which its
+    /// rem and rlh values follow.
     /// </summary>
     public ComputedStyle ComputeWithAnimations(
         Element element,
         double nowMs,
         SelectorMatchContext? context = null,
         CascadeCache? cache = null,
-        ComputedStyle? parentFrame = null)
+        ComputedStyle? parentFrame = null,
+        RootFontFrame? rootFrame = null)
     {
         var staticStyle = Compute(element, context, cache);
-        return Compositor.Compose(element, staticStyle, nowMs, parentFrame);
+        return Compositor.Compose(element, staticStyle, nowMs, parentFrame, rootFrame);
+    }
+
+    /// <summary>The root font of <paramref name="frame"/>, the root element's style for one frame.</summary>
+    public static RootFontFrame RootFontOf(ComputedStyle frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        return new RootFontFrame(frame.LengthContext.FontSizePx, frame.LengthContext.LineHeightPx);
     }
 
     /// <summary>
@@ -2107,16 +2117,22 @@ public sealed class StyleEngine
     private static FontDependents? CollectFontDependents(
         CssValue[] values, bool isRoot, bool fontSizeInherited, bool lineHeightInherited, List<PropertyId>? inherited)
     {
+        // The root's own rem and rlh in font-size and line-height name the
+        // initial values, and elsewhere its own, so the root follows no root.
+        bool UsesRoot(CssValue value) => !isRoot && CssCalcResolver.UsesRootFontUnits(value);
+        var usesRoot = false;
         var fontSize = values[(int)PropertyId.FontSize];
         CssValue? fontSizeDependent = isRoot ? null
             : fontSizeInherited ? FontDependents.InheritedFontSize.FontSize
-            : fontSize is CssPercentage or CssKeyword { Name: "larger" or "smaller" } || CssCalcResolver.UsesFontRelativeUnits(fontSize) ? fontSize
+            : fontSize is CssPercentage or CssKeyword { Name: "larger" or "smaller" } || CssCalcResolver.UsesFontRelativeUnits(fontSize) || UsesRoot(fontSize) ? fontSize
             : null;
+        usesRoot |= fontSizeDependent is not null && UsesRoot(fontSizeDependent);
 
         var lineHeight = values[(int)PropertyId.LineHeight];
-        var lineHeightDependent = !lineHeightInherited && (lineHeight is CssPercentage || CssCalcResolver.UsesFontRelativeUnits(lineHeight))
+        var lineHeightDependent = !lineHeightInherited && (lineHeight is CssPercentage || CssCalcResolver.UsesFontRelativeUnits(lineHeight) || UsesRoot(lineHeight))
             ? lineHeight
             : null;
+        usesRoot |= lineHeightDependent is not null && UsesRoot(lineHeightDependent);
 
         List<KeyValuePair<PropertyId, CssValue>>? lengths = null;
         foreach (var property in PropertyRegistry.All)
@@ -2127,9 +2143,11 @@ public sealed class StyleEngine
             }
 
             var value = values[(int)property];
-            if (CssCalcResolver.UsesFontRelativeUnits(value))
+            var root = CssCalcResolver.UsesRootFontUnits(value);
+            if (root || CssCalcResolver.UsesFontRelativeUnits(value))
             {
                 (lengths ??= []).Add(new(property, value));
+                usesRoot |= root;
             }
         }
 
@@ -2137,10 +2155,10 @@ public sealed class StyleEngine
         {
             return fontSizeDependent is null ? null
                 : ReferenceEquals(fontSizeDependent, FontDependents.InheritedFontSize.FontSize) ? FontDependents.InheritedFontSize
-                : new FontDependents(fontSizeDependent, null, [], []);
+                : new FontDependents(fontSizeDependent, null, [], [], usesRoot);
         }
 
-        return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? []);
+        return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? [], usesRoot);
     }
 
     private static readonly PropertyId[] TransformListProperties =

@@ -303,4 +303,42 @@ public sealed class InsetBoxShadowPaintTests
         shadows[0].Color.B.Should().Be(255, "the last listed layer is emitted first (bottom)");
         shadows[1].Color.R.Should().Be(255, "the first listed layer is emitted last (top)");
     }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#shadow-blur", section: "7.2")]
+    [DataRow(16.0)]
+    [DataRow(80.0)]
+    public void Inset_blur_follows_the_gaussian_profile(double blur)
+    {
+        // The shadow is the area outside the padding box blurred by a Gaussian
+        // of deviation blur / 2, so its alpha at a point is the share of that
+        // Gaussian falling outside the box.
+        const double left = 50, top = 50, right = 850, bottom = 950;
+        var sigma = blur / 2;
+        var list = new PaintList();
+        list.Add(new DrawBoxShadow(new LayoutRect(left, top, right - left, bottom - top), CornerRadii.None,
+            OffsetX: 0, OffsetY: 0, Blur: blur, Spread: 0, Black, Inset: true));
+
+        using var bmp = Render(list, 900, 1000);
+
+        const int y = 500;
+        foreach (var depth in new[] { 0.25, 0.5, 1.0, 1.5, 2.0 })
+        {
+            var px = (int)(left + (depth * sigma));
+            var x = px + 0.5;
+            var inside = (NormalCdf((x - left) / sigma) - NormalCdf((x - right) / sigma))
+                * (NormalCdf((y + 0.5 - top) / sigma) - NormalCdf((y + 0.5 - bottom) / sigma));
+            var expected = 255 * inside;
+            ((double)bmp.GetPixel(px, y).G).Should().BeApproximately(expected, 4, $"at {depth}σ inside the edge");
+        }
+    }
+
+    // Abramowitz and Stegun 7.1.26, accurate to 1.5e-7.
+    private static double NormalCdf(double z)
+    {
+        var t = 1 / (1 + (0.3275911 * Math.Abs(z) / Math.Sqrt(2)));
+        var erf = 1 - (((((1.061405429 * t) - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+            * Math.Exp(-z * z / 2);
+        return 0.5 * (1 + (Math.Sign(z) * erf));
+    }
 }
