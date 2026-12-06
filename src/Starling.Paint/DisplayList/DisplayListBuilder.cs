@@ -318,13 +318,13 @@ public sealed partial class DisplayListBuilder
             && context.Members.TryGetValue(contextParent, out var parentMatrix))
         {
             context.Pending.Add(new PendingPlane(box, frameX, frameY, parentMatrix));
-            return;
+            return true;
         }
 
         if (BoxTransform.EstablishesThreeDContext(box, transformInputs))
         {
             PaintThreeDContext(box, list, frameX, frameY, styleOverride, images);
-            return;
+            return true;
         }
 
         Matrix2D? transformMatrix = null;
