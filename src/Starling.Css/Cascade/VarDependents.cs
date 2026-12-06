@@ -22,17 +22,19 @@ internal sealed record VarDependents(
     /// <summary>True when an element inheriting <paramref name="property"/> from this one inherits a value that reads a custom property.</summary>
     public bool Covers(PropertyId property)
     {
-        foreach (var dependent in Properties)
+        // Index loops: a foreach over the interface boxes an enumerator, and
+        // the cascade asks once per property of every child.
+        for (var i = 0; i < Properties.Count; i++)
         {
-            if (dependent.Property == property)
+            if (Properties[i].Property == property)
             {
                 return true;
             }
         }
 
-        foreach (var inherited in Inherited)
+        for (var i = 0; i < Inherited.Count; i++)
         {
-            if (inherited == property)
+            if (Inherited[i] == property)
             {
                 return true;
             }

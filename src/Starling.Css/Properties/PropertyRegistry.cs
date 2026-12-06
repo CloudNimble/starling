@@ -145,7 +145,12 @@ public static partial class PropertyRegistry
         PropertyId.BorderSpacing,
     ]);
 
-    public static IReadOnlyList<PropertyId> All { get; } = Enum.GetValues<PropertyId>();
+    private static readonly PropertyId[] s_all = Enum.GetValues<PropertyId>();
+
+    public static IReadOnlyList<PropertyId> All { get; } = s_all;
+
+    /// <summary>Every property, as a span a loop walks without an enumerator.</summary>
+    internal static ReadOnlySpan<PropertyId> Ids => s_all;
 
     public static bool TryGetPropertyId(string name, out PropertyId id)
     {
