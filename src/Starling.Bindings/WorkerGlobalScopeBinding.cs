@@ -383,8 +383,7 @@ internal sealed class DedicatedWorkerScope
                 throw new JsThrow(error);
             }
 
-            ErrorReporting.ReportError(realm, new ErrorInfo("Uncaught SyntaxError: " + ex.Message, label,
-                (uint)Math.Max(ex.Position.Line, 0), (uint)Math.Max(ex.Position.Column, 0)));
+            ErrorReporting.ReportParseError(realm, ex, label);
             return;
         }
 
@@ -419,8 +418,7 @@ internal sealed class DedicatedWorkerScope
         }
         catch (JsParseException ex)
         {
-            ErrorReporting.ReportError(Realm, new ErrorInfo("Uncaught SyntaxError: " + ex.Message, script.Url.ToString(),
-                (uint)Math.Max(ex.Position.Line, 0), (uint)Math.Max(ex.Position.Column, 0)));
+            ErrorReporting.ReportParseError(Realm, ex, script.Url.ToString());
         }
     }
 
