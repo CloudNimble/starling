@@ -139,6 +139,10 @@ internal static partial class EventsBindings
             IdlMarshal.RequireArguments(realm, args, 1, "MouseEvent", "initMouseEvent");
             return MouseEventInitMouseEvent(realm, self, args);
         });
+        IdlInterfaces.Getter(realm, prototype, "movementX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "movementX").MovementX));
+        IdlInterfaces.Getter(realm, prototype, "movementY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "movementY").MovementY));
     }
 
     private static void InstallPointerEvent(JsRealm realm)

@@ -68,6 +68,7 @@ public sealed partial class StarlingEngine
         {
             RequestNavigation = options.NavigationRequested,
             Keepalive = options.Keepalive?.NewGroup(),
+            Creator = fetched.Creator,
         };
     }
 
@@ -84,7 +85,7 @@ public sealed partial class StarlingEngine
         DocumentLocalFiles.Set(doc, guard);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
         doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
-        doc.SetUrl(url, aboutBaseUrl: null);
+        doc.SetUrl(url, aboutBaseUrl: fetched.Creator?.BaseUrl);
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc));
     }
 
@@ -594,7 +595,7 @@ public sealed partial class StarlingEngine
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => PageOnlyAsync(url, LoadDocumentAsync(url, new DocumentRequest.Host(), userActivation: true, options, ct, sharedHttp, onFirstPaint));
+        => PageOnlyAsync(url, LoadDocumentAsync(url, new DocumentRequest.Host(), DocumentContent.Fetched.Instance, userActivation: true, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
@@ -616,11 +617,11 @@ public sealed partial class StarlingEngine
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
         var request = RequestOf(initiator) with { Post = new PostResource(post.Body, post.ContentType) };
-        return PageOnlyAsync(url, LoadDocumentAsync(url, request, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, DocumentContent.Fetched.Instance, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
     }
 
     private static DocumentRequest.Page RequestOf(NavigationInitiator initiator) =>
-        new(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy);
+        new(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy) { Creator = initiator.Creator };
 
     /// <summary>Same as <see cref="LayoutPageAsync"/>, for a GET navigation that a page started, so the
     /// request carries the page's referrer.</summary>
@@ -630,7 +631,7 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, RequestOf(initiator), initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, RequestOf(initiator), DocumentContent.Fetched.Instance, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
     }
 
     /// <summary>Loads <paramref name="url"/> again with the request its history entry keeps, as the host's back,
@@ -641,7 +642,7 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, request, userActivation: true, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, DocumentContent.Fetched.Instance, userActivation: true, options, ct, sharedHttp, onFirstPaint));
     }
 
     /// <summary>Loads a top-level navigation for <see cref="PageSession"/>. A 204 or 205 response
@@ -649,12 +650,12 @@ public sealed partial class StarlingEngine
     /// requests the document, with the referrer, policy and POST resource to send. userActivation is true when
     /// the user started the navigation, through the host or a page.</summary>
     internal Task<Result<DocumentLoad, RenderError>> NavigateDocumentAsync(
-        string url, DocumentRequest request, bool userActivation, RenderOptions options, StarlingHttpClient sharedHttp,
+        string url, DocumentRequest request, DocumentContent content, bool userActivation, RenderOptions options, StarlingHttpClient sharedHttp,
         Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return LoadDocumentAsync(url, request, userActivation, options, ct, sharedHttp, onFirstPaint);
+        return LoadDocumentAsync(url, request, content, userActivation, options, ct, sharedHttp, onFirstPaint);
     }
 
     // The page APIs have no result for a navigation that keeps the current document.
@@ -706,7 +707,7 @@ public sealed partial class StarlingEngine
     }
 
     private async Task<Result<DocumentLoad, RenderError>> LoadDocumentAsync(
-        string url, DocumentRequest request, bool userActivation, RenderOptions options, CancellationToken ct,
+        string url, DocumentRequest request, DocumentContent content, bool userActivation, RenderOptions options, CancellationToken ct,
         StarlingHttpClient? sharedHttp,
         Action<LaidOutPage>? onFirstPaint)
     {
@@ -744,7 +745,9 @@ public sealed partial class StarlingEngine
         Result<NavigationResponse, RenderError> fetched;
         try
         {
-            fetched = await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
+            fetched = content is DocumentContent.JavaScriptResult javaScriptResult
+                ? Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(JavaScriptResultDocument(parsed.Value, javaScriptResult, request)))
+                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {

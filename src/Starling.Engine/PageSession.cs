@@ -83,7 +83,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => NavigatingAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => NavigatingAsync(() => LoadAsync(_history.Fork(), userActivation: true, ct), ct);
+        => NavigatingAsync(() => LoadAsync(_history.Fork(), DocumentContent.Fetched.Instance, userActivation: true, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -236,7 +236,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         var pending = _history.Fork();
         pending.Go(delta);
-        return LoadAsync(pending, userActivation: true, ct);
+        return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
@@ -249,9 +249,17 @@ public sealed partial class PageSession : IAsyncDisposable
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
         }
 
+        // HTML "navigate to a javascript: URL": the script runs in the current document's next task, never fetched.
+        if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(_page?.Scripting is { } current && current.TryNavigateToJavaScriptUrl(url)
+                ? Result<PageState, RenderError>.Ok(State())
+                : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page that runs script.")));
+        }
+
         var pending = _history.Fork();
         pending.Navigate(url, new DocumentRequest.Host());
-        return LoadAsync(pending, userActivation: true, ct);
+        return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
     }
 
     /// <summary>When true, the session loads no navigation to another document that the page starts, including link
@@ -277,15 +285,22 @@ public sealed partial class PageSession : IAsyncDisposable
                 var documentRequest = new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
                 {
                     Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
+                    Creator = initiator.Creator,
+                    Blob = load.Blob,
                 };
                 _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
-                return LoadAsync(pending, initiator.UserActivation, ct);
+                return LoadAsync(pending, DocumentContent.Fetched.Instance, initiator.UserActivation, ct);
             case DocumentNavigationRequest.Reload reload:
-                return LoadAsync(_history.Fork(), reload.UserActivation, ct);
+                return LoadAsync(_history.Fork(), DocumentContent.Fetched.Instance, reload.UserActivation, ct);
             case DocumentNavigationRequest.Traverse traverse:
                 var target = _history.Fork();
                 target.Go(traverse.Delta);
-                return LoadAsync(target, traverse.UserActivation, ct);
+                return LoadAsync(target, DocumentContent.Fetched.Instance, traverse.UserActivation, ct);
+            case DocumentNavigationRequest.JavaScriptResult result:
+                // HTML "evaluate a javascript: URL": the result replaces the entry, which keeps its request.
+                var replaced = _history.Fork();
+                replaced.Replace(replaced.Reload(), replaced.CurrentEntry.Request);
+                return LoadAsync(replaced, new DocumentContent.JavaScriptResult(result.Html, result.Creator), userActivation: false, ct);
             default:
                 throw new InvalidOperationException($"Unknown navigation request {request}.");
         }
@@ -328,8 +343,8 @@ public sealed partial class PageSession : IAsyncDisposable
 
     // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
     // and a traversal all send the request the entry keeps. userActivation is true when the user started the load.
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, bool userActivation,
-        CancellationToken ct)
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, DocumentContent content,
+        bool userActivation, CancellationToken ct)
     {
         var url = pending.Reload();
         var request = pending.CurrentEntry.Request;
@@ -367,7 +382,7 @@ public sealed partial class PageSession : IAsyncDisposable
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.NavigateDocumentAsync(url, request, userActivation, options, _http, page => firstPaint = page, navigation.Token)
+            var result = await _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page => firstPaint = page, navigation.Token)
                 .ConfigureAwait(false);
             if (result.IsErr)
             {
@@ -394,9 +409,7 @@ public sealed partial class PageSession : IAsyncDisposable
             outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
-            _hoverStyleTarget = null;
-            _lastPointerHit = null;
-            _pressTargets.Clear();
+            ResetPointer();
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
@@ -473,10 +486,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
-        old.Style.InteractionContext = new SelectorMatchContext
-        {
-            HoveredElement = old.Style.InteractionContext?.HoveredElement,
-        };
+        old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);

@@ -438,7 +438,7 @@ public static class SelectorMatcher
             // element as HoveredElement.
             "hover" => context.HoveredElement is not null &&
                 (context.HoveredElement == element || HasAncestor(context.HoveredElement, element)),
-            "active" => context.ActiveElement == element,
+            "active" => context.ActiveElement is { } active && MatchesActive(element, active),
             "focus" => FocusOf(context, element, out _) == element,
             "focus-visible" => FocusOf(context, element, out var visible) == element && visible,
             "focus-within" => FocusOf(context, element, out _) is { } focused &&
@@ -1003,6 +1003,27 @@ public static class SelectorMatcher
             ShadowRoot shadow when ReferenceEquals(shadow.Host, context.ShadowHost) => shadow.Host,
             _ => null,
         };
+
+    // [HTML] :active matches the element being activated and its flat-tree ancestors, and the labeled control of
+    // a label that matches :active.
+    private static bool MatchesActive(Element element, Element active)
+    {
+        for (Node? node = active; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
+        {
+            if (ReferenceEquals(node, element))
+            {
+                return true;
+            }
+
+            if (node is Element { LocalName: "label" } label && label.Namespace == Element.HtmlNamespace
+                && ReferenceEquals(HtmlFormControls.LabeledControl(label), element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // The focused element the context names, else the element's document's, so selector queries and style reads
     // outside a session see focus.
