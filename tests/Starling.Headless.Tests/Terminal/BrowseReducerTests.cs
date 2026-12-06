@@ -223,7 +223,7 @@ public sealed class BrowseReducerTests
     [TestMethod]
     public void Navigation_on_an_empty_outline_is_a_no_op()
     {
-        var empty = Start(new PageOutline("", "https://x.test/", []));
+        var empty = Start(new PageOutline("", "https://x.test/", [], HttpStatus: null));
         BrowseKey[] keys =
         [
             Char('j'), Char('k'), Char('G'), Char('g'), Char(' '), Named(NamedKey.PageUp),

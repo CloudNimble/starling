@@ -1,5 +1,6 @@
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Layout.Tree;
@@ -28,6 +29,15 @@ public interface IImageResolver
         image = null!;
         return false;
     }
+
+    /// <summary>
+    /// The image of the <c>image-set()</c> option this host uses (CSS Images 4
+    /// §2.4), or null when none is usable. Defaults to a 1x display that
+    /// renders every type; a resolver that knows the device scale and its
+    /// decoders overrides it.
+    /// </summary>
+    BackgroundImage? SelectImageSetOption(IReadOnlyList<ImageSetOption> options)
+        => CssBackground.SelectImageSetOption(options, deviceScale: 1, isTypeSupported: static _ => true);
 
     /// <summary>
     /// Rasterize an inline <c>&lt;svg&gt;</c> element to a decoded image.

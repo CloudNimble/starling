@@ -68,6 +68,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
     private readonly BoxShadowRasterCache _boxShadowCache;
     private readonly ConicLayerCache _conicCache = new();
+    private readonly BackgroundTileCache _backgroundTiles = new();
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -823,8 +824,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case DrawImage img:
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
                 break;
-            case FillGradient grad:
-                FillGradient(canvas, grad, scale, transforms.Peek(), target, pendingImageSources);
+            case DrawBackgroundLayer layer:
+                DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case FillBackgroundTextClip clip:
                 FillBackgroundTextClip(canvas, clip, scale, transforms.Peek(), target, pendingImageSources);
@@ -1116,132 +1117,47 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     }
 
     /// <summary>
-    /// Rasterize a CSS Images 3/4 gradient sized to the fill box. Linear and
-    /// radial gradients (and their <c>repeating-</c> variants) map onto an
-    /// ImageSharp.Drawing gradient brush. ImageSharp has no conic/sweep brush,
-    /// so conic gradients are painted per-pixel into an offscreen layer and
-    /// blitted (see <see cref="FillConicGradient"/>). When the item carries
-    /// non-zero <see cref="FillGradient.Radii"/> the gradient is clipped to the
-    /// rounded rectangle (CSS Backgrounds 3 §5 border-radius).
+    /// Paints one background layer: fills its painting area with a brush that
+    /// tiles the layer image, so the work does not grow with the tile count.
+    /// [Spec] CSS Backgrounds 3 §3: the layer composites source-over onto the
+    /// layers and color already painted below it.
     /// </summary>
-    private void FillGradient(DrawingCanvas canvas, FillGradient item, float scale, Matrix2D current, LayoutRect target,
+    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, float scale, LayoutRect target,
         DisposableBag pendingImageSources)
     {
-        var bounds = item.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
+        var area = item.PaintingArea;
+        if (area.Width <= 0 || area.Height <= 0 || !Intersects(TransformedAabb(area, current), target))
         {
             return;
         }
 
-        if (item.Gradient.Kind == CssGradientKind.Conic)
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, _backgroundTiles, _resampler);
+        var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
+        if (!_useWebGpu)
         {
-            FillConicGradient(canvas, item, scale, current, target, pendingImageSources);
+            canvas.Fill(brush, path);
             return;
         }
 
-        // Linear/radial gradient: use an ImageSharp brush for the fill, then clip to
-        // rounded corners via an offscreen layer when border-radius is non-zero.
-        if (!item.Radii.IsZero)
-        {
-            FillGradientRounded(canvas, item, scale, pendingImageSources);
-            return;
-        }
-
-        var brush = BuildGradientBrush(item.Gradient, ToRectF(bounds));
-        if (brush is null)
+        // The WebGPU scene encoder accepts only its built-in brushes, so the
+        // layer fills an offscreen CPU raster of its visible window first.
+        if (!TryGetLayerWindow(area, scale, current, target, 0, out var pw, out var ph, out var window) || IsOversizedLayer(window))
         {
             return;
         }
 
-        canvas.Fill(brush, ToRectPath(bounds));
-    }
-
-    /// <summary>
-    /// Paint a linear/radial gradient clipped to a rounded rectangle. Renders the
-    /// gradient into an offscreen layer, applies the rounded-rect clip mask
-    /// via <see cref="ApplyClipMask"/>, then blits the result at the box origin.
-    /// Used when <see cref="FillGradient.Radii"/> is non-zero.
-    /// </summary>
-    private void FillGradientRounded(DrawingCanvas canvas, FillGradient item, float scale, DisposableBag pendingImageSources)
-    {
-        var bounds = item.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
+        var layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
+        pendingImageSources.Add(layer);
+        var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
+            * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
+            * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
+        layer.Mutate(ctx => ctx.Paint(c =>
         {
-            return;
-        }
-
-        // Fill the gradient brush straight into a rounded-rect path on the canvas
-        // — the same direct-fill path the solid FillRoundedRect uses. The brush
-        // supplies the colour, the rounded path the shape, so the corners are
-        // clipped without an offscreen layer. Filling on the canvas honours the
-        // active clip stack (e.g. an `overflow: hidden` ancestor); the old
-        // offscreen rasterize + DrawImage blit did NOT compose with that clip,
-        // so a rounded gradient inside a clipped box (the classic pill-shaped
-        // progress-bar fill) vanished.
-        var brush = BuildGradientBrush(item.Gradient, ToRectF(bounds));
-        if (brush is null)
-        {
-            return;
-        }
-
-        canvas.Fill(brush, BuildRoundedRectPath(bounds, item.Radii));
-    }
-
-    /// <summary>
-    /// Paint a CSS Images 4 conic (sweep) gradient. ImageSharp.Drawing has no
-    /// conic brush, so the gradient is rasterized per-pixel into a transparent
-    /// offscreen layer at device resolution, then blitted to the box through the
-    /// canvas transform (the same offscreen pattern <see cref="DrawBoxShadow"/>
-    /// and <see cref="FillBackgroundTextClip"/> use). The hue sweeps clockwise
-    /// from <c>from &lt;angle&gt;</c> (0deg = straight up) about the
-    /// <c>at &lt;position&gt;</c> center. The rasterized layer is cached by
-    /// (gradient identity, device width, height) so repeated frames reuse it
-    /// without re-rasterizing. When the item carries non-zero
-    /// <see cref="FillGradient.Radii"/> the layer is clipped to rounded corners.
-    /// </summary>
-    private void FillConicGradient(DrawingCanvas canvas, FillGradient item, float scale, Matrix2D current, LayoutRect target,
-        DisposableBag pendingImageSources)
-    {
-        var gradient = item.Gradient;
-        if (gradient.Stops.Count(s => !s.IsHint) < 2)
-        {
-            return;
-        }
-
-        var bounds = item.Bounds;
-        if (!TryGetLayerWindow(bounds, scale, current, target, 0, out var pw, out var ph, out var window)
-            || IsOversizedLayer(window))
-        {
-            return;
-        }
-
-        // Use the cache for the raw (unclipped) conic layer.
-        var cacheKey = new ConicCacheKey(gradient, pw, ph, window);
-        if (!_conicCache.TryGet(cacheKey, out var layer))
-        {
-            layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-            FillConicPixels(layer, gradient, pw, ph, window.Location);
-            _conicCache.Put(cacheKey, layer, pendingImageSources);
-        }
-
-        // When there are rounded corners, we must not mutate the cached layer —
-        // blit it into a fresh layer, apply the clip, and blit that.
-        if (!item.Radii.IsZero)
-        {
-            var clipped = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-            pendingImageSources.Add(clipped);
-            clipped.Mutate(ctx => ctx.DrawImage(layer, new Point(0, 0), 1f));
-            var deviceBounds = new LayoutRect(-window.X, -window.Y, pw, ph);
-            var scaledRadii = ScaleRadii(item.Radii, scale);
-            ApplyClipMask(clipped, BuildClipPath(deviceBounds, scaledRadii));
-            BlitLayerWindow(canvas, clipped, bounds, pw, ph, window, current, target, scale, pendingImageSources);
-            return;
-        }
-
-        // DrawImage records the blit and samples the layer when the canvas
-        // timeline executes, so the layer must outlive this call — it is kept
-        // alive by the cache.
-        BlitLayerWindow(canvas, layer, bounds, pw, ph, window, current, target, scale, pendingImageSources);
+            c.Save(new DrawingOptions { Transform = toLayer });
+            c.Fill(brush, path);
+            c.Restore();
+        }));
+        BlitLayerWindow(canvas, layer, area, pw, ph, window, current, target, scale, pendingImageSources);
     }
 
     /// <summary>
@@ -1556,9 +1472,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <summary>
     /// Build the ImageSharp gradient brush for <paramref name="gradient"/> sized
     /// to <paramref name="bounds"/> (CSS Images 3 §3). Returns null when the
-    /// gradient is degenerate (fewer than two stops, zero radius). Shared by the
-    /// plain <see cref="FillGradient"/> fill and the
-    /// <c>background-clip: text</c> path.
+    /// gradient is degenerate (fewer than two stops, zero radius). Used by the
+    /// masked and <c>background-clip: text</c> fills.
     /// </summary>
     private static Brush? BuildGradientBrush(CssGradient gradient, RectangleF bounds)
     {

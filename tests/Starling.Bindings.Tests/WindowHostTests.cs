@@ -514,6 +514,8 @@ public sealed class WindowHostTests
 
     private sealed class MediaHost : ILayoutHost
     {
+        public GeometryVersion GeometryVersion => default;
+
         public double Width { get; set; }
 
         public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)

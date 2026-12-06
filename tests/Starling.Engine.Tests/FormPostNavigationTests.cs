@@ -11,13 +11,20 @@ public sealed class FormPostNavigationTests
     private static readonly RenderOptions Options = new(new ViewportSize(400, 300), 16f);
     private static readonly FormPost Post = new(Encoding.UTF8.GetBytes("q=caf%C3%A9&n=2"), "application/x-www-form-urlencoded");
 
+    // A form on a page of the target's origin.
+    private static Js.Hosting.NavigationInitiator From(string url)
+    {
+        var parsed = Url.UrlParser.Parse(url).Value;
+        return new Js.Hosting.NavigationInitiator(Url.Origin.Of(parsed), parsed, Net.Fetch.ReferrerPolicy.Unset, UserActivation: true);
+    }
+
     [TestMethod]
     public async Task A_post_sends_its_body_and_shows_the_response()
     {
         using var server = await StubHttpServer.StartAsync(static request => Page(Describe(request)));
         using var session = new BrowserSession(NullLoggerFactory.Instance);
 
-        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, Options, null, CancellationToken.None);
+        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, From($"http://localhost:{server.Port}/submit"), Options, null, CancellationToken.None);
 
         using var page = result.Value;
         page.Document.Body!.TextContent.Should().Be("POST /submit application/x-www-form-urlencoded q=caf%C3%A9&n=2");
@@ -32,7 +39,7 @@ public sealed class FormPostNavigationTests
             : Page(Describe(request)));
         using var session = new BrowserSession(NullLoggerFactory.Instance);
 
-        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, Options, null, CancellationToken.None);
+        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, From($"http://localhost:{server.Port}/submit"), Options, null, CancellationToken.None);
 
         using var page = result.Value;
         page.Document.Body!.TextContent.Should().Be("GET /done - ");
@@ -46,7 +53,7 @@ public sealed class FormPostNavigationTests
             : Page(Describe(request)));
         using var session = new BrowserSession(NullLoggerFactory.Instance);
 
-        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, Options, null, CancellationToken.None);
+        var result = await session.PostInteractiveAsync($"http://localhost:{server.Port}/submit", Post, From($"http://localhost:{server.Port}/submit"), Options, null, CancellationToken.None);
 
         using var page = result.Value;
         page.Document.Body!.TextContent.Should().Be("POST /again application/x-www-form-urlencoded q=caf%C3%A9&n=2");
@@ -57,7 +64,7 @@ public sealed class FormPostNavigationTests
     {
         using var session = new BrowserSession(NullLoggerFactory.Instance);
 
-        var result = await session.PostInteractiveAsync("file:///tmp/form.html", Post, Options, null, CancellationToken.None);
+        var result = await session.PostInteractiveAsync("file:///tmp/form.html", Post, From("file:///tmp/form.html"), Options, null, CancellationToken.None);
 
         result.Error.Message.Should().Be("Cannot post to 'file' URLs.");
         session.History.Current.Should().BeNull();

@@ -49,6 +49,27 @@ public interface ILayoutHost
     {
     }
 
+    /// <summary>Changes whenever a box may have moved: a new layout, a DOM
+    /// change the held layout does not reflect yet, or a scroll offset write.
+    /// Observers compare it to skip work when nothing moved.</summary>
+    GeometryVersion GeometryVersion { get; }
+
+    /// <summary>Intersection Observer §3.2.8 root intersection rectangle of an
+    /// element root: its padding area when it clips its content, else its
+    /// border box. Returns <c>false</c> when the element has no box. Default:
+    /// the bounding rect.</summary>
+    bool TryGetIntersectionRootRect(Element root, out ViewportRect rect) => TryGetBoundingClientRect(root, out rect);
+
+    /// <summary>Intersection Observer §3.2.8 "compute the intersection of a
+    /// target element and the root" up to, not including, the root
+    /// intersection rectangle: the target's bounding rect clipped by each
+    /// content clip in its containing block chain below <paramref name="root"/>,
+    /// or below the viewport when <paramref name="root"/> is null. Null when
+    /// the target has no box or <paramref name="root"/> is not in its
+    /// containing block chain. Default: the bounding rect, unclipped.</summary>
+    IntersectionGeometry? ComputeIntersection(Element target, Element? root) =>
+        TryGetBoundingClientRect(target, out var rect) ? new IntersectionGeometry(rect, rect) : null;
+
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
     /// border box; <c>offsetTop</c> / <c>offsetLeft</c> are relative to
@@ -170,6 +191,15 @@ public readonly record struct BoxSizes(
     double ContentHeight,
     double PaddingLeft,
     double PaddingTop);
+
+/// <summary>See <see cref="ILayoutHost.GeometryVersion"/>.</summary>
+public readonly record struct GeometryVersion(long Layout, long Scroll);
+
+/// <summary>A target's bounding rect and what of it remains after the clips
+/// between it and the intersection root. <see cref="ClippedRect"/> is null
+/// when a clip removes all of it; a rect that only touches a clip's edge
+/// remains, with zero area.</summary>
+public readonly record struct IntersectionGeometry(ViewportRect TargetRect, ViewportRect? ClippedRect);
 
 /// <summary>A rect in CSS px relative to the viewport's top-left corner,
 /// the coordinate space of <c>getBoundingClientRect</c> and
