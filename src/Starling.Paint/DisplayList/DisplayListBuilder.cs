@@ -1,3 +1,4 @@
+using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
@@ -1130,8 +1131,11 @@ public sealed partial class DisplayListBuilder
             case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
                 Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
                 break;
-            case MarkerContent.Image image:
-                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+            case MarkerContent.Image { Source: DecodedImage raster }:
+                Emit(list, new DrawImage(rect, raster), rect, current, cull);
+                break;
+            case MarkerContent.Image { Source: VectorImage vector }:
+                Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
                 break;
             case MarkerContent.Gradient gradient:
                 var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
@@ -1535,7 +1539,7 @@ public sealed partial class DisplayListBuilder
             { LocalName: "iframe" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
             _ => null,
         };
-        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
+        if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
         {
             return;
         }
@@ -1554,7 +1558,7 @@ public sealed partial class DisplayListBuilder
                 imageBox.Border.Right + imageBox.Padding.Right,
                 imageBox.Border.Bottom + imageBox.Padding.Bottom,
                 imageBox.Border.Left + imageBox.Padding.Left);
-        void Draw(DrawImage image, Rect dest)
+        void Draw(DisplayItem image, Rect dest)
         {
             if (clipRadii.IsZero)
             {
@@ -1623,6 +1627,18 @@ public sealed partial class DisplayListBuilder
         // Fast path — the fitted image covers the content box exactly (the
         // `fill` default): one whole-source blit, the same item this arm
         // emitted before object-fit existed.
+        if (source is VectorImage vector)
+        {
+            var visible = Intersect(new Rect(imgX, imgY, fitW, fitH), contentRect);
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                Draw(new DrawVectorImage(visible, vector, new Rect(imgX, imgY, fitW, fitH)), visible);
+            }
+
+            return;
+        }
+
+        var decoded = (DecodedImage)source;
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
             Draw(new DrawImage(contentRect, decoded), contentRect);

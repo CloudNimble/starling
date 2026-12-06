@@ -210,7 +210,7 @@ public sealed class ListMarkerPaintTests
             return false;
         }
 
-        public bool TryResolveUrl(string url, out DecodedImage resolved)
+        public bool TryResolveUrl(string url, out ImageSource resolved)
         {
             resolved = url == "dot.png" ? image! : null!;
             return resolved is not null;

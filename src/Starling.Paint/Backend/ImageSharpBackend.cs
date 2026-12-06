@@ -929,6 +929,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case DrawImage img:
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
                 break;
+            case DrawVectorImage vector:
+                DrawVectorImage(canvas, vector, scale, transforms.Peek(), target, pendingImageSources);
+                break;
             case DrawBackgroundLayer layer:
                 DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
@@ -1484,6 +1487,52 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         DrawImageWithinTarget(canvas, src, sourceRect, destRect, ToCanvasMatrix(current, scale),
             ToDeviceTarget(target, scale), pendingImageSources);
+    }
+
+    /// <summary>
+    /// Rasterizes the image at the device size its rectangle covers under the
+    /// current transform, then draws the visible part from that raster.
+    /// </summary>
+    private void DrawVectorImage(DrawingCanvas canvas, DrawVectorImage item, float scale, Matrix2D current, LayoutRect target,
+        DisposableBag pendingImageSources)
+    {
+        if (item.Bounds.Width <= 0 || item.Bounds.Height <= 0 || item.ImageRect.Width <= 0 || item.ImageRect.Height <= 0
+            || !Intersects(TransformedAabb(item.Bounds, current), target))
+        {
+            return;
+        }
+
+        var deviceScale = scale * DeviceScaleOf(current);
+        var raster = item.Image.Rasterize(
+            Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
+            Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
+            (float)deviceScale);
+        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
+        pendingImageSources.Add(src);
+
+        var unitX = raster.Width / item.ImageRect.Width;
+        var unitY = raster.Height / item.ImageRect.Height;
+        var x = Math.Clamp((int)Math.Round((item.Bounds.X - item.ImageRect.X) * unitX), 0, raster.Width);
+        var y = Math.Clamp((int)Math.Round((item.Bounds.Y - item.ImageRect.Y) * unitY), 0, raster.Height);
+        var w = Math.Clamp((int)Math.Round(item.Bounds.Width * unitX), 0, raster.Width - x);
+        var h = Math.Clamp((int)Math.Round(item.Bounds.Height * unitY), 0, raster.Height - y);
+        if (w <= 0 || h <= 0)
+        {
+            return;
+        }
+
+        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), ToRectF(item.Bounds), ToCanvasMatrix(current, scale),
+            ToDeviceTarget(target, scale), pendingImageSources);
+    }
+
+    /// <summary>The larger axis scale of a transform, so a raster drawn
+    /// under it is never upsampled.</summary>
+    private static double DeviceScaleOf(Matrix2D m)
+    {
+        var sx = Math.Sqrt((m.A * m.A) + (m.B * m.B));
+        var sy = Math.Sqrt((m.C * m.C) + (m.D * m.D));
+        var s = Math.Max(sx, sy);
+        return double.IsFinite(s) && s > 0 ? s : 1;
     }
 
     private static Rectangle ToDeviceTarget(LayoutRect target, float scale)

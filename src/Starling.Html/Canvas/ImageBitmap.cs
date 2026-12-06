@@ -77,7 +77,7 @@ public sealed class ImageBitmap
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(host);
-        var image = source.Image;
+        var image = source.Image.PixelsAtConcreteSize(300, 150);
         var from = crop ?? new CanvasRect(0, 0, image.IntrinsicWidth, image.IntrinsicHeight);
         var fromWidth = Math.Abs(from.Width);
         var fromHeight = Math.Abs(from.Height);

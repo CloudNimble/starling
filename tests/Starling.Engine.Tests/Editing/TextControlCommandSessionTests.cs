@@ -72,6 +72,24 @@ public sealed class TextControlCommandSessionTests
         log.Should().Contain("insertText:a | input:insertText:a | beforeinput:insertText:b");
     }
 
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task A_committed_composition_in_a_text_control_is_one_undo_step()
+    {
+        var log = await Run("<input id=field>" + Log, async session =>
+        {
+            await session.ClickAsync("#field");
+            await session.TypeTextAsync("a");
+            await session.StartCompositionAsync();
+            await session.UpdateCompositionAsync("k");
+            await session.UpdateCompositionAsync("ka");
+            await session.CommitCompositionAsync("\u304b");
+            await session.PressKeyAsync("z", ctrl: true);
+        });
+
+        log.Should().EndWith("beforeinput:historyUndo:null | input:historyUndo:null => a");
+    }
+
     private static async Task<string> Run(string body, Func<PageSession, Task> steps)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-control-command-" + Guid.NewGuid() + ".html");

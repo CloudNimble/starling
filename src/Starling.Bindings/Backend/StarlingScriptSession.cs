@@ -566,10 +566,13 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
         catch (Starling.Js.Parse.JsParseException ex)
         {
-            // A source-level syntax error is a SyntaxError at the JS layer
-            // (HTML §4.12.1 fires `error`); it must never escape as a native
-            // exception that JS try/catch can't see.
-            throw new ScriptThrow($"SyntaxError: {ex.Message}", jsStack: null, ex);
+            // HTML §8.1.4.4 "run a classic script" step 4: a script whose parse
+            // failed reports its SyntaxError.
+            var canceled = mutedErrors ? ErrorReporting.FireMutedError(_runtime.Realm) : ErrorReporting.FireParseError(_runtime.Realm, ex, label);
+            if (!canceled)
+            {
+                throw new ScriptThrow($"SyntaxError: {ex.Message}", jsStack: null, ex);
+            }
         }
         finally
         {
@@ -723,6 +726,15 @@ internal sealed class StarlingScriptSession : IScriptSession
                 if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
                 {
                     captured = new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+                }
+            }
+            catch (Starling.Js.Parse.JsParseException ex)
+            {
+                // HTML §8.1.4.5 "run a module script": a graph whose module
+                // failed to parse reports that module's SyntaxError.
+                if (!ErrorReporting.FireParseError(_runtime.Realm, ex, element.OwnerDocument?.Url.ToString() ?? ""))
+                {
+                    captured = new ScriptThrow($"SyntaxError: {ex.Message}", jsStack: null, ex);
                 }
             }
             finally

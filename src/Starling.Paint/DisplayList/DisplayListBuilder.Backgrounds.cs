@@ -296,13 +296,19 @@ public sealed partial class DisplayListBuilder
             case BackgroundImage.Gradient { Value.IsPaintable: true } gradient:
                 return (new BackgroundTileImage.Gradient(gradient.Value), default);
             case BackgroundImage.Url url when images is not null
-                && images.TryResolveUrl(url.Value, out DecodedImage decoded)
-                && decoded is { Width: > 0, Height: > 0 }:
-                // [Spec] CSS Images 4 §2.2: an image-set() candidate's
-                // resolution divides its natural size.
-                return (new BackgroundTileImage.Raster(decoded), decoded.Vector is { } vector
-                    ? new NaturalSize(vector.NaturalWidth / url.Resolution, vector.NaturalHeight / url.Resolution, vector.NaturalRatio)
-                    : NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                && images.TryResolveUrl(url.Value, out var resolved):
+                switch (resolved)
+                {
+                    case DecodedImage { Width: > 0, Height: > 0 } decoded:
+                        // [Spec] CSS Images 4 §2.2: an image-set() candidate's
+                        // resolution divides its natural size.
+                        return (new BackgroundTileImage.Raster(decoded), NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                    case VectorImage vector:
+                        var natural = vector.Natural;
+                        return (new BackgroundTileImage.Vector(vector), NaturalSize.Partial(natural.Width / url.Resolution, natural.Height / url.Resolution, natural.Ratio));
+                    default:
+                        return null;
+                }
             case BackgroundImage.ImageSet set:
                 var chosen = images is null
                     ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)

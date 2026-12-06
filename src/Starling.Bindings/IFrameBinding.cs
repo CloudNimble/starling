@@ -653,6 +653,14 @@ public static partial class IFrameBinding
             }
         }
 
+        if (session is not null)
+        {
+            foreach (var sc in scripts)
+            {
+                StartFrameScript(ctx, parent, frameUrl, sc, ct);
+            }
+        }
+
         foreach (var sc in scripts)
         {
             var kind = ScriptElementType.KindOf(sc);
@@ -706,6 +714,75 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>A classic script of a frame document, fetched and compiling before its turn, as a page's
+    /// parser-inserted scripts are. <see cref="Url"/> is null for an inline script.</summary>
+    private sealed record FrameScriptStart(string? Url, Task<string> Source, Task<PendingCompile<Chunk>?> Compile);
+
+    private static readonly ConditionalWeakTable<Element, FrameScriptStart> s_frameScriptStarts = [];
+
+    // A file: script is left to its turn, where the local file guard decides and logs. ct is the
+    // load's fetch deadline; the compiles do not take it, because a script after a timed-out fetch still runs.
+    private static void StartFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, Element sc, CancellationToken ct)
+    {
+        var kind = ScriptElementType.KindOf(sc);
+        if (kind != ScriptElementKind.Classic || sc.ScriptAlreadyStarted || ScriptElementType.StopsAfterStart(sc, kind))
+        {
+            return;
+        }
+
+        var cache = ctx.Runtime!.SourceCache;
+        var src = sc.GetAttribute("src");
+        if (src is null)
+        {
+            var text = sc.TextContent;
+            s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(null, Task.FromResult(text),
+                Task.FromResult<PendingCompile<Chunk>?>(BackgroundCompile.Script(cache, text, InlineFrameLabel(frameUrl), CancellationToken.None))));
+            return;
+        }
+
+        var resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
+        if (resolved is null || ParseUrl(resolved) is null or { IsFile: true })
+        {
+            return;
+        }
+
+        var source = FetchFrameScriptAsync(ctx, parent, frameUrl, resolved, sc, Net.Fetch.CorsSettings.NoCors, ct);
+        var compile = source.ContinueWith(
+            fetched =>
+            {
+                if (!fetched.IsCompletedSuccessfully)
+                {
+                    // The script's turn rethrows the failure and reports it.
+                    _ = fetched.Exception;
+                    return null;
+                }
+
+                return BackgroundCompile.Script(cache, fetched.Result, resolved, CancellationToken.None);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(resolved, source, compile));
+    }
+
+    private static string InlineFrameLabel(string frameUrl) => "<inline:" + frameUrl + ">";
+
+    // The started compile of sc when it compiles this source under this label.
+    private static PendingCompile<Chunk>? TakeStartedCompile(Element sc, string source, string label)
+    {
+        if (!s_frameScriptStarts.TryGetValue(sc, out var started))
+        {
+            return null;
+        }
+
+        s_frameScriptStarts.Remove(sc);
+        return started.Url == (label.StartsWith("<inline:", StringComparison.Ordinal) ? null : label)
+            && started.Compile.GetAwaiter().GetResult() is { } compile
+            && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                ? compile
+                : null;
+    }
+
     private static void RunFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
         CancellationToken ct)
@@ -727,7 +804,9 @@ public static partial class IFrameBinding
 
             try
             {
-                source = FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
+                source = !isModule && resolved is not null && s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
+                    ? started.Source.GetAwaiter().GetResult()
+                    : FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
                 label = resolved!;
             }
             catch (Exception ex)
@@ -741,7 +820,7 @@ public static partial class IFrameBinding
         else
         {
             source = sc.TextContent;
-            label = "<inline:" + frameUrl + ">";
+            label = InlineFrameLabel(frameUrl);
             if (!isModule && !InlineCsp.AllowsScript(sc, source))
             {
                 return;
@@ -762,7 +841,15 @@ public static partial class IFrameBinding
                 }
                 else
                 {
-                    session.RunClassicScript(source, label, sc);
+                    if (TakeStartedCompile(sc, source, label) is { } compile)
+                    {
+                        session.RunClassicScript(new Backend.StarlingPreparedClassicScript(compile, label), sc, mutedErrors: false);
+                    }
+                    else
+                    {
+                        session.RunClassicScript(source, label, sc);
+                    }
+
                     if (src is not null)
                     {
                         session.DispatchEvent(sc, new Event("load"));

@@ -297,7 +297,7 @@ public sealed class FloatLayoutTests
     {
         public bool TryResolve(Element element, out ResolvedImage image)
         {
-            image = new ResolvedImage(width, height, DecodedImage.CreatePooled((int)width, (int)height, span => span.Fill(0xff)));
+            image = new ResolvedImage(NaturalSize.Of(width, height), DecodedImage.CreatePooled((int)width, (int)height, span => span.Fill(0xff)));
             return true;
         }
     }

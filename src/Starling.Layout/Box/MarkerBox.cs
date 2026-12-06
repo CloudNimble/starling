@@ -35,7 +35,7 @@ public abstract record MarkerContent
     public sealed record Text(string Value) : MarkerContent;
 
     /// <summary>A <c>list-style-image</c> drawn at <paramref name="Width"/> by <paramref name="Height"/> CSS px.</summary>
-    public sealed record Image(DecodedImage Source, double Width, double Height) : MarkerContent;
+    public sealed record Image(ImageSource Source, double Width, double Height) : MarkerContent;
 
     /// <summary>A gradient <c>list-style-image</c>, which has no natural size, drawn as a <paramref name="Size"/> CSS px square.</summary>
     public sealed record Gradient(CssGradient Value, double Size) : MarkerContent;
