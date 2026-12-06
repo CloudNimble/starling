@@ -8,6 +8,7 @@ Release builds.
 ```bash
 dotnet run -c Release --project bench/Starling.Bench -- --list flat
 dotnet run -c Release --project bench/Starling.Bench -- --filter '*PaintBench*'
+dotnet run -c Release --project bench/Starling.Bench -- --filter '*InteractionRestyleBench*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoopBench*'
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
@@ -32,6 +33,12 @@ property reads that resolve four prototypes above the receiver.
 times its parse, the compile of its top-level code from a tree compiled
 before, and its run. Its `startup` mode prints the same in one process, where
 the first pass is cold, and the size of the bundle's parsed-source cache entry.
+`InteractionRestyleBench` brings every style of a generated list page up to
+date after one change, at 1,000 and 10,000 items, through the retained cascade
+cache a live page keeps. The changes are a hover move, a class toggle on one
+item and on `<body>`, an attribute write that an attribute selector reads, one
+inserted item, and a class change that a `:has()` argument reads.
+`FirstCascade` styles the page from an empty cache.
 `WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
 declared, inherited and named globals, `typeof` of a missing name, and the
 unforgeable `window`, `document`, `location` and `top`. The HTML suite
