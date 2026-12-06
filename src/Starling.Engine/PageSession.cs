@@ -176,7 +176,6 @@ public sealed partial class PageSession : IAsyncDisposable
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
             RunDueRefresh();
-            var scrollState = page.ScrollState;
             page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
@@ -185,8 +184,7 @@ public sealed partial class PageSession : IAsyncDisposable
             RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
-            if (_lastPointerHit is { } hit && hit.ScrollVersion != scrollState.OffsetVersion
-                && UpdateHoverTarget(hit.X, hit.Y))
+            if (RehoverIfMoved())
             {
                 RelayoutIfNeeded();
             }
