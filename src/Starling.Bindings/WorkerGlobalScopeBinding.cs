@@ -59,6 +59,12 @@ internal sealed class DedicatedWorkerScope
     private readonly JsRuntime _runtime;
     private readonly WorkerThread _thread;
     private readonly DedicatedWorkerHandle _owner;
+
+    // [HTML] "run a worker": the outside port's message queue is enabled once
+    // the worker's script has run. Until then a module worker keeps the
+    // messages that arrive here, and the page stays busy.
+    private List<SerializedMessage>? _heldMessages;
+    private IDisposable? _bootHold;
     private readonly WorkerStart _start;
     private readonly DedicatedWorkerGlobalScopeHost _host = new();
     private readonly Document _clientDocument = new();
@@ -210,12 +216,23 @@ internal sealed class DedicatedWorkerScope
     /// created (File API §8.3, the worker's environment is gone).</summary>
     public void Exit()
     {
+        _bootHold?.Dispose();
+        _bootHold = null;
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
     }
 
     /// <summary>A message from the page: fire <c>message</c> at the global.</summary>
-    public void Receive(SerializedMessage message) => MessagingBinding.DispatchSerialized(Realm, _host, message);
+    public void Receive(SerializedMessage message)
+    {
+        if (_heldMessages is { } held)
+        {
+            held.Add(message);
+            return;
+        }
+
+        MessagingBinding.DispatchSerialized(Realm, _host, message);
+    }
 
     private void Install()
     {
@@ -437,12 +454,32 @@ internal sealed class DedicatedWorkerScope
         }
     }
 
+    // The graph's fetches finish as tasks of the worker's event loop, which
+    // runs the script once the graph has loaded.
     private void RunModule(WorkerScript script)
     {
+        _heldMessages = [];
+        _bootHold = _owner.HoldPage();
+        _moduleHost.PrimeSource(script.Url.ToString(), script.Source);
+        var graph = _modules.FetchScriptGraph(script.Url.ToString(), hostDefined: null);
+        graph.Loaded.ContinueWith(_ => _thread.Post(() => RunModuleGraph(graph), null),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private void RunModuleGraph(ModuleScriptGraph graph)
+    {
+        if (!graph.Fetched)
+        {
+            // [HTML] "run a worker": a graph that failed to fetch fires error at the Worker.
+            _owner.FireFetchError();
+            _thread.Close();
+            EndBoot();
+            return;
+        }
+
         try
         {
-            _moduleHost.PrimeSource(script.Url.ToString(), script.Source);
-            _modules.LoadAndEvaluate(script.Url.ToString());
+            _modules.EvaluateScriptGraph(graph);
         }
         catch (JsThrow ex)
         {
@@ -450,8 +487,26 @@ internal sealed class DedicatedWorkerScope
         }
         catch (JsParseException ex)
         {
-            ErrorReporting.ReportParseError(Realm, ex, script.Url.ToString());
+            ErrorReporting.ReportParseError(Realm, ex, _url.ToString());
         }
+
+        EndBoot();
+    }
+
+    // Enables the message queue: each held message becomes a task, and the
+    // page is released after them.
+    private void EndBoot()
+    {
+        var held = _heldMessages ?? [];
+        _heldMessages = null;
+        foreach (var message in held)
+        {
+            _thread.Post(() => Receive(message), null);
+        }
+
+        var hold = _bootHold;
+        _bootHold = null;
+        _thread.Post(static () => { }, hold);
     }
 
     // A module that a module worker imports is fetched in CORS mode. Its

@@ -77,6 +77,9 @@ internal sealed class DedicatedWorkerHandle
         _thread.Post(() => _scope!.Receive(message), FetchBinding.TrackFetch(_pageRuntime));
     }
 
+    /// <summary>Keeps the page busy until the returned hold is disposed.</summary>
+    internal IDisposable HoldPage() => FetchBinding.TrackFetch(_pageRuntime);
+
     /// <summary>Worker thread: fire <c>message</c> at the <c>Worker</c> object.</summary>
     public void PostToPage(SerializedMessage message) =>
         ToPage(() => MessagingBinding.DispatchSerialized(_page, Target(), message));

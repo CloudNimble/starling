@@ -662,6 +662,103 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#run-a-worker", "10.2.4")]
+    public async Task A_module_worker_awaiting_an_import_still_handles_messages()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            var path = ctx.Request.Url!.AbsolutePath;
+            if (path == "/held.js")
+            {
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+
+            var body = path switch
+            {
+                "/worker.js" => "onmessage = function (e) { postMessage('pong:' + e.data); }; await import('/held.js'); postMessage('imported');",
+                _ => "export default 1;",
+            };
+            ctx.Response.ContentType = "text/javascript";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+            await ctx.Response.OutputStream.WriteAsync(bytes);
+            ctx.Response.Close();
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run("""
+            var worker = new Worker('/worker.js', { type: 'module' });
+            worker.onmessage = function (e) { log(e.data); };
+            worker.postMessage('ping');
+            """);
+
+        try
+        {
+            await page.PumpUntilLogged(1);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await page.PumpUntilLogged(2);
+        page.Log.Should().Equal("pong:ping", "imported");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#run-a-worker", "10.2.4")]
+    public async Task A_module_worker_error_after_top_level_await_fires_error_at_the_worker()
+    {
+        var worker = DataWorker("await Promise.resolve(); throw new Error('late');");
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{worker}}, { type: 'module' });
+            worker.onerror = function (e) { log('error:' + (e.message.indexOf('late') >= 0)); e.preventDefault(); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("error:true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#terminate-a-worker", "10.2.4")]
+    public async Task Terminating_a_module_worker_while_its_graph_loads_leaves_the_page_idle()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            var path = ctx.Request.Url!.AbsolutePath;
+            if (path == "/held.js")
+            {
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+
+            ctx.Response.ContentType = "text/javascript";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(path == "/worker.js" ? "import '/held.js'; postMessage('ran');" : "");
+            await ctx.Response.OutputStream.WriteAsync(bytes);
+            ctx.Response.Close();
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        try
+        {
+            page.Run("""
+                var worker = new Worker('/worker.js', { type: 'module' });
+                worker.onmessage = function (e) { log(e.data); };
+                """);
+            await page.PumpUntil(() => page.Session.HasPendingHostAsyncWork);
+
+            page.Run("worker.terminate();");
+
+            await page.PumpUntil(() => !page.Session.HasPendingHostAsyncWork);
+            page.Log.Should().BeEmpty();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [SpecFact]
     [Spec("webidl", "https://webidl.spec.whatwg.org/#Exposed", "3.3.7")]
     public async Task Window_only_members_are_absent_in_a_worker()
     {
