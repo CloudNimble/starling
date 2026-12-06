@@ -391,25 +391,27 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
 
     /// <summary>HTML "form submission algorithm" steps that choose the target URL. Returns null when the
     /// submission does not navigate, such as for a dialog form or a scheme Starling cannot load.</summary>
-    public static FormNavigation? Build(Element form, Element submitter, string documentUrl)
+    public static FormNavigation? Build(Element form, Element submitter)
     {
         ArgumentNullException.ThrowIfNull(form);
         ArgumentNullException.ThrowIfNull(submitter);
-        var actionText = Attribute(submitter, form, "formaction", "action");
-        if (UrlParser.Parse(documentUrl) is not { IsOk: true } document)
+        if (form.OwnerDocument is not { } formDocument || submitter.OwnerDocument is not { } submitterDocument)
         {
             return null;
         }
 
-        var action = document.Value;
+        // An empty action is the form document's URL. Any other action parses
+        // against the submitter's document base URL.
+        var actionText = Attribute(submitter, form, "formaction", "action");
+        var action = formDocument.Url;
         if (!string.IsNullOrEmpty(actionText))
         {
-            if (UrlParser.Parse(actionText, document.Value) is not { IsOk: true } resolved)
+            if (submitterDocument.ResolveUrl(actionText) is not { } resolved)
             {
                 return null;
             }
 
-            action = resolved.Value;
+            action = resolved;
         }
 
         var method = Attribute(submitter, form, "formmethod", "method");

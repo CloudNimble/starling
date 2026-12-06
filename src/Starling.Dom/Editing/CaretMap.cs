@@ -205,29 +205,34 @@ internal sealed class CaretMap
         }
     }
 
-    /// <summary>The stop at the end of the next word, or the start of the previous word. Word
-    /// characters are letters, digits, marks and connector punctuation.</summary>
+    /// <summary>A word move from <paramref name="stop"/> by UAX #29 word boundaries, with line
+    /// runs as paragraphs: forward to the end of the next word, backward to the start of the
+    /// previous word, as text controls move. At a run's edge the move continues in the
+    /// neighbouring run.</summary>
     public Stop WordBoundary(Stop stop, bool forward)
     {
-        var current = stop;
-        var inWord = false;
-        while (true)
+        var run = LineRun.Of(this, ParagraphBoundary(stop, forward: false));
+        var at = run.Stops.IndexOf(stop);
+        if (at < 0)
         {
-            var next = forward ? Next(current, out var unit) : Previous(current, out unit);
-            if (next is null)
-            {
-                return current;
-            }
-
-            var isWord = unit.Kind == UnitKind.Text && IsWordCluster(((Text)unit.Node).Data, unit.Start);
-            if (inWord && !isWord)
-            {
-                return current;
-            }
-
-            inWord |= isWord;
-            current = next.Value;
+            return stop;
         }
+
+        var target = forward ? WordBoundaries.NextWordEnd(run.Text, at) : WordBoundaries.PreviousWordStart(run.Text, at);
+        if (target != at)
+        {
+            return run.Stops[target];
+        }
+
+        var edge = run.Stops[forward ? ^1 : 0];
+        if ((forward ? Next(edge, out _) : Previous(edge, out _)) is not { } beyond)
+        {
+            return edge;
+        }
+
+        var neighbour = LineRun.Of(this, ParagraphBoundary(beyond, forward: false));
+        var from = forward ? 0 : neighbour.Stops.Count - 1;
+        return neighbour.Stops[forward ? WordBoundaries.NextWordEnd(neighbour.Text, from) : WordBoundaries.PreviousWordStart(neighbour.Text, from)];
     }
 
     /// <summary>A sentence move from <paramref name="stop"/> by UAX #29 sentence boundaries,
@@ -237,7 +242,7 @@ internal sealed class CaretMap
     /// in the sentence: forward to its end, backward to its start.</summary>
     public Stop SentenceBoundary(Stop stop, bool forward, bool toBoundary)
     {
-        var run = SentenceRun.Of(this, ParagraphBoundary(stop, forward: false));
+        var run = SentenceRun.Of(LineRun.Of(this, ParagraphBoundary(stop, forward: false)));
         var at = run.Stops.IndexOf(stop);
         if (at < 0)
         {
@@ -260,16 +265,16 @@ internal sealed class CaretMap
             return edge;
         }
 
-        var neighbour = SentenceRun.Of(this, ParagraphBoundary(beyond, forward: false));
+        var neighbour = SentenceRun.Of(LineRun.Of(this, ParagraphBoundary(beyond, forward: false)));
         var from = forward ? 0 : neighbour.Stops.Count - 1;
         return neighbour.Find(from, forward, inclusive: false) is { } target ? neighbour.Stops[target] : neighbour.Stops[from];
     }
 
     // The visible text of one line run with the stop at each of its offsets. An atomic inline
     // stands for one object replacement character.
-    private sealed record SentenceRun(string Text, List<Stop> Stops, List<int> Boundaries)
+    private sealed record LineRun(string Text, List<Stop> Stops)
     {
-        public static SentenceRun Of(CaretMap map, Stop start)
+        public static LineRun Of(CaretMap map, Stop start)
         {
             var text = new StringBuilder();
             var stops = new List<Stop> { start };
@@ -293,9 +298,18 @@ internal sealed class CaretMap
                 current = next;
             }
 
+            return new LineRun(text.ToString(), stops);
+        }
+    }
+
+    // A line run with its UAX #29 sentence boundaries.
+    private sealed record SentenceRun(string Text, List<Stop> Stops, List<int> Boundaries)
+    {
+        public static SentenceRun Of(LineRun line)
+        {
             var boundaries = new List<int>();
-            Starling.Common.Text.SentenceBreaks.Find(text.ToString(), boundaries);
-            return new SentenceRun(text.ToString(), stops, boundaries);
+            Starling.Common.Text.SentenceBreaks.Find(line.Text, boundaries);
+            return new SentenceRun(line.Text, line.Stops, boundaries);
         }
 
         // The offset of the first sentence end after (or at, when inclusive) offset, or of the
@@ -372,16 +386,6 @@ internal sealed class CaretMap
         }
 
         return builder.ToString();
-    }
-
-    private static bool IsWordCluster(string text, int index)
-    {
-        var category = CharUnicodeInfo.GetUnicodeCategory(text, index);
-        return category is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
-            or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
-            or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber
-            or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
-            or UnicodeCategory.ConnectorPunctuation;
     }
 
     // Grapheme boundaries are found from the segment start, because UAX #29 boundaries

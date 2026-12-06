@@ -561,6 +561,12 @@ public class Element : Node
             }
         }
 
+        if (attribute.Namespace is null && attribute.LocalName == "href" && LocalName == "base" && Namespace == HtmlNamespace
+            && OwnerDocument is { } baseDocument)
+        {
+            baseDocument.NoteBaseHrefChanged(this);
+        }
+
         AttributeChangedSteps(attribute);
         SlotChangeSignals.AttributeChanged(this, attribute.Namespace, attribute.LocalName);
         if (attribute.Namespace is null && DocumentNamedElements.Counts(this, attribute.LocalName) && OwnerDocument is { } namedDocument)

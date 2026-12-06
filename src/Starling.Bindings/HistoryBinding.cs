@@ -101,13 +101,17 @@ internal static partial class HistoryBindings
     private static JsValue Mutate(JsRealm realm, SessionHistory history, JsObject wrapper, JsValue data, string? url, bool replace)
     {
         var serialized = StructuredClone.Serialize(realm, data);
-        var resolved = history.ResolveUrl(url);
+        var navigation = Navigation(wrapper);
+        // A URL parses against the document base URL; none keeps the document's URL.
+        var resolved = string.IsNullOrEmpty(url)
+            ? history.Reload()
+            : navigation.Document.ResolveUrl(url)?.ToString()
+                ?? throw DomExceptionBinding.Throw(realm, "SecurityError", $"'{url}' is not a valid URL.");
         if (!history.CanRewriteUrl(resolved))
         {
             throw DomExceptionBinding.Throw(realm, "SecurityError", "History cannot rewrite this URL.");
         }
 
-        var navigation = Navigation(wrapper);
         navigation.Run(() => navigation.PushOrReplaceState(resolved, serialized, replace));
         return JsValue.Undefined;
     }
