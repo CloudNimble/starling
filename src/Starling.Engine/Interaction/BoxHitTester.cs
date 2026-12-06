@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
 using Starling.Layout.Text;
+using Starling.Paint.DisplayList;
 using DomElement = Starling.Dom.Element;
 using DomNode = Starling.Dom.Node;
 
@@ -164,14 +165,14 @@ public static class BoxHitTester
         // transformed box does, so only the clips around it apply.
         if (BoxTransform.EstablishesThreeDContext(box, query.Frame))
         {
-            return clips is not null && !Contains(clips.Clip, query.X, query.Y) ? null : HitThreeDContext(box, query, frameX, frameY);
+            return clips is not null && !ClipContains(clips, query.X, query.Y) ? null : HitThreeDContext(box, query, frameX, frameY);
         }
 
         if (BoxTransform.TryGetMatrix(box, query.Frame, frameX, frameY) is { } transform)
         {
             // A transformed box contains every descendant, so no descendant
             // escapes the clips around it, and inside its plane none apply.
-            if ((clips is not null && !Contains(clips.Clip, query.X, query.Y))
+            if ((clips is not null && !ClipContains(clips, query.X, query.Y))
                 || !transform.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
             {
                 return null;
@@ -179,6 +180,15 @@ public static class BoxHitTester
 
             query = query with { X = localX, Y = localY };
             clips = null;
+        }
+
+        // CSS Masking 1 §5.1: outside its clip path neither the box nor any
+        // descendant is hit, so the point falls through to what is behind.
+        if (PaintsOwnBox(box)
+            && ClipShape.FromStyle(query.Frame.StyleOf(box), new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding) is { } clipPath
+            && !clipPath.Contains(query.X, query.Y))
+        {
+            return null;
         }
 
         return HitContents(box, query, frameX, frameY, clips, planes: null);
@@ -336,7 +346,7 @@ public static class BoxHitTester
                 {
                     hit = HitStackingContext(stepBox, query, state.OriginX, state.OriginY, state.Clips);
                 }
-                else if (state.Clips is { } clip && !Contains(clip.Clip, query.X, query.Y))
+                else if (state.Clips is { } clip && !ClipContains(clip, query.X, query.Y))
                 {
                     continue;
                 }
@@ -352,7 +362,7 @@ public static class BoxHitTester
             }
         }
 
-        return clips is not null && !Contains(clips.Clip, query.X, query.Y) ? null : HitOwnContent(box, query, frameX, frameY);
+        return clips is not null && !ClipContains(clips, query.X, query.Y) ? null : HitOwnContent(box, query, frameX, frameY);
     }
 
     private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
@@ -397,8 +407,21 @@ public static class BoxHitTester
             }
         }
 
-        return Contains(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), query.X, query.Y) ? box : null;
+        var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        if (box.Kind is BoxKind.Inline || style is null)
+        {
+            return Contains(border, query.X, query.Y) ? box : null;
+        }
+
+        // CSS Backgrounds 3 §5.3: the area outside the rounded border edge
+        // does not take pointer events for the box.
+        return ClipShape.ContainsRounded(border, CornerRadii.FromStyle(style, border.Width, border.Height), query.X, query.Y) ? box : null;
     }
+
+    // The boxes the painter clips with their clip path.
+    private static bool PaintsOwnBox(Box box)
+        => box.Kind is BoxKind.BlockContainer
+           || (box.Kind is BoxKind.Inline or BoxKind.Replaced && box.Frame.Width > 0 && box.Frame.Height > 0);
 
     /// <summary>
     /// Where a box's children are tested: the origin of its content box, and
@@ -412,7 +435,28 @@ public static class BoxHitTester
     /// to that ancestor, and the scroll offset it subtracts from its content.
     /// <see cref="Parent"/> is the chain that applies to <see cref="Box"/>.
     /// </summary>
-    private sealed record HitFrame(Box Box, Rect Clip, double ScrollX, double ScrollY, HitFrame? Parent);
+    /// <see cref="Border"/> rounded by <see cref="Radii"/> is the box's own clip.
+    private sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent);
+
+    /// <summary>True when the point is inside every clip of the chain,
+    /// including their rounded corners (CSS Overflow 3 §2.4).</summary>
+    private static bool ClipContains(HitFrame frame, double x, double y)
+    {
+        if (!Contains(frame.Clip, x, y))
+        {
+            return false;
+        }
+
+        for (var f = frame; f is not null; f = f.Parent)
+        {
+            if (!f.Radii.IsZero && !ClipShape.ContainsRounded(f.Border, f.Radii, x, y))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// <paramref name="state"/> without the clips of the ancestors that
@@ -443,7 +487,7 @@ public static class BoxHitTester
     /// clips descendants to the border box, as the painter's clip does, and
     /// `overflow: scroll | auto` containers translate their children by
     /// (-X, -Y) at paint time, so the children stay clickable where they paint.
-    /// A clip is a rectangle; the painter's rounded corners are not applied.
+    /// The clip is the border box rounded by the border radii, as painted.
     /// </summary>
     private static HitState ContentState(Box box, double frameX, double frameY, HitFrame? clips, TransformInputs frame)
     {
@@ -459,7 +503,8 @@ public static class BoxHitTester
         var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsOverflow(style)
             ? scrollOffsets(el)
             : (0, 0);
-        return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, scrollX, scrollY, clips));
+        var radii = CornerRadii.FromStyle(style, border.Width, border.Height);
+        return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, border, radii, scrollX, scrollY, clips));
     }
 
     /// <summary>
@@ -490,6 +535,219 @@ public static class BoxHitTester
         return new Rect(x, y, Math.Max(0, Math.Min(a.Right, b.Right) - x), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - y));
     }
 
+    /// <summary>Where an element's first box paints, by the rules of the hit test, in document coordinates.</summary>
+    /// <param name="BorderBox">The border box, as the bounding box of its transformed corners. An inline box with no
+    /// area of its own uses the bounds of its text.</param>
+    /// <param name="Visible">The part of <see cref="BorderBox"/> that ancestor overflow clips leave. It can be empty.</param>
+    /// <param name="Border">The box's border widths.</param>
+    /// <param name="ScrollContainers">The scroll containers that hold the box, innermost first.</param>
+    /// <param name="FixedToViewport">True when the box or an ancestor is <c>position: fixed</c>.</param>
+    public sealed record Placement(Rect BorderBox, Rect Visible, Edges Border, IReadOnlyList<DomElement> ScrollContainers,
+        bool FixedToViewport);
+
+    /// <summary>
+    /// Locates the first box of <paramref name="element"/>, or returns null when the element has none. Scroll
+    /// offsets, sticky shifts, fixed positioning, transforms and <paramref name="styleOf"/> apply as they do for
+    /// <see cref="HitTest(BlockBox, double, double, double, double, Func{DomElement, ValueTuple{double, double}}?,
+    /// Func{DomElement, ValueTuple{double, double}}?, Func{Box, ComputedStyle?})"/>. Clips apply before transforms,
+    /// as rectangles.
+    /// </summary>
+    public static Placement? Locate(BlockBox root, DomElement element, double viewportX, double viewportY,
+        Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts,
+        Func<Box, ComputedStyle?> styleOf)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(styleOf);
+        var chain = new List<Box>();
+        if (!FindChain(root, element, chain))
+        {
+            return null;
+        }
+
+        var frame = new TransformInputs(styleOf, scrollOffsets);
+        var originX = 0d;
+        var originY = 0d;
+        HitFrame? clips = null;
+        var fixedToViewport = false;
+
+        // Each transform with the clips around it, outermost first. Inside a transformed box no outer clip applies.
+        var levels = new List<(TransformMatrix Matrix, HitFrame? Outer)>();
+        var target = chain[^1];
+        var border = Rect.Empty;
+        for (var i = 0; i < chain.Count; i++)
+        {
+            var box = chain[i];
+            double frameX, frameY;
+            if (box.FixedToViewport)
+            {
+                var (layoutX, layoutY) = BoxCoordinates.LayoutOrigin(box);
+                frameX = viewportX + layoutX;
+                frameY = viewportY + layoutY;
+                fixedToViewport = true;
+            }
+            else
+            {
+                frameX = originX + box.Frame.X;
+                frameY = originY + box.Frame.Y;
+            }
+
+            if (stickyShifts is not null && box.Element is { } stickyEl && BoxCoordinates.IsSticky(styleOf(box)))
+            {
+                var shift = stickyShifts(stickyEl);
+                frameX += shift.X;
+                frameY += shift.Y;
+            }
+
+            if (BoxTransform.TryGetMatrix(box, frame, frameX, frameY) is { } transform)
+            {
+                levels.Add((transform, clips));
+                clips = null;
+            }
+
+            if (ReferenceEquals(box, target))
+            {
+                border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+                if (border.Width <= 0 || border.Height <= 0)
+                {
+                    var content = ContentState(box, frameX, frameY, clips: null, frame);
+                    border = TextBounds(box, content.OriginX, content.OriginY, frame) ?? border;
+                }
+
+                break;
+            }
+
+            var next = Escape(chain[i + 1], ContentState(box, frameX, frameY, clips, frame));
+            originX = next.OriginX;
+            originY = next.OriginY;
+            clips = next.Clips;
+        }
+
+        var scrollContainers = new List<DomElement>();
+        AddScrollContainers(clips, scrollContainers);
+        var visible = clips is { } inner ? Intersect(inner.Clip, border) : border;
+        for (var i = levels.Count - 1; i >= 0; i--)
+        {
+            var (matrix, outer) = levels[i];
+            border = Bounds(matrix, border);
+            visible = Bounds(matrix, visible);
+            if (outer is not null)
+            {
+                visible = Intersect(outer.Clip, visible);
+            }
+
+            AddScrollContainers(outer, scrollContainers);
+        }
+
+        return new Placement(border, visible, target.Border, scrollContainers, fixedToViewport);
+
+        void AddScrollContainers(HitFrame? from, List<DomElement> into)
+        {
+            for (var clip = from; clip is not null; clip = clip.Parent)
+            {
+                if (clip.Box.Element is { } scroller && styleOf(clip.Box) is { } style && BoxCoordinates.ScrollsOverflow(style))
+                {
+                    into.Add(scroller);
+                }
+            }
+        }
+    }
+
+    // The boxes from the root down to the first box of element.
+    private static bool FindChain(Box box, DomElement element, List<Box> chain)
+    {
+        chain.Add(box);
+        if (ReferenceEquals(box.Element, element))
+        {
+            return true;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (FindChain(child, element, chain))
+            {
+                return true;
+            }
+        }
+
+        chain.RemoveAt(chain.Count - 1);
+        return false;
+    }
+
+    // The bounds of the text fragments under an inline box whose children are measured from (originX, originY).
+    private static Rect? TextBounds(Box box, double originX, double originY, TransformInputs frame)
+    {
+        Rect? bounds = null;
+        foreach (var child in box.Children)
+        {
+            var frameX = originX + child.Frame.X;
+            var frameY = originY + child.Frame.Y;
+            Rect? part = null;
+            if (child is TextBox text)
+            {
+                foreach (var fragment in text.Fragments)
+                {
+                    if (fragment.Width > 0)
+                    {
+                        part = Union(part, new Rect(frameX + fragment.X, frameY + fragment.Y, fragment.Width, fragment.Height));
+                    }
+                }
+            }
+            else if (child.Frame.Width > 0 && child.Frame.Height > 0)
+            {
+                part = new Rect(frameX, frameY, child.Frame.Width, child.Frame.Height);
+            }
+            else
+            {
+                var content = ContentState(child, frameX, frameY, clips: null, frame);
+                part = TextBounds(child, content.OriginX, content.OriginY, frame);
+            }
+
+            if (part is { } found)
+            {
+                bounds = Union(bounds, found);
+            }
+        }
+
+        return bounds;
+    }
+
+    private static Rect Union(Rect? a, Rect b)
+    {
+        if (a is not { } r)
+        {
+            return b;
+        }
+
+        var x = Math.Min(r.X, b.X);
+        var y = Math.Min(r.Y, b.Y);
+        return new Rect(x, y, Math.Max(r.Right, b.Right) - x, Math.Max(r.Bottom, b.Bottom) - y);
+    }
+
+    // The bounding box of the rectangle's projected corners.
+    private static Rect Bounds(TransformMatrix m, Rect rect)
+    {
+        var left = double.PositiveInfinity;
+        var top = double.PositiveInfinity;
+        var right = double.NegativeInfinity;
+        var bottom = double.NegativeInfinity;
+        Span<(double X, double Y)> corners = [(rect.X, rect.Y), (rect.Right, rect.Y), (rect.X, rect.Bottom), (rect.Right, rect.Bottom)];
+        foreach (var (x, y) in corners)
+        {
+            var (px, py, w) = m.ProjectPoint(x, y);
+            if (w <= 0)
+            {
+                continue;
+            }
+
+            left = Math.Min(left, px);
+            top = Math.Min(top, py);
+            right = Math.Max(right, px);
+            bottom = Math.Max(bottom, py);
+        }
+
+        return right >= left && bottom >= top ? new Rect(left, top, right - left, bottom - top) : Rect.Empty;
+    }
     /// <summary>
     /// Walks a box's ancestors looking for an enclosing <c>&lt;a&gt;</c>. The
     /// inline formatter flattens span/anchor wrappers for layout but preserves

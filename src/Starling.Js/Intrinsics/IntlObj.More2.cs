@@ -1,9 +1,10 @@
 using System.Collections.Frozen;
+using Starling.Common.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
 
-/// <summary>ECMA-402 Intl.Segmenter (§18) and Intl.DisplayNames (§12) —
+/// <summary>ECMA-402 Intl.Segmenter (§19) and Intl.DisplayNames (§12) —
 /// invariant-English locale data, .NET Globalization where it matches.</summary>
 public static partial class IntlObj
 {
@@ -11,16 +12,31 @@ public static partial class IntlObj
     //                          Intl.Segmenter
     // =====================================================================
 
-    private sealed class IntlSegmenterObject(JsObject prototype, string locale, string granularity) : JsObject(prototype)
+    private enum SegmenterGranularity : byte
     {
-        public string Locale { get; } = locale;
-        public string Granularity { get; } = granularity;
+        Grapheme,
+        Word,
+        Sentence,
     }
 
-    private sealed class IntlSegmentsObject(JsObject prototype, string granularity, string input) : JsObject(prototype)
+    private sealed class IntlSegmenterObject(JsObject prototype, string locale, SegmenterGranularity granularity) : JsObject(prototype)
     {
-        public string Granularity { get; } = granularity;
+        public string Locale { get; } = locale;
+        public SegmenterGranularity Granularity { get; } = granularity;
+    }
+
+    private sealed class IntlSegmentsObject(JsObject prototype, IntlSegmenterObject segmenter, string input) : JsObject(prototype)
+    {
+        public IntlSegmenterObject Segmenter { get; } = segmenter;
         public string Input { get; } = input;
+    }
+
+    // NextIndex is always a segment boundary of Input, so each step scans forward from it.
+    private sealed class IntlSegmentIteratorObject(JsObject prototype, IntlSegmenterObject segmenter, string input) : JsObject(prototype)
+    {
+        public IntlSegmenterObject Segmenter { get; } = segmenter;
+        public string Input { get; } = input;
+        public int NextIndex { get; set; }
     }
 
     private static void InstallSegmenter(JsRealm realm, JsObject intl)
@@ -36,13 +52,18 @@ public static partial class IntlObj
             var locale = ResolveLocale(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var options = GetOptionsObject(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             _ = GetOptionEnum(realm, options, "localeMatcher", ["lookup", "best fit"], "best fit");
-            var granularity = GetOptionEnum(realm, options, "granularity", ["grapheme", "word", "sentence"], "grapheme")!;
+            var granularity = GetOptionEnum(realm, options, "granularity", ["grapheme", "word", "sentence"], "grapheme") switch
+            {
+                "word" => SegmenterGranularity.Word,
+                "sentence" => SegmenterGranularity.Sentence,
+                _ => SegmenterGranularity.Grapheme,
+            };
             var instProto = IntlPrototypeFor(realm, newTarget, "Segmenter", proto);
             return JsValue.Object(new IntlSegmenterObject(instProto, StripExtensions(locale.Name), granularity));
         }, isConstructor: true);
         WireIntlCtor(realm, intl, ctor, proto, "Segmenter", "Intl.Segmenter", IsAvailableLocale);
 
-        var segmentsProto = MakeSegmentsPrototype(realm);
+        var segmentsProto = MakeSegmentsPrototype(realm, MakeSegmentIteratorPrototype(realm));
         IntrinsicHelpers.DefineMethod(realm, proto, "segment", 1, (thisV, args) =>
         {
             var seg = thisV.IsObject && thisV.AsObject is IntlSegmenterObject so
@@ -55,7 +76,7 @@ public static partial class IntlObj
             }
 
             var input = AbstractOperations.ToStringJs(realm.ActiveVm, arg);
-            return JsValue.Object(new IntlSegmentsObject(segmentsProto, seg.Granularity, input));
+            return JsValue.Object(new IntlSegmentsObject(segmentsProto, seg, input));
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "resolvedOptions", 0, (thisV, _) =>
         {
@@ -64,243 +85,123 @@ public static partial class IntlObj
                 : throw new JsThrow(realm.NewTypeError("Intl.Segmenter.prototype.resolvedOptions called on incompatible receiver"));
             var o = realm.NewOrdinaryObject();
             o.Set("locale", JsValue.String(seg.Locale));
-            o.Set("granularity", JsValue.String(seg.Granularity));
+            o.Set("granularity", JsValue.String(seg.Granularity switch
+            {
+                SegmenterGranularity.Word => "word",
+                SegmenterGranularity.Sentence => "sentence",
+                _ => "grapheme",
+            }));
             return JsValue.Object(o);
         });
     }
 
-    private static IntlSegmentsObject RequireSegments(JsRealm realm, JsValue thisV)
-        => thisV.IsObject && thisV.AsObject is IntlSegmentsObject so
-            ? so
-            : throw new JsThrow(realm.NewTypeError("%Segments.prototype% method called on incompatible receiver"));
-
-    private static JsObject MakeSegmentsPrototype(JsRealm realm)
+    /// <summary>§19.5.2 %IntlSegmentsPrototype%.</summary>
+    private static JsObject MakeSegmentsPrototype(JsRealm realm, JsObject iteratorProto)
     {
         var segmentsProto = new JsObject(realm.ObjectPrototype);
         IntrinsicHelpers.DefineMethod(realm, segmentsProto, "containing", 1, (thisV, cargs) =>
         {
-            var segments = RequireSegments(realm, thisV);
-            var arg = cargs.Length > 0 ? cargs[0] : JsValue.Undefined;
-            var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, arg, "number");
-            if (prim.IsSymbol || prim.IsBigInt)
-            {
-                throw new JsThrow(realm.NewTypeError("Cannot convert this value to a number"));
-            }
-
-            var n = JsValue.ToNumber(prim);
-            var idx = double.IsNaN(n) ? 0 : (int)Math.Truncate(n);
+            var segments = thisV.IsObject && thisV.AsObject is IntlSegmentsObject so
+                ? so
+                : throw new JsThrow(realm.NewTypeError("%IntlSegmentsPrototype%.containing called on incompatible receiver"));
+            var n = AbstractOperations.ToIntegerOrInfinity(realm, cargs.Length > 0 ? cargs[0] : JsValue.Undefined);
             var input = segments.Input;
-            if (idx < 0 || idx >= input.Length)
+            if (n < 0 || n >= input.Length)
             {
                 return JsValue.Undefined;
             }
 
-            foreach (var s in Segment(segments.Granularity, input))
+            var index = (int)n;
+            var granularity = segments.Segmenter.Granularity;
+            var start = granularity switch
             {
-                if (idx >= s.Start && idx < s.End)
-                {
-                    return MakeSegmentData(realm, segments.Granularity, input, s);
-                }
-            }
-
-            return JsValue.Undefined;
+                SegmenterGranularity.Word => WordBreaks.Preceding(input, index + 1),
+                SegmenterGranularity.Sentence => SentenceBreaks.Preceding(input, index + 1),
+                _ => GraphemeBreaks.Preceding(input, index + 1),
+            };
+            return MakeSegmentData(realm, granularity, input, start, NextBoundary(granularity, input, start));
         });
         var iterFn = new JsNativeFunction(realm, "[Symbol.iterator]", 0, (thisV, _) =>
         {
-            var segments = RequireSegments(realm, thisV);
-            var spans = Segment(segments.Granularity, segments.Input);
-            var i = 0;
-            var iter = realm.NewOrdinaryObject();
-            IntrinsicHelpers.DefineMethod(realm, iter, "next", 0, (_, _) =>
-            {
-                var res = realm.NewOrdinaryObject();
-                if (i < spans.Count)
-                {
-                    res.Set("value", MakeSegmentData(realm, segments.Granularity, segments.Input, spans[i]));
-                    res.Set("done", JsValue.False);
-                    i++;
-                }
-                else
-                {
-                    res.Set("value", JsValue.Undefined);
-                    res.Set("done", JsValue.True);
-                }
-
-                return JsValue.Object(res);
-            });
-            return JsValue.Object(iter);
+            var segments = thisV.IsObject && thisV.AsObject is IntlSegmentsObject so
+                ? so
+                : throw new JsThrow(realm.NewTypeError("%IntlSegmentsPrototype%[@@iterator] called on incompatible receiver"));
+            return JsValue.Object(new IntlSegmentIteratorObject(iteratorProto, segments.Segmenter, segments.Input));
         }, isConstructor: false);
         segmentsProto.DefineOwnProperty(SymbolCtor.Iterator,
             PropertyDescriptor.Data(JsValue.Object(iterFn), writable: true, enumerable: false, configurable: true));
-        segmentsProto.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String("Intl.Segments"), writable: false, enumerable: false, configurable: true));
         return segmentsProto;
     }
 
-    private readonly record struct SegmentSpan(int Start, int End, bool IsWordLike);
-
-    /// <summary>Grapheme-cluster boundaries via UAX #29 text elements; lone
-    /// surrogates fall out as single-unit clusters.</summary>
-    private static List<int> GraphemeStarts(string input)
+    /// <summary>§19.6.2 %IntlSegmentIteratorPrototype%.</summary>
+    private static JsObject MakeSegmentIteratorPrototype(JsRealm realm)
     {
-        var starts = new List<int>(input.Length);
-        var e = System.Globalization.StringInfo.GetTextElementEnumerator(input);
-        while (e.MoveNext())
+        var iteratorProto = new JsObject(realm.IteratorPrototype);
+        IntrinsicHelpers.DefineMethod(realm, iteratorProto, "next", 0, (thisV, _) =>
         {
-            starts.Add(e.ElementIndex);
-        }
-
-        if (starts.Count == 0 && input.Length > 0)
-        {
-            starts.Add(0);
-        }
-
-        return starts;
-    }
-
-    private static List<SegmentSpan> Segment(string granularity, string input)
-    {
-        var spans = new List<SegmentSpan>();
-        if (input.Length == 0)
-        {
-            return spans;
-        }
-
-        var starts = GraphemeStarts(input);
-
-        static bool IsWordLikeAt(string text, int index)
-        {
-            var c = text[index];
-            if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+            var iterator = thisV.IsObject && thisV.AsObject is IntlSegmentIteratorObject it
+                ? it
+                : throw new JsThrow(realm.NewTypeError("%IntlSegmentIteratorPrototype%.next called on incompatible receiver"));
+            var input = iterator.Input;
+            var start = iterator.NextIndex;
+            if (start >= input.Length)
             {
-                return System.Text.Rune.IsLetterOrDigit(new System.Text.Rune(c, text[index + 1]));
+                return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
             }
 
-            return !char.IsSurrogate(c) && char.IsLetterOrDigit(c);
-        }
-
-        static bool IsWhiteSpaceAt(string text, int index)
-        {
-            var c = text[index];
-            return !char.IsSurrogate(c) && char.IsWhiteSpace(c);
-        }
-
-        switch (granularity)
-        {
-            case "word":
-                {
-                    var i = 0;
-                    while (i < starts.Count)
-                    {
-                        var startUnit = starts[i];
-                        if (IsWordLikeAt(input, startUnit))
-                        {
-                            var j = i + 1;
-                            while (j < starts.Count)
-                            {
-                                if (IsWordLikeAt(input, starts[j]))
-                                {
-                                    j++;
-                                    continue;
-                                }
-
-                                // UAX #29 MidNum: "." or "," between digits stays
-                                // inside the word ("1.23").
-                                var chEnd = j + 1 < starts.Count ? starts[j + 1] : input.Length;
-                                var cluster = input[starts[j]..chEnd];
-                                if ((cluster == "." || cluster == ",")
-                                    && j + 1 < starts.Count
-                                    && char.IsAsciiDigit(input[starts[j] - 1])
-                                    && char.IsAsciiDigit(input[starts[j + 1]]))
-                                {
-                                    j += 2;
-                                    continue;
-                                }
-
-                                break;
-                            }
-
-                            var endUnit = j < starts.Count ? starts[j] : input.Length;
-                            spans.Add(new SegmentSpan(startUnit, endUnit, true));
-                            i = j;
-                        }
-                        else if (IsWhiteSpaceAt(input, startUnit))
-                        {
-                            var j = i + 1;
-                            while (j < starts.Count && IsWhiteSpaceAt(input, starts[j]))
-                            {
-                                j++;
-                            }
-
-                            var endUnit = j < starts.Count ? starts[j] : input.Length;
-                            spans.Add(new SegmentSpan(startUnit, endUnit, false));
-                            i = j;
-                        }
-                        else
-                        {
-                            var endUnit = i + 1 < starts.Count ? starts[i + 1] : input.Length;
-                            spans.Add(new SegmentSpan(startUnit, endUnit, false));
-                            i++;
-                        }
-                    }
-
-                    break;
-                }
-
-            case "sentence":
-                {
-                    var start = 0;
-                    for (var i = 0; i < input.Length; i++)
-                    {
-                        if (input[i] is '.' or '!' or '?')
-                        {
-                            var end = i + 1;
-                            while (end < input.Length && char.IsWhiteSpace(input[end]))
-                            {
-                                end++;
-                            }
-
-                            spans.Add(new SegmentSpan(start, end, false));
-                            start = end;
-                            i = end - 1;
-                        }
-                    }
-
-                    if (start < input.Length)
-                    {
-                        spans.Add(new SegmentSpan(start, input.Length, false));
-                    }
-
-                    break;
-                }
-
-            default: // grapheme
-                {
-                    for (var i = 0; i < starts.Count; i++)
-                    {
-                        var end = i + 1 < starts.Count ? starts[i + 1] : input.Length;
-                        spans.Add(new SegmentSpan(starts[i], end, false));
-                    }
-
-                    break;
-                }
-        }
-
-        return spans;
+            var granularity = iterator.Segmenter.Granularity;
+            var end = NextBoundary(granularity, input, start);
+            iterator.NextIndex = end;
+            return IteratorIntrinsics.MakeResult(realm, MakeSegmentData(realm, granularity, input, start, end), done: false);
+        });
+        iteratorProto.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String("Segmenter String Iterator"), writable: false, enumerable: false, configurable: true));
+        return iteratorProto;
     }
 
-    private static JsValue MakeSegmentData(JsRealm realm, string granularity, string input, SegmentSpan s)
+    // The boundary after start, which must itself be a boundary.
+    private static int NextBoundary(SegmenterGranularity granularity, string input, int start) => granularity switch
+    {
+        SegmenterGranularity.Word => WordBreaks.Next(input, start),
+        SegmenterGranularity.Sentence => SentenceBreaks.Next(input, start),
+        _ => GraphemeBreaks.Next(input, start),
+    };
+
+    /// <summary>§19.7.1 CreateSegmentDataObject.</summary>
+    private static JsValue MakeSegmentData(JsRealm realm, SegmenterGranularity granularity, string input, int start, int end)
     {
         var d = realm.NewOrdinaryObject();
-        d.Set("segment", JsValue.String(input[s.Start..s.End]));
-        d.Set("index", JsValue.Number(s.Start));
+        d.Set("segment", JsValue.String(input[start..end]));
+        d.Set("index", JsValue.Number(start));
         d.Set("input", JsValue.String(input));
-        if (granularity == "word")
+        if (granularity == SegmenterGranularity.Word)
         {
-            d.Set("isWordLike", JsValue.Boolean(s.IsWordLike));
+            d.Set("isWordLike", JsValue.Boolean(IsWordLike(input.AsSpan(start, end - start))));
         }
 
         return JsValue.Object(d);
+    }
+
+    // A word segment is word-like when it holds a letter, which includes ideographs and kana, or a decimal or
+    // letter number, as ICU's letter, number, kana and ideographic rule statuses mark it.
+    private static bool IsWordLike(ReadOnlySpan<char> segment)
+    {
+        foreach (var rune in segment.EnumerateRunes())
+        {
+            switch (System.Text.Rune.GetUnicodeCategory(rune))
+            {
+                case System.Globalization.UnicodeCategory.UppercaseLetter:
+                case System.Globalization.UnicodeCategory.LowercaseLetter:
+                case System.Globalization.UnicodeCategory.TitlecaseLetter:
+                case System.Globalization.UnicodeCategory.ModifierLetter:
+                case System.Globalization.UnicodeCategory.OtherLetter:
+                case System.Globalization.UnicodeCategory.DecimalDigitNumber:
+                case System.Globalization.UnicodeCategory.LetterNumber:
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     // =====================================================================

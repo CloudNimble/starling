@@ -5,7 +5,6 @@ using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
-using Starling.Url;
 
 namespace Starling.Bindings;
 
@@ -74,7 +73,7 @@ internal static class BeaconBinding
             Headers = headers,
             Body = body,
             Origin = EnvironmentOrigins.Of(realm, document),
-            Referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
+            Referrer = WindowBinding.ReferrerSource(realm, document),
             ReferrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(document),
             Mode = mode,
             Trigger = RequestTrigger.Page,
