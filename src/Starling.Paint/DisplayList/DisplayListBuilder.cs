@@ -2391,6 +2391,12 @@ public sealed partial class DisplayListBuilder
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
+        var scrolled = Editing?.ControlScroll is { } controlScroll && ReferenceEquals(controlScroll.Value, text) ? controlScroll : null;
+        if (scrolled is not null)
+        {
+            list.Add(new PushClip(new Rect(x + scrolled.Clip.X, y + scrolled.Clip.Y, scrolled.Clip.Width, scrolled.Clip.Height)));
+            x -= scrolled.ScrollX;
+        }
 
         for (var index = 0; index < text.Fragments.Count; index++)
         {
@@ -2462,6 +2468,11 @@ public sealed partial class DisplayListBuilder
         if (Editing?.Caret is { } caret && ReferenceEquals(caret.Owner, text))
         {
             EmitCaret(caret, x, y, list, current, cull);
+        }
+
+        if (scrolled is not null)
+        {
+            list.Add(PopClip.Instance);
         }
 
         void EmitGlyphs(TextFragment frag, CssColor color, CssTextShadow shadow)
