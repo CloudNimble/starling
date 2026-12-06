@@ -562,6 +562,7 @@ public sealed class FetchAlgorithmTests
         Referrer = null,
         ReferrerPolicy = ReferrerPolicy.Unset,
         Mode = RequestMode.Cors,
+        Trigger = RequestTrigger.Page,
         Credentials = RequestCredentials.SameOrigin,
         Redirect = RequestRedirect.Follow,
         Cache = RequestCache.Default,

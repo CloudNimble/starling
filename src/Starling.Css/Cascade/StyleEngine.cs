@@ -1856,9 +1856,9 @@ public sealed class StyleEngine
             values[(int)property] = value;
         }
 
-        var rootFontPx = ResolveLengths(values, parentStyle, element);
+        var (rootFontPx, lengthContext) = ResolveLengths(values, parentStyle, element);
 
-        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx };
+        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx, LengthContext = lengthContext };
         if (t_containerRead is { } read)
         {
             t_containerRead = null;
@@ -1878,8 +1878,9 @@ public sealed class StyleEngine
     /// left symbolic — they resolve at layout time against the containing block.
     /// </summary>
     /// <returns>The px value <c>rem</c> resolves to in this element's
-    /// descendants: the root element's computed font size.</returns>
-    private double ResolveLengths(
+    /// descendants, which is the root element's computed font size, and the
+    /// context that resolved this element's lengths.</returns>
+    private (double RootFontPx, CssResolutionContext Context) ResolveLengths(
         CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
@@ -1923,7 +1924,7 @@ public sealed class StyleEngine
         }
 
         ComputeTransforms(values);
-        return rootFontPx;
+        return (rootFontPx, ctx);
     }
 
     private static readonly PropertyId[] TransformListProperties =

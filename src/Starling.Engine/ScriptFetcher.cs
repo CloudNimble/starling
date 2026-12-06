@@ -217,7 +217,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
-        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), _client.LocalFiles, ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), DocumentReferrers.ForElement(script), _client.LocalFiles, ct).ConfigureAwait(false);
         if (source is null)
         {
             return Failed(script, disposition);
@@ -284,7 +284,7 @@ internal sealed class ScriptFetcher : IDisposable
         // Pre-warm the fetch cache so the loader's host can reuse the body. We
         // still record the URL (not the body) so the loader treats it as the
         // entry module and resolves its imports relative to it.
-        var source = await FetchAsync(absolute, ModuleMode(script), ParserInserted(script), CspFor(script), _client.LocalFiles, ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, ModuleMode(script), ParserInserted(script), CspFor(script), DocumentReferrers.ForElement(script), _client.LocalFiles, ct).ConfigureAwait(false);
         if (source is null)
         {
             return Failed(script, disposition);
@@ -307,7 +307,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// <c>ModuleLoader</c> host so the whole import graph flows through one
     /// mechanism.</summary>
     public async Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) =>
-        (await FetchAsync(url, CorsSettings.Anonymous, new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), _client.Csp, _client.LocalFiles, ct).ConfigureAwait(false))?.Text;
+        (await FetchAsync(url, CorsSettings.Anonymous, new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), _client.Csp, _client.ReferrerPolicy.Value, _client.LocalFiles, ct).ConfigureAwait(false))?.Text;
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>
@@ -324,19 +324,28 @@ internal sealed class ScriptFetcher : IDisposable
     /// parser-batch path so a bundle requested both ways is only fetched once.
     /// Exposed for <c>DynamicScriptRunner</c>.</summary>
     public Task<ScriptSource?> FetchSourceAsync(
-        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, LocalFileGuard localFiles, CancellationToken ct)
-        => FetchAsync(url, cors, metadata, csp, localFiles, ct);
+        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, ReferrerPolicy referrerPolicy, LocalFileGuard localFiles,
+        CancellationToken ct)
+        => FetchAsync(url, cors, metadata, csp, referrerPolicy, localFiles, ct);
 
     // The cache is shared by documents with different policies, so every
     // request runs the CSP check: a cached body only skips the network.
     // Documents differ in what local files they may read, so a file: URL
-    // skips the cache and asks its own document's guard every time.
+    // skips the cache and asks its own document's guard every time. The
+    // response does not depend on the referrer, so the cache ignores it.
     private async Task<ScriptSource?> FetchAsync(
-        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, LocalFileGuard localFiles, CancellationToken ct)
+        StarlingUrl url, CorsSettings cors, RequestMetadata metadata, CspList csp, ReferrerPolicy referrerPolicy, LocalFileGuard localFiles,
+        CancellationToken ct)
     {
+        var client = _client with
+        {
+            Csp = csp,
+            LocalFiles = localFiles,
+            ReferrerPolicy = referrerPolicy == _client.ReferrerPolicy.Value ? _client.ReferrerPolicy : new LiveReferrerPolicy(referrerPolicy),
+        };
         if (url.IsFile)
         {
-            return (await FetchUncachedAsync(url, key: null, cors, metadata, _client with { Csp = csp, LocalFiles = localFiles }, ct).ConfigureAwait(false)).Source;
+            return (await FetchUncachedAsync(url, key: null, cors, metadata, client, ct).ConfigureAwait(false)).Source;
         }
 
         var key = cors == CorsSettings.NoCors ? url.ToString() : $"{cors}|{url}";
@@ -347,7 +356,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client with { Csp = csp }, metadata, url, cached.ResponseUrl) ? null : cached.Source;
             }
 
-            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, _client with { Csp = csp, LocalFiles = localFiles }, ct));
+            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, client, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {

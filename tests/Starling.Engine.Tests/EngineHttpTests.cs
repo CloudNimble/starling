@@ -123,7 +123,7 @@ public class EngineHttpTests
             CancellationToken.None);
 
         result.IsErr.Should().BeTrue();
-        result.Error.Message.Should().Contain("Too many redirects");
+        result.Error.Message.Should().Contain("redirected too many times");
         File.Exists(output).Should().BeFalse();
     }
 
@@ -355,12 +355,14 @@ public class EngineHttpTests
     }
 
     [TestMethod]
-    public async Task RenderAsync_returns_render_error_on_http_failure_status()
+    public async Task RenderAsync_renders_an_error_status_body_and_reports_the_status()
     {
         using var server = await StubHttpServer.StartAsync(_ => Encoding.ASCII.GetBytes(
             "HTTP/1.1 404 Not Found\r\n" +
-            "Content-Length: 0\r\n" +
-            "Connection: close\r\n\r\n"));
+            "Content-Type: text/html\r\n" +
+            "Content-Length: 16\r\n" +
+            "Connection: close\r\n\r\n" +
+            "<p>Not found</p>"));
 
         var engine = new StarlingEngine();
         var output = Path.Combine(Path.GetTempPath(), $"starling-{Guid.NewGuid():N}.png");
@@ -370,9 +372,11 @@ public class EngineHttpTests
             output,
             CancellationToken.None);
 
-        result.IsErr.Should().BeTrue();
-        result.Error.Message.Should().Contain("404");
-        File.Exists(output).Should().BeFalse();
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        result.Value.HttpStatus.Should().Be(404);
+        result.Value.DisplayText.Should().Contain("Not found");
+        File.Exists(output).Should().BeTrue();
+        File.Delete(output);
     }
 
     [TestMethod]

@@ -59,6 +59,7 @@ public sealed class LaidOutPage : IDisposable
         FontFaceRegistry webFonts,
         float? defaultFontSize,
         LayoutInputs? staticLayoutInputs,
+        int? httpStatus,
         ConnectionSecurity? security = null,
         StarlingHttpClient? http = null,
         PageScripting? scripting = null,
@@ -67,6 +68,7 @@ public sealed class LaidOutPage : IDisposable
         ScrollState = scrollState ?? new Starling.Layout.Scroll.ScrollStateStore();
         ScrollOffsetLookup = ScrollState.GetOffset;
         StickyShiftLookup = ScrollState.GetStickyShift;
+        FrameStyleLookup = FrameStyle;
         Root = root;
         Document = document;
         Style = style;
@@ -74,6 +76,7 @@ public sealed class LaidOutPage : IDisposable
         Url = url;
         Title = title;
         Security = security;
+        HttpStatus = httpStatus;
         _images = images;
         _stylesheets = stylesheets;
         _webFonts = webFonts;
@@ -87,6 +90,13 @@ public sealed class LaidOutPage : IDisposable
 
     public BlockBox Root { get; }
     public Document Document { get; }
+
+    private ComputedStyle? FrameStyle(Box box)
+    {
+        // A text box carries its parent's style and animates with it.
+        var owner = box is TextBox { Parent: { } parent } && ReferenceEquals(box.Style, parent.Style) ? parent : box;
+        return owner is { Element: { } element, Style: { } style } ? Style.Compositor.Sample(element, style) : box.Style;
+    }
 
     /// <summary>
     /// The one shared scroll store for this document: per-element clamped offsets,
@@ -114,6 +124,15 @@ public sealed class LaidOutPage : IDisposable
     /// not allocate a delegate per present (scroll-model.md WP5).
     /// </summary>
     public Func<Element, (double X, double Y)> StickyShiftLookup { get; }
+
+    /// <summary>
+    /// The style a box paints with at the animation time of the last frame
+    /// <see cref="StarlingEngine.RenderFrame"/> prepared: its layout style with
+    /// running animations and transitions sampled over it. A frame can paint
+    /// a tree rebuilt at that time, so hit tests on <see cref="Root"/> pass
+    /// this lookup to meet boxes where that frame painted them.
+    /// </summary>
+    public Func<Box, ComputedStyle?> FrameStyleLookup { get; }
 
     /// <summary>
     /// The live JS context for this page, or null for pages without scripts (or
@@ -171,6 +190,21 @@ public sealed class LaidOutPage : IDisposable
     /// </summary>
     public ConnectionSecurity? Security { get; }
 
+    /// <summary>The HTTP status of the document's response, or null when the document did not come
+    /// over HTTP. A page with an error status, such as 404, still shows its body.</summary>
+    public int? HttpStatus { get; }
+
+    /// <summary>The initiator of a navigation the user starts from this page: by activating
+    /// <paramref name="source"/>, a link or form, or from the page itself when it is null.</summary>
+    public Js.Hosting.NavigationInitiator InitiatorFor(Element? source)
+    {
+        var parsed = Starling.Url.UrlParser.Parse(Url);
+        var origin = parsed.IsOk ? Starling.Url.Origin.Of(parsed.Value) : Starling.Url.Origin.NewOpaque();
+        var referrer = parsed is { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } ? parsed.Value : null;
+        var policy = source is null ? Js.Hosting.DocumentReferrers.PolicyOf(Document) : Js.Hosting.DocumentReferrers.ForHyperlink(source);
+        return new Js.Hosting.NavigationInitiator(origin, referrer, policy, UserActivation: true);
+    }
+
     /// <summary>
     /// The full laid-out page height in CSS px — typically taller than the
     /// viewport. The shell sizes its scroll surface to this value.
@@ -214,7 +248,7 @@ public sealed class LaidOutPage : IDisposable
         var successor = new LaidOutPage(
             root, Document, style, viewport, Url, Title,
             _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
-            Security, _http, _scripting, ScrollState);
+            HttpStatus, Security, _http, _scripting, ScrollState);
         // The incremental session owns the retained tree across reflows, so it
         // rides along to the successor (which now exposes that tree as its Root).
         successor._layoutSession = _layoutSession;

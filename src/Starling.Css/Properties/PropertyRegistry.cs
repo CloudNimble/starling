@@ -116,7 +116,7 @@ public static class PropertyRegistry
         PropertyId.MaskRepeat, PropertyId.MaskClip, PropertyId.MaskOrigin,
         PropertyId.MaskComposite, PropertyId.MaskMode,
         // Background painting — paint-time (geometry of the box is unchanged).
-        PropertyId.BackgroundImage, PropertyId.BackgroundPosition,
+        PropertyId.BackgroundImage,
         PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BackgroundSize, PropertyId.BackgroundRepeat,
         PropertyId.BackgroundAttachment, PropertyId.BackgroundOrigin, PropertyId.BackgroundClip,
@@ -294,7 +294,6 @@ public static class PropertyRegistry
             PropertyId.Color => CssColor.Black,
             PropertyId.BackgroundColor => CssColor.Transparent,
             PropertyId.BackgroundImage => new CssKeyword("none"),
-            PropertyId.BackgroundPosition => new CssKeyword("0% 0%"),
             // CSS Backgrounds 4 §3 — background-position-x/y longhands, initial 0%.
             PropertyId.BackgroundPositionX or PropertyId.BackgroundPositionY => new CssPercentage(0),
             PropertyId.BackgroundSize => new CssKeyword("auto"),
@@ -631,6 +630,13 @@ public static class PropertyRegistry
                 break;
             case "background":
                 foreach (var item in ExpandBackground(values, important))
+                {
+                    yield return item;
+                }
+
+                break;
+            case "background-position":
+                foreach (var item in ExpandBackgroundPosition(values, important))
                 {
                     yield return item;
                 }
@@ -1378,7 +1384,7 @@ public static class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandBackground(List<CssValue> values, bool important)
     {
-        // CSS Backgrounds 3 §3.4 — the `background` shorthand sets the eight
+        // CSS Backgrounds 3 §3.4 — the `background` shorthand sets the
         // background-* longhands. The value is a comma-separated list of layers
         // ( [ <bg-layer> , ]* <final-bg-layer> ). `background-color` may only
         // appear in the final layer; every layer that omits a given longhand
@@ -1389,53 +1395,73 @@ public static class PropertyRegistry
             yield break;
         }
 
-        // Per-layer accumulators for each layered longhand. Background-color is
-        // a single value taken from the final layer only.
-        var images = new List<CssValue>();
-        var positions = new List<CssValue>();
-        var sizes = new List<CssValue>();
-        var repeats = new List<CssValue>();
-        var attachments = new List<CssValue>();
-        var origins = new List<CssValue>();
-        var clips = new List<CssValue>();
+        var parsedLayers = new List<BackgroundLayerComponents>(layers.Count);
         CssValue color = CssColor.Transparent;
-
         for (var i = 0; i < layers.Count; i++)
         {
             var isFinal = i == layers.Count - 1;
-            var (parsed, layerColor) = ParseBackgroundLayer(layers[i], isFinal);
+            if (ParseBackgroundLayer(layers[i], isFinal) is not var (parsed, layerColor))
+            {
+                yield break;
+            }
+
             if (isFinal && layerColor is not null)
             {
                 color = layerColor;
             }
 
-            images.Add(parsed.Image);
-            positions.Add(parsed.Position);
-            sizes.Add(parsed.Size);
-            repeats.Add(parsed.Repeat);
-            attachments.Add(parsed.Attachment);
-            origins.Add(parsed.Origin);
-            clips.Add(parsed.Clip);
+            parsedLayers.Add(parsed);
         }
 
         // CSS Backgrounds 3 §3.4 — background-color is not layered; it takes the
         // final layer's color (initial transparent otherwise).
         yield return new PropertyDeclaration(PropertyId.BackgroundColor, color, important);
-        yield return Layered(PropertyId.BackgroundImage, images, important);
-        yield return Layered(PropertyId.BackgroundPosition, positions, important);
-        yield return Layered(PropertyId.BackgroundSize, sizes, important);
-        yield return Layered(PropertyId.BackgroundRepeat, repeats, important);
-        yield return Layered(PropertyId.BackgroundAttachment, attachments, important);
-        yield return Layered(PropertyId.BackgroundOrigin, origins, important);
-        yield return Layered(PropertyId.BackgroundClip, clips, important);
+        yield return Layered(PropertyId.BackgroundImage, static l => l.Image);
+        yield return Layered(PropertyId.BackgroundPositionX, static l => l.PositionX);
+        yield return Layered(PropertyId.BackgroundPositionY, static l => l.PositionY);
+        yield return Layered(PropertyId.BackgroundSize, static l => l.Size);
+        yield return Layered(PropertyId.BackgroundRepeat, static l => l.Repeat);
+        yield return Layered(PropertyId.BackgroundAttachment, static l => l.Attachment);
+        yield return Layered(PropertyId.BackgroundOrigin, static l => l.Origin);
+        yield return Layered(PropertyId.BackgroundClip, static l => l.Clip);
 
-        static PropertyDeclaration Layered(PropertyId id, List<CssValue> layerValues, bool important)
-            => new(id, layerValues.Count == 1 ? layerValues[0] : new CssValueList(layerValues), important);
+        PropertyDeclaration Layered(PropertyId id, Func<BackgroundLayerComponents, CssValue> component)
+            => new(id, CssBackground.JoinLayers([.. parsedLayers.Select(component)]), important);
     }
 
-    private readonly record struct BackgroundLayer(
+    // CSS Backgrounds 4 §3.4 — background-position is a shorthand for
+    // background-position-x and background-position-y, one position per layer.
+    private static IEnumerable<PropertyDeclaration> ExpandBackgroundPosition(List<CssValue> values, bool important)
+    {
+        var xs = new List<CssValue>();
+        var ys = new List<CssValue>();
+        foreach (var layer in SplitTopLevelCommas(values))
+        {
+            if (!CssBackground.TrySplitPosition(layer, out var x, out var y))
+            {
+                yield break;
+            }
+
+            xs.Add(Components(x));
+            ys.Add(Components(y));
+        }
+
+        if (xs.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return new PropertyDeclaration(PropertyId.BackgroundPositionX, CssBackground.JoinLayers(xs), important);
+        yield return new PropertyDeclaration(PropertyId.BackgroundPositionY, CssBackground.JoinLayers(ys), important);
+    }
+
+    private static CssValue Components(IReadOnlyList<CssValue> values)
+        => values.Count == 1 ? values[0] : new CssValueList(values);
+
+    private readonly record struct BackgroundLayerComponents(
         CssValue Image,
-        CssValue Position,
+        CssValue PositionX,
+        CssValue PositionY,
         CssValue Size,
         CssValue Repeat,
         CssValue Attachment,
@@ -1451,7 +1477,7 @@ public static class PropertyRegistry
     /// a single box keyword sets both. <paramref name="allowColor"/> is true only
     /// for the final layer, where a <c>background-color</c> is permitted.
     /// </summary>
-    private static (BackgroundLayer Layer, CssValue? Color) ParseBackgroundLayer(
+    private static (BackgroundLayerComponents Layer, CssValue? Color)? ParseBackgroundLayer(
         List<CssValue> values,
         bool allowColor)
     {
@@ -1502,7 +1528,7 @@ public static class PropertyRegistry
             {
                 boxes.Add(v);
             }
-            else if (v is CssLength or CssPercentage or CssNumber
+            else if (v is CssLength or CssPercentage or CssNumber or CssCalc
                 || (v is CssKeyword pk && IsBackgroundPositionKeyword(pk.Name)))
             {
                 positionValues.Add(v);
@@ -1520,20 +1546,21 @@ public static class PropertyRegistry
             _ => new CssValueList(sizeValues),
         };
 
-        CssValue position = positionValues.Count switch
+        IReadOnlyList<CssValue> positionX = [new CssPercentage(0)];
+        IReadOnlyList<CssValue> positionY = [new CssPercentage(0)];
+        if (positionValues.Count > 0 && !CssBackground.TrySplitPosition(positionValues, out positionX, out positionY))
         {
-            0 => new CssKeyword("0% 0%"),
-            1 => positionValues[0],
-            _ => new CssValueList(positionValues),
-        };
+            return null;
+        }
 
         // First box → origin, second → clip; one box sets both (§3.4).
         var origin = boxes.Count > 0 ? boxes[0] : new CssKeyword("padding-box");
         var clip = boxes.Count > 1 ? boxes[1] : (boxes.Count == 1 ? boxes[0] : new CssKeyword("border-box"));
 
-        var layer = new BackgroundLayer(
+        var layer = new BackgroundLayerComponents(
             image ?? new CssKeyword("none"),
-            position,
+            Components(positionX),
+            Components(positionY),
             size,
             repeat ?? new CssKeyword("repeat"),
             attachment ?? new CssKeyword("scroll"),
@@ -1627,7 +1654,7 @@ public static class PropertyRegistry
         => name is "repeat" or "no-repeat" or "repeat-x" or "repeat-y" or "space" or "round";
 
     private static bool IsBackgroundSizeComponent(CssValue v)
-        => v is CssLength or CssPercentage or CssNumber
+        => v is CssLength or CssPercentage or CssNumber or CssCalc
             or CssKeyword { Name: "auto" or "cover" or "contain" }
             or CssFunctionValue { Name: "calc" };
 
@@ -2317,10 +2344,12 @@ public static class PropertyRegistry
         ["overflow"] = [PropertyId.OverflowX, PropertyId.OverflowY],
         ["background"] =
         [
-            PropertyId.BackgroundColor, PropertyId.BackgroundImage, PropertyId.BackgroundPosition,
+            PropertyId.BackgroundColor, PropertyId.BackgroundImage,
+            PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
             PropertyId.BackgroundSize, PropertyId.BackgroundRepeat, PropertyId.BackgroundAttachment,
             PropertyId.BackgroundOrigin, PropertyId.BackgroundClip,
         ],
+        ["background-position"] = [PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY],
         ["border"] =
         [
             PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
