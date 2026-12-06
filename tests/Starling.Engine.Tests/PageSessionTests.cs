@@ -51,6 +51,38 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-length", "7.2.3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigation-entries", "7.2.6.3")]
+    public async Task A_capped_history_drops_its_oldest_entries_and_cannot_traverse_to_them()
+    {
+        using var files = new Pages();
+        files.Write("page.html", """
+            <p></p><button id=far onclick="history.go(-3)">far</button><button id=back onclick="history.go(-2)">back</button>
+            <script>
+            if (location.search === '?4' && !location.hash) { history.pushState(null, '', '#pushed'); }
+            document.querySelector('p').textContent = history.length + ':' + navigation.entries().length + ':' + navigation.currentEntry.index;
+            </script>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var page = $"http://127.0.0.1:{server.Port}/page.html";
+        await using var session = new PageSession { MaxHistoryEntries = 3 };
+        for (var i = 1; i <= 4; i++)
+        {
+            (await session.NavigateAsync($"{page}?{i}")).IsOk.Should().BeTrue();
+        }
+
+        var last = await session.ClickAsync("#far");
+        last.Value.History.Should().Equal($"{page}?3", $"{page}?4", $"{page}?4#pushed");
+        last.Value.Url.Should().Be($"{page}?4#pushed");
+        (await session.QueryAsync("p")).Single().Text.Should().Be("3:3:2");
+
+        var oldest = await session.ClickAsync("#back");
+        oldest.Value.Url.Should().Be($"{page}?3");
+        (await session.QueryAsync("p")).Single().Text.Should().Be("3:3:0");
+        (await session.BackAsync()).IsOk.Should().BeFalse();
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#shared-history-push/replace-state-steps", "7.2.3")]
     public async Task Host_history_traverses_script_entries()
     {

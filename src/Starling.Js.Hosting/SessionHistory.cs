@@ -87,7 +87,22 @@ public sealed record SessionActivation(NavigationType NavigationType, SessionHis
 /// <summary>Entries for a single navigable. A fork isolates an uncommitted load from the active document.</summary>
 public sealed class SessionHistory
 {
+    /// <summary>The entries a navigable keeps unless its host sets another limit. Chrome and Firefox keep 50.</summary>
+    public const int DefaultMaxEntries = 50;
+
     private ImmutableList<SessionHistoryEntry> _entries = [];
+
+    /// <summary>Creates an empty history that keeps at most <paramref name="maxEntries"/> entries. A new entry
+    /// past the limit drops the oldest one.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxEntries"/> is less than 1.</exception>
+    public SessionHistory(int maxEntries)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
+        MaxEntries = maxEntries;
+    }
+
+    /// <summary>The most entries this history keeps.</summary>
+    public int MaxEntries { get; }
 
     public int Index { get; private set; } = -1;
     public int Count => _entries.Count;
@@ -107,7 +122,7 @@ public sealed class SessionHistory
     /// <summary>How the current document became active. A fork that no later call moves reloads its current entry.</summary>
     public SessionActivation? Activation { get; private set; }
 
-    public SessionHistory Fork() => new()
+    public SessionHistory Fork() => new(MaxEntries)
     {
         _entries = _entries,
         Index = Index,
@@ -218,6 +233,18 @@ public sealed class SessionHistory
     {
         _entries = _entries.RemoveRange(Index + 1, Count - Index - 1).Add(entry);
         Index++;
+        DropOldest();
+    }
+
+    // The oldest entries go first. The current entry always stays.
+    private void DropOldest()
+    {
+        var excess = Math.Min(Count - MaxEntries, Index);
+        if (excess > 0)
+        {
+            _entries = _entries.RemoveRange(0, excess);
+            Index -= excess;
+        }
     }
 
     /// <summary>Include navigations committed by another load before this new document first painted.</summary>
@@ -227,6 +254,7 @@ public sealed class SessionHistory
         var firstNewEntry = _entries.FindIndex(e => e.DocumentId == documentId);
         _entries = active._entries.GetRange(0, active.Index + 1).AddRange(_entries.GetRange(firstNewEntry, Count - firstNewEntry));
         Index += active.Index + 1 - firstNewEntry;
+        DropOldest();
     }
 
     public bool TryTraverseSameDocument(int delta)
@@ -345,7 +373,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(requestNavigation);
         var url = frame.DocumentUrl;
-        var history = new SessionHistory();
+        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
         var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
         var keepalive = Keepalive?.Session.NewGroup();
@@ -375,7 +403,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
 
     public static WindowState Create(string url)
     {
-        var history = new SessionHistory();
+        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
         return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new(),
             NavigationTiming.StartNow(NavigationTimingType.Navigate));

@@ -139,7 +139,7 @@ public sealed class NavigationTimingBindingTests
         var html = document.CreateElement("html");
         document.AppendChild(html);
         html.AppendChild(document.CreateElement("body"));
-        var history = new SessionHistory();
+        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(Url, new DocumentRequest.Host());
         var session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,

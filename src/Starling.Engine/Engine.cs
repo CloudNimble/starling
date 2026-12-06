@@ -55,7 +55,7 @@ public sealed partial class StarlingEngine
     // session opens, so local pages run on a deterministic timeline.
     private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, FetchedDocument fetched)
     {
-        var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
+        var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory(SessionHistory.DefaultMaxEntries);
         if (history.Current is null)
         {
             history.Navigate(documentUrl, fetched.Request);

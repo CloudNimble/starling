@@ -29,7 +29,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
-    private SessionHistory _history = new();
+    private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
@@ -265,6 +265,16 @@ public sealed partial class PageSession : IAsyncDisposable
         var pending = _history.Fork();
         pending.Navigate(url, new DocumentRequest.Host());
         return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
+    }
+
+    /// <summary>The most session history entries the session keeps, <see cref="SessionHistory.DefaultMaxEntries"/>
+    /// unless set. A navigation past the limit drops the oldest entry, so <c>history.length</c> stays at the limit
+    /// and back cannot reach the dropped entries.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+    public int MaxHistoryEntries
+    {
+        get => _history.MaxEntries;
+        init => _history = new SessionHistory(value);
     }
 
     /// <summary>When true, the session loads no navigation to another document that the page starts, including link
