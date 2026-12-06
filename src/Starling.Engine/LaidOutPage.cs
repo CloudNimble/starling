@@ -89,9 +89,17 @@ public sealed class LaidOutPage : IDisposable
 
     private ComputedStyle? FrameStyle(Box box)
     {
-        // A text box carries its parent's style and animates with it.
-        var owner = box is TextBox { Parent: { } parent } && ReferenceEquals(box.Style, parent.Style) ? parent : box;
-        return owner is { Element: { } element, Style: { } style } ? Style.Compositor.Sample(element, style) : box.Style;
+        // A text box carries its element's style, under any anonymous boxes
+        // between them, and animates with it.
+        var owner = box;
+        while (owner is { Element: null, Parent: { } parent })
+        {
+            owner = parent;
+        }
+
+        return owner is { Element: { } element, Style: { } style } && ReferenceEquals(box.Style, style)
+            ? Style.Compositor.Sample(element, style)
+            : box.Style;
     }
 
     /// <summary>
