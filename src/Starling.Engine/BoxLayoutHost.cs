@@ -661,14 +661,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
 
-        // Fragments hold the text after text-transform and white-space
-        // processing, in content order. Matching each rendered character to
-        // its transformed character, then to the source character that one
-        // came from, finds the fragments' share of [start, end): a collapsed
-        // run of white space renders as one space, or as nothing at a line
-        // start, and a full case mapping renders one source character as more.
+        // Fragments hold the text after text-transform and white-space processing. Each fragment is
+        // matched to the transformed text as caret geometry matches it, then each of its characters to
+        // the source character it came from, since a full case mapping renders one source character as more.
         var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
-        var source = 0;
+        var cursor = 0;
         var fragments = box.Fragments;
         var lineY = double.NaN;
         var lineIndex = -1;
@@ -676,34 +673,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         for (var i = 0; i < fragments.Count; i++)
         {
             var fragment = fragments[i];
+            var (shownStart, shownEnd) = CaretGeometry.Align(data, fragment.Text, ref cursor);
             var first = -1;
             var last = -1;
-            for (var k = 0; k < fragment.Text.Length; k++)
+            for (var k = 0; k < fragment.Text.Length && shownStart < shownEnd; k++)
             {
-                int at;
-                if (char.IsWhiteSpace(fragment.Text[k]))
-                {
-                    at = source;
-                    if (source < data.Length && char.IsWhiteSpace(data[source]))
-                    {
-                        source++;
-                    }
-                }
-                else
-                {
-                    while (source < data.Length && char.IsWhiteSpace(data[source]))
-                    {
-                        source++;
-                    }
-
-                    at = source;
-                    if (source < data.Length)
-                    {
-                        source++;
-                    }
-                }
-
-                at = at < _sourceIndexScratch.Count ? _sourceIndexScratch[at] : text.Data.Length;
+                var shown = Math.Min(shownStart + k, shownEnd - 1);
+                var at = shown < _sourceIndexScratch.Count ? _sourceIndexScratch[shown] : text.Data.Length;
                 if (at >= start && at < end)
                 {
                     first = first < 0 ? k : first;
