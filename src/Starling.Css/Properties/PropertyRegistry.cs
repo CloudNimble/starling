@@ -168,6 +168,15 @@ public static class PropertyRegistry
 
     public static bool Inherits(PropertyId id) => Inherited.Contains(id);
 
+    /// <summary>True for a longhand whose value is a single <c>&lt;color&gt;</c>
+    /// or a keyword alternative to one.</summary>
+    public static bool IsColorProperty(PropertyId id) => id is PropertyId.Color or PropertyId.BackgroundColor
+        or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor
+        or PropertyId.BorderInlineStartColor or PropertyId.BorderInlineEndColor
+        or PropertyId.BorderBlockStartColor or PropertyId.BorderBlockEndColor
+        or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
+        or PropertyId.TextDecorationColor or PropertyId.StopColor;
+
     /// <summary>
     /// True when a change to <paramref name="id"/> can alter box geometry and so
     /// requires a relayout. False for paint- and composite-only properties
@@ -577,6 +586,17 @@ public static class PropertyRegistry
     {
         switch (name)
         {
+            // CSS Cascade 5 §3.2: all = initial | inherit | unset | revert | revert-layer.
+            case "all":
+                if (values is [var keyword] && IsCssWideKeyword(keyword))
+                {
+                    foreach (var longhand in AllLonghands)
+                    {
+                        yield return new PropertyDeclaration(longhand, keyword, important);
+                    }
+                }
+
+                break;
             case "margin":
                 foreach (var item in Box(PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft, values, important))
                 {
@@ -2404,8 +2424,14 @@ public static class PropertyRegistry
         PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
     ];
 
+    // CSS Cascade 5 §3.2: `all` resets every property except direction,
+    // unicode-bidi and custom properties.
+    private static readonly PropertyId[] AllLonghands =
+        [.. Enum.GetValues<PropertyId>().Where(static id => id is not PropertyId.Direction and not PropertyId.UnicodeBidi)];
+
     private static readonly Dictionary<string, PropertyId[]> ShorthandLonghands = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["all"] = AllLonghands,
         ["margin"] = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft],
         ["padding"] = [PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft],
         ["border-width"] = [PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth],

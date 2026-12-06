@@ -44,7 +44,7 @@ public sealed class GeneratedContentLayoutTests
 
     private static IEnumerable<MarkerBox> ListMarkers(Box.Box box)
     {
-        if (box.Marker is { } marker)
+        if (box is MarkerBox marker)
         {
             yield return marker;
         }

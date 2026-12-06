@@ -520,6 +520,71 @@ public sealed class CascadeAlgorithmTests
         engine.Compute(el).GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0), "revert-layer falls back to base layer");
     }
 
+    private static readonly Starling.Css.Values.CssColor Green = new(0, 128, 0);
+
+    private static Starling.Css.Values.CssColor Color(string user, string author, string property = "color")
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(user, StyleOrigin.User));
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(author, StyleOrigin.Author));
+        var style = engine.Compute(el);
+        return property.StartsWith("--", StringComparison.Ordinal)
+            ? (Starling.Css.Values.CssColor)Starling.Css.Values.CssValueParser.Parse(style.CustomProperties[property])
+            : style.GetColor(PropertyId.Color);
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#revert-layer", section: "7.3.4")]
+    [SpecFact]
+    public void Revert_layer_skips_earlier_declarations_of_its_own_layer()
+        => Color("p { color: green; }", "@layer a { p { color: red; } p { color: revert-layer; } }").Should().Be(Green);
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#revert-layer", section: "7.3.4")]
+    [SpecFact]
+    public void Revert_layer_without_an_earlier_layer_acts_as_revert()
+        => Color("p { color: green; }", "p { color: revert-layer; }").Should().Be(Green);
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", section: "7.3.3")]
+    [SpecFact]
+    public void Revert_in_an_important_author_declaration_skips_every_author_declaration()
+        => Color("p { color: green; }", "p { color: red; } p { color: revert !important; }").Should().Be(Green);
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", section: "7.3.3")]
+    [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#defining-variables", section: "2")]
+    [SpecFact]
+    public void Revert_on_a_custom_property_rolls_back_to_the_previous_origin()
+        => Color("p { --c: green; }", "p { --c: red; } p { --c: revert; }", "--c").Should().Be(Green);
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#revert-layer", section: "7.3.4")]
+    [SpecFact]
+    public void Revert_layer_on_a_custom_property_rolls_back_to_the_previous_layer()
+        => Color("p { --c: red; }", "@layer a { p { --c: green; } } @layer b { p { --c: red; } p { --c: revert-layer; } }", "--c").Should().Be(Green);
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", section: "7.3.3")]
+    [SpecFact]
+    public void Revert_on_a_custom_property_with_no_previous_origin_inherits()
+    {
+        var (_, parent, child) = MakeParentChild();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("div { --c: green; } p { --c: red; } p { --c: revert; }"));
+
+        engine.Compute(child).GetPropertyValue("--c").Should().Be("green");
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", section: "7.3.3")]
+    [SpecFact]
+    public void Revert_on_writing_mode_rolls_back_to_the_user_origin()
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("p { writing-mode: vertical-rl; }", StyleOrigin.User));
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("p { writing-mode: revert; margin-inline-start: 7px; }"));
+
+        var style = engine.Compute(el);
+        style.GetPropertyValue("writing-mode").Should().Be("vertical-rl");
+        style.GetPropertyValue("margin-top").Should().Be("7px");
+    }
+
     // ------------------------------------------------------------------
     // §2.2 all property
     // ------------------------------------------------------------------
@@ -586,6 +651,70 @@ public sealed class CascadeAlgorithmTests
 
         // color is inherited; `all: unset` acts as inherit → parent's green.
         engine.Compute(child).GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0), "all:unset on inherited color inherits from parent");
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_leaves_direction_unicode_bidi_and_custom_properties_alone()
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            p { direction: rtl; unicode-bidi: isolate; --x: kept; color: red; }
+            p { all: initial; }
+            """));
+
+        var style = engine.Compute(el);
+        style.GetPropertyValue("direction").Should().Be("rtl");
+        style.GetPropertyValue("unicode-bidi").Should().Be("isolate");
+        style.GetPropertyValue("--x").Should().Be("kept");
+        style.GetColor(PropertyId.Color).Should().Be(Starling.Css.Values.CssColor.Black);
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#variables-in-shorthands", section: "3.2")]
+    [SpecFact]
+    public void All_takes_a_css_wide_keyword_through_var()
+    {
+        var (_, parent, child) = MakeParentChild();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            div { color: green; background-color: blue; }
+            p { color: red; background-color: red; all: var(--missing, inherit); }
+            """));
+
+        var style = engine.Compute(child);
+        style.GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0));
+        style.GetColor(PropertyId.BackgroundColor).Should().Be(new Starling.Css.Values.CssColor(0, 0, 255));
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_with_a_value_other_than_one_css_wide_keyword_is_dropped()
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            p { color: red; all: initial red; }
+            """));
+
+        engine.Compute(el).GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(255, 0, 0));
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_through_var_with_a_non_keyword_is_invalid_at_computed_value_time()
+    {
+        var (_, parent, child) = MakeParentChild();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            div { color: green; }
+            p { color: red; background-color: red; --v: red; all: var(--v); }
+            """));
+
+        var style = engine.Compute(child);
+        style.GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0));
+        style.GetColor(PropertyId.BackgroundColor).Should().Be(Starling.Css.Values.CssColor.Transparent);
     }
 
     // ------------------------------------------------------------------

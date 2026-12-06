@@ -963,7 +963,10 @@ public sealed partial class DisplayListBuilder
             // children (the select's option label paints later, to the left
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
-            EmitMarker(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top, activeList, current, cull, styleOverride);
+            if (box is MarkerBox marker)
+            {
+                EmitMarker(marker, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), activeList, current, cull);
+            }
         }
         else if (selfVisible
             && box is InlineBox { Metrics: { } inlineMetrics }
@@ -974,22 +977,14 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    /// <summary>Paints the list marker of <paramref name="box"/>, whose content box starts at (<paramref name="contentX"/>, <paramref name="contentY"/>).</summary>
-    private void EmitMarker(Box box, double contentX, double contentY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    /// <summary>Paints the shape or image of a list marker whose box is
+    /// <paramref name="rect"/>. A text marker paints as its child text.</summary>
+    private static void EmitMarker(MarkerBox marker, Rect rect, DisplayList list, Matrix2D current, Rect? cull)
     {
-        if (box.Marker is not { } marker)
-        {
-            return;
-        }
-
-        var rect = new Rect(contentX + marker.Frame.X, contentY + marker.Frame.Y, marker.Frame.Width, marker.Frame.Height);
-        var color = marker.Style.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var color = marker.Style?.GetColor(PropertyId.Color) ?? CssColor.Black;
         var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
         switch (marker.Content)
         {
-            case MarkerContent.Text when marker.Label is { } label:
-                EmitTextFragments(label, contentX, contentY, list, current, cull, styleOverride);
-                break;
             case MarkerContent.Symbol { Shape: MarkerSymbol.Disc }:
                 Emit(list, new FillRoundedRect(rect, round, color), rect, current, cull);
                 break;
@@ -1893,7 +1888,7 @@ public sealed partial class DisplayListBuilder
 
     private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
-        if (!TryEmitBorderImage(box, style, new Rect(x, y, box.Frame.Width, box.Frame.Height), list, current, cull, images))
+        if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
         {
             EmitBorders(box, x, y, list, current, cull, style, radii);
         }
@@ -2289,7 +2284,8 @@ public sealed partial class DisplayListBuilder
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
         var clone = InlineBoxFragments.Clones((InlineBox)box);
-        if (!paintsBackground && !hasLayers && !hasBorder && !(clone && style.Get(PropertyId.BoxShadow) is not CssKeyword { Name: "none" }))
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null
+            && !(clone && style.Get(PropertyId.BoxShadow) is not CssKeyword { Name: "none" }))
         {
             return;
         }
@@ -2313,6 +2309,8 @@ public sealed partial class DisplayListBuilder
             }
 
             var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
+            // A cloned fragment is its own box; a sliced one is a window onto the joined box.
+            var slice = clone ? rect : new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
             if (clone)
             {
                 var radii = ReadCornerRadii(style, rect.Width, rect.Height);
@@ -2322,11 +2320,27 @@ public sealed partial class DisplayListBuilder
             }
             else
             {
-                var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
                 EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
             }
 
             offset += local.Width;
+
+            // The border image lays out over the slice box, and each fragment shows its part.
+            if (TryLayoutBorderImage(style, slice, border, images) is { } borderImage)
+            {
+                var area = borderImage.Bounds;
+                var left = fragment.HasStartEdge ? rect.X - (slice.X - area.X) : rect.X;
+                var right = fragment.HasEndEdge ? rect.Right + (area.Right - slice.Right) : rect.Right;
+                var clip = new Rect(left, area.Y, right - left, area.Height);
+                if (borderImage.Regions.Count > 0 && clip.Width > 0)
+                {
+                    list.Add(new PushClip(clip));
+                    Emit(list, borderImage, clip, current, cull);
+                    list.Add(PopClip.Instance);
+                }
+
+                continue;
+            }
 
             if (hasBorder)
             {

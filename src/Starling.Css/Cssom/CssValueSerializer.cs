@@ -14,6 +14,55 @@ namespace Starling.Css.Cssom;
 /// </summary>
 public static class CssValueSerializer
 {
+    /// <summary>
+    /// The specified-value serialization of a declaration of
+    /// <paramref name="property"/>, or null when the value is not a well-formed
+    /// component-value sequence. A color written in a legacy form (hex,
+    /// <c>rgb()</c>, <c>rgba()</c>, <c>hsl()</c>, <c>hsla()</c>, <c>hwb()</c>)
+    /// serializes as <c>rgb()</c> or <c>rgba()</c>, and a Lab-family or
+    /// <c>color()</c> color in its own canonical form (CSS Color 4 §15.1).
+    /// Named colors, keywords and <c>color-mix()</c> keep their written form.
+    /// </summary>
+    public static string? CanonicalizeDeclaration(string property, string value)
+    {
+        ArgumentNullException.ThrowIfNull(property);
+        ArgumentNullException.ThrowIfNull(value);
+        var canonical = Canonicalize(value);
+        if (canonical is null
+            || !Properties.PropertyRegistry.TryGetPropertyId(property, out var id)
+            || !Properties.PropertyRegistry.IsColorProperty(id))
+        {
+            return canonical;
+        }
+
+        return SpecifiedColor(value) ?? canonical;
+    }
+
+    private static string? SpecifiedColor(string value)
+    {
+        var components = new Parser.CssParser(value).ParseComponentValueList()
+            .Where(static c => c is not Parser.CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            .ToList();
+        switch (components)
+        {
+            case [Parser.CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } }]
+                when Values.ColorParser.TryParseHex(hex, out var hexColor):
+                return hexColor.ToString();
+            case [Parser.CssFunction function] when function.Name.ToLowerInvariant() is
+                    "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color"
+                && !ContainsFrom(function)
+                && Values.ColorParser.TryParseFunction(function.Name, function.Values, out var color):
+                return color.ToString();
+            default:
+                return null;
+        }
+    }
+
+    // A relative color keeps its channel expressions.
+    private static bool ContainsFrom(Parser.CssFunction function)
+        => function.Values.Any(static v => v is Parser.CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
+            && ident.Equals("from", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Canonicalize a property value, or null if it is invalid.</summary>
     public static string? Canonicalize(string value)
     {
@@ -79,10 +128,10 @@ public static class CssValueSerializer
         CssTokenType.Percentage => SerializeNumber(t.Number) + "%",
         CssTokenType.Dimension => SerializeNumber(t.Number) + t.Unit,
         CssTokenType.Ident => t.Value,
-        CssTokenType.String => "\"" + t.Value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"",
+        CssTokenType.String => Selectors.SelectorSerializer.SerializeString(t.Value),
         CssTokenType.Hash => "#" + t.Value,
         CssTokenType.Function => t.Value + "(",
-        CssTokenType.Url => "url(" + t.Value + ")",
+        CssTokenType.Url => "url(" + Selectors.SelectorSerializer.SerializeString(t.Value) + ")",
         CssTokenType.Delim => t.Delimiter.ToString(),
         CssTokenType.Colon => ":",
         CssTokenType.Comma => ",",
