@@ -16,15 +16,40 @@ namespace Starling.Engine;
 /// </summary>
 internal static class InlineSvgSerializer
 {
-    // The painting properties the document cascade computes. The decoder sees
-    // neither document style sheets nor var(), so each element carries the
-    // computed value in its style attribute, which the decoder applies last.
+    // Every property the decoder reads. The decoder sees neither document
+    // style sheets nor var(), so each element carries the computed value in
+    // its style attribute, which the decoder applies last.
     private static readonly (PropertyId Id, string Name)[] s_paintProperties =
     [
         (PropertyId.Fill, "fill"),
+        (PropertyId.FillOpacity, "fill-opacity"),
+        (PropertyId.FillRule, "fill-rule"),
         (PropertyId.Stroke, "stroke"),
         (PropertyId.StrokeWidth, "stroke-width"),
+        (PropertyId.StrokeOpacity, "stroke-opacity"),
+        (PropertyId.StrokeDasharray, "stroke-dasharray"),
+        (PropertyId.StrokeDashoffset, "stroke-dashoffset"),
+        (PropertyId.StrokeLinecap, "stroke-linecap"),
+        (PropertyId.StrokeLinejoin, "stroke-linejoin"),
+        (PropertyId.StrokeMiterlimit, "stroke-miterlimit"),
+        (PropertyId.PaintOrder, "paint-order"),
+        (PropertyId.MarkerStart, "marker-start"),
+        (PropertyId.MarkerMid, "marker-mid"),
+        (PropertyId.MarkerEnd, "marker-end"),
+        (PropertyId.ClipRule, "clip-rule"),
+        (PropertyId.ClipPath, "clip-path"),
+        (PropertyId.MaskImage, "mask"),
+        (PropertyId.Filter, "filter"),
         (PropertyId.StopColor, "stop-color"),
+        (PropertyId.StopOpacity, "stop-opacity"),
+        (PropertyId.FloodColor, "flood-color"),
+        (PropertyId.FloodOpacity, "flood-opacity"),
+        (PropertyId.Opacity, "opacity"),
+        (PropertyId.MixBlendMode, "mix-blend-mode"),
+        (PropertyId.Visibility, "visibility"),
+        (PropertyId.Display, "display"),
+        (PropertyId.FontFamily, "font-family"),
+        (PropertyId.FontSize, "font-size"),
     ];
 
     public static string Serialize(Element svg, Func<Element, ComputedStyle> styleOf)
@@ -71,6 +96,9 @@ internal static class InlineSvgSerializer
         {
             switch (child)
             {
+                // The document cascade already applied it.
+                case Element { LocalName: "style" }:
+                    break;
                 case Element childEl:
                     WriteElement(sb, childEl, styleOf, style);
                     break;
@@ -107,8 +135,14 @@ internal static class InlineSvgSerializer
                 continue;
             }
 
+            // The decoder hides on display none alone.
+            if (id == PropertyId.Display && !IsKeyword(value, "none"))
+            {
+                continue;
+            }
+
             sb.Append(';').Append(name).Append(':');
-            AppendEscaped(sb, PaintText(value, style), attribute: true);
+            AppendEscaped(sb, ValueText(id, value, style), attribute: true);
             any = true;
         }
 
@@ -140,11 +174,21 @@ internal static class InlineSvgSerializer
     }
 
     // currentColor resolves against the element's own color, which the
-    // decoder does not know when a style sheet sets it.
-    private static string PaintText(CssValue value, ComputedStyle style)
-        => value is CssKeyword { Name: var name } && name.Equals("currentColor", StringComparison.OrdinalIgnoreCase)
-            ? ComputedStyle.ToCssText(style.GetColor(PropertyId.Color))
-            : ComputedStyle.ToCssText(value);
+    // decoder does not know when a style sheet sets it. The decoder reads an
+    // opacity as a number.
+    private static string ValueText(PropertyId id, CssValue value, ComputedStyle style)
+        => value switch
+        {
+            CssKeyword { Name: var name } when name.Equals("currentColor", StringComparison.OrdinalIgnoreCase)
+                => ComputedStyle.ToCssText(style.GetColor(PropertyId.Color)),
+            CssPercentage { Value: var percent } when id is PropertyId.Opacity or PropertyId.FillOpacity
+                or PropertyId.StrokeOpacity or PropertyId.StopOpacity or PropertyId.FloodOpacity
+                => (percent / 100).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => ComputedStyle.ToCssText(value),
+        };
+
+    private static bool IsKeyword(CssValue value, string name)
+        => value is CssKeyword { Name: var keyword } && keyword.Equals(name, StringComparison.OrdinalIgnoreCase);
 
     private static void AppendEscaped(StringBuilder sb, string? value, bool attribute)
     {

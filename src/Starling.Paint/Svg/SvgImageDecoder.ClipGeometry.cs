@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Xml.Linq;
+using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using Starling.Paint.DisplayList;
 
@@ -10,14 +11,81 @@ public static partial class SvgImageDecoder
 {
     private static readonly IReadOnlyDictionary<string, XElement> NoElements = new Dictionary<string, XElement>();
 
+    // Bounds clip-path and use chains between elements, which also stops a cycle.
+    private const int MaxClipDepth = 16;
+
+    /// <summary>
+    /// [Spec] CSS Masking 1 §14.3.5: the region <paramref name="clip"/>, a
+    /// <c>&lt;clipPath&gt;</c>, lets through for an element whose user space
+    /// <paramref name="transform"/> maps and whose object bounding box is
+    /// <paramref name="objectBox"/>. The union of its children, each clipped
+    /// by its own <c>clip-path</c>, intersected with the clip's own
+    /// <c>clip-path</c>. <paramref name="byId"/> finds the elements that
+    /// <c>url(#id)</c> and <c>&lt;use&gt;</c> name. <paramref name="viewport"/>
+    /// is the size percentages resolve against in user space units.
+    /// </summary>
+    internal static ClipShape ClipPathRegion(
+        XElement clip, Func<string, XElement?> byId, Vector2 viewport, RectangleF objectBox, Matrix3x2 transform)
+        => ClipPathRegion(clip, byId, viewport, objectBox, transform, depth: 0);
+
+    private static ClipShape ClipPathRegion(
+        XElement clip, Func<string, XElement?> byId, Vector2 viewport, RectangleF objectBox, Matrix3x2 transform, int depth)
+    {
+        var boundingBoxUnits = string.Equals(Attr(clip, "clipPathUnits")?.Trim(), "objectBoundingBox", StringComparison.Ordinal);
+        var childViewport = boundingBoxUnits ? Vector2.One : viewport;
+        var units = boundingBoxUnits
+            ? Matrix3x2.CreateScale(objectBox.Width, objectBox.Height) * Matrix3x2.CreateTranslation(objectBox.X, objectBox.Y)
+            : Matrix3x2.Identity;
+        var clipTransform = ElementTransform(clip, viewport) * units * transform;
+        var inheritedEvenOdd = IsEvenOdd(clip) ?? false;
+
+        var parts = new List<ClipShape>();
+        foreach (var child in clip.Elements())
+        {
+            if (ClipChildRegion(child, byId, childViewport, clipTransform, inheritedEvenOdd, depth) is not { } part)
+            {
+                continue;
+            }
+
+            if (ReferencedClip(child, byId, viewport, objectBox, transform, depth) is { } childClip)
+            {
+                part = new ClipShape.Intersection(part, childClip);
+            }
+
+            parts.Add(part);
+        }
+
+        // An empty clipPath clips everything away.
+        var region = parts.Count switch
+        {
+            0 => ClipShape.Empty.Instance,
+            1 => parts[0],
+            _ => new ClipShape.Union(parts),
+        };
+
+        return ReferencedClip(clip, byId, viewport, objectBox, transform, depth) is { } outer
+            ? new ClipShape.Intersection(region, outer)
+            : region;
+    }
+
+    // The clip-path: url(#id) of element, or null when it names no clipPath.
+    private static ClipShape? ReferencedClip(
+        XElement element, Func<string, XElement?> byId, Vector2 viewport, RectangleF objectBox, Matrix3x2 transform, int depth)
+        => depth < MaxClipDepth
+            && UrlReference(element, "clip-path") is { } id
+            && byId(id) is { } target
+            && target.Name.LocalName.Equals("clipPath", StringComparison.OrdinalIgnoreCase)
+                ? ClipPathRegion(target, byId, viewport, objectBox, transform, depth + 1)
+                : null;
+
     /// <summary>
     /// The region one child of a <c>&lt;clipPath&gt;</c> adds to the clip,
     /// mapped from the clip's user space by <paramref name="transform"/>, or
-    /// null when it adds none: it is not a shape, or it is not displayed or
-    /// visible (CSS Masking 1 §14.3.5). <paramref name="viewport"/> is the
-    /// size percentages resolve against.
+    /// null when it adds none: it is not a shape or a <c>&lt;use&gt;</c> of
+    /// one, or it is not displayed or visible (CSS Masking 1 §14.3.5).
     /// </summary>
-    internal static ClipShape? ClipChildRegion(XElement child, Vector2 viewport, Matrix3x2 transform)
+    private static ClipShape? ClipChildRegion(
+        XElement child, Func<string, XElement?> byId, Vector2 viewport, Matrix3x2 transform, bool inheritedEvenOdd, int depth)
     {
         if (ReadInlineProperty(child, "display")?.Trim() is "none"
             || ReadInlineProperty(child, "visibility")?.Trim() is "hidden" or "collapse")
@@ -26,14 +94,35 @@ public static partial class SvgImageDecoder
         }
 
         var ctx = new SvgRenderContext(new SvgStyleSheet(), NoElements, NoElements, viewport);
-        if (GetShapePath(child, ctx) is not { } path)
+        var local = LocalTransform(child, ctx) * transform;
+        var evenOdd = IsEvenOdd(child) ?? inheritedEvenOdd;
+
+        // SVG 2 §5.6.2: a use element in a clipPath must reference a shape.
+        if (child.Name.LocalName.Equals("use", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            if (depth >= MaxClipDepth
+                || (Attr(child, "href") ?? Attr(child, "xlink:href"))?.Trim() is not ['#', .. var id]
+                || byId(id) is not { } target
+                || GetShapePath(target, ctx) is null)
+            {
+                return null;
+            }
+
+            var x = ParseLengthPct(Attr(child, "x"), viewport.X) ?? 0;
+            var y = ParseLengthPct(Attr(child, "y"), viewport.Y) ?? 0;
+            return ClipChildRegion(target, byId, viewport, Matrix3x2.CreateTranslation(x, y) * local, evenOdd, depth + 1);
         }
 
-        var evenOdd = ReadInlineProperty(child, "clip-rule")?.Trim() is "evenodd";
-        return Region(path, evenOdd, LocalTransform(child, ctx) * transform);
+        return GetShapePath(child, ctx) is { } path ? Region(path, evenOdd, local) : null;
     }
+
+    private static bool? IsEvenOdd(XElement element)
+        => ReadInlineProperty(element, "clip-rule")?.Trim().ToLowerInvariant() switch
+        {
+            "evenodd" => true,
+            "nonzero" => false,
+            _ => null,
+        };
 
     /// <summary>
     /// The region of SVG path data <paramref name="data"/> mapped by
