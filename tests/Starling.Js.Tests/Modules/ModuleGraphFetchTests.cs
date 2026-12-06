@@ -421,7 +421,7 @@ public sealed class ModuleGraphFetchTests
                 ? specifier
                 : null;
 
-        public async Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
+        public async Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken)
         {
             await PassGateAsync(resolvedUrl, cancellationToken).ConfigureAwait(false);
             return Modules.GetValueOrDefault(resolvedUrl);

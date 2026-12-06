@@ -437,7 +437,8 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
-        var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin);
+        var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin,
+            fetched.Value.ContentType is { } contentType ? FetchHeaderRules.MimeEssence(contentType) : null);
         if (key is not null)
         {
             _byUrl[key] = (source, fetched.Value.Url);

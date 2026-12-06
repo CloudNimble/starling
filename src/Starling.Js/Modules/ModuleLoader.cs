@@ -1487,13 +1487,23 @@ public sealed partial class ModuleLoader
 }
 
 /// <summary>The kind of module record a request loads. The module map holds one
-/// record for each (URL, type) pair.</summary>
-internal enum ModuleType
+/// record for each (URL, type) pair. A host fetches each type with its own
+/// request destination and MIME type rule.</summary>
+public enum ModuleType
 {
+    /// <summary>No type; never requested.</summary>
     Unknown = 0,
+
+    /// <summary>A source text module, the type of an import without <c>type</c>.</summary>
     JavaScript,
+
+    /// <summary><c>type: "json"</c>: the default export is the parsed value.</summary>
     Json,
+
+    /// <summary><c>type: "text"</c>: the default export is the source string.</summary>
     Text,
+
+    /// <summary><c>type: "bytes"</c>: the default export is an immutable <c>Uint8Array</c>.</summary>
     Bytes,
 
     /// <summary>HTML CSS module script: the default export is a constructed style sheet.</summary>
@@ -1528,8 +1538,12 @@ public interface IModuleHost
     /// for each module type it registers and does not remember a failure, so
     /// a later import asks again. <paramref name="cancellationToken"/> fires
     /// when the runtime's <see cref="Runtime.JsRuntime.AbortToken"/> does, or
-    /// when the load ends before this fetch finished.</summary>
-    Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken);
+    /// when the load ends before this fetch finished. <paramref name="type"/>
+    /// is the module type the import asked for: <see cref="ModuleType.JavaScript"/>,
+    /// <see cref="ModuleType.Json"/>, <see cref="ModuleType.Text"/> or
+    /// <see cref="ModuleType.Css"/>. A host that checks the response's MIME type
+    /// returns null when it does not fit the type.</summary>
+    Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken);
 
     /// <summary>Start fetching the raw, undecoded bytes of an already-resolved
     /// module URL, for a <c>bytes</c> module, under the rules of

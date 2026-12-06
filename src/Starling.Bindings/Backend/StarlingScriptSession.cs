@@ -171,7 +171,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
         _moduleHost = new StarlingModuleHost(_baseUrl,
-            (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as string ?? "", token),
+            (url, type, token) => FetchModuleText(url, type, _moduleLoader!.StartingFetchFor as string ?? "", token),
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
                 EnvironmentPolicies.Of(_runtime.Realm, _document).Snapshot(), EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -751,10 +751,34 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     // A module that a module script imports, fetched with that script's nonce.
-    private async Task<string?> FetchModuleText(StarlingUrl url, string nonce, CancellationToken token) =>
-        (await _fetcher(url, CorsSettings.Anonymous,
-            new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, nonce, Net.Csp.ParserMetadata.NotParserInserted),
-            EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text;
+    // HTML "fetch a single module script": the request's destination follows
+    // the module type, and a response whose MIME type does not fit the type
+    // fails the import.
+    private async Task<string?> FetchModuleText(StarlingUrl url, ModuleType type, string nonce, CancellationToken token)
+    {
+        var destination = type switch
+        {
+            ModuleType.Json => Net.Csp.RequestDestination.Json,
+            ModuleType.Css => Net.Csp.RequestDestination.Style,
+            ModuleType.Text => Net.Csp.RequestDestination.Empty,
+            _ => Net.Csp.RequestDestination.Script,
+        };
+        var fetched = await _fetcher(url, CorsSettings.Anonymous,
+            new Net.Csp.RequestMetadata(destination, nonce, Net.Csp.ParserMetadata.NotParserInserted),
+            EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false);
+        if (fetched is null)
+        {
+            return null;
+        }
+
+        var fits = type switch
+        {
+            ModuleType.Json => fetched.MimeType is { } json && Net.MimeTypeRecord.Parse(json) is { } record && Net.MimeSniffing.IsJson(record),
+            ModuleType.Css => fetched.MimeType == "text/css",
+            _ => true,
+        };
+        return fits ? fetched.Text : null;
+    }
 
     public Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct)
     {

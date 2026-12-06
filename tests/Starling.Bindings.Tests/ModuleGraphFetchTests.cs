@@ -211,7 +211,7 @@ public sealed class ModuleGraphFetchTests
                 await _allStarted.Task.WaitAsync(s_gateTimeout, ct).ConfigureAwait(false);
             }
 
-            return Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false) : null;
+            return Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false, "text/javascript") : null;
         }
     }
 }

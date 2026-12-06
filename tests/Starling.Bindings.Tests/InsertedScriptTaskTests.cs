@@ -170,16 +170,24 @@ public sealed class InsertedScriptTaskTests
 
     [SpecFact]
     [Spec("html", Prepare, "4.12.1.1")]
-    public void A_load_time_pump_waits_for_the_fetch_and_runs_the_script_on_its_own_thread()
+    public async Task A_load_time_pump_holds_the_clock_until_the_script_arrives_and_runs_it_on_its_own_thread()
     {
         using var page = new Page();
+        page.Run("insert('chunk.js'); setTimeout(function () { log('watchdog'); }, 0);");
+
+        page.Session.PumpOnce().Should().BeFalse();
+        page.Session.HasPendingHostAsyncWork.Should().BeTrue();
+        page.Log.Should().BeEmpty();
+
+        var settled = page.Session.WhenInsertedScriptsSettle();
+        await Task.Run(() => page.Release("chunk.js", "log('chunk'); console.log('chunk-thread');"));
+        await settled.WaitAsync(TimeSpan.FromSeconds(10));
         var pumpThread = Environment.CurrentManagedThreadId;
-        page.Run("insert('chunk.js');");
-        _ = Task.Run(() => page.Release("chunk.js", "log('chunk'); console.log('chunk-thread');"));
+        while (page.Session.PumpOnce() && page.Log.Length < 3)
+        {
+        }
 
-        page.Session.PumpOnce();
-
-        page.Log.Should().Equal("chunk", "load:chunk.js");
+        page.Log.Should().Equal("chunk", "load:chunk.js", "watchdog");
         page.ConsoleThreads("chunk-thread").Should().Equal(pumpThread);
     }
 
@@ -222,6 +230,52 @@ public sealed class InsertedScriptTaskTests
         page.Release("lazy.mjs", "export const v = 'lazy';");
         page.PumpUntil(() => page.Log.Length == 2);
         page.Log.Should().Equal("timer", "import:lazy");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#scriptEndTag", "13.2.6.4.8")]
+    public async Task A_script_created_parser_pauses_for_its_blocking_script_while_the_event_loop_runs()
+    {
+        using var page = new Page();
+        page.Run("""
+            document.open();
+            document.write('<script src="blocking.js"></script><p id="after"></p>');
+            document.close();
+            setTimeout(function () { console.log('timer:' + !!document.getElementById('after')); }, 0);
+            """);
+
+        page.Session.PumpFrame(16);
+        page.ConsoleThreads("timer:false").Should().HaveCount(1);
+
+        var settled = page.Session.WhenInsertedScriptsSettle();
+        page.Release("blocking.js", "console.log('blocking:' + !!document.getElementById('after'));");
+        await settled.WaitAsync(TimeSpan.FromSeconds(10));
+        page.Session.PumpFrame(32);
+        page.Run("console.log('after:' + !!document.getElementById('after'));");
+
+        page.ConsoleThreads("blocking:false").Should().HaveCount(1);
+        page.ConsoleThreads("after:true").Should().HaveCount(1);
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ContinueDynamicImport", "16.2.1.9")]
+    public void A_failed_fetch_rejects_every_importer_waiting_for_it()
+    {
+        using var page = new Page();
+        page.Run("""
+            import('./shared.mjs').then(function () { log('first:ok'); }, function (e) { log('first:' + e.name); });
+            import('./shared.mjs').then(function () { log('second:ok'); }, function (e) { log('second:' + e.name); });
+            insert('importer.mjs', undefined, 'module');
+            """);
+        page.Release("importer.mjs", "import './shared.mjs'; log('importer:ran');");
+        page.Session.PumpFrame(16);
+        page.Fetching("shared.mjs").Should().BeTrue();
+        page.Log.Should().BeEmpty();
+
+        page.Fail("shared.mjs");
+        page.PumpUntil(() => page.Log.Length == 3);
+
+        page.Log.Should().BeEquivalentTo("first:TypeError", "second:TypeError", "error:importer.mjs");
     }
 
     [SpecFact]
@@ -326,7 +380,23 @@ public sealed class InsertedScriptTaskTests
             [.. _console.Where(entry => entry.Message == message).Select(static entry => entry.Thread)];
 
         /// <summary>Completes the fetch of <paramref name="name"/> on the calling thread.</summary>
-        public void Release(string name, string source) => Gate(Base + name).SetResult(new ScriptSource(source, false));
+        public void Release(string name, string source) =>
+            Release(name, source, Path.GetExtension(name) switch
+            {
+                ".css" => "text/css",
+                ".json" => "application/json",
+                _ => "text/javascript",
+            });
+
+        /// <summary>Completes the fetch of <paramref name="name"/> with a response of MIME type <paramref name="mimeType"/>.</summary>
+        public void Release(string name, string source, string mimeType) =>
+            Gate(Base + name).SetResult(new ScriptSource(source, false, mimeType));
+
+        /// <summary>Fails the fetch of <paramref name="name"/>.</summary>
+        public void Fail(string name) => Gate(Base + name).SetResult(null);
+
+        /// <summary>True once the page has started fetching <paramref name="name"/>.</summary>
+        public bool Fetching(string name) => _fetches.ContainsKey(Base + name);
 
         private TaskCompletionSource<ScriptSource?> Gate(string url) => _fetches.GetOrAdd(url, static _ => new());
 

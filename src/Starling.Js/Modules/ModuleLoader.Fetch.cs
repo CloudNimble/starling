@@ -476,7 +476,7 @@ public sealed partial class ModuleLoader
         }
 
         var cache = _runtime.SourceCache;
-        var source = await _host.FetchSourceAsync(key.Url, cancellationToken).ConfigureAwait(false);
+        var source = await _host.FetchSourceAsync(key.Url, key.Type, cancellationToken).ConfigureAwait(false);
         if (source is null)
         {
             return new ModuleContent.Unavailable();

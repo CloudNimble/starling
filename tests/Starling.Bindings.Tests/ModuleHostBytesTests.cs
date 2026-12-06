@@ -38,7 +38,7 @@ public sealed class ModuleHostBytesTests
         var runtime = new JsRuntime();
         using var http = new StarlingHttpClient();
         var documentUrl = UrlParser.Parse(server.BaseUrl + "/index.html").Value;
-        var host = new StarlingModuleHost(documentUrl, (url, _) =>
+        var host = new StarlingModuleHost(documentUrl, (url, _, _) =>
             Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http, () => Client(documentUrl));
 
         await Task.Run(() => new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js"));
@@ -96,7 +96,7 @@ public sealed class ModuleHostBytesTests
     private static StarlingModuleHost NewHost(StarlingHttpClient http, string baseUrl)
     {
         var documentUrl = UrlParser.Parse(baseUrl + "/").Value;
-        return new(documentUrl, (_, _) => Task.FromResult<string?>(null), http, () => Client(documentUrl));
+        return new(documentUrl, (_, _, _) => Task.FromResult<string?>(null), http, () => Client(documentUrl));
     }
 
     private static Starling.Net.FetchClient Client(global::Starling.Url.Url documentUrl) =>

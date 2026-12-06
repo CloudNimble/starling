@@ -399,7 +399,7 @@ public sealed class ImportMapTests
         {
             var key = url.ToString();
             Fetched.Add(key);
-            return Task.FromResult(Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false) : null);
+            return Task.FromResult(Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false, "text/javascript") : null);
         }
     }
 }
