@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.ExceptionServices;
 using Starling.Bindings.Backend;
+using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
@@ -91,6 +92,39 @@ internal sealed class DedicatedWorkerScope
         };
         // Violation events fire only in windows.
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
+
+        // The fetch and the compile run while the thread installs the realm.
+        // Neither reads the realm.
+        var kind = start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
+        _scriptFetch = WorkerScriptFetch.FetchAsync(
+            owner.Http, start.ScriptUrl, start.ScriptBlob, start.ClientUrl, start.ClientOrigin, start.CreatorPolicies, start.CreatorLocalFiles,
+            kind, thread.Termination);
+        _scriptCompile = _scriptFetch.ContinueWith(
+            fetched => CompileFetched(fetched, start, thread.Termination),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private readonly Task<Result<WorkerScript, string>> _scriptFetch;
+
+    /// <summary>The worker script's compile, or null for a module worker or a failed fetch.</summary>
+    private readonly Task<PendingCompile<Chunk>?> _scriptCompile;
+
+    private static PendingCompile<Chunk>? CompileFetched(Task<Result<WorkerScript, string>> fetched, WorkerStart start, CancellationToken termination)
+    {
+        if (!fetched.IsCompletedSuccessfully || fetched.Result is not { IsOk: true } ok)
+        {
+            return null;
+        }
+
+        if (start.IsModule)
+        {
+            BackgroundCompile.ParseModule(start.SourceCache, ok.Value.Source, termination);
+            return null;
+        }
+
+        return BackgroundCompile.Script(start.SourceCache, ok.Value.Source, ok.Value.Url.ToString(), termination);
     }
 
     public JsRealm Realm { get; }
@@ -123,11 +157,7 @@ internal sealed class DedicatedWorkerScope
     /// ends the worker.</summary>
     public void Boot()
     {
-        var kind = _start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        var fetched = WorkerScriptFetch.FetchAsync(
-                _owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, _start.CreatorPolicies, _start.CreatorLocalFiles,
-                kind, _thread.Termination)
-            .GetAwaiter().GetResult();
+        var fetched = _scriptFetch.GetAwaiter().GetResult();
         if (fetched.IsErr)
         {
             // The local file guard has already logged its own refusal.
@@ -157,7 +187,7 @@ internal sealed class DedicatedWorkerScope
         }
         else
         {
-            RunClassic(script.Source, _url.ToString(), rethrow: false);
+            RunClassic(script.Source, _url.ToString(), rethrow: false, _scriptCompile.GetAwaiter().GetResult());
         }
     }
 
@@ -367,13 +397,15 @@ internal sealed class DedicatedWorkerScope
 
     /// <summary>HTML "run a classic script". With <paramref name="rethrow"/>,
     /// an exception propagates to the caller; otherwise it is reported.</summary>
-    private void RunClassic(string source, string label, bool rethrow)
+    private void RunClassic(string source, string label, bool rethrow, PendingCompile<Chunk>? compile = null)
     {
         var realm = Realm;
         Chunk chunk;
         try
         {
-            chunk = JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
+            chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                ? compile.Take()
+                : JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
         }
         catch (JsParseException ex)
         {
