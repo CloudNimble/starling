@@ -204,6 +204,59 @@ public sealed class AnimationFrameTests
     }
 
     [SpecFact]
+    [Spec("css-animations-2", "https://drafts.csswg.org/css-animations-2/#event-dispatch", "4.2")]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section", "4.4.11")]
+    [DataRow("element removed", "a.remove()", "cancel animationcancel:w:0.25")]
+    [DataRow("display none", "a.style.display = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("parent display none", "document.body.style.display = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("animation-name changed", "a.style.animationName = 'h'", "cancel animationcancel:w:0.25 animationstart:h:0")]
+    [DataRow("animation-name removed", "a.style.animation = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("Animation.cancel()", "a.getAnimations()[0].cancel()", "cancel animationcancel:w:0.25")]
+    [DataRow("cancelled in its delay", "a.style.animationDelay = '1s'; a.getAnimations()[0].cancel()", "cancel animationcancel:w:0")]
+    public async Task An_animation_that_stops_before_it_finishes_fires_animationcancel(string trigger, string stop, string expected)
+    {
+        _ = trigger;
+        using var files = new Pages();
+        var url = files.Write("cancel.html", $$"""
+            <style>
+            body { margin: 0 } div { width: 30px; height: 20px; background-color: #208040 }
+            @keyframes w { to { width: 100px } } @keyframes h { to { height: 40px } }
+            #a { animation: w 1s linear }
+            </style>
+            <div id=a></div>
+            <script>
+            var log = [];
+            var a = document.getElementById('a');
+            var record = function (e) { log.push(e.type + ':' + e.animationName + ':' + Math.round(e.elapsedTime * 1000) / 1000); document.title = log.join(' '); };
+            a.addEventListener('animationcancel', record);
+            a.addEventListener('animationend', record);
+            document.addEventListener('click', function () {
+              log = [];
+              var animation = a.getAnimations()[0];
+              animation.addEventListener('cancel', function () { log.push('cancel'); document.title = log.join(' '); });
+              a.addEventListener('animationstart', record);
+              {{stop}};
+            });
+            </script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        await live.AdvanceAsync(250);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(1, 1);
+        await live.AdvanceAsync(300);
+        await live.AdvanceAsync(350);
+        using (await live.RenderAsync())
+        {
+        }
+
+        (await live.GetStateAsync()).Title.Should().Be(expected);
+    }
+
+    [SpecFact]
     [Spec("cssom-view-1", "https://www.w3.org/TR/cssom-view-1/#dom-element-scrolltop", "7")]
     public async Task A_scroll_between_frames_paints_as_a_render_from_scratch()
     {
