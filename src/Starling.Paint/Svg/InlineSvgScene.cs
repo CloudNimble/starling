@@ -233,8 +233,9 @@ public sealed class InlineSvgScene
             style?.EvenOdd == true, style?.StrokeWidth ?? 1f);
     }
 
-    // [Spec] SVG 2 §8.2: the CTM ends in the space the nearest viewport
-    // element is placed in, so it includes that element's own placement.
+    // [Spec] SVG 2 §4.4.2 getCTM: the matrix ends in the space of the
+    // closest ancestor viewport element, including that ancestor's own
+    // transform, so its placement in its parent counts too.
     private static Matrix3x2 ToNearestViewport(SvgImage image, XElement xml, Matrix3x2 toViewport, float width, float height)
     {
         var viewport = xml.Parent;
