@@ -46,8 +46,10 @@ public sealed class AnimationCompositor
     /// property values overlay the static cascade. Returns
     /// <paramref name="staticStyle"/> unchanged when no animation /
     /// transition is in flight for <paramref name="element"/>.
+    /// <paramref name="parentFrame"/>, when given, is the parent's style for
+    /// this frame, whose animated font the element's font-relative values follow.
     /// </summary>
-    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs)
+    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs, ComputedStyle? parentFrame = null)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(staticStyle);
@@ -88,7 +90,7 @@ public sealed class AnimationCompositor
 
         // 3. Overlay the animation and transition samples. A transition
         //    applies at the transition origin and wins (§3.2).
-        return Overlay(element, staticStyle);
+        return Overlay(element, parentFrame is null ? staticStyle : FontFrame.FollowParent(staticStyle, parentFrame));
     }
 
 
@@ -119,37 +121,39 @@ public sealed class AnimationCompositor
         Dictionary<PropertyId, CssValue>? overrides = null;
         var resolver = new KeyframeValueResolver(element, baseStyle);
         var animated = _animations.ActiveProperties(element);
+        var transitioned = _transitions.ActiveProperties(element);
 
-        // The font size samples first, so font-relative lengths in the other
-        // keyframes resolve against the font this frame paints with.
-        if (animated.Contains(PropertyId.FontSize))
+        // The font samples first, so the element's font-relative lengths,
+        // static or in keyframes, resolve against the font this frame paints with.
+        var fontSize = SampleFirst(element, PropertyId.FontSize, baseStyle, resolver, animated, transitioned);
+        CssResolutionContext? lengthContext = null;
+        if (fontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
         {
-            resolver.Property = PropertyId.FontSize;
-            if (_animations.GetEffective(element, PropertyId.FontSize, baseStyle.Get(PropertyId.FontSize), resolver.Resolve) is { } fontSize)
-            {
-                (overrides ??= new Dictionary<PropertyId, CssValue>())[PropertyId.FontSize] = fontSize;
-            }
-        }
-
-        if (_transitions.ActiveProperties(element).Contains(PropertyId.FontSize)
-            && _transitions.GetEffective(element, PropertyId.FontSize) is { } transitionedFontSize)
-        {
-            (overrides ??= new Dictionary<PropertyId, CssValue>())[PropertyId.FontSize] = transitionedFontSize;
-        }
-
-        var lengthContext = baseStyle.LengthContext;
-        if (overrides is not null && overrides.TryGetValue(PropertyId.FontSize, out var sampledFontSize)
-            && sampledFontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
-        {
-            lengthContext = WithFontSize(baseStyle, fontPx.Value);
+            overrides = [];
+            lengthContext = FontFrame.Resolve(baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides);
             resolver.LengthContext = lengthContext;
+        }
+
+        var lineHeight = SampleFirst(element, PropertyId.LineHeight, baseStyle, resolver, animated, transitioned);
+        if (lineHeight is not null)
+        {
+            overrides ??= [];
+            var fontPxValue = fontSize is CssLength { Unit: CssLengthUnit.Px } f ? f.Value : baseStyle.LengthContext.FontSizePx;
+            lengthContext = FontFrame.Resolve(baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides);
+            overrides[PropertyId.LineHeight] = lineHeight;
+            resolver.LengthContext = lengthContext;
+        }
+
+        if (fontSize is not null)
+        {
+            (overrides ??= [])[PropertyId.FontSize] = fontSize;
         }
 
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var prop in animated)
         {
-            if (prop == PropertyId.FontSize)
+            if (prop is PropertyId.FontSize or PropertyId.LineHeight)
             {
                 continue;
             }
@@ -166,8 +170,13 @@ public sealed class AnimationCompositor
             (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = animVal;
         }
 
-        foreach (var prop in _transitions.ActiveProperties(element))
+        foreach (var prop in transitioned)
         {
+            if (prop is PropertyId.FontSize or PropertyId.LineHeight)
+            {
+                continue;
+            }
+
             var transVal = _transitions.GetEffective(element, prop);
             if (transVal is null)
             {
@@ -182,35 +191,27 @@ public sealed class AnimationCompositor
             return baseStyle;
         }
 
-        return lengthContext.Equals(baseStyle.LengthContext)
-            ? baseStyle.WithOverrides(overrides)
-            : baseStyle.WithAnimatedFont(overrides, lengthContext);
+        return lengthContext is { } context
+            ? baseStyle.WithFrameFont(overrides, context, baseStyle.FontSizeContext)
+            : baseStyle.WithOverrides(overrides);
     }
 
-    /// <summary>
-    /// <paramref name="style"/>'s length context for a font of
-    /// <paramref name="fontPx"/>. The font metrics scale with the size, and
-    /// so does a line height given as a number or <c>normal</c>.
-    /// </summary>
-    private static CssResolutionContext WithFontSize(ComputedStyle style, double fontPx)
+    /// <summary>The frame's value of <paramref name="property"/>: a transition wins over an animation; null when neither runs.</summary>
+    private CssValue? SampleFirst(Element element, PropertyId property, ComputedStyle baseStyle, KeyframeValueResolver resolver,
+        IEnumerable<PropertyId> animated, IEnumerable<PropertyId> transitioned)
     {
-        var context = style.LengthContext;
-        if (context.FontSizePx <= 0 || fontPx == context.FontSizePx)
+        if (transitioned.Contains(property) && _transitions.GetEffective(element, property) is { } transitionedValue)
         {
-            return context;
+            return transitionedValue;
         }
 
-        var scale = fontPx / context.FontSizePx;
-        var lineHeightScales = style.Get(PropertyId.LineHeight) is CssNumber or CssKeyword;
-        return context with
+        if (!animated.Contains(property))
         {
-            FontSizePx = fontPx,
-            XHeightPx = context.XHeightPx * scale,
-            CapHeightPx = context.CapHeightPx * scale,
-            ZeroAdvancePx = context.ZeroAdvancePx * scale,
-            IcAdvancePx = context.IcAdvancePx * scale,
-            LineHeightPx = lineHeightScales ? context.LineHeightPx * scale : context.LineHeightPx,
-        };
+            return null;
+        }
+
+        resolver.Property = property;
+        return _animations.GetEffective(element, property, baseStyle.Get(property), resolver.Resolve);
     }
 
     /// <summary>

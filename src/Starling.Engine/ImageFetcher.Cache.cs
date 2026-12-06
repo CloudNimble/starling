@@ -14,7 +14,7 @@ internal sealed partial class ImageFetcher
     // because a display list may still draw them. A canvas object that keeps
     // an image, such as an ImageBitmap or pattern, holds a lease on the same
     // charge, which then lasts until that holder lets go too.
-    private readonly ConcurrentDictionary<DecodedImage, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<ImageSource, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
     private readonly Lock _cacheLock = new();
     private long _useClock;
 
@@ -22,9 +22,9 @@ internal sealed partial class ImageFetcher
     // the last sweep counts as in use.
     private long _cssEpoch;
 
-    private sealed class CacheEntry(DecodedImage image, PixelLease lease)
+    private sealed class CacheEntry(ImageSource image, PixelLease lease)
     {
-        public DecodedImage Image { get; } = image;
+        public ImageSource Image { get; } = image;
 
         public PixelLease Lease { get; } = lease;
 
@@ -43,9 +43,12 @@ internal sealed partial class ImageFetcher
 
     // Charges a new image to the budget. The budget asks Reclaim for room when
     // it does not fit. False when it still does not fit.
-    private bool Admit(DecodedImage image, long bytes)
+    private bool Admit(ImageSource image, long bytes)
     {
-        if (Pixels.TryLease(image, bytes) is not { } lease)
+        // A vector image is charged for its raster at the default size, the
+        // same pixels an uncropped ImageBitmap of it shares.
+        var pixels = image is VectorImage vector ? vector.PixelsAtConcreteSize(300, 150) : image;
+        if (Pixels.TryLease(pixels, bytes) is not { } lease)
         {
             return false;
         }
@@ -72,7 +75,7 @@ internal sealed partial class ImageFetcher
         }
     }
 
-    private void Touch(DecodedImage image, bool fromCss)
+    private void Touch(ImageSource image, bool fromCss)
     {
         if (_entries.TryGetValue(image, out var entry))
         {
@@ -88,7 +91,7 @@ internal sealed partial class ImageFetcher
         }
     }
 
-    private void Claim(DecodedImage image, Element element)
+    private void Claim(ImageSource image, Element element)
     {
         if (_entries.TryGetValue(image, out var entry))
         {
@@ -103,7 +106,7 @@ internal sealed partial class ImageFetcher
     }
 
     // A CSS image now waits under its url() text for layout to resolve it.
-    private void Settle(DecodedImage image)
+    private void Settle(ImageSource image)
     {
         if (_entries.TryGetValue(image, out var entry))
         {
@@ -114,7 +117,7 @@ internal sealed partial class ImageFetcher
         }
     }
 
-    private void Pin(DecodedImage image)
+    private void Pin(ImageSource image)
     {
         if (_entries.TryGetValue(image, out var entry))
         {

@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Transforms;
 using Starling.Layout;
+using Starling.Layout.Compositor;
 
 namespace Starling.Paint.DisplayList;
 
-/// <summary>A plane of a 3D rendering context: its map into the context's parent space and its extent.</summary>
-internal readonly record struct DepthPlane(TransformMatrix Matrix, Rect Bounds);
+/// <summary>
+/// A plane of a 3D rendering context: its map into the context's parent
+/// space, its extent, and the half-planes of its own coordinates that the
+/// overflow clips of the boxes it takes part through leave visible.
+/// </summary>
+internal readonly record struct DepthPlane(TransformMatrix Matrix, Rect Bounds, IReadOnlyList<PlaneHalfSpace> Clips);
 
 /// <summary>A piece of plane <see cref="Plane"/> to paint; a null clip paints the whole plane.</summary>
 internal readonly record struct PlaneFragment(int Plane, PlaneClip? Clip);
@@ -42,6 +47,11 @@ internal static class PlaneDepthSorter
                 new(b.X, b.Bottom, PlaneEdge.Boundary),
             ];
             var visible = ClipInFront(quad, plane.Matrix);
+            foreach (var clip in plane.Clips)
+            {
+                visible = ClipTo(visible, clip);
+            }
+
             if (visible.Count >= 3)
             {
                 polygons.Add(new Polygon(i, visible, Whole: ReferenceEquals(visible, quad)));
@@ -128,6 +138,42 @@ internal static class PlaneDepthSorter
             {
                 // Leaving the visible side, the new edge runs along the near clip.
                 result.Add(Lerp(a, b, ga / (ga - gb), ga > 0 ? PlaneEdge.Boundary : a.EdgeToNext));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>The part of <paramref name="polygon"/> inside <paramref name="clip"/>; the polygon itself when wholly inside.</summary>
+    private static List<PlaneClipVertex> ClipTo(List<PlaneClipVertex> polygon, PlaneHalfSpace clip)
+    {
+        var allInside = true;
+        foreach (var vertex in polygon)
+        {
+            allInside &= clip.Evaluate(vertex.X, vertex.Y) >= 0;
+        }
+
+        if (allInside)
+        {
+            return polygon;
+        }
+
+        var result = new List<PlaneClipVertex>(polygon.Count + 1);
+        for (var i = 0; i < polygon.Count; i++)
+        {
+            var a = polygon[i];
+            var b = polygon[(i + 1) % polygon.Count];
+            var ga = clip.Evaluate(a.X, a.Y);
+            var gb = clip.Evaluate(b.X, b.Y);
+            if (ga >= 0)
+            {
+                result.Add(a);
+            }
+
+            if ((ga >= 0) != (gb >= 0))
+            {
+                // Leaving the inside, the new edge runs along the clip.
+                result.Add(Lerp(a, b, ga / (ga - gb), ga >= 0 ? PlaneEdge.Boundary : a.EdgeToNext));
             }
         }
 

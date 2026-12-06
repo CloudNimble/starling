@@ -469,7 +469,7 @@ public sealed class ObjectFitTransformOriginTests
         {
             var decoded = DecodedImage.CreatePooled(
                 image.Width, image.Height, span => image.CopyPixelDataTo(span));
-            _byElement[element] = new ResolvedImage(image.Width, image.Height, decoded);
+            _byElement[element] = new ResolvedImage(NaturalSize.Of(image.Width, image.Height), decoded);
         }
 
         public bool TryResolve(Element element, out ResolvedImage image)

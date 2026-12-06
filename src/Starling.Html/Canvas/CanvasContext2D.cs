@@ -341,7 +341,8 @@ public abstract class CanvasContext2D
         };
         // The source pixels never change, so the pattern shares them. Pixels
         // another holder pays for are not charged again.
-        var lease = Host.Pixels.TryLease(source.Image, ImageBitmap.BytesOf(source.Image));
+        var pixels = source.Image.PixelsAtConcreteSize(BitmapWidth, BitmapHeight);
+        var lease = Host.Pixels.TryLease(pixels, ImageBitmap.BytesOf(pixels));
         return lease is null ? null : new CanvasPattern(lease, repeatX, repeatY, source.OriginClean);
     }
 
@@ -517,7 +518,7 @@ public abstract class CanvasContext2D
             return;
         }
 
-        var (width, height) = (source.Image.IntrinsicWidth, source.Image.IntrinsicHeight);
+        var (width, height) = source.Image.ConcreteSize(BitmapWidth, BitmapHeight);
         DrawImageRect(source, new CanvasRect(0, 0, width, height), new CanvasRect(dx, dy, width, height));
     }
 
@@ -528,7 +529,8 @@ public abstract class CanvasContext2D
             return;
         }
 
-        DrawImageRect(source, new CanvasRect(0, 0, source.Image.IntrinsicWidth, source.Image.IntrinsicHeight), new CanvasRect(dx, dy, dw, dh));
+        var (width, height) = source.Image.ConcreteSize(BitmapWidth, BitmapHeight);
+        DrawImageRect(source, new CanvasRect(0, 0, width, height), new CanvasRect(dx, dy, dw, dh));
     }
 
     public void DrawImage(CanvasSource image, double sx, double sy, double sw, double sh, double dx, double dy, double dw, double dh)
@@ -921,7 +923,17 @@ public abstract class CanvasContext2D
 
     private void DrawImageRect(CanvasImage source, CanvasRect from, CanvasRect to)
     {
-        if (CanvasSources.Clip(source.Image, from, to) is not var (clippedFrom, clippedTo))
+        if (from.Width == 0 || from.Height == 0)
+        {
+            return;
+        }
+
+        var image = source.Image switch
+        {
+            VectorImage vector => RasterizeFor(vector, ref from, to),
+            var raster => (DecodedImage)raster,
+        };
+        if (CanvasSources.Clip(image, from, to) is not var (clippedFrom, clippedTo))
         {
             return;
         }
@@ -932,8 +944,35 @@ public abstract class CanvasContext2D
             return;
         }
 
-        surface.DrawImage(source.Image, clippedFrom, clippedTo, DrawState());
+        surface.DrawImage(image, clippedFrom, clippedTo, DrawState());
         Changed();
+    }
+
+    /// <summary>
+    /// HTML §4.12.5.1.15: an image without natural dimensions takes its
+    /// concrete size in the canvas's size. Draws <paramref name="vector"/> so
+    /// that a source pixel covers at least one bitmap pixel of the
+    /// destination, and maps <paramref name="from"/> onto that raster.
+    /// </summary>
+    private DecodedImage RasterizeFor(VectorImage vector, ref CanvasRect from, CanvasRect to)
+    {
+        var (width, height) = vector.ConcreteSize(BitmapWidth, BitmapHeight);
+        var m = _state.Transform;
+        var transformScale = Math.Max(Math.Sqrt((m.A * m.A) + (m.B * m.B)), Math.Sqrt((m.C * m.C) + (m.D * m.D)));
+        var scale = Math.Max(Math.Abs(to.Width / from.Width), Math.Abs(to.Height / from.Height)) * transformScale;
+        if (!double.IsFinite(scale) || scale <= 0)
+        {
+            scale = 1;
+        }
+
+        var raster = vector.Rasterize(
+            Math.Max(1, (int)Math.Min(int.MaxValue, Math.Ceiling(width * scale))),
+            Math.Max(1, (int)Math.Min(int.MaxValue, Math.Ceiling(height * scale))),
+            (float)scale);
+        var unitX = raster.Width / width;
+        var unitY = raster.Height / height;
+        from = new CanvasRect(from.X * unitX, from.Y * unitY, from.Width * unitX, from.Height * unitY);
+        return raster;
     }
 
     // HTML §4.12.5.1.10 "text preparation": ASCII whitespace becomes spaces.

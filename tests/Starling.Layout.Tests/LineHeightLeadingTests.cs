@@ -179,7 +179,7 @@ public sealed class LineHeightLeadingTests
     {
         public bool TryResolve(Element element, out ResolvedImage image)
         {
-            image = new ResolvedImage(30, 30, DecodedImage.CreatePooled(30, 30, span => span.Fill(0xff)));
+            image = new ResolvedImage(NaturalSize.Of(30, 30), DecodedImage.CreatePooled(30, 30, span => span.Fill(0xff)));
             return true;
         }
     }
