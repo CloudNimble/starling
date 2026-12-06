@@ -213,10 +213,20 @@ internal sealed class InlineLayout
                     var start = metrics.Padding.Left + metrics.Border.Left;
                     cursorX += start;
                     pendingStartEdge += start;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right);
+                    }
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    cursorX += metrics.Padding.Right + metrics.Border.Right;
+                    var end = metrics.Padding.Right + metrics.Border.Right;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                    }
+
+                    cursorX += end;
                     edge.Box.EndEdgeX = cursorX;
                     endEdges.Add((edge.Box, fragments.Count));
                 }
@@ -243,6 +253,7 @@ internal sealed class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case AtomicRun atomic:
                     LayoutAtomic(atomic.Box, availableWidth, lineHeight,
@@ -253,6 +264,7 @@ internal sealed class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case LineBreakRun:
                     // <br>: a forced line break. Close the current line and
@@ -261,6 +273,7 @@ internal sealed class InlineLayout
                     cursorX = LineLeft;
                     firstLine = false;
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
             }
 
@@ -359,6 +372,7 @@ internal sealed class InlineLayout
                 cursorX = LineLeft;
                 firstLine = false;
                 pendingStartEdge = 0;
+                _lineStates.Peek().PlaceContent();
                 openWords = null;
             }
 
@@ -486,6 +500,7 @@ internal sealed class InlineLayout
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
             cursorX += spaceWidth;
             pendingStartEdge = 0;
+            _lineStates.Peek().PlaceContent();
             return;
         }
 
@@ -545,6 +560,7 @@ internal sealed class InlineLayout
         }
 
         pendingStartEdge = 0;
+        _lineStates.Peek().PlaceContent();
         if (ws.Wrap && breakMode != BreakMode.None && width > LineRight - LineLeft && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
@@ -1959,6 +1975,40 @@ internal sealed class InlineLayout
 
         public double Right { get; private set; } = width;
 
+        /// <summary>
+        /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start
+        /// edges of open cloned boxes that begin the current line, and the end
+        /// edges every line of an open cloned box keeps room for.
+        /// </summary>
+        public double CloneStart { get; private set; }
+
+        public double CloneEnd { get; private set; }
+
+        // The start edges of open cloned boxes, and the part of them placed
+        // since the last word, which moves with that word when it wraps.
+        private double _openCloneStart;
+        private double _pendingCloneStart;
+
+        public void OpenClone(double start, double end)
+        {
+            _openCloneStart += start;
+            _pendingCloneStart += start;
+            CloneEnd += end;
+        }
+
+        public void CloseClone(double start, double end)
+        {
+            _openCloneStart -= start;
+            _pendingCloneStart = Math.Max(0, _pendingCloneStart - start);
+            CloneEnd -= end;
+        }
+
+        /// <summary>Content was placed: the open start edges stay on this line.</summary>
+        public void PlaceContent() => _pendingCloneStart = 0;
+
+        /// <summary>A new line starts with the edges of the cloned boxes still open.</summary>
+        public void StartLine() => CloneStart = _openCloneStart - _pendingCloneStart;
+
         /// <summary>Floats that did not fit on the current line. They go
         /// below it (CSS 2.2 §9.5.1).</summary>
         public List<Box.Box> PendingFloats { get; } = [];
@@ -1986,9 +2036,9 @@ internal sealed class InlineLayout
         }
     }
 
-    private double LineLeft => _lineStates.Peek().Left;
+    private double LineLeft => _lineStates.Peek() is var line ? line.Left + line.CloneStart : 0;
 
-    private double LineRight => _lineStates.Peek().Right;
+    private double LineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
 
     /// <summary>
     /// CSS 2.2 §9.5: moves an empty line down past floats until content
@@ -2118,6 +2168,7 @@ internal sealed class InlineLayout
         currentLineHeight = nextLineHeight;
         line.PlacePendingFloats(cursorY);
         line.FitEdges(cursorY);
+        line.StartLine();
     }
 
     /// <summary>The index of the line that holds content at <paramref name="y"/>.</summary>

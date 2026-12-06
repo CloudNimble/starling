@@ -339,4 +339,7 @@ public enum PropertyId
     BorderImageWidth,
     BorderImageOutset,
     BorderImageRepeat,
+
+    // CSS Break 3 §5.4: box-decoration-break.
+    BoxDecorationBreak,
 }

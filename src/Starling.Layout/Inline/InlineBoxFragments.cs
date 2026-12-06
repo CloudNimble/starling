@@ -23,10 +23,10 @@ public static class InlineBoxFragments
     /// Appends one fragment per line that holds text of <paramref name="box"/>
     /// or of the <c>display:inline</c> boxes inside it, in line order. Each
     /// surrounds the box's content area on that line (CSS 2.1 §10.6.1) with its
-    /// block-axis padding and border; only the first fragment has the start
-    /// edge and only the last has the end edge (CSS Break 3 §5.4
-    /// <c>box-decoration-break: slice</c>). A line that holds only white space
-    /// before a break contributes nothing.
+    /// block-axis padding and border. With <c>box-decoration-break: slice</c>
+    /// only the first fragment has the start edge and only the last has the
+    /// end edge; with <c>clone</c> every fragment has both (CSS Break 3 §5.4).
+    /// A line that holds only white space before a break contributes nothing.
     /// </summary>
     public static void Collect(InlineBox box, InlineBoxMetrics metrics, List<InlineBoxFragment> fragments)
     {
@@ -39,17 +39,18 @@ public static class InlineBoxFragments
 
         var padding = metrics.Padding;
         var border = metrics.Border;
+        var clone = Clones(box);
         var top = padding.Top + border.Top;
         var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            var first = i == 0;
-            var last = i == lines.Count - 1;
+            var first = clone || i == 0;
+            var last = clone || i == lines.Count - 1;
 
             // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
             // removed, so a fragment the box continues past ends at its last ink.
-            var right = last ? line.Right : line.InkRight;
+            var right = i == lines.Count - 1 ? line.Right : line.InkRight;
             if (double.IsNegativeInfinity(right))
             {
                 continue;
@@ -134,6 +135,11 @@ public static class InlineBoxFragments
             }
         }
     }
+
+    /// <summary>True when every line fragment of <paramref name="box"/> has its
+    /// own start and end edges (CSS Break 3 §5.4 <c>box-decoration-break: clone</c>).</summary>
+    public static bool Clones(InlineBox box)
+        => box.Style?.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
 
     private static bool IsFlowInline(InlineBox box) =>
         box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" } && !Block.BlockLayout.IsOutOfFlow(box.Style);
