@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Properties;
+using Starling.Css.PropertiesValues;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 
@@ -21,15 +22,42 @@ public static class Interpolator
     public static CssValue Interpolate(AnimatedProperty property, CssValue from, CssValue to, double progress)
         => property is AnimatedProperty.Standard standard
             ? Interpolate(standard.Id, from, to, progress)
-            : Discrete(from, to, progress);
+            : InterpolateCustom(from, to, progress);
 
     /// <summary><see cref="Add(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
     public static CssValue Add(AnimatedProperty property, CssValue underlying, CssValue value)
-        => property is AnimatedProperty.Standard standard ? Add(standard.Id, underlying, value) : value;
+        => property is AnimatedProperty.Standard standard ? Add(standard.Id, underlying, value) : AddCustom(underlying, value, accumulate: false);
 
     /// <summary><see cref="Accumulate(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
     public static CssValue Accumulate(AnimatedProperty property, CssValue underlying, CssValue value)
-        => property is AnimatedProperty.Standard standard ? Accumulate(standard.Id, underlying, value) : value;
+        => property is AnimatedProperty.Standard standard ? Accumulate(standard.Id, underlying, value) : AddCustom(underlying, value, accumulate: true);
+
+    // CSS Properties and Values API 1 §2.6: a registered property
+    // interpolates by its syntax; any other custom property, or a pair the
+    // syntax cannot combine, is discrete.
+    // At progress 0 and 1 the result is the endpoint itself, which keeps the
+    // color of a transparent endpoint that premultiplied interpolation drops.
+    private static CssValue InterpolateCustom(CssValue from, CssValue to, double progress)
+    {
+        if (from is not RegisteredPropertyValue a || to is not RegisteredPropertyValue b || !ReferenceEquals(a.Syntax, b.Syntax)
+            || a.Syntax.Interpolate(a.Tokens, b.Tokens, progress) is not { } tokens)
+        {
+            return Discrete(from, to, progress);
+        }
+
+        return progress switch
+        {
+            0 => from,
+            1 => to,
+            _ => new RegisteredPropertyValue(tokens, a.Syntax),
+        };
+    }
+
+    private static CssValue AddCustom(CssValue underlying, CssValue value, bool accumulate)
+        => underlying is RegisteredPropertyValue a && value is RegisteredPropertyValue b && ReferenceEquals(a.Syntax, b.Syntax)
+            && a.Syntax.Add(a.Tokens, b.Tokens, accumulate) is { } tokens
+                ? new RegisteredPropertyValue(tokens, a.Syntax)
+                : value;
 
     /// <summary>
     /// Returns the interpolated value of <paramref name="from"/> /
@@ -214,6 +242,13 @@ public static class Interpolator
         return false;
     }
 
+    /// <summary>The per-channel sum of two colors, clamped (CSS Values 4 §5.2).</summary>
+    internal static CssColor AddColors(CssColor x, CssColor y) => new(
+        (byte)Math.Min(255, x.R + y.R),
+        (byte)Math.Min(255, x.G + y.G),
+        (byte)Math.Min(255, x.B + y.B),
+        (byte)Math.Min(255, x.A + y.A));
+
     private static CssValue? Sum(CssValue a, CssValue b) => (a, b) switch
     {
         (CssNumber x, CssNumber y) => new CssNumber(x.Value + y.Value),
@@ -221,11 +256,7 @@ public static class Interpolator
         (CssLength x, CssLength y) when x.Unit == y.Unit => new CssLength(x.Value + y.Value, x.Unit),
         (CssLength x, CssLength y) when TryToPx(x, out var xp) && TryToPx(y, out var yp) => new CssLength(xp + yp, CssLengthUnit.Px),
         (CssAngle x, CssAngle y) => new CssAngle(x.InDegrees + y.InDegrees, CssAngleUnit.Degrees),
-        (CssColor x, CssColor y) => new CssColor(
-            (byte)Math.Min(255, x.R + y.R),
-            (byte)Math.Min(255, x.G + y.G),
-            (byte)Math.Min(255, x.B + y.B),
-            (byte)Math.Min(255, x.A + y.A)),
+        (CssColor x, CssColor y) => AddColors(x, y),
         _ => null,
     };
 
@@ -283,7 +314,7 @@ public static class Interpolator
     private static CssValue Discrete(CssValue from, CssValue to, double progress)
         => progress < 0.5 ? from : to;
 
-    private static CssColor InterpolateColor(CssColor a, CssColor b, double p)
+    internal static CssColor InterpolateColor(CssColor a, CssColor b, double p)
     {
         // Spec (CSS Color 4 §12): interpolation happens in the colour space
         // specified by `color-interpolation-method`, defaulting to sRGB.

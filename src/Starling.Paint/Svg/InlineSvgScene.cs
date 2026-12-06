@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using SixLabors.ImageSharp;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml.Linq;
@@ -96,8 +97,21 @@ public sealed class InlineSvgScene
     {
         ArgumentNullException.ThrowIfNull(svg);
         ArgumentNullException.ThrowIfNull(styleOf);
+        Node node;
         _styleOf = styleOf;
-        var changed = SyncElement(svg, styleOf, parentStyle: null, out var node);
+        _images.TryGetValue(svg, out var existing);
+        var change = _change = new Change(existing);
+        bool changed;
+        try
+        {
+            changed = SyncElement(svg, styleOf, parentStyle: null, out var synced);
+            node = synced;
+        }
+        finally
+        {
+            _change = null;
+        }
+
         if (changed)
         {
             _version++;
@@ -113,9 +127,13 @@ public sealed class InlineSvgScene
             servers.Owner = image;
             _images.AddOrUpdate(svg, image);
         }
-        else if (changed || (image.ReachesOtherSvgs && image.SceneVersion != _version) || !Equals(image.CurrentColor, color))
+        else if (changed)
         {
-            image.Refresh(color, _version);
+            image.Refresh(color, _version, change.Region());
+        }
+        else if ((image.ReachesOtherSvgs && image.SceneVersion != _version) || !Equals(image.CurrentColor, color))
+        {
+            image.Refresh(color, _version, changed: null);
         }
 
         return image;
@@ -187,6 +205,14 @@ public sealed class InlineSvgScene
         return svg;
     }
 
+    // In user units; a percentage counts as 1.
+    private static float StrokeWidthOf(ComputedStyle style) => style.Get(PropertyId.StrokeWidth) switch
+    {
+        CssLength { Unit: CssLengthUnit.Px } length => (float)length.Value,
+        CssNumber number => (float)number.Value,
+        _ => 1f,
+    };
+
     private bool Rendered(XElement node)
     {
         for (var current = node; current is not null; current = current.Parent)
@@ -229,12 +255,7 @@ public sealed class InlineSvgScene
             PointerEvents: pointerEvents,
             HasFill: !IsKeyword(style.Get(PropertyId.Fill), "none"),
             HasStroke: !IsKeyword(style.Get(PropertyId.Stroke), "none"),
-            StrokeWidth: style.Get(PropertyId.StrokeWidth) switch
-            {
-                CssLength { Unit: CssLengthUnit.Px } length => (float)length.Value,
-                CssNumber number => (float)number.Value,
-                _ => 1f,
-            },
+            StrokeWidth: StrokeWidthOf(style),
             EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"));
     }
 
@@ -283,11 +304,18 @@ public sealed class InlineSvgScene
             xml.AddAnnotation(element);
             existing = new Node(xml, style);
             _nodes.AddOrUpdate(element, existing);
+            _change?.Full();
         }
 
         node = existing;
+        var before = node.Style;
         node.Style = style;
-        var changed = SyncAttributes(element, node.Xml, Declarations(element, style, parentStyle));
+        if ((element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var target])
+        {
+            _change?.Referenced.Add(target);
+        }
+
+        var changed = SyncAttributes(element, node.Xml, Declarations(element, style, parentStyle), before);
 
         var children = new List<XNode>();
         for (var child = element.FirstChild; child is not null; child = child.NextSibling)
@@ -306,6 +334,7 @@ public sealed class InlineSvgScene
                     if (xmlText.Value != text.Data)
                     {
                         xmlText.Value = text.Data;
+                        _change?.Full();
                         changed = true;
                     }
 
@@ -328,6 +357,7 @@ public sealed class InlineSvgScene
                 node.Xml.Add(child);
             }
 
+            _change?.Full();
             changed = true;
         }
 
@@ -352,7 +382,7 @@ public sealed class InlineSvgScene
 
     // A namespaced attribute keeps its local name: the decoder matches
     // attributes by local name, as xlink:href by href.
-    private static bool SyncAttributes(Element element, XElement xml, string? declarations)
+    private bool SyncAttributes(Element element, XElement xml, string? declarations, ComputedStyle before)
     {
         var wanted = new List<(string Name, string Value)>(element.Attributes.Count + 1);
         foreach (var attribute in element.Attributes)
@@ -389,6 +419,7 @@ public sealed class InlineSvgScene
             return false;
         }
 
+        _change?.Before(xml, StrokeWidthOf(before));
         xml.RemoveAttributes();
         foreach (var (name, value) in wanted)
         {
@@ -472,6 +503,8 @@ public sealed class InlineSvgScene
     private static bool IsKeyword(CssValue value, string name)
         => value is CssKeyword { Name: var keyword } && keyword.Equals(name, StringComparison.OrdinalIgnoreCase);
 
+    private Change? _change;
+
     private sealed class Node(XElement xml, ComputedStyle style)
     {
         public XElement Xml { get; } = xml;
@@ -481,6 +514,81 @@ public sealed class InlineSvgScene
 
     // The document-wide id map an image renders with. A hit outside the
     // image's own svg marks the image as one that other svgs can change.
+    // The change one Sync makes to an existing image: the shapes whose
+    // attributes changed with their bounds before, or a change that redraws
+    // everything.
+    private sealed class Change(SvgImage? image)
+    {
+        private static readonly HashSet<string> s_shapes = ["rect", "circle", "ellipse", "line", "path", "polygon", "polyline"];
+
+        private readonly List<(XElement Node, RectangleF Before, float Pad)> _shapes = [];
+        private bool _full = image is null;
+
+        /// <summary>Ids that an href in the synced svg points at.</summary>
+        public HashSet<string> Referenced { get; } = [];
+
+        public void Full() => _full = true;
+
+        public void Before(XElement node, float strokeWidth)
+        {
+            if (_full)
+            {
+                return;
+            }
+
+            var pad = PadFor(strokeWidth);
+            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node) || SvgImageDecoder.IsNonScalingStroke(node)
+                || SvgImageDecoder.RootBounds(image!, node, pad) is not { } before)
+            {
+                _full = true;
+                return;
+            }
+
+            _shapes.Add((node, before, pad));
+        }
+
+        /// <summary>The root user space region the change can touch, or null to redraw everything.</summary>
+        public RectangleF? Region()
+        {
+            if (_full)
+            {
+                return null;
+            }
+
+            var region = RectangleF.Empty;
+            foreach (var (node, before, pad) in _shapes)
+            {
+                if (Referenced.Count > 0 && node.AncestorsAndSelf().Any(e => e.Attribute("id") is { } id && Referenced.Contains(id.Value)))
+                {
+                    return null;
+                }
+
+                if (SvgImageDecoder.RootBounds(image!, node, MathF.Max(pad, PadFor(StrokeWidthAfter(node)))) is not { } after)
+                {
+                    return null;
+                }
+
+                region = Union(Union(region, before), after);
+            }
+
+            return region;
+        }
+
+        // A miter join reaches at most miterlimit (4 by default) half stroke widths out.
+        private static float PadFor(float strokeWidth) => 2f * strokeWidth + 1f;
+
+        private static float StrokeWidthAfter(XElement node)
+            => ElementOf(node) is { } element && For(element.OwnerDocument!)._nodes.TryGetValue(element, out var synced) ? StrokeWidthOf(synced.Style) : 1f;
+
+        // Content under defs, a paint server, clip path, mask, marker or symbol draws only where it is referenced.
+        private static bool InResource(XElement node)
+            => node.Ancestors().Any(a => a.Name.LocalName is "defs" or "clipPath" or "mask" or "marker" or "pattern" or "symbol"
+                or "linearGradient" or "radialGradient" or "filter");
+
+        private static RectangleF Union(RectangleF a, RectangleF b)
+            => a.IsEmpty ? b : b.IsEmpty ? a : RectangleF.Union(a, b);
+    }
+
     private sealed class Ids(InlineSvgScene scene, XElement root, bool paintServersOnly) : IReadOnlyDictionary<string, XElement>
     {
         public SvgImage? Owner { get; set; }

@@ -122,6 +122,7 @@ public static partial class SvgImageDecoder
         {
             DeviceWidth = width,
             DeviceHeight = height,
+            HostScale = scale,
         };
 
         var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };
@@ -237,6 +238,7 @@ public static partial class SvgImageDecoder
 
         ApplyPresentationAttributes(style, el);
         style.ApplyStyleString(Attr(el, "style"));
+        style.NonScalingStroke = IsNonScalingStroke(el);
 
         // display:none removes the element and its whole subtree.
         if (style.DisplayNone)
@@ -291,7 +293,11 @@ public static partial class SvgImageDecoder
                     // blend at the group opacity. Otherwise overlapping children
                     // double-blend through the inherited per-child Opacity.
                     // SVG 1.1 §14.6 / Compositing and Blending §7.
-                    if (style.GroupOpacity < 1f - float.Epsilon && name == "g")
+                    if (style.GroupOpacity < 1f - float.Epsilon && name == "g" && ctx.Cull is not null)
+                    {
+                        ctx.NeedsFullDraw = true;
+                    }
+                    else if (style.GroupOpacity < 1f - float.Epsilon && name == "g")
                     {
                         RenderGroupWithOpacity(canvas, el, style, transform, ctx);
                     }
@@ -594,6 +600,9 @@ public static partial class SvgImageDecoder
     }
 
     /// <summary>A declaration from the element's style attribute only, or null.</summary>
+    internal static bool IsNonScalingStroke(XElement el)
+        => ReadInlineProperty(el, "vector-effect")?.Trim().Equals("non-scaling-stroke", StringComparison.OrdinalIgnoreCase) == true;
+
     private static string? ReadStyleDeclaration(XElement el, string property)
     {
         var styleStr = Attr(el, "style");
@@ -797,6 +806,12 @@ public static partial class SvgImageDecoder
         if (filterEl is null && maskEl is null && blend == BlendMode.Normal)
         {
             return false;
+        }
+
+        if (ctx.Cull is not null)
+        {
+            ctx.NeedsFullDraw = true;
+            return true;
         }
 
         if (ctx.DeviceWidth <= 0 || ctx.DeviceHeight <= 0)
@@ -1158,49 +1173,30 @@ public static partial class SvgImageDecoder
     {
         try
         {
-            float penX = ParseLengthPct(Attr(el, "x"), ctx.Viewport.X) ?? 0;
-            float penY = ParseLengthPct(Attr(el, "y"), ctx.Viewport.Y) ?? 0;
-            float size = ParseLength(ReadInlineProperty(el, "font-size")) ?? 16f;
-
-            foreach (var node in el.Nodes())
+            SvgStyle? runStyle = null;
+            XElement? runOwner = null;
+            foreach (var run in TextRuns(el, ctx.Viewport))
             {
-                if (node is XText t)
+                if (!ReferenceEquals(run.Owner, runOwner))
                 {
-                    DrawTextRun(canvas, t.Value, el, style, size, ref penX, penY, transform, ctx);
-                }
-                else if (node is XElement child
-                         && child.Name.LocalName.Equals("tspan", StringComparison.OrdinalIgnoreCase))
-                {
-                    var ts = style.Clone();
-                    ApplyPresentationAttributes(ts, child);
-                    ts.ApplyStyleString(Attr(child, "style"));
-                    if (ts.DisplayNone)
+                    runOwner = run.Owner;
+                    runStyle = style;
+                    if (!ReferenceEquals(run.Owner, el))
                     {
-                        continue;
-                    }
-
-                    penX += ParseLength(Attr(child, "dx")) ?? 0;
-                    float runY = penY + (ParseLength(Attr(child, "dy")) ?? 0);
-                    if (ParseLengthPct(Attr(child, "x"), ctx.Viewport.X) is { } ax)
-                    {
-                        penX = ax;
-                    }
-
-                    if (ParseLengthPct(Attr(child, "y"), ctx.Viewport.Y) is { } ay)
-                    {
-                        runY = ay;
-                    }
-
-                    float tsize = ParseLength(ReadInlineProperty(child, "font-size")) ?? size;
-
-                    foreach (var tn in child.Nodes())
-                    {
-                        if (tn is XText tt)
-                        {
-                            DrawTextRun(canvas, tt.Value, child, ts, tsize, ref penX, runY, transform, ctx);
-                        }
+                        runStyle = style.Clone();
+                        ApplyPresentationAttributes(runStyle, run.Owner);
+                        runStyle.ApplyStyleString(Attr(run.Owner, "style"));
                     }
                 }
+
+                if (!runStyle!.Visible)
+                {
+                    continue;
+                }
+
+                canvas.Save(new DrawingOptions { Transform = To4x4(transform) });
+                canvas.DrawText(new TextBlock(run.Text, run.Options), run.Origin, -1, Brushes.Solid(runStyle.EffectiveFill() ?? Color.Black), null);
+                canvas.Restore();
             }
         }
         catch
@@ -1209,40 +1205,92 @@ public static partial class SvgImageDecoder
         }
     }
 
-    private static void DrawTextRun(
-        DrawingCanvas canvas, string text, XElement el, SvgStyle style, float size,
-        ref float penX, float penY, Matrix3x2 transform, SvgRenderContext ctx)
+    /// <summary>
+    /// The glyph outlines of a <c>&lt;text&gt;</c> element in its user space,
+    /// laid out as <see cref="RenderText"/> lays it out; null when it has none.
+    /// </summary>
+    private static ComplexPolygon? TextOutline(XElement el, Vector2 viewport)
     {
-        if (string.IsNullOrEmpty(text))
+        try
         {
-            return;
+            var glyphs = new List<IPath>();
+            foreach (var run in TextRuns(el, viewport))
+            {
+                glyphs.AddRange(SixLabors.ImageSharp.Drawing.Text.TextBuilder.GeneratePaths(run.Text, new TextOptions(run.Options) { Origin = run.Origin }));
+            }
+
+            return glyphs.Count == 0 ? null : new ComplexPolygon(glyphs);
         }
-        // Collapse XML whitespace as SVG text does for a first cut.
-        text = System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ");
-        if (text.Length == 0 || (text == " "))
+        catch
         {
-            return;
+            return null;
         }
+    }
 
-        if (!style.Visible)
+    /// <summary>One run of text, the element that owns it, and where its top-left starts.</summary>
+    private readonly record struct TextRun(string Text, XElement Owner, TextOptions Options, PointF Origin);
+
+    // A first cut of SVG text layout: x and y on the text and its tspans,
+    // dx and dy on tspans, one line, XML white space collapsed.
+    private static IEnumerable<TextRun> TextRuns(XElement el, Vector2 viewport)
+    {
+        float penX = ParseLengthPct(Attr(el, "x"), viewport.X) ?? 0;
+        float penY = ParseLengthPct(Attr(el, "y"), viewport.Y) ?? 0;
+        float size = ParseLength(ReadInlineProperty(el, "font-size")) ?? 16f;
+
+        foreach (var node in el.Nodes())
         {
-            return;
+            if (node is XText t)
+            {
+                if (Run(t.Value, el, size, ref penX, penY) is { } run)
+                {
+                    yield return run;
+                }
+            }
+            else if (node is XElement child
+                     && child.Name.LocalName.Equals("tspan", StringComparison.OrdinalIgnoreCase)
+                     && ReadInlineProperty(child, "display")?.Trim() is not "none")
+            {
+                penX += ParseLength(Attr(child, "dx")) ?? 0;
+                float runY = penY + (ParseLength(Attr(child, "dy")) ?? 0);
+                if (ParseLengthPct(Attr(child, "x"), viewport.X) is { } ax)
+                {
+                    penX = ax;
+                }
+
+                if (ParseLengthPct(Attr(child, "y"), viewport.Y) is { } ay)
+                {
+                    runY = ay;
+                }
+
+                float tsize = ParseLength(ReadInlineProperty(child, "font-size")) ?? size;
+                foreach (var tn in child.Nodes())
+                {
+                    if (tn is XText tt && Run(tt.Value, child, tsize, ref penX, runY) is { } run)
+                    {
+                        yield return run;
+                    }
+                }
+            }
         }
 
-        var font = ResolveFont(el, size);
-        var color = style.EffectiveFill() ?? Color.Black;
-        var options = new TextOptions(font) { FontFallbackResolver = ImageSharpFontLookup.SystemFallback };
+        static TextRun? Run(string text, XElement owner, float size, ref float penX, float penY)
+        {
+            text = System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ");
+            if (text.Length == 0 || text == " ")
+            {
+                return null;
+            }
 
-        // SVG y is the baseline; ImageSharp draws from the top, so lift by the ascent.
-        float ascent = font.FontMetrics.HorizontalMetrics.Ascender
-                       / (float)font.FontMetrics.UnitsPerEm * font.Size;
-        float width = TextMeasurer.MeasureAdvance(text, options).Width;
+            var font = ResolveFont(owner, size);
+            var options = new TextOptions(font) { FontFallbackResolver = ImageSharpFontLookup.SystemFallback };
 
-        canvas.Save(new DrawingOptions { Transform = To4x4(transform) });
-        canvas.DrawText(new TextBlock(text, options), new PointF(penX, penY - ascent), -1, Brushes.Solid(color), null);
-        canvas.Restore();
-
-        penX += width;
+            // SVG y is the baseline; ImageSharp lays out from the top, so lift by the ascent.
+            float ascent = font.FontMetrics.HorizontalMetrics.Ascender / (float)font.FontMetrics.UnitsPerEm * font.Size;
+            var run = new TextRun(text, owner, options, new PointF(penX, penY - ascent));
+            penX += TextMeasurer.MeasureAdvance(text, options).Width;
+            return run;
+        }
     }
 
     /// <summary>
@@ -1257,6 +1305,12 @@ public static partial class SvgImageDecoder
         if (path is null
             || (style.MarkerStart is null && style.MarkerMid is null && style.MarkerEnd is null))
         {
+            return;
+        }
+
+        if (ctx.Cull is not null)
+        {
+            ctx.NeedsFullDraw = true;
             return;
         }
 
@@ -1352,6 +1406,15 @@ public static partial class SvgImageDecoder
             return;
         }
 
+        // A miter join reaches at most miterlimit half stroke widths from the outline.
+        if (ctx.Cull is { } cull
+            && !Pad(TransformBounds(path.Bounds, transform),
+                (float)Math.Max(4, style.StrokeMiterLimit) * style.StrokeWidth * (style.NonScalingStroke ? ctx.HostScale : DeviceScale(transform)) / 2f + 2f)
+                .IntersectsWith(cull))
+        {
+            return;
+        }
+
         bool hasFillRef = style.FillRef is not null;
 
         void PaintFill()
@@ -1425,9 +1488,18 @@ public static partial class SvgImageDecoder
             else
             {
                 var stroke = style.EffectiveStroke();
-                if (stroke is { } sc && style.StrokeWidth > 0)
+                if (stroke is { } sc && style.StrokeWidth > 0 && style.NonScalingStroke)
                 {
-                    var pen = BuildPen(sc, style);
+                    // The outline moves to device space, where the width is host units at the device scale.
+                    var hostStyle = style.Clone();
+                    hostStyle.StrokeWidth = style.StrokeWidth * ctx.HostScale;
+                    SaveClipped(canvas, new DrawingOptions(), style, ctx);
+                    canvas.Draw(BuildPen(sc, hostStyle), path.Transform(To4x4(transform)));
+                    canvas.Restore();
+                }
+                else if (stroke is { } sc2 && style.StrokeWidth > 0)
+                {
+                    var pen = BuildPen(sc2, style);
                     SaveClipped(canvas, new DrawingOptions { Transform = To4x4(transform) }, style, ctx);
                     canvas.Draw(pen, path);
                     canvas.Restore();
@@ -2347,6 +2419,19 @@ public static partial class SvgImageDecoder
         /// layers used by <c>filter</c> and <c>mask</c>.</summary>
         public int DeviceWidth { get; init; }
         public int DeviceHeight { get; init; }
+
+        /// <summary>Device pixels per host unit, the CSS px of the outer
+        /// viewport, which a non-scaling stroke's width is in.</summary>
+        public float HostScale { get; init; } = 1f;
+
+        /// <summary>In a partial redraw, the device rect outside which a
+        /// shape draws nothing; null for a full draw.</summary>
+        public RectangleF? Cull { get; init; }
+
+        /// <summary>Set when a partial redraw met content that draws outside
+        /// its shape's bounds, such as a filter, mask, blend, group opacity or
+        /// marker, so the redraw must be a full one.</summary>
+        public bool NeedsFullDraw { get; set; }
 
         /// <summary>Elements whose <c>filter</c>/<c>mask</c> is mid-application,
         /// so re-entering the same element renders its raw content (no infinite
