@@ -400,6 +400,32 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#the-geometryutils-interface", "11.1")]
+    public async Task Text_and_document_nodes_have_box_quads_and_convert_methods()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:20px/20px monospace}</style>
+            <div id=d style="position:absolute;left:100px;top:50px;width:40px;height:40px"></div>
+            <p id=p style="position:absolute;left:10px;top:200px;margin:0">ab</p>
+            <script>
+            function q(x) { return [x.p1, x.p2, x.p3, x.p4].map(function (p) { return Math.round(p.x) + ',' + Math.round(p.y); }).join(' '); }
+            var text = $('p').firstChild;
+            var tq = text.getBoxQuads();
+            var dq = document.getBoxQuads({ relativeTo: $('d') });
+            var fromDiv = text.convertPointFromNode({ x: 5, y: 5 }, $('d'));
+            var docPoint = document.convertPointFromNode({ x: 5, y: 5 }, $('d'));
+            var docRect = document.convertRectFromNode(new DOMRect(0, 0, 1, 1), text);
+            document.title = 'text=' + tq.length + ':' + q(tq[0]) + ' doc=' + dq.length + ':' + q(dq[0])
+                + ' fromDiv=' + Math.round(fromDiv.x) + ',' + Math.round(fromDiv.y)
+                + ' docPoint=' + docPoint.x + ',' + docPoint.y + ' docRect=' + q(docRect);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("text=1:10,200 34,200 34,220 10,220 doc=1:-100,-50 700,-50 700,550 -100,550"
+            + " fromDiv=95,-145 docPoint=105,55 docRect=10,200 11,200 11,201 10,201");
+    }
+
+    [SpecFact]
     [Spec("css-tables-3", "https://drafts.csswg.org/css-tables-3/#bounding-box-assignment", "3.8")]
     public async Task Table_parts_report_their_grid_areas()
     {
@@ -565,6 +591,43 @@ public sealed class EngineClientRectTests
 
         var clicked = await session.ClickAsync(250, 250);
         clicked.Value.Title.Should().Be("far=0 y=1650");
+    }
+
+    [SpecFact]
+    [Spec("css-masking-1", "https://drafts.fxtf.org/css-masking-1/#the-clip-path", "5.1")]
+    [Spec("css-backgrounds-3", "https://drafts.csswg.org/css-backgrounds-3/#corner-clipping", "5.3")]
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#calculate-intersection-rect-algo", "3.2.8")]
+    public async Task Clip_paths_and_rounded_corners_clip_hit_testing_pointer_events_and_observers()
+    {
+        using var files = new Pages();
+        var url = files.Write("clip.html", """
+            <style>html,body{margin:0;height:100%} div{position:absolute;box-sizing:border-box}</style>
+            <div id=circle style="left:0;top:0;width:100px;height:100px;clip-path:circle(50px)"><div id=inner style="left:0;top:0;width:100px;height:100px"></div></div>
+            <div id=scaled style="left:200px;top:0;width:100px;height:100px;transform:scale(2);transform-origin:0 0;clip-path:inset(0 50% 0 0)"></div>
+            <div id=pad style="left:0;top:150px;width:100px;height:100px;border:20px solid;clip-path:padding-box"></div>
+            <div id=round style="left:0;top:300px;width:100px;height:100px;border-radius:50px"></div>
+            <div id=hidden style="left:150px;top:300px;width:100px;height:100px;overflow:hidden;border-radius:50px"><div id=child style="left:0;top:0;width:100px;height:100px"></div></div>
+            <div style="left:300px;top:300px;width:100px;height:100px;clip-path:inset(0 0 60px 0)"><div id=watched style="left:0;top:60px;width:100px;height:40px"></div></div>
+            <script>
+            function at(x, y) { var e = document.elementFromPoint(x, y); return e ? e.id || e.tagName : 'null'; }
+            var seen = 'none';
+            new IntersectionObserver(function (entries) { seen = String(entries[0].isIntersecting); })
+              .observe(document.getElementById('watched'));
+            document.addEventListener('click', function (e) {
+              document.title = 'down=' + (e.target.id || e.target.tagName) + ' io=' + seen;
+            });
+            document.title = [at(5, 5), at(50, 50), at(250, 50), at(350, 50), at(10, 200), at(30, 200),
+              at(3, 303), at(50, 350), at(153, 303), at(200, 350)].join(' ');
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        var loaded = await session.NavigateAsync(url);
+        loaded.IsOk.Should().BeTrue();
+        loaded.Value.Title.Should().Be("BODY inner scaled BODY BODY pad BODY round BODY child");
+
+        await session.AdvanceAsync(16);
+        var clicked = await session.ClickAsync(5, 5);
+        clicked.Value.Title.Should().Be("down=BODY io=false");
     }
 
     [SpecFact]
