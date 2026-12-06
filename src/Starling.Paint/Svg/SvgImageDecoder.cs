@@ -66,11 +66,11 @@ public static partial class SvgImageDecoder
     /// <see cref="SvgImage"/> to draw the document at other sizes.
     /// </summary>
     public static DecodedImage Decode(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
-        => SvgImage.Parse(utf8, currentColor).PixelsAtConcreteSize(300, 150);
+        => SvgImage.Parse(utf8, currentColor, budget: null).PixelsAtConcreteSize(300, 150);
 
     /// <summary>Decode from an already-decoded SVG source string.</summary>
     public static DecodedImage DecodeText(string svg, CssColor? currentColor = null)
-        => SvgImage.ParseText(svg, currentColor).PixelsAtConcreteSize(300, 150);
+        => SvgImage.ParseText(svg, currentColor, budget: null).PixelsAtConcreteSize(300, 150);
 
     /// <summary>The parts of a document every render reads: its
     /// <c>&lt;style&gt;</c> rules, paint servers and elements by id.</summary>
@@ -1044,7 +1044,7 @@ public static partial class SvgImageDecoder
         var output = input.Clone();
         if (sigma > 0.01f)
         {
-            try { output.Mutate(x => x.GaussianBlur(sigma)); }
+            try { LayerBlur.Blur(output, sigma, BlurEdge.Transparent); }
             catch { /* degrade to the unblurred input */ }
         }
 

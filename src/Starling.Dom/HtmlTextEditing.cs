@@ -25,6 +25,12 @@ internal enum TextEdit
     /// <summary>Deletes forward to the end of a word, as on macOS. Its <c>inputType</c> is also
     /// <c>deleteWordForward</c>.</summary>
     DeleteWordForwardToEnd,
+
+    /// <summary>Replaces the selection with pasted text.</summary>
+    InsertFromPaste,
+
+    /// <summary>Deletes the selection that a cut put on the clipboard.</summary>
+    DeleteByCut,
 }
 
 /// <summary>User editing of text controls: insertion and deletion with <c>beforeinput</c> and <c>input</c>, caret
@@ -45,7 +51,12 @@ public static class HtmlTextEditing
             return;
         }
 
-        var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText ? text : null;
+        if (edit == TextEdit.InsertFromPaste)
+        {
+            text = PastedText(target, text);
+        }
+
+        var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText or TextEdit.InsertFromPaste ? text : null;
         if (origin == EditOrigin.User)
         {
             var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
@@ -324,7 +335,7 @@ public static class HtmlTextEditing
             case TextEdit.DeleteWordForwardToEnd when start == end:
                 end = WordBoundaries.NextWordEnd(value, end);
                 break;
-            case TextEdit.InsertText or TextEdit.InsertLineBreak:
+            case TextEdit.InsertText or TextEdit.InsertLineBreak or TextEdit.InsertFromPaste:
                 text = FitMaxLength(control, value.Length - (end - start), text);
                 break;
             case TextEdit.InsertReplacementText:
@@ -333,6 +344,14 @@ public static class HtmlTextEditing
         }
 
         return start == end && text.Length == 0 ? null : new EditSpan(start, end, text);
+    }
+
+    // A textarea keeps pasted line breaks as line feeds. A single-line control replaces each with a space, as
+    // Chrome and Firefox do.
+    private static string PastedText(Element control, string text)
+    {
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        return control.LocalName == "textarea" ? normalized : normalized.Replace('\n', ' ');
     }
 
     // [HTML] maxlength applies to textarea and the input types with a length; the user may not exceed it.
@@ -374,6 +393,8 @@ public static class HtmlTextEditing
                 TextEdit.InsertReplacementText => "insertReplacementText",
                 TextEdit.DeleteWordBackward => "deleteWordBackward",
                 TextEdit.DeleteWordForward or TextEdit.DeleteWordForwardToEnd => "deleteWordForward",
+                TextEdit.InsertFromPaste => "insertFromPaste",
+                TextEdit.DeleteByCut => "deleteByCut",
                 _ => throw new ArgumentOutOfRangeException(nameof(edit), edit, "Unknown edit."),
             },
             View = target.OwnerDocument?.WindowTarget,

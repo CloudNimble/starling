@@ -307,7 +307,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     }
 
     /// <summary>Receives the navigations to another document that this window's page starts. Null when the
-    /// host cannot load another document for the window. A frame's window never has one.</summary>
+    /// host cannot load another document for the window.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
     /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
@@ -338,10 +338,12 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     private DocumentIdentity Identity { get; init; } = DocumentIdentity.Of(history.Reload());
 
     /// <summary>The state of the window of the document <paramref name="frame"/> shows.
-    /// A document sandboxed into an opaque origin has that origin and no storage key.</summary>
-    public WindowState ForFrame(FrameContext frame)
+    /// A document sandboxed into an opaque origin has that origin and no storage key.
+    /// <paramref name="requestNavigation"/> loads the documents the frame's own page navigates to.</summary>
+    public WindowState ForFrame(FrameContext frame, Action<DocumentNavigationRequest> requestNavigation)
     {
         ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(requestNavigation);
         var url = frame.DocumentUrl;
         var history = new SessionHistory();
         history.Navigate(url, new DocumentRequest.Host());
@@ -353,6 +355,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
             {
                 Identity = new DocumentIdentity(sandboxed, null),
                 IsNested = true,
+                RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
             };
         }
@@ -364,9 +367,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 LocalStorageArea = LocalStorageArea,
                 SessionStorageArea = SessionStorageArea,
                 IsNested = true,
+                RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, Keepalive = keepalive };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, RequestNavigation = requestNavigation, Keepalive = keepalive };
     }
 
     public static WindowState Create(string url)

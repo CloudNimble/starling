@@ -38,5 +38,14 @@ public sealed class NaturalSizeTests
 
     [TestMethod]
     public void Invalid_dimensions_count_as_missing()
-        => NaturalSize.Partial(0, double.NaN, -1).Should().Be(NaturalSize.Partial(null, null, null));
+        => NaturalSize.Partial(-5, double.NaN, -1).Should().Be(NaturalSize.Partial(null, null, null));
+
+    [SpecFact]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#natural-dimensions", "5.1")]
+    public void A_zero_dimension_is_a_natural_size_without_a_ratio()
+    {
+        NaturalSize.Partial(0, null, null).Concrete(300, 150).Should().Be((0d, 150d));
+        NaturalSize.Partial(0, null, 3).Concrete(300, 150).Should().Be((0d, 0d));
+        NaturalSize.Partial(0, 20, null).Ratio.Should().BeNull();
+    }
 }

@@ -565,6 +565,12 @@ public sealed class SizingKeywordsTests
 
     private sealed class FixedImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly double _w;
         private readonly double _h;
         private readonly DecodedImage _image = MakeImage();
