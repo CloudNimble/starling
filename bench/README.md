@@ -80,7 +80,7 @@ dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
 ```
 
 `pageopen` opens a small page through one `PageSession` again and again after
-20 warm-up opens. It prints the median, 10th and 90th percentile time per open,
+50 warm-up opens. It prints the median, 10th and 90th percentile time per open,
 and the median and 10th percentile time to create the page's script session.
 `plain` has no script and gets no session. `script` has one small inline
 script. Pass a count of opens and one case to run only that case.

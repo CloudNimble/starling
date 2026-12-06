@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
-using SixLabors.ImageSharp;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Xml.Linq;
+using SixLabors.ImageSharp;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -16,7 +14,7 @@ namespace Starling.Paint.Svg;
 
 /// <summary>
 /// The inline <c>&lt;svg&gt;</c> elements of one document as a retained SVG
-/// tree the <see cref="SvgImageDecoder"/> renders. Each element keeps one
+/// render tree. Each element keeps one
 /// tree node, updated in place from its attributes and computed style, so a
 /// change rewrites only the nodes it reaches and nothing is parsed again.
 /// <c>url(#id)</c> and <c>href</c> resolve across every svg of the document.
@@ -24,17 +22,8 @@ namespace Starling.Paint.Svg;
 public sealed class InlineSvgScene
 {
     private static readonly ConditionalWeakTable<Document, InlineSvgScene> s_documents = new();
-    private static readonly SvgStyleSheet s_noSheet = new();
-
-    // Every property the decoder reads. The decoder sees neither document
-    // style sheets nor var(), so each node carries the computed value in its
-    // style attribute, which the decoder applies last.
-    private static readonly PropertyId[] s_penProperties =
-    [
-        PropertyId.StrokeDasharray, PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin,
-        PropertyId.StrokeMiterlimit,
-    ];
-
+    // Every property the render tree reads. Each node declares the computed
+    // value as a style declaration, which wins over its attributes.
     private static readonly (PropertyId Id, string Name)[] s_paintProperties =
     [
         (PropertyId.Fill, "fill"),
@@ -70,9 +59,12 @@ public sealed class InlineSvgScene
     ];
 
     private readonly Document _document;
-    private readonly ConditionalWeakTable<Element, Node> _nodes = [];
-    private readonly ConditionalWeakTable<Text, XText> _texts = [];
+    private readonly ConditionalWeakTable<Element, Entry> _nodes = [];
+    private readonly ConditionalWeakTable<Text, SvgNode.TextChunk> _texts = [];
     private readonly ConditionalWeakTable<Element, SvgImage> _images = [];
+
+    // The images whose references reached into each svg's tree, by that tree's root.
+    private readonly ConditionalWeakTable<SvgNode, HashSet<SvgImage>> _dependents = [];
 
     // The svgs a reference reached that no layout syncs, such as a zero-size
     // or display: none svg of shared defs. Each sync brings them up to date.
@@ -84,6 +76,8 @@ public sealed class InlineSvgScene
     // Advances on every change, so an image that reached into another svg
     // knows to draw again.
     private int _version;
+
+    private Change? _change;
 
     private InlineSvgScene(Document document)
     {
@@ -108,24 +102,24 @@ public sealed class InlineSvgScene
     {
         ArgumentNullException.ThrowIfNull(svg);
         ArgumentNullException.ThrowIfNull(styleOf);
-        Node node;
         _styleOf = styleOf;
         _unlaidRoots.Remove(svg);
         foreach (var root in _unlaidRoots)
         {
-            if (root.IsConnected && !_images.TryGetValue(root, out _) && SyncElement(root, styleOf, parentStyle: null, out _))
+            if (root.IsConnected && !_images.TryGetValue(root, out _) && SyncElement(root, styleOf, parentStyle: null, parent: null, out var unlaid))
             {
                 _version++;
+                RefreshDependents(unlaid!.Node);
             }
         }
 
         _images.TryGetValue(svg, out var existing);
         var change = _change = new Change(existing);
         bool changed;
+        Entry? entry;
         try
         {
-            changed = SyncElement(svg, styleOf, parentStyle: null, out var synced);
-            node = synced;
+            changed = SyncElement(svg, styleOf, parentStyle: null, parent: null, out entry);
         }
         finally
         {
@@ -135,16 +129,16 @@ public sealed class InlineSvgScene
         if (changed)
         {
             _version++;
+            RefreshDependents(entry!.Node);
         }
 
-        var color = node.Style.GetColor(PropertyId.Color);
-        if (!_images.TryGetValue(svg, out var image))
+        var color = entry!.Style.GetColor(PropertyId.Color);
+        if (!_images.TryGetValue(svg, out var image) || !ReferenceEquals(image.Root, entry.Node))
         {
-            var ids = new Ids(this, node.Xml, paintServersOnly: false);
-            var servers = new Ids(this, node.Xml, paintServersOnly: true);
-            image = SvgImage.FromTree(node.Xml, new SvgImageDecoder.PreparedDocument(s_noSheet, servers, ids), color, budget, _version);
-            ids.Owner = image;
-            servers.Owner = image;
+            var root = (SvgNode.OuterSvg)entry.Node;
+            var references = new References(this, root);
+            image = SvgImage.FromTree(root, references, color, budget, _version);
+            references.Owner = image;
             _images.AddOrUpdate(svg, image);
         }
         else if (changed)
@@ -160,10 +154,22 @@ public sealed class InlineSvgScene
         return image;
     }
 
+    // An image that drew from a changed tree draws again, whichever order the svgs sync in.
+    private void RefreshDependents(SvgNode root)
+    {
+        if (_dependents.TryGetValue(root, out var images))
+        {
+            foreach (var image in images)
+            {
+                image.Refresh(image.CurrentColor, _version, changed: null);
+            }
+        }
+    }
+
     /// <summary>The style an element had at its last sync, or null when no
     /// sync has reached it.</summary>
     public ComputedStyle? LastStyle(Element element)
-        => _nodes.TryGetValue(element, out var node) ? node.Style : null;
+        => _nodes.TryGetValue(element, out var entry) ? entry.Style : null;
 
     /// <summary>
     /// The element of the inline <paramref name="svg"/> under the point
@@ -181,8 +187,8 @@ public sealed class InlineSvgScene
             return null;
         }
 
-        var node = SvgImageDecoder.HitTest(image, (float)width, (float)height, new Vector2((float)x, (float)y), HitStyle);
-        return node is null ? null : ElementOf(node);
+        var (transform, viewport) = image.ViewportOf((float)width, (float)height, 1f);
+        return SvgRenderer.HitTest(image.Root, image.RootStyle, image.Refs, transform, viewport, new Vector2((float)x, (float)y), all: null)?.Element;
     }
 
     /// <summary>Every element <see cref="HitTest"/> could return at the
@@ -195,10 +201,13 @@ public sealed class InlineSvgScene
             return [];
         }
 
-        var hits = new List<Element>();
-        foreach (var node in SvgImageDecoder.HitTestAll(image, (float)width, (float)height, new Vector2((float)x, (float)y), HitStyle))
+        var (transform, viewport) = image.ViewportOf((float)width, (float)height, 1f);
+        var nodes = new List<SvgNode>();
+        SvgRenderer.HitTest(image.Root, image.RootStyle, image.Refs, transform, viewport, new Vector2((float)x, (float)y), nodes);
+        var hits = new List<Element>(nodes.Count);
+        foreach (var node in nodes)
         {
-            if (ElementOf(node) is { } element)
+            if (node.Element is { } element)
             {
                 hits.Add(element);
             }
@@ -218,35 +227,41 @@ public sealed class InlineSvgScene
         ArgumentNullException.ThrowIfNull(element);
         if (OutermostSvg(element) is not { } svg
             || !_images.TryGetValue(svg, out var image)
-            || !_nodes.TryGetValue(element, out var node)
-            || !Rendered(node.Xml)
-            || SvgImageDecoder.UserToViewport(image, node.Xml, (float)width, (float)height) is not { } toViewport)
+            || !_nodes.TryGetValue(element, out var entry)
+            || !ReferenceEquals(entry.Node.Root, image.Root)
+            || !Rendered(entry.Node))
         {
             return null;
         }
 
-        var box = SvgImageDecoder.BoundingBox(image, node.Xml, (float)width, (float)height) ?? default;
-        var path = SvgImageDecoder.ShapePath(image, node.Xml, (float)width, (float)height);
-        var style = HitStyle(node.Xml);
+        var (viewportTransform, viewport) = image.ViewportOf((float)width, (float)height, 1f);
+        var node = entry.Node;
+        var toViewport = SvgRenderer.ChainTransform(node, viewportTransform, viewport);
+        var box = SvgRenderer.ObjectBoundingBox(node, viewport, depth: 0) ?? default;
+        var path = SvgRenderer.ShapePath(node, viewport);
+        var style = entry.Style;
         return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport,
-            ToNearestViewport(image, node.Xml, toViewport, (float)width, (float)height), path,
-            style?.EvenOdd == true, style?.StrokeWidth ?? 1f);
+            ToNearestViewport(node, toViewport, viewportTransform, viewport), path,
+            IsKeyword(style.Get(PropertyId.FillRule), "evenodd"), StrokeWidthOf(style))
+        {
+            Shape = node as SvgNode.Shape,
+            Pen = node.InPlaceStyle(image.RootStyle),
+        };
     }
 
     // [Spec] SVG 2 §4.4.2 getCTM: the matrix ends in the space of the
     // closest ancestor viewport element, including that ancestor's own
     // transform, so its placement in its parent counts too.
-    private static Matrix3x2 ToNearestViewport(SvgImage image, XElement xml, Matrix3x2 toViewport, float width, float height)
+    private static Matrix3x2 ToNearestViewport(SvgNode node, Matrix3x2 toViewport, Matrix3x2 viewportTransform, Vector2 viewport)
     {
-        var viewport = xml.Parent;
-        while (viewport is not null && !viewport.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
+        var nearest = node.Parent;
+        while (nearest is not null and not (SvgNode.Viewport or SvgNode.OuterSvg))
         {
-            viewport = viewport.Parent;
+            nearest = nearest.Parent;
         }
 
-        if (viewport?.Parent is not { } placedIn
-            || SvgImageDecoder.UserToViewport(image, placedIn, width, height) is not { } outer
-            || !Matrix3x2.Invert(outer, out var inverse))
+        if (nearest?.Parent is not { } placedIn
+            || !Matrix3x2.Invert(SvgRenderer.ChainTransform(placedIn, viewportTransform, viewport), out var inverse))
         {
             return toViewport;
         }
@@ -276,7 +291,7 @@ public sealed class InlineSvgScene
     private static float StrokeReachOf(ComputedStyle style)
     {
         var miter = style.Get(PropertyId.StrokeMiterlimit) is CssNumber number ? (float)number.Value : 4f;
-        return MathF.Max(4f, miter) * StrokeWidthOf(style) / 2f + 1f;
+        return (MathF.Max(4f, miter) * StrokeWidthOf(style) / 2f) + 1f;
     }
 
     // In user units; a percentage counts as 1.
@@ -287,11 +302,12 @@ public sealed class InlineSvgScene
         _ => 1f,
     };
 
-    private bool Rendered(XElement node)
+    private bool Rendered(SvgNode node)
     {
         for (var current = node; current is not null; current = current.Parent)
         {
-            if (HitStyle(current) is not { Displayed: true })
+            if (current.Element is not { } element || !_nodes.TryGetValue(element, out var entry)
+                || IsKeyword(entry.Style.Get(PropertyId.Display), "none"))
             {
                 return false;
             }
@@ -300,15 +316,189 @@ public sealed class InlineSvgScene
         return true;
     }
 
-    private SvgHitStyle? HitStyle(XElement node)
+    /// <summary>
+    /// The render node of <paramref name="element"/>: the synced one, or for
+    /// an svg no layout has reached, one read from its markup without the
+    /// cascade. Null for an element that makes no node.
+    /// </summary>
+    internal SvgNode? NodeOrMarkup(Element element)
+        => _nodes.TryGetValue(element, out var entry) ? entry.Node : FromMarkup(element, parent: null);
+
+    /// <summary>References that resolve through <see cref="NodeOrMarkup"/>.</summary>
+    internal ISvgReferences LooseReferences => new Loose(this);
+
+    private static SvgNode? FromMarkup(Element element, SvgNode? parent)
     {
-        if (ElementOf(node) is not { } element || !_nodes.TryGetValue(element, out var known))
+        if (SvgNodeAttributes.Create(element.LocalName, parent, element) is not { } node)
         {
             return null;
         }
 
-        var style = known.Style;
-        var pointerEvents = style.Get(PropertyId.PointerEvents) is CssKeyword { Name: var keyword }
+        string? Attr(string name) => AttributeOf(element, name);
+        SvgNodeAttributes.Read(node, element.LocalName, Attr);
+        SvgMarkupTree.Present(node, element.LocalName, Attr, element.GetAttribute("style"), sheet: null);
+        foreach (var child in element.Children)
+        {
+            if (FromMarkup(child, node) is { } childNode)
+            {
+                node.AddChild(childNode);
+            }
+        }
+
+        return node;
+    }
+
+    // The tree node of the element with this id anywhere in the document,
+    // brought into the tree first when its svg has not been synced.
+    private SvgNode? Resolve(string id)
+    {
+        if (_document.GetElementById(id) is not { } element)
+        {
+            return null;
+        }
+
+        if (_nodes.TryGetValue(element, out var known))
+        {
+            return known.Node;
+        }
+
+        if (_styleOf is not { } styleOf)
+        {
+            return null;
+        }
+
+        var root = element;
+        while (root.ParentElement is { Namespace: Dom.Svg.SvgElement.SvgNamespace } parentElement)
+        {
+            root = parentElement;
+        }
+
+        SyncElement(root, styleOf, parentStyle: null, parent: null, out _);
+        _unlaidRoots.Add(root);
+        return _nodes.TryGetValue(element, out var synced) ? synced.Node : null;
+    }
+
+    // An attribute by local name, ignoring case and namespace declarations;
+    // xlink:href reads as href.
+    private static string? AttributeOf(Element element, string localName)
+    {
+        foreach (var attribute in element.Attributes)
+        {
+            if (attribute.Prefix == "xmlns" || attribute.LocalName == "xmlns")
+            {
+                continue;
+            }
+
+            if (attribute.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))
+            {
+                return attribute.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private bool SyncElement(Element element, Func<Element, ComputedStyle> styleOf, ComputedStyle? parentStyle, SvgNode? parent, out Entry? entry)
+    {
+        if (!_nodes.TryGetValue(element, out entry) || !SvgNodeAttributes.Fits(entry.Node, element.LocalName, parent))
+        {
+            if (SvgNodeAttributes.Create(element.LocalName, parent, element) is not { } fresh)
+            {
+                entry = null;
+                return false;
+            }
+
+            entry = new Entry(fresh, styleOf(element));
+            _nodes.AddOrUpdate(element, entry);
+            _change?.Full();
+        }
+
+        var node = entry.Node;
+        var style = styleOf(element);
+        var before = entry.Style;
+        entry.Style = style;
+        node.PointerEvents = PointerEventsOf(style);
+
+        // With no DOM change since the last sync, the attributes and child
+        // list still match, and the styles decide whether anything else did.
+        var domVersion = element.OwnerDocument?.MutationVersion ?? -1;
+        if (entry.DomVersion != domVersion)
+        {
+            entry.Reference = (element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var id]
+                ? id
+                : null;
+        }
+
+        if (entry.Reference is { } target)
+        {
+            _change?.Referenced.Add(target);
+        }
+
+        if (entry.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(entry.ParentStyle, parentStyle))
+        {
+            var childChanged = false;
+            foreach (var child in node.Children)
+            {
+                if (child.Element is { } childElement)
+                {
+                    childChanged |= SyncElement(childElement, styleOf, style, node, out _);
+                }
+            }
+
+            return childChanged;
+        }
+
+        entry.DomVersion = domVersion;
+        entry.ParentStyle = parentStyle;
+        var changed = SyncAttributes(element, entry, Declarations(element, style, parentStyle), before);
+        if (changed)
+        {
+            node.ForgetBounds();
+        }
+
+        var children = new List<SvgNode>();
+        for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+        {
+            switch (child)
+            {
+                // The document cascade already applied it.
+                case Element { LocalName: "style" }:
+                    break;
+                case Element childElement:
+                    changed |= SyncElement(childElement, styleOf, style, node, out var childEntry);
+                    if (childEntry is not null)
+                    {
+                        children.Add(childEntry.Node);
+                    }
+
+                    break;
+                case Text text when node is SvgNode.Text or SvgNode.TextSpan:
+                    var chunk = _texts.GetValue(text, static t => new SvgNode.TextChunk(t.Data));
+                    if (chunk.Data != text.Data)
+                    {
+                        chunk.Data = text.Data;
+                        _change?.Full();
+                        changed = true;
+                    }
+
+                    children.Add(chunk);
+                    break;
+            }
+        }
+
+        if (!node.HasChildren(children))
+        {
+            node.SetChildren(children);
+            node.ForgetBounds();
+            _change?.Full();
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private static SvgPointerEvents PointerEventsOf(ComputedStyle style)
+        => style.Get(PropertyId.PointerEvents) is CssKeyword { Name: var keyword }
             ? keyword.ToLowerInvariant() switch
             {
                 "visiblefill" => SvgPointerEvents.VisibleFill,
@@ -323,247 +513,42 @@ public sealed class InlineSvgScene
                 _ => SvgPointerEvents.VisiblePainted,
             }
             : SvgPointerEvents.VisiblePainted;
-        return new SvgHitStyle(
-            Displayed: !IsKeyword(style.Get(PropertyId.Display), "none"),
-            Visible: IsKeyword(style.Get(PropertyId.Visibility), "visible"),
-            PointerEvents: pointerEvents,
-            HasFill: !IsKeyword(style.Get(PropertyId.Fill), "none"),
-            HasStroke: !IsKeyword(style.Get(PropertyId.Stroke), "none"),
-            StrokeWidth: StrokeWidthOf(style),
-            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"),
-            Pen: PenOf(style));
-    }
 
-    private static SvgStyle PenOf(ComputedStyle style)
+    // Reads the node's own fields again when its attributes or declarations changed.
+    private bool SyncAttributes(Element element, Entry entry, string? declarations, ComputedStyle before)
     {
-        var pen = new SvgStyle();
-        var text = new StringBuilder();
-        foreach (var id in s_penProperties)
+        var attributes = element.Attributes;
+        var same = declarations == entry.Declarations && attributes.Count == entry.Attributes.Length;
+        for (var i = 0; same && i < attributes.Count; i++)
         {
-            Append(text, PropertyRegistry.Name(id), ValueText(id, style.Get(id), style));
+            same = attributes[i].Name == entry.Attributes[i].Name && attributes[i].Value == entry.Attributes[i].Value;
         }
 
-        pen.ApplyStyleString(text.ToString());
-        pen.StrokeWidth = StrokeWidthOf(style);
-        return pen;
-    }
-
-    /// <summary>The tree node of <paramref name="element"/>, or null when no sync has reached it.</summary>
-    internal XElement? NodeOf(Element element)
-        => _nodes.TryGetValue(element, out var node) ? node.Xml : null;
-
-    /// <summary>The DOM element a tree node stands for.</summary>
-    internal static Element? ElementOf(XElement node) => node.Annotation<Element>();
-
-    // The tree node of the element with this id anywhere in the document,
-    // brought into the tree first when its svg has not been synced.
-    private XElement? Resolve(string id)
-    {
-        if (_document.GetElementById(id) is not { } element)
-        {
-            return null;
-        }
-
-        if (_nodes.TryGetValue(element, out var known))
-        {
-            return known.Xml;
-        }
-
-        if (_styleOf is not { } styleOf)
-        {
-            return null;
-        }
-
-        var root = element;
-        while (root.ParentElement is { Namespace: Dom.Svg.SvgElement.SvgNamespace } parent)
-        {
-            root = parent;
-        }
-
-        SyncElement(root, styleOf, parentStyle: null, out _);
-        _unlaidRoots.Add(root);
-        return _nodes.TryGetValue(element, out var synced) ? synced.Xml : null;
-    }
-
-    private bool SyncElement(Element element, Func<Element, ComputedStyle> styleOf, ComputedStyle? parentStyle, out Node node)
-    {
-        var style = styleOf(element);
-        if (!_nodes.TryGetValue(element, out var existing))
-        {
-            var xml = new XElement(element.LocalName);
-            xml.AddAnnotation(element);
-            existing = new Node(xml, style);
-            _nodes.AddOrUpdate(element, existing);
-            _change?.Full();
-        }
-
-        node = existing;
-        var before = node.Style;
-        node.Style = style;
-        // With no DOM change since the last sync, the attributes and child
-        // list still match, and the styles decide whether anything else did.
-        var domVersion = element.OwnerDocument?.MutationVersion ?? -1;
-        if (node.DomVersion != domVersion)
-        {
-            node.Reference = (element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var id]
-                ? id
-                : null;
-        }
-
-        if (node.Reference is { } target)
-        {
-            _change?.Referenced.Add(target);
-        }
-
-        if (node.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(node.ParentStyle, parentStyle))
-        {
-            var childChanged = false;
-            foreach (var childXml in node.Xml.Elements())
-            {
-                if (childXml.Annotation<Element>() is { } childElement)
-                {
-                    childChanged |= SyncElement(childElement, styleOf, style, out _);
-                }
-            }
-
-            return childChanged;
-        }
-
-        node.DomVersion = domVersion;
-        node.ParentStyle = parentStyle;
-        var changed = SyncAttributes(element, node.Xml, Declarations(element, style, parentStyle), before);
-        if (changed)
-        {
-            ForgetBounds(node.Xml);
-        }
-
-        var children = new List<XNode>();
-        for (var child = element.FirstChild; child is not null; child = child.NextSibling)
-        {
-            switch (child)
-            {
-                // The document cascade already applied it.
-                case Element { LocalName: "style" }:
-                    break;
-                case Element childElement:
-                    changed |= SyncElement(childElement, styleOf, style, out var childNode);
-                    children.Add(childNode.Xml);
-                    break;
-                case Text text:
-                    var xmlText = _texts.GetValue(text, static t => new XText(t.Data));
-                    if (xmlText.Value != text.Data)
-                    {
-                        xmlText.Value = text.Data;
-                        _change?.Full();
-                        changed = true;
-                    }
-
-                    children.Add(xmlText);
-                    break;
-            }
-        }
-
-        if (!SameNodes(node.Xml, children))
-        {
-            node.Xml.RemoveNodes();
-            foreach (var child in children)
-            {
-                // A node moved from another parent leaves it first, or Add would copy it.
-                if (child.Parent is not null)
-                {
-                    child.Remove();
-                }
-
-                node.Xml.Add(child);
-            }
-
-            ForgetBounds(node.Xml);
-            _change?.Full();
-            changed = true;
-        }
-
-        return changed;
-    }
-
-    // A node's attributes place its whole subtree, so its descendants'
-    // retained bounds go with its own.
-    private static void ForgetBounds(XElement xml)
-    {
-        foreach (var element in xml.DescendantsAndSelf())
-        {
-            element.RemoveAnnotations<SvgImageDecoder.RetainedBounds>();
-        }
-    }
-
-    private static bool SameNodes(XElement parent, List<XNode> children)
-    {
-        var i = 0;
-        foreach (var existing in parent.Nodes())
-        {
-            if (i == children.Count || !ReferenceEquals(existing, children[i]))
-            {
-                return false;
-            }
-
-            i++;
-        }
-
-        return i == children.Count;
-    }
-
-    // A namespaced attribute keeps its local name: the decoder matches
-    // attributes by local name, as xlink:href by href.
-    private bool SyncAttributes(Element element, XElement xml, string? declarations, ComputedStyle before)
-    {
-        var wanted = new List<(string Name, string Value)>(element.Attributes.Count + 1);
-        foreach (var attribute in element.Attributes)
-        {
-            if (attribute.Prefix == "xmlns" || attribute.LocalName == "xmlns" || attribute.Name == "style"
-                || wanted.Exists(w => w.Name == attribute.LocalName))
-            {
-                continue;
-            }
-
-            wanted.Add((attribute.LocalName, attribute.Value));
-        }
-
-        if (declarations is not null)
-        {
-            wanted.Add(("style", declarations));
-        }
-
-        var i = 0;
-        var same = true;
-        foreach (var existing in xml.Attributes())
-        {
-            if (i == wanted.Count || existing.Name.LocalName != wanted[i].Name || existing.Value != wanted[i].Value)
-            {
-                same = false;
-                break;
-            }
-
-            i++;
-        }
-
-        if (same && i == wanted.Count)
+        if (same)
         {
             return false;
         }
 
-        _change?.Before(xml, StrokeReachOf(before));
-        xml.RemoveAttributes();
-        foreach (var (name, value) in wanted)
+        var snapshot = new (string Name, string Value)[attributes.Count];
+        for (var i = 0; i < attributes.Count; i++)
         {
-            xml.SetAttributeValue(name, value);
+            snapshot[i] = (attributes[i].Name, attributes[i].Value);
         }
 
+        var node = entry.Node;
+        _change?.Before(node, StrokeReachOf(before));
+        entry.Attributes = snapshot;
+        entry.Declarations = declarations;
+        string? Attr(string name) => name == "style" ? null : AttributeOf(element, name);
+        SvgNodeAttributes.Read(node, element.LocalName, Attr);
+        SvgMarkupTree.Present(node, element.LocalName, Attr, declarations, sheet: null);
         return true;
     }
 
     /// <summary>
-    /// The authored style followed by each computed property the decoder
+    /// The authored style followed by each computed property the renderer
     /// could otherwise get wrong: one the element sets itself, or one whose
-    /// value differs from what the decoder inherits or defaults to. An
+    /// value differs from what the renderer inherits or defaults to. An
     /// inherited value stays implicit, so a <c>&lt;use&gt;</c> instance still
     /// passes its own paint to the shapes it references. Null when there is
     /// none.
@@ -583,7 +568,7 @@ public sealed class InlineSvgScene
                 continue;
             }
 
-            // The decoder hides on display none alone.
+            // The renderer hides on display none alone.
             if (id == PropertyId.Display && !IsKeyword(value, "none"))
             {
                 continue;
@@ -618,8 +603,8 @@ public sealed class InlineSvgScene
         => text.Append(';').Append(name).Append(':').Append(value);
 
     // currentColor resolves against the element's own color, which the
-    // decoder does not know when a style sheet sets it. The decoder reads an
-    // opacity as a number.
+    // renderer does not know when a style sheet sets it. The renderer reads
+    // an opacity as a number.
     private static string ValueText(PropertyId id, CssValue value, ComputedStyle style)
         => value switch
         {
@@ -634,11 +619,9 @@ public sealed class InlineSvgScene
     private static bool IsKeyword(CssValue value, string name)
         => value is CssKeyword { Name: var keyword } && keyword.Equals(name, StringComparison.OrdinalIgnoreCase);
 
-    private Change? _change;
-
-    private sealed class Node(XElement xml, ComputedStyle style)
+    private sealed class Entry(SvgNode node, ComputedStyle style)
     {
-        public XElement Xml { get; } = xml;
+        public SvgNode Node { get; } = node;
 
         public ComputedStyle Style { get; set; } = style;
 
@@ -649,18 +632,20 @@ public sealed class InlineSvgScene
 
         /// <summary>The id a same-document href names.</summary>
         public string? Reference { get; set; }
+
+        /// <summary>The attributes the node's fields were last read from.</summary>
+        public (string Name, string Value)[] Attributes { get; set; } = [];
+
+        /// <summary>The declarations the node's style was last read from.</summary>
+        public string? Declarations { get; set; }
     }
 
-    // The document-wide id map an image renders with. A hit outside the
-    // image's own svg marks the image as one that other svgs can change.
     // The change one Sync makes to an existing image: the shapes whose
     // attributes changed with their bounds before, or a change that redraws
     // everything.
     private sealed class Change(SvgImage? image)
     {
-        private static readonly HashSet<string> s_shapes = ["rect", "circle", "ellipse", "line", "path", "polygon", "polyline"];
-
-        private readonly List<(XElement Node, RectangleF Before, float Pad)> _shapes = [];
+        private readonly List<(SvgNode Node, RectangleF Before, float Pad)> _shapes = [];
         private bool _full = image is null;
 
         /// <summary>Ids that an href in the synced svg points at.</summary>
@@ -668,22 +653,21 @@ public sealed class InlineSvgScene
 
         public void Full() => _full = true;
 
-        public void Before(XElement node, float strokeReach)
+        public void Before(SvgNode node, float strokeReach)
         {
             if (_full)
             {
                 return;
             }
 
-            var pad = strokeReach;
-            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node) || SvgImageDecoder.IsNonScalingStroke(node)
-                || SvgImageDecoder.RootBounds(image!, node, pad) is not { } before)
+            if (node is not SvgNode.Shape || node.InResource || node.NonScalingStroke
+                || image!.RootBounds(node, strokeReach) is not { } before)
             {
                 _full = true;
                 return;
             }
 
-            _shapes.Add((node, before, pad));
+            _shapes.Add((node, before, strokeReach));
         }
 
         /// <summary>The root user space region the change can touch, or null to redraw everything.</summary>
@@ -697,12 +681,15 @@ public sealed class InlineSvgScene
             var region = RectangleF.Empty;
             foreach (var (node, before, pad) in _shapes)
             {
-                if (Referenced.Count > 0 && node.AncestorsAndSelf().Any(e => e.Attribute("id") is { } id && Referenced.Contains(id.Value)))
+                for (var current = node; current is not null && Referenced.Count > 0; current = current.Parent)
                 {
-                    return null;
+                    if (current.Id is { } id && Referenced.Contains(id))
+                    {
+                        return null;
+                    }
                 }
 
-                if (SvgImageDecoder.RootBounds(image!, node, MathF.Max(pad, StrokeReachAfter(node))) is not { } after)
+                if (node.NonScalingStroke || image!.RootBounds(node, MathF.Max(pad, StrokeReachAfter(node))) is not { } after)
                 {
                     return null;
                 }
@@ -713,53 +700,42 @@ public sealed class InlineSvgScene
             return region;
         }
 
-        private static float StrokeReachAfter(XElement node)
-            => ElementOf(node) is { } element && For(element.OwnerDocument!)._nodes.TryGetValue(element, out var synced) ? StrokeReachOf(synced.Style) : 1f;
-
-        // Content under defs, a paint server, clip path, mask, marker or symbol draws only where it is referenced.
-        private static bool InResource(XElement node)
-            => node.Ancestors().Any(a => a.Name.LocalName is "defs" or "clipPath" or "mask" or "marker" or "pattern" or "symbol"
-                or "linearGradient" or "radialGradient" or "filter");
+        private static float StrokeReachAfter(SvgNode node)
+            => node.Element is { OwnerDocument: { } document } element && For(document)._nodes.TryGetValue(element, out var synced)
+                ? StrokeReachOf(synced.Style)
+                : 1f;
 
         private static RectangleF Union(RectangleF a, RectangleF b)
             => a.IsEmpty ? b : b.IsEmpty ? a : RectangleF.Union(a, b);
     }
 
-    private sealed class Ids(InlineSvgScene scene, XElement root, bool paintServersOnly) : IReadOnlyDictionary<string, XElement>
+    // The document-wide ids an image renders with. A hit outside the
+    // image's own svg marks the image as one that other svgs can change.
+    private sealed class References(InlineSvgScene scene, SvgNode root) : ISvgReferences
     {
         public SvgImage? Owner { get; set; }
 
-        public bool TryGetValue(string key, [MaybeNullWhen(false)] out XElement value)
+        public SvgNode? ElementById(string id)
         {
-            value = scene.Resolve(key);
-            if (value is null
-                || (paintServersOnly && value.Name.LocalName is not ("pattern" or "linearGradient" or "radialGradient")))
-            {
-                value = null;
-                return false;
-            }
-
-            if (Owner is { } owner && !ReferenceEquals(value.AncestorsAndSelf().Last(), root))
+            var node = scene.Resolve(id);
+            if (node is not null && Owner is { } owner && node.Root is var other && !ReferenceEquals(other, root))
             {
                 owner.ReachesOtherSvgs = true;
+                scene._dependents.GetOrCreateValue(other).Add(owner);
             }
 
-            return true;
+            return node;
         }
 
-        public XElement this[string key] => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException(key);
+        public SvgNode.PaintServer? PaintServerById(string id) => ElementById(id) as SvgNode.PaintServer;
+    }
 
-        public bool ContainsKey(string key) => TryGetValue(key, out _);
+    private sealed class Loose(InlineSvgScene scene) : ISvgReferences
+    {
+        public SvgNode? ElementById(string id)
+            => scene._document.GetElementById(id) is { } element ? scene.NodeOrMarkup(element) : null;
 
-        public IEnumerable<string> Keys => [];
-
-        public IEnumerable<XElement> Values => [];
-
-        public int Count => 0;
-
-        public IEnumerator<KeyValuePair<string, XElement>> GetEnumerator() => Enumerable.Empty<KeyValuePair<string, XElement>>().GetEnumerator();
-
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        public SvgNode.PaintServer? PaintServerById(string id) => ElementById(id) as SvgNode.PaintServer;
     }
 }
 
@@ -776,19 +752,29 @@ public sealed record SvgElementGeometry(
     Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, Matrix3x2 UserToNearestViewport, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
 {
     /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
-    public double TotalLength => Path is null ? 0 : SvgImageDecoder.OutlineLength(Path);
+    public double TotalLength => Path is null ? 0 : SvgRenderer.OutlineLength(Path);
 
     /// <summary>The outline point <paramref name="distance"/> along it, clamped to the outline.</summary>
     public Vector2 PointAtLength(double distance)
-        => Path is not null && SvgImageDecoder.PointAlong(Path, distance) is { } point ? point : Vector2.Zero;
+        => Path is not null && SvgRenderer.PointAlong(Path, distance) is { } point ? point : Vector2.Zero;
 
     /// <summary>True when the user-space point is in the fill area by the fill rule.</summary>
     public bool IsPointInFill(double x, double y)
-        => Path is not null && SvgImageDecoder.FillContains(Path, EvenOdd, new Vector2((float)x, (float)y));
+        => Path is not null && SvgRenderer.FillContains(Path, EvenOdd, new Vector2((float)x, (float)y));
 
-    /// <summary>True when the user-space point is in the stroke area by the stroke width.</summary>
+    /// <summary>
+    /// [Spec] SVG 2 §13.5: true when the user-space point is in the stroke
+    /// area, with the element's width, caps, joins, miter limit and dashes:
+    /// the area pointer hit testing uses.
+    /// </summary>
     public bool IsPointInStroke(double x, double y)
-        => Path is not null && SvgImageDecoder.StrokeContains(Path, StrokeWidth, new Vector2((float)x, (float)y));
+        => Path is not null && Shape is { } shape && Pen is { StrokeWidth: > 0 } pen
+            && shape.StrokeRegion(Path, pen).Contains((float)x, (float)y);
+
+    // The shape and resolved style the stroke area comes from.
+    internal SvgNode.Shape? Shape { get; init; }
+
+    internal SvgStyle? Pen { get; init; }
 
     /// <summary>The bounding box mapped into the svg's content box, as axis-aligned bounds.</summary>
     public Layout.Rect Bounds
