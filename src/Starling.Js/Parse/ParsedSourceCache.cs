@@ -17,9 +17,13 @@ namespace Starling.Js.Parse;
 /// <para>Only the tree is shared. Each load compiles its own bytecode, because
 /// a <see cref="Bytecode.Chunk"/> holds inline caches and function templates
 /// that belong to one realm.</para>
-/// <para>An entry costs the bytes its parse allocated plus the source text.
-/// When the trees held pass the budget, the trees unused for longest leave
-/// first. A source that fails to parse is not kept. Threads that ask for a
+/// <para>The parser pre-parses each function body that is not expected to run
+/// during the load: the tree keeps a record of the body, and the body is parsed
+/// from the source at the function's first call. See
+/// <see cref="JsParser.PreParseFunctions"/>.</para>
+/// <para>An entry costs the bytes its parse allocated, less those of the
+/// function bodies it did not keep, plus the source text. When the trees held
+/// pass the budget, the trees unused for longest leave first. A source that fails to parse is not kept. Threads that ask for a
 /// source that is being parsed wait for that parse instead of starting their
 /// own.</para>
 /// </remarks>
@@ -140,7 +144,7 @@ public sealed class ParsedSourceCache
         ArgumentNullException.ThrowIfNull(source);
         if (source.Length < MinCachedLength || SourceBytes(source) > BudgetBytes)
         {
-            return ParseNow(goal, source);
+            return ParseNow(goal, source).Program;
         }
 
         var key = new Key(goal, source);
@@ -171,7 +175,7 @@ public sealed class ParsedSourceCache
 
         // Another thread is parsing this source. A failure there may come from
         // that thread's stack depth, so this thread parses for itself.
-        return inFlight!.Parsed.Task.GetAwaiter().GetResult() ?? ParseNow(goal, source);
+        return inFlight!.Parsed.Task.GetAwaiter().GetResult() ?? ParseNow(goal, source).Program;
     }
 
     private Program ParseAndKeep(Entry entry)
@@ -181,8 +185,8 @@ public sealed class ParsedSourceCache
         try
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
-            program = ParseNow(entry.Key.Goal, entry.Key.Source);
-            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            (program, var discarded) = ParseNow(entry.Key.Goal, entry.Key.Source);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before - discarded;
         }
         catch
         {
@@ -228,14 +232,17 @@ public sealed class ParsedSourceCache
 
     private static long SourceBytes(string source) => (long)source.Length * sizeof(char);
 
-    private static Program ParseNow(Goal goal, string source)
+    /// <summary>The tree, and the bytes the parse allocated for function
+    /// bodies it did not keep.</summary>
+    private static (Program Program, long DiscardedBytes) ParseNow(Goal goal, string source)
     {
-        var parser = new JsParser(source);
-        return goal switch
+        var parser = new JsParser(source) { PreParseFunctions = true };
+        var program = goal switch
         {
             Goal.Script => parser.ParseProgram(),
             Goal.Module => parser.ParseModule(),
             _ => throw new InvalidOperationException("The source has no goal."),
         };
+        return (program, parser.DiscardedBytes);
     }
 }

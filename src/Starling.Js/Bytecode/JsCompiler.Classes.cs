@@ -518,7 +518,7 @@ public sealed partial class JsCompiler
         else
         {
             parameters = userCtor.Params;
-            bodyBlock = userCtor.Body;
+            bodyBlock = WithParsedBody(userCtor.Body).Block;
         }
 
         // wp:M3-04c2 — run the same mutated-capture → Cell promotion the plain
@@ -605,22 +605,23 @@ public sealed partial class JsCompiler
     /// marked the code strict.</summary>
     private void EmitMethodBody(MethodDefinition md)
     {
+        var body = StatementsOf(md.Body);
         // wp:M3-04c2 — method/accessor bodies use the same mutated-capture →
         // Cell pipeline as plain functions (JsCompiler.EmitFunctionBody).
         // Capture analysis must precede BindFunctionParameters so a captured +
         // mutated method parameter is promoted to a Cell (PromoteParamCell).
-        RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
+        RunCaptureAnalysisForFunction(md.Params, body);
         // wp:M3-81 — a class method/accessor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         BindFunctionParameters(md.Params, markInitializer: true, selfName: null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(md.Params, md.Body.Body);
-        PreallocateCapturedVarBindings(md.Body.Body);
-        HoistVarDeclarations(md.Body.Body);
-        HoistLexicalDeclarations(md.Body.Body); // TDZ
-        HoistFunctionDeclarations(md.Body.Body);
+        SeparateBodyVarsFromParameters(md.Params, body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
+        HoistLexicalDeclarations(body); // TDZ
+        HoistFunctionDeclarations(body);
         // wp:M3-20 — methods/accessors are non-arrow functions; synthesize an
         // `arguments` object when the body reads it.
-        MaybeBindArguments(md.Params, md.Body.Body);
+        MaybeBindArguments(md.Params, body);
         // §10.2.1.1 — box `this` for a nested arrow that reads it (the common
         // `method(){ ... () => this.#x ... }` private-access case).
         MaybeBindLexicalThis();
@@ -629,7 +630,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(md.Async, md.Generator);
         _currentIsAsyncGenerator = md.Async && md.Generator;
         _tailCallsAllowed = !md.Async && !md.Generator;
-        foreach (var s in NodeLists.Each(md.Body.Body))
+        foreach (var s in NodeLists.Each(body))
         {
             EmitStatement(s);
         }
@@ -654,8 +655,8 @@ public sealed partial class JsCompiler
             _ => throw new NotSupportedException($"method key kind '{md.Key.GetType().Name}'"),
         };
         var arity = CountSimpleParams(md.Params);
-        var scope = DescribeScopeFor(md.Params, md.Body.Body, isArrow: false);
-        var code = CodeFor(new DeferredMethod(scope, md, keyName), md, md.Params, md.Body.Body);
+        var scope = DescribeScopeFor(md.Params, md.Body, isArrow: false);
+        var code = CodeFor(new DeferredMethod(scope, md, keyName), md, md.Params, md.Body);
         var template = new JsFunction(keyName, code, arity, Array.Empty<JsValue>())
         {
             // Generator / async / async-generator methods run through the same

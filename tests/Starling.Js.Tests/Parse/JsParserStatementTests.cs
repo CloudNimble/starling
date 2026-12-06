@@ -159,7 +159,7 @@ public class JsParserStatementTests
         var fn = p.Body[0].Should().BeOfType<FunctionDeclaration>().Subject;
         fn.Name.Name.Should().Be("add");
         fn.Params.Should().HaveCount(2);
-        fn.Body.Body[0].Should().BeOfType<ReturnStatement>();
+        ((ParsedFunctionBody)fn.Body).Block.Body[0].Should().BeOfType<ReturnStatement>();
     }
 
     [TestMethod]
@@ -185,14 +185,14 @@ public class JsParserStatementTests
     public void Bare_return()
     {
         var fn = (FunctionDeclaration)ParseProgram("function f() { return; }").Body[0];
-        ((ReturnStatement)fn.Body.Body[0]).Argument.Should().BeNull();
+        ((ReturnStatement)((ParsedFunctionBody)fn.Body).Block.Body[0]).Argument.Should().BeNull();
     }
 
     [TestMethod]
     public void Return_with_value()
     {
         var fn = (FunctionDeclaration)ParseProgram("function f() { return 1 + 2; }").Body[0];
-        ((ReturnStatement)fn.Body.Body[0]).Argument.Should().BeOfType<BinaryExpression>();
+        ((ReturnStatement)((ParsedFunctionBody)fn.Body).Block.Body[0]).Argument.Should().BeOfType<BinaryExpression>();
     }
 
     [TestMethod]
@@ -266,8 +266,8 @@ public class JsParserStatementTests
     {
         // `return\nfoo` should ASI to `return; foo;` per §11.9.1.
         var fn = (FunctionDeclaration)ParseProgram("function f() { return\nfoo; }").Body[0];
-        ((ReturnStatement)fn.Body.Body[0]).Argument.Should().BeNull();
-        fn.Body.Body[1].Should().BeOfType<ExpressionStatement>();
+        ((ReturnStatement)((ParsedFunctionBody)fn.Body).Block.Body[0]).Argument.Should().BeNull();
+        ((ParsedFunctionBody)fn.Body).Block.Body[1].Should().BeOfType<ExpressionStatement>();
     }
 
     [TestMethod]
