@@ -768,6 +768,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             return false;
         }
 
+        // The pump can wait on other threads for a script fetch. None of them may enter meanwhile.
+        using var scriptThread = _runtime.EnterScriptThread();
         if (_runtime.Realm.Microtasks.PendingCount > 0)
         {
             _runtime.WithActiveVm(() => { });
@@ -1204,6 +1206,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _livePrevElapsedMs = 0;
         }
 
+        using var scriptThread = _runtime.EnterScriptThread();
         var before = _document.MutationVersion;
 
         // Microtasks left by a checkpoint that hit its job limit run before

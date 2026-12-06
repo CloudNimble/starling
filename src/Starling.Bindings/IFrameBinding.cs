@@ -481,7 +481,7 @@ public static partial class IFrameBinding
             }
             else
             {
-                Settle();
+                parentRealm.Microtasks.Enqueue(Settle);
             }
         });
         session?.TrackFrameLoad(load);
