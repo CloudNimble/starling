@@ -66,10 +66,11 @@ public static class KeyframesParser
             TimingFunction? segmentTiming = null;
             foreach (var decl in style.Declarations)
             {
-                // Web Animations 1 §5.3.2: a shorthand animates as its longhands.
+                // Keyframe values parse as the property's declarations do. Web
+                // Animations 1 §5.3.2: a shorthand animates as its longhands.
                 // With var() each longhand holds a pending substitution that the
                 // sampler resolves against the animated element.
-                if (IsAnimatableShorthand(decl.Name))
+                if (IsAnimatableProperty(decl.Name))
                 {
                     // An invalid value drops the whole declaration.
                     List<KeyframeDeclaration> longhands = [];
@@ -125,12 +126,12 @@ public static class KeyframesParser
            name.Equals("-webkit-keyframes", StringComparison.OrdinalIgnoreCase) ||
            name.Equals("-moz-keyframes", StringComparison.OrdinalIgnoreCase);
 
-    // Keyframes ignore the animation shorthand (CSS Animations 1 §3), and custom
-    // properties and longhands keep their parsed value.
-    private static bool IsAnimatableShorthand(string name)
+    // Keyframes ignore the animation shorthand (CSS Animations 1 §3). Custom
+    // properties and animation-timing-function keep their component values.
+    private static bool IsAnimatableProperty(string name)
         => !name.StartsWith("--", StringComparison.Ordinal)
             && !name.Equals("animation", StringComparison.OrdinalIgnoreCase)
-            && !PropertyRegistry.TryGetPropertyId(name.ToLowerInvariant(), out _);
+            && !name.Equals("animation-timing-function", StringComparison.OrdinalIgnoreCase);
 
     private static string ExtractName(IReadOnlyList<CssComponentValue> prelude)
     {

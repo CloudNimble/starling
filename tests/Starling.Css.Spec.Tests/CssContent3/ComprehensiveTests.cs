@@ -97,10 +97,10 @@ public sealed class ComprehensiveTests
 
     [Spec("css-content-3", "https://www.w3.org/TR/css-content-3/#content-property", section: "2")]
     [SpecFact]
-    public void Content_attr_parse_produces_CssAttrReference()
+    public void Content_attr_is_parsed_after_substitution()
         => ContentDecl("content: attr(data-label);").Value
-            .Should().BeOfType<CssAttrReference>()
-            .Which.AttrName.Should().Be("data-label");
+            .Should().BeOfType<CssPendingSubstitution>()
+            .Which.Property.Should().Be("content");
 
     [Spec("css-content-3", "https://www.w3.org/TR/css-content-3/#content-property", section: "2")]
     [SpecFact]
@@ -118,30 +118,24 @@ public sealed class ComprehensiveTests
     [SpecFact]
     public void Content_attr_missing_attribute_falls_back_to_empty_string()
     {
-        // attr() with no fallback and a missing attribute resolves to null,
-        // leaving the raw CssAttrReference in place on the computed style.
+        // CSS Values 5 §8.7.1: an untyped attr() without a fallback falls back
+        // to the empty string.
         var (engine, p) = Styled("p::before { content: attr(data-missing); }");
         var pStyle = engine.Compute(p);
         var before = engine.ComputePseudoElement(p, PseudoElement.Before, pStyle);
-        // The resolver returns null → the CssAttrReference stays (or the
-        // property reads as CssAttrReference). Either way it is NOT a CssString
-        // with a fabricated value; it should be the reference itself.
-        before!.Get(PropertyId.Content).Should().NotBeOfType<CssString>(
-            "missing attr without fallback must not produce a fabricated string");
+        before!.Get(PropertyId.Content).Should().Be(new CssString(string.Empty));
     }
 
     // ---- §2 content: multiple components (string + attr) ----------------
 
     [Spec("css-content-3", "https://www.w3.org/TR/css-content-3/#content-property", section: "2")]
     [SpecFact]
-    public void Content_string_followed_by_attr_parses_to_CssValueList()
+    public void Content_string_followed_by_attr_computes_to_both_strings()
     {
-        var value = ContentDecl(@"content: ""prefix "" attr(href);").Value;
-        value.Should().BeOfType<CssValueList>()
-            .Which.Values.Should().HaveCount(2);
-        var list = (CssValueList)value;
-        list.Values[0].Should().BeOfType<CssString>().Which.Value.Should().Be("prefix ");
-        list.Values[1].Should().BeOfType<CssAttrReference>().Which.AttrName.Should().Be("href");
+        var (engine, p) = Styled(@"p::before { content: ""prefix "" attr(href); }", [("href", "/a")]);
+        var before = engine.ComputePseudoElement(p, PseudoElement.Before, engine.Compute(p));
+        before!.Get(PropertyId.Content).Should().BeOfType<CssValueList>()
+            .Which.Values.Should().Equal(new CssString("prefix "), new CssString("/a"));
     }
 
     [Spec("css-content-3", "https://www.w3.org/TR/css-content-3/#content-property", section: "2")]
