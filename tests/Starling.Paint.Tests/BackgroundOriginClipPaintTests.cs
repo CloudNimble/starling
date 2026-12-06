@@ -274,8 +274,8 @@ public sealed class BackgroundOriginClipPaintTests
             </body>
             """, new LayoutSize(800, 200));
 
-        list.Items.OfType<FillBackgroundTextClip>().Should().ContainSingle(
-            "background-clip:text keeps its dedicated glyph-clip path");
+        list.Items.OfType<PushMask>().Should().ContainSingle(m => m.Source is MaskSource.Glyphs,
+            "background-clip:text masks the background by the glyphs");
     }
 
     private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
