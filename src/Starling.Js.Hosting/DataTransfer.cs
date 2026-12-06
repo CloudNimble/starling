@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Dom.Events;
 using Starling.Net;
 
 namespace Starling.Js.Hosting;
@@ -42,25 +43,11 @@ internal static class AsciiCase
 /// <summary>The image and hot spot that <c>setDragImage</c> recorded.</summary>
 public sealed record DragImage(Element Image, int X, int Y);
 
-/// <summary>HTML drag data store mode. A store that script creates is read/write.</summary>
-public enum DataTransferMode
-{
-    /// <summary>Items may be read and changed.</summary>
-    ReadWrite = 0,
-
-    /// <summary>Items may be read, not changed: a paste event's store.</summary>
-    ReadOnly = 1,
-
-    /// <summary>The store has no associated data any more: its event has finished dispatching. Reads
-    /// find nothing and changes do nothing.</summary>
-    Disabled = 2,
-}
-
 /// <summary>HTML <c>DataTransfer</c> (<see href="https://html.spec.whatwg.org/multipage/dnd.html#the-datatransfer-interface"/>)
 /// over its drag data store. Starling runs no drag-and-drop operation of its own. A clipboard event's
 /// store is read/write for copy and cut, and read-only for paste, until the event finishes
 /// dispatching.</summary>
-public sealed class DataTransfer
+public sealed class DataTransfer : DataTransferStore
 {
     private static readonly string[] DropEffects = ["none", "copy", "link", "move"];
     private static readonly string[] EffectsAllowed = ["none", "copy", "copyLink", "copyMove", "link", "linkMove", "move", "all", "uninitialized"];
@@ -83,17 +70,18 @@ public sealed class DataTransfer
             transfer.Append(new DragDataItem.Text(format, data));
         }
 
-        transfer.Mode = DataTransferMode.ReadOnly;
+        transfer._mode = DataTransferMode.ReadOnly;
         return transfer;
     }
 
-    public DataTransferMode Mode { get; private set; }
+    private DataTransferMode _mode;
+
+    public override DataTransferMode Mode => _mode;
 
     /// <summary>Ends access to the store once its event has dispatched.</summary>
-    public void Disable() => Mode = DataTransferMode.Disabled;
+    public void Disable() => _mode = DataTransferMode.Disabled;
 
-    /// <summary>The string items, in order, while the store is not disabled.</summary>
-    public IReadOnlyList<(string Format, string Data)> TextItems()
+    public override IReadOnlyList<(string Format, string Data)> TextItems()
     {
         var texts = new List<(string, string)>();
         if (Mode == DataTransferMode.Disabled)

@@ -292,7 +292,21 @@ public sealed partial class PageSession
     /// </summary>
     /// <exception cref="InvalidOperationException">No element matches.</exception>
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
-        => NavigatingAsync(() => ClickElementAsync(selector, First(selector), ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(selector, First(selector), offset: null, ct), ct);
+
+    /// <summary>
+    /// Clicks the first element that matches <paramref name="selector"/> at (<paramref name="offsetX"/>,
+    /// <paramref name="offsetY"/>) CSS pixels from the top-left corner of its border box, scrolling it into view as
+    /// <see cref="ClickAsync(string, CancellationToken)"/> does. The point may lie outside the element. When it
+    /// lies outside the viewport after scrolling, nothing is clicked and the result is an error.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No element matches.</exception>
+    public Task<Result<PageState, RenderError>> ClickAsync(string selector, double offsetX, double offsetY, CancellationToken ct = default)
+        => NavigatingAsync(() =>
+        {
+            ValidatePoint(offsetX, offsetY);
+            return ClickElementAsync(selector, First(selector), (offsetX, offsetY), ct);
+        }, ct);
 
     /// <summary>
     /// Presses <paramref name="button"/> at a viewport point, moving the pointer there first when it is elsewhere.
@@ -339,11 +353,15 @@ public sealed partial class PageSession
         return await ReleaseAsync(PressTarget(pointer.X, pointer.Y), pointer, ct).ConfigureAwait(false);
     }
 
-    private async Task<Result<PageState, RenderError>> ClickElementAsync(string selector, Element element, CancellationToken ct)
+    // Clicks element at offset from its border box's top-left corner, or at the centre of its visible part.
+    private async Task<Result<PageState, RenderError>> ClickElementAsync(string selector, Element element, (double X, double Y)? offset,
+        CancellationToken ct)
     {
-        if (ScrollIntoView(element) is not { } point)
+        if (ScrollIntoView(element, offset) is not { } point)
         {
-            return Result<PageState, RenderError>.Err(new RenderError($"The element matching '{selector}' has no visible box to click."));
+            return Result<PageState, RenderError>.Err(new RenderError(offset is null
+                ? $"The element matching '{selector}' has no visible box to click."
+                : $"The point to click in the element matching '{selector}' is not in the viewport."));
         }
 
         var hit = Target(Hit(point.X, point.Y).Box);
@@ -365,7 +383,7 @@ public sealed partial class PageSession
 
     // Scrolls each scroll container of the element's first box, then the page, to centre the box on an axis where
     // it is not fully visible. Returns the viewport centre of the box's visible part, or null when no part shows.
-    private (double X, double Y)? ScrollIntoView(Element element)
+    private (double X, double Y)? ScrollIntoView(Element element, (double X, double Y)? offset)
     {
         var page = RequirePage();
         var store = page.ScrollState;
@@ -411,6 +429,13 @@ public sealed partial class PageSession
         }
 
         var scroll = store.Root;
+        if (offset is { } at)
+        {
+            var x = placement.BorderBox.X - scroll.OffsetX + at.X;
+            var y = placement.BorderBox.Y - scroll.OffsetY + at.Y;
+            return x >= 0 && y >= 0 && x < _options.Viewport.Width && y < _options.Viewport.Height ? (x, y) : null;
+        }
+
         var visible = placement.Visible;
         var left = Math.Max(visible.X - scroll.OffsetX, 0);
         var top = Math.Max(visible.Y - scroll.OffsetY, 0);
