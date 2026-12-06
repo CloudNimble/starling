@@ -158,6 +158,68 @@ public sealed class AnimationCompositor
     private readonly HashSet<Element> _changing = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
+    /// Adds to <paramref name="into"/> each element whose own style an
+    /// animation or transition changes in a property <paramref name="touches"/>
+    /// accepts. Effects on pseudo-elements are left out.
+    /// </summary>
+    public void AddElementsAnimating(Func<PropertyId, bool> touches, ISet<Element> into)
+    {
+        ArgumentNullException.ThrowIfNull(touches);
+        ArgumentNullException.ThrowIfNull(into);
+        var document = _animations.Document;
+        foreach (var element in document.Targets)
+        {
+            var animations = document.AnimationsOf(element);
+            for (var a = 0; a < animations.Count && !into.Contains(element); a++)
+            {
+                switch (animations[a])
+                {
+                    case WebAnimations.CssTransition { Property: AnimatedProperty.Standard { Id: var id } } when touches(id):
+                        into.Add(element);
+                        break;
+                    case { Effect: WebAnimations.KeyframeEffect { PseudoElement: null } effect }:
+                        var properties = effect.TargetProperties();
+                        for (var p = 0; p < properties.Count; p++)
+                        {
+                            if (properties[p] is AnimatedProperty.Standard { Id: var standard } && touches(standard))
+                            {
+                                into.Add(element);
+                                break;
+                            }
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        foreach (var element in _transitions.ActiveElements)
+        {
+            var properties = _transitions.ActiveProperties(element);
+            for (var p = 0; p < properties.Count; p++)
+            {
+                if (properties[p] is AnimatedProperty.Standard { Id: var id } && touches(id))
+                {
+                    into.Add(element);
+                    break;
+                }
+            }
+        }
+
+        foreach (var (element, frame) in _customFrames.Frames())
+        {
+            foreach (var property in frame.Values.Keys)
+            {
+                if (touches(property))
+                {
+                    into.Add(element);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Sample the engines at <paramref name="nowMs"/> and return a
     /// <see cref="ComputedStyle"/> where any animation- or transition-driven
     /// property values overlay the static cascade. Returns
