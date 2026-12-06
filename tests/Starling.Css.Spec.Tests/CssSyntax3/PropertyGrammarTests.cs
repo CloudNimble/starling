@@ -397,7 +397,7 @@ public sealed class PropertyGrammarTests
     public void Every_supported_property_has_a_row()
     {
         var names = PropertyRegistry.SupportedNames
-            .Where(n => !n.StartsWith("-webkit-", StringComparison.Ordinal) || !PropertyRegistry.TryGetPropertyId(n, out _));
+            .Where(n => PropertyRegistry.Unalias(n) == n);
 
         names.Except(Rows.Select(r => r.Name)).Should().BeEmpty();
     }

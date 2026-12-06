@@ -639,7 +639,6 @@ public sealed class CssText3InlineTests
     [TestMethod]
     [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
     [DataRow("box-decoration-break:clone", 15d)]
-    [DataRow("-webkit-box-decoration-break:clone", 15d)]
     [DataRow("box-decoration-break:slice", 0d)]
     public void Cloned_inline_box_repeats_its_edges_on_every_line(string decoration, double continuationStart)
     {
