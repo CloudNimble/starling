@@ -37,10 +37,12 @@ public enum ConsoleLevel
 /// classic script, and at least <see cref="CorsSettings.Anonymous"/> for a module.</param>
 /// <param name="metadata">The request's destination, nonce and parser metadata.</param>
 /// <param name="csp">The CSP list of the document or worker that fetches.</param>
+/// <param name="referrerPolicy">The script element's <c>referrerpolicy</c>, else its document's policy.</param>
 /// <param name="localFiles">The local file guard of the document that fetches.</param>
 /// <param name="ct">Cancels the fetch.</param>
 public delegate Task<ScriptSource?> ScriptFetcherDelegate(
-    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct);
+    StarlingUrl url, CorsSettings cors, Net.Csp.RequestMetadata metadata, Net.Csp.CspList csp, Net.Fetch.ReferrerPolicy referrerPolicy,
+    LocalFileGuard localFiles, CancellationToken ct);
 
 /// <summary>The text of a fetched script.</summary>
 /// <param name="Text">The decoded source.</param>

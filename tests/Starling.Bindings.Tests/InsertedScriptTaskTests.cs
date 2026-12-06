@@ -204,7 +204,7 @@ public sealed class InsertedScriptTaskTests
         private TaskCompletionSource<ScriptSource?> Gate(string url) => _fetches.GetOrAdd(url, static _ => new());
 
         private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata,
-            Starling.Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct) => Gate(url.ToString()).Task;
+            Starling.Net.Csp.CspList csp, Starling.Net.Fetch.ReferrerPolicy referrerPolicy, LocalFileGuard localFiles, CancellationToken ct) => Gate(url.ToString()).Task;
 
         public void Dispose()
         {

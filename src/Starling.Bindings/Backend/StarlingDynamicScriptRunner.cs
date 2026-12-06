@@ -304,7 +304,7 @@ internal sealed class StarlingDynamicScriptRunner
     {
         try
         {
-            return _fetch(url, cors, Metadata(script), CspFor(script), _localFiles(), _lifetime);
+            return _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _lifetime);
         }
         catch (OperationCanceledException)
         {

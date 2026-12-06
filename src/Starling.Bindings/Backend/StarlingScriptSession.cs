@@ -169,7 +169,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
+            (url, cors, metadata, csp, referrerPolicy, localFiles, token) => _fetcher(url, cors, metadata, csp, referrerPolicy, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
             RunModuleScript,
@@ -187,7 +187,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         _moduleHost = new StarlingModuleHost(_baseUrl,
             async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
                 new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
-                EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
+                EnvironmentPolicies.Of(_runtime.Realm, _document), _graphReferrerPolicy ?? DocumentReferrers.PolicyOf(_document),
+                EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
             options.Http,
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document));
@@ -200,6 +201,9 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     // The nonce of the module script whose graph is being fetched, "" otherwise.
     private string _graphNonce = "";
+
+    // HTML §8.1.5.2: descendants use the referrer policy of the element whose graph is being fetched; null outside one.
+    private Net.Fetch.ReferrerPolicy? _graphReferrerPolicy;
 
     private StarlingScriptSession Root => _parent?.Root ?? this;
 
@@ -236,6 +240,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
             frame.OnScriptElementConnected(node);
         };
+        context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
         return frame._runtime;
     }
 
@@ -639,6 +644,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                 // has a null result, and the element gets error instead.
                 // The fetch is synchronous, so the nonce belongs to this graph alone.
                 _graphNonce = Dom.ReflectedAttributes.GetNonce(element);
+                _graphReferrerPolicy = DocumentReferrers.ForElement(element);
                 try
                 {
                     fetched = _moduleLoader.FetchScriptGraph(key);
@@ -650,6 +656,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                 finally
                 {
                     _graphNonce = "";
+                    _graphReferrerPolicy = null;
                 }
             }
             catch (JsThrow ex)

@@ -288,6 +288,32 @@ public sealed class NavigationFetchTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#meta-referrer", "4.2.5.2")]
+    [DataRow("var m = document.createElement('meta'); m.name = 'referrer'; document.body.append(m); m.content = 'origin';", "origin")]
+    [DataRow("var m = document.createElement('meta'); m.content = 'no-referrer'; document.head.append(m); m.name = 'Referrer';", "none")]
+    [DataRow("var m = document.querySelector('meta'); m.content = 'no-referrer';", "none")]
+    [DataRow("var m = document.querySelector('meta'); m.content = 'bogus';", "origin")]
+    [DataRow("var m = document.createElement('meta'); m.name = 'referrer'; m.content = 'no-referrer';", "url")]
+    [DataRow("var h = document.createElement('div'); h.attachShadow({mode: 'open'}).innerHTML = '<meta name=referrer content=no-referrer>'; document.body.append(h);", "url")]
+    public async Task A_meta_referrer_changed_after_insertion_updates_the_policy(string script, string expected)
+    {
+        using var site = await Site.StartAsync();
+        var meta = script.Contains("querySelector", StringComparison.Ordinal) ? "<meta name=referrer content=origin>" : "";
+        site.Html("/dir/a", $"{meta}<title>A</title><body><script>{script} location.href = '/b'</script>");
+        site.Html("/b", "<title>B</title>");
+        await using var session = new PageSession();
+
+        await session.NavigateAsync(site.Url("/dir/a"));
+
+        site.Request("/b").Header("Referer").Should().Be(expected switch
+        {
+            "origin" => site.Origin + "/",
+            "url" => site.Url("/dir/a"),
+            _ => null,
+        });
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-noreferrer", "4.6.6.12")]
     public async Task A_noreferrer_link_sends_no_referrer()
     {
@@ -350,6 +376,76 @@ public sealed class NavigationFetchTests
         site.Request("/none.png").Header("Referer").Should().BeNull();
         site.Request("/doc.png").Header("Referer").Should().Be(site.Url("/dir/a"));
         site.Request("/s.js").Header("Referer").Should().Be(site.Origin + "/");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes", "2.5.6")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#dom-request", "5.4")]
+    public async Task Script_inserted_requests_use_their_own_referrer_policy_before_the_document_policy()
+    {
+        using var site = await Site.StartAsync();
+        const string Insert = """
+            function add(tag, attrs) { var e = document.createElement(tag); for (var k in attrs) e.setAttribute(k, attrs[k]); document.body.append(e); return e; }
+            add('img', { src: '/i.png', referrerpolicy: 'no-referrer' });
+            add('img', { src: '/plain.png' });
+            add('script', { src: '/s.js', referrerpolicy: 'origin' });
+            add('link', { rel: 'stylesheet', href: '/c.css', referrerpolicy: 'origin' });
+            add('link', { rel: 'preload', as: 'image', href: '/p.png', referrerpolicy: 'no-referrer' });
+            add('iframe', { src: '/f', referrerpolicy: 'origin' });
+            fetch('/fetch-origin', { referrerPolicy: 'origin' });
+            fetch(new Request('/request-none', { referrerPolicy: 'no-referrer' }));
+            fetch('/fetch-referrer', { referrer: '/dir/other' });
+            fetch('/fetch-empty', { referrer: '' });
+            """;
+        site.Respond("/dir/a", "200 OK", "text/html", $"<title>A</title><body><script>{Insert}</script>", "Referrer-Policy: unsafe-url\r\n");
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
+        foreach (var path in new[] { "/i.png", "/plain.png", "/p.png" })
+        {
+            site.Respond(path, "200 OK", "image/png", png);
+        }
+
+        site.Respond("/s.js", "200 OK", "text/javascript", "");
+        site.Respond("/c.css", "200 OK", "text/css", "");
+        site.Html("/f", "<title>F</title>");
+        foreach (var path in new[] { "/fetch-origin", "/request-none", "/fetch-referrer", "/fetch-empty" })
+        {
+            site.Respond(path, "200 OK", "text/plain", "");
+        }
+
+        await using var session = new PageSession();
+        (await session.NavigateAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
+        for (var i = 0; i < 5; i++)
+        {
+            await session.WaitForResourceFetchesAsync();
+            await session.AdvanceAsync();
+        }
+
+        var origin = site.Origin + "/";
+        site.Request("/i.png").Header("Referer").Should().BeNull();
+        site.Request("/plain.png").Header("Referer").Should().Be(site.Url("/dir/a"));
+        site.Request("/s.js").Header("Referer").Should().Be(origin);
+        site.Request("/c.css").Header("Referer").Should().Be(origin);
+        site.Request("/p.png").Header("Referer").Should().BeNull();
+        site.Request("/f").Header("Referer").Should().Be(origin);
+        site.Request("/fetch-origin").Header("Referer").Should().Be(origin);
+        site.Request("/request-none").Header("Referer").Should().BeNull();
+        site.Request("/fetch-referrer").Header("Referer").Should().Be(site.Url("/dir/other"));
+        site.Request("/fetch-empty").Header("Referer").Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2", "4.6.4")]
+    public async Task A_script_inserted_anchor_uses_its_referrerpolicy_when_clicked()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/dir/a", "<title>A</title><body><script>var a = document.createElement('a'); a.href = '/b'; a.referrerPolicy = 'origin'; document.body.append(a); a.click()</script>");
+        site.Html("/b", "<title>B</title>");
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(site.Url("/dir/a"))).Value.Title.Should().Be("B");
+
+        site.Request("/b").Header("Referer").Should().Be(site.Origin + "/");
     }
 
     [SpecFact]
@@ -514,11 +610,12 @@ public sealed class NavigationFetchTests
         }
     }
 
-    private sealed record ReceivedRequest(string Method, string Path, IReadOnlyList<(string Name, string Value)> Headers)
+    private sealed record ReceivedRequest(string Method, string Path, IReadOnlyList<(string Name, string Value)> Headers, string Body)
     {
         public static ReceivedRequest Parse(string raw)
         {
-            var lines = raw[..raw.IndexOf("\r\n\r\n", StringComparison.Ordinal)].Split("\r\n");
+            var end = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            var lines = raw[..end].Split("\r\n");
             var requestLine = lines[0].Split(' ');
             var headers = new List<(string, string)>();
             foreach (var line in lines.Skip(1))
@@ -527,7 +624,7 @@ public sealed class NavigationFetchTests
                 headers.Add((line[..colon].Trim(), line[(colon + 1)..].Trim()));
             }
 
-            return new ReceivedRequest(requestLine[0], requestLine[1].Split('?')[0], headers);
+            return new ReceivedRequest(requestLine[0], requestLine[1].Split('?')[0], headers, raw[(end + 4)..]);
         }
 
         public string? Header(string name) =>

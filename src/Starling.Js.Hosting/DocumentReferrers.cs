@@ -63,6 +63,7 @@ public static class DocumentReferrers
         if (element.LocalName != "meta"
             || element.Namespace != Element.HtmlNamespace
             || element.OwnerDocument is not { } document
+            || !ReferenceEquals(element.GetRootNode(new GetRootNodeOptions(Composed: false)), document)
             || !string.Equals(element.GetAttribute("name"), "referrer", StringComparison.OrdinalIgnoreCase)
             || element.GetAttribute("content") is not { Length: > 0 } content)
         {
@@ -80,6 +81,17 @@ public static class DocumentReferrers
         if (policy != ReferrerPolicy.Unset)
         {
             States.GetValue(document, static _ => new State()).Policy.Value = policy;
+        }
+    }
+
+    /// <summary>HTML §4.2.5.2: a connected meta element whose <c>name</c> or
+    /// <c>content</c> changed sets the policy as an inserted one does.</summary>
+    public static void MetaAttributeChanged(Element element, string attributeName)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (attributeName is "name" or "content")
+        {
+            MetaInserted(element);
         }
     }
 

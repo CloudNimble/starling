@@ -1518,7 +1518,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, cors, metadata, csp, localFiles, token) => scriptFetcher.FetchSourceAsync(url, cors, metadata, csp, scriptFetcher.Client.ReferrerPolicy.Value, localFiles, token),
+            Fetcher: scriptFetcher.FetchSourceAsync,
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
@@ -1589,7 +1589,11 @@ public sealed partial class StarlingEngine
             links.OnConnected(node);
             inner.OnScriptElementConnected(node);
         };
-        document.ResourceAttributeChanged = links.OnAttributeChanged;
+        document.ResourceAttributeChanged = (element, name) =>
+        {
+            DocumentReferrers.MetaAttributeChanged(element, name);
+            links.OnAttributeChanged(element, name);
+        };
         links.QueueParserLinks(document);
 
         // The parser-inserted scripts run as if the parser were still at work.
