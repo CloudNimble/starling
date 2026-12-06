@@ -152,13 +152,22 @@ public class Element : Node
     /// <summary>Restyles after a change to state that <paramref name="pseudoClass"/> reads.</summary>
     internal void NoteStatePseudoClassChange(ElementStatePseudoClass pseudoClass)
     {
-        OnTreeMutated();
-        if (OwnerDocument is { } document)
+        var valueWrite = pseudoClass == ElementStatePseudoClass.FormValue ? OwnerDocument : null;
+        valueWrite?.BeginControlValueWrite(this);
+        try
         {
-            document.NoteStatePseudoClassChange(this, pseudoClass);
-            document.BumpLayoutInvalidationVersion();
-            document.BumpRenderInvalidationVersion();
-            document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+            OnTreeMutated();
+            if (OwnerDocument is { } document)
+            {
+                document.NoteStatePseudoClassChange(this, pseudoClass);
+                document.BumpLayoutInvalidationVersion();
+                document.BumpRenderInvalidationVersion();
+                document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+            }
+        }
+        finally
+        {
+            valueWrite?.EndControlValueWrite();
         }
     }
 

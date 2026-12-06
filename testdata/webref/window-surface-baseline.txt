@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 405 of 493
-# members: 3667 of 4236
+# members: 3674 of 4236
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -3176,6 +3176,10 @@ SVGForeignObjectElement.prototype.x
 SVGForeignObjectElement.prototype.y
 SVGGElement
 SVGGeometryElement
+SVGGeometryElement.prototype.getPointAtLength
+SVGGeometryElement.prototype.getTotalLength
+SVGGeometryElement.prototype.isPointInFill
+SVGGeometryElement.prototype.isPointInStroke
 SVGGeometryElement.prototype.pathLength
 SVGGradientElement
 SVGGradientElement.SVG_SPREADMETHOD_PAD
@@ -3187,6 +3191,9 @@ SVGGradientElement.prototype.gradientUnits
 SVGGradientElement.prototype.href
 SVGGradientElement.prototype.spreadMethod
 SVGGraphicsElement
+SVGGraphicsElement.prototype.getBBox
+SVGGraphicsElement.prototype.getCTM
+SVGGraphicsElement.prototype.getScreenCTM
 SVGGraphicsElement.prototype.requiredExtensions
 SVGGraphicsElement.prototype.systemLanguage
 SVGGraphicsElement.prototype.transform

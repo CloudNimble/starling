@@ -171,7 +171,7 @@ public static partial class IFrameBinding
                     return found;
                 }
             }
-            else if (element.GetAttribute("name") == name)
+            else if (ctx.Context.TargetName == name)
             {
                 EnsureContentWindow(root, ctx);
                 return ctx.Runtime?.Realm;
@@ -179,6 +179,23 @@ public static partial class IFrameBinding
         }
 
         return null;
+    }
+
+    /// <summary>The windows of the frames within the window <paramref name="root"/>'s document, at every
+    /// depth, in tree order. A frame that has no window yet has no entry.</summary>
+    internal static IEnumerable<JsRealm> DescendantWindows(JsRealm root)
+    {
+        foreach (var element in WindowBinding.AssociatedDocument(root).DescendantElements())
+        {
+            if (IsFrameElement(element) && TryGetContext(element)?.Runtime is { } runtime)
+            {
+                yield return runtime.Realm;
+                foreach (var nested in DescendantWindows(runtime.Realm))
+                {
+                    yield return nested;
+                }
+            }
+        }
     }
 
     // The navigable's target name is the window's name, which script may change.

@@ -736,9 +736,10 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return state.RequestNavigation is null ? NavigationOutcome.CrossDocument : NavigationOutcome.Handled;
         }
 
-        var proceed = FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
-            navigationState ?? new SerializedValue.Undefined(), null, tracker);
-        if (!proceed)
+        // HTML "navigate": only a page navigation whose source is of this document's origin fires navigate here.
+        if (involvement != UserInvolvement.BrowserUI && initiator.Origin == OwnOrigin
+            && !FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
+                navigationState ?? new SerializedValue.Undefined(), null, tracker))
         {
             return NavigationOutcome.Handled;
         }
@@ -766,7 +767,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
-        switch (ChooseNavigable(ElementTarget(anchor, "target"), involvement))
+        switch (ChooseNavigable(ElementTarget(anchor, "target")))
         {
             case NavigableChoice.None:
                 return true;
@@ -786,8 +787,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     {
         var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         var chosen = ChooseNavigable(
-            !ReferenceEquals(submitter, form) && submitter.GetAttribute("formtarget") is { } formTarget ? formTarget : ElementTarget(form, "target"),
-            involvement);
+            !ReferenceEquals(submitter, form) && submitter.GetAttribute("formtarget") is { } formTarget ? formTarget : ElementTarget(form, "target"));
         if (chosen is NavigableChoice.None)
         {
             return true;
@@ -1587,7 +1587,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // HTML "the rules for choosing a navigable" for target. _blank, and a name no navigable has, would
     // open a new top-level traversable, which Starling does not have, so they choose none. So does a
     // navigable this document's sandbox does not allow it to navigate.
-    private NavigableChoice ChooseNavigable(string target, UserInvolvement involvement)
+    private NavigableChoice ChooseNavigable(string target)
     {
         JsRealm? chosen;
         if (target.Length == 0 || target.Equals("_self", StringComparison.OrdinalIgnoreCase))
@@ -1621,43 +1621,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return new NavigableChoice.Current();
         }
 
-        return AllowedBySandboxingToNavigate(chosen, involvement) && NavigationBindings.For(WindowBinding.AssociatedDocument(chosen)) is { } context
+        return DocumentSandboxing.AllowedToNavigate(Realm, chosen) && NavigationBindings.For(WindowBinding.AssociatedDocument(chosen)) is { } context
             ? new NavigableChoice.Other(context)
             : new NavigableChoice.None();
-    }
-
-    // HTML "allowed by sandboxing to navigate" from this window to target, another window.
-    private bool AllowedBySandboxingToNavigate(JsRealm target, UserInvolvement involvement)
-    {
-        var flags = Document.ActiveSandboxingFlags;
-        var targetIsTop = IFrameBinding.ParentWindow(target) is null;
-        if (!targetIsTop && !IsAncestor(Realm, target) && flags.Has(SandboxingFlag.Navigation))
-        {
-            return false;
-        }
-
-        if (targetIsTop && IsAncestor(target, Realm))
-        {
-            return involvement == UserInvolvement.Activation
-                ? !flags.Has(SandboxingFlag.TopLevelNavigationWithUserActivation)
-                : !flags.Has(SandboxingFlag.TopLevelNavigationWithoutUserActivation);
-        }
-
-        return true;
-    }
-
-    // Whether ancestor contains the frame of descendant's window, at any depth.
-    private static bool IsAncestor(JsRealm ancestor, JsRealm descendant)
-    {
-        for (var current = IFrameBinding.ParentWindow(descendant); current is not null; current = IFrameBinding.ParentWindow(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private abstract record NavigableChoice

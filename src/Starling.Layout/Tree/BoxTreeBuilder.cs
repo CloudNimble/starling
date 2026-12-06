@@ -1472,14 +1472,16 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var textControl = HtmlFormControls.IsTextControl(input);
-        var value = textControl ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
+        if (HtmlFormControls.IsTextControl(input))
+        {
+            AppendControlValue(input, style, box);
+            return;
+        }
+
+        var value = input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
-            // A password field shows one mask character per code point: one per UTF-16 unit, and one for a
-            // surrogate pair, as Chrome and Firefox do. The bullet is the mask Chrome and Safari draw.
-            var shown = type == "password" ? new string('\u2022', PasswordMask.Length(value)) : value;
-            box.AppendChild(new TextBox(shown, style) { IsControlValue = textControl });
+            box.AppendChild(new TextBox(value, style));
             return;
         }
 
@@ -1526,19 +1528,50 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        var value = HtmlFormControls.Value(element);
-        if (!string.IsNullOrEmpty(value))
+        if (HtmlFormControls.IsTextControl(element))
         {
-            box.AppendChild(new TextBox(value, style) { IsControlValue = HtmlFormControls.IsTextControl(element) });
+            AppendControlValue(element, style, box);
             return;
         }
 
-        // Like text inputs, the placeholder shows until the user types — focus
-        // alone does not clear it. Flagged so the painter mutes it. An empty
-        // textarea keeps an empty run, whose one line holds the caret.
+        var value = HtmlFormControls.Value(element);
+        if (!string.IsNullOrEmpty(value))
+        {
+            box.AppendChild(new TextBox(value, style));
+            return;
+        }
+
         box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
             ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
             : new TextBox(string.Empty, style));
+    }
+
+    // A text control holds one run: its value, or its placeholder while the value is empty. An empty
+    // value without a placeholder is an empty run, whose one line holds the caret. Focus alone does
+    // not hide the placeholder.
+    private void AppendControlValue(Element control, ComputedStyle style, Box.Box box)
+        => box.AppendChild(ShownControlValue(control) is { } shown
+            ? new TextBox(shown, style) { IsControlValue = true }
+            : PlaceholderText(control, control.LocalName == "textarea"
+                ? NormalizePlaceholderNewlines(control.GetAttribute("placeholder")!)
+                : control.GetAttribute("placeholder")!, style));
+
+    /// <summary>The text the value run of text control <paramref name="control"/> shows, or null when
+    /// the control shows its placeholder.</summary>
+    public static string? ShownControlValue(Element control)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        var value = HtmlFormControls.EditText(control);
+        if (value.Length == 0)
+        {
+            return control.GetAttribute("placeholder") is { Length: > 0 } ? null : string.Empty;
+        }
+
+        // A password field shows one mask character per code point: one per UTF-16 unit, and one for a
+        // surrogate pair, as Chrome and Firefox do. The bullet is the mask Chrome and Safari draw.
+        return control.LocalName == "input" && HtmlFormControls.InputType(control) == "password"
+            ? new string('•', PasswordMask.Length(value))
+            : value;
     }
 
     // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
