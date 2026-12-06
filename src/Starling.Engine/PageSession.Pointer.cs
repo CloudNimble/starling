@@ -196,13 +196,14 @@ public sealed partial class PageSession
 
     private static readonly (double X, double Y) NoMovement = (0, 0);
 
-    // The element and its ancestors up to, not including, the first one that contains other.
+    // The element and its flat-tree ancestors up to, not including, the first one that contains other, so enter
+    // and leave reach the slots and hosts the pointer crossed, as in Chrome and Firefox.
     private static List<Element> ExclusiveAncestors(Element element, Element? other)
     {
         var list = new List<Element>();
-        for (Node? node = element; node is Element current; node = node.ParentNode)
+        for (Node? node = element; node is Element current; node = FlatParent(current))
         {
-            if (other is not null && current.Contains(other))
+            if (other is not null && IsFlatInclusiveAncestor(current, other))
             {
                 break;
             }
@@ -211,6 +212,22 @@ public sealed partial class PageSession
         }
 
         return list;
+    }
+
+    private static Node? FlatParent(Node node)
+        => (Node?)ShadowIncluding.AssignedSlot(node) ?? (node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode);
+
+    private static bool IsFlatInclusiveAncestor(Element ancestor, Node node)
+    {
+        for (Node? current = node; current is not null; current = FlatParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool TryRepaintHover(LaidOutPage page, Element? target)
@@ -428,27 +445,15 @@ public sealed partial class PageSession
             page.StickyShiftLookup, PaintStyle);
     }
 
-    private static bool IsInclusiveAncestor(Element ancestor, Node node)
-    {
-        for (Node? current = node; current is not null; current = ComposedParent(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
+    private static bool IsInclusiveAncestor(Element ancestor, Node node) => ShadowIncluding.IsInclusiveAncestor(ancestor, node);
 
-        return false;
-    }
-
-    private static Node? ComposedParent(Node node) => node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode;
-
-    // [UI Events] A click whose press and release targets differ goes to their nearest common inclusive ancestor.
+    // [UI Events] A click whose press and release targets differ goes to their nearest common inclusive ancestor in
+    // the flat tree, as in Chrome and Firefox.
     private static Element? CommonAncestor(Element pressed, Element released)
     {
-        for (Node? node = pressed; node is not null; node = ComposedParent(node))
+        for (Node? node = pressed; node is not null; node = FlatParent(node))
         {
-            if (node is Element candidate && IsInclusiveAncestor(candidate, released))
+            if (node is Element candidate && IsFlatInclusiveAncestor(candidate, released))
             {
                 return candidate;
             }

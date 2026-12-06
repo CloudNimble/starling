@@ -567,8 +567,12 @@ public static class EventTargetBinding
             var vm = realm.ActiveVm ?? new JsVm(GetRuntimeForRealm(realm));
             var jsEvent = JsValue.Object(WrapHostEvent(realm, ev));
             // Legacy `window.event` (HTML §window.event): the event being
-            // dispatched is exposed on the global for the duration of the call.
-            slot.Value = jsEvent;
+            // dispatched is exposed on the global for the duration of the call,
+            // except to a listener inside a shadow tree [DOM inner invoke].
+            if (!ev.InvocationTargetInShadowTree)
+            {
+                slot.Value = jsEvent;
+            }
 
             // DOM §2.7 invoke: if the listener is callable, call it with `this`
             // set to the current target. Otherwise it must be an object with a

@@ -224,6 +224,33 @@ public sealed class WindowDocumentTests
         errors.Should().BeEmpty();
     }
 
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-event-composedpath", "2.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-event", "7.2.2")]
+    public void ComposedPath_and_window_event_hide_a_closed_shadow_tree_from_script_outside_it()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var host = document.body.appendChild(document.createElement('div'));
+            var root = host.attachShadow({ mode: 'closed' });
+            var inner = root.appendChild(document.createElement('span'));
+            var seen = [];
+            inner.addEventListener('ping', function (e) {
+                seen.push('inner:' + e.composedPath().length + ':' + (e.target === inner) + ':' + (window.event === undefined));
+            });
+            host.addEventListener('ping', function (e) {
+                var path = e.composedPath();
+                seen.push('host:' + path.length + ':' + (path[0] === host) + ':' + (e.target === host) + ':' + (window.event === e));
+            });
+            var ping = new Event('ping', { bubbles: true, composed: true });
+            inner.dispatchEvent(ping);
+            seen.push('after:' + (ping.target === host) + ':' + ping.composedPath().length);
+            log(seen.join(' '));
+            """);
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("inner:7:true:true host:5:true:true:true after:true:0");
+    }
+
     [TestMethod]
     public void MouseEvent_dispatch_preserves_subtype_accessors_for_listeners()
     {

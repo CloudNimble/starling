@@ -167,6 +167,39 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#retarget", "4.2.2")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-mouseenter")]
+    public async Task Pointer_events_from_a_closed_shadow_tree_reach_the_host_retargeted_and_enter_crosses_into_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("shadow.html", """
+            <style>html,body{margin:0}</style>
+            <div id=host><template shadowrootmode=closed><style>span{display:block;width:100px;height:50px}</style><span id=in></span><slot></slot></template><b id=light style="display:block;width:100px;height:50px">x</b></div>
+            <div id=out style="width:100px;height:50px"></div>
+            <script>
+            var host = document.getElementById('host'), hostLog = [], docLog = [];
+            ['mouseover', 'mouseenter', 'click'].forEach(function (type) {
+              host.addEventListener(type, function (e) {
+                hostLog.push(type + ':' + e.target.id + (type === 'click' ? ':' + e.composedPath().length : ''));
+                report();
+              });
+            });
+            document.addEventListener('click', function (e) { docLog.push(e.target.id + ':' + e.composedPath().length); report(); });
+            function report() { document.title = hostLog.join(' ') + ' | ' + docLog.join(' '); }
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(10, 125);
+        await session.MoveAsync(10, 25);
+        await session.ClickAsync(10, 25);
+        var state = await session.ClickAsync(10, 75);
+
+        state.Value.Title.Should().Be("mouseover:host mouseenter:host click:host:5 mouseover:light click:light:6 | host:5 light:6");
+    }
+
+    [SpecFact]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-active-pseudo", "6.2")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-active", "4.16.3")]
     public async Task Active_matches_the_pressed_element_and_its_ancestors_until_release()

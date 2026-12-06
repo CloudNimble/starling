@@ -24,7 +24,7 @@ public static class FocusMembers
             return null;
         }
 
-        Node candidate = Retarget(document.FocusedElement ?? (Node)document, root);
+        var candidate = (Node)ShadowIncluding.Retarget(document.FocusedElement ?? (Node)document, root)!;
         if (!ReferenceEquals(candidate.GetRootNode(default), root))
         {
             return null;
@@ -36,29 +36,5 @@ public static class FocusMembers
         }
 
         return document.HtmlBody ?? document.DocumentElement;
-    }
-
-    // DOM §4.2.2 "retarget A against B".
-    private static Node Retarget(Node a, Node b)
-    {
-        while (a.GetRootNode(default) is ShadowRoot root && !IsShadowIncludingInclusiveAncestor(root, b))
-        {
-            a = root.Host;
-        }
-
-        return a;
-    }
-
-    private static bool IsShadowIncludingInclusiveAncestor(Node ancestor, Node node)
-    {
-        for (Node? current = node; current is not null; current = current.ParentNode ?? (current as ShadowRoot)?.Host)
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
