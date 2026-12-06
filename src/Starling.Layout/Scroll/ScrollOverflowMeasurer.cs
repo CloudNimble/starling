@@ -292,11 +292,10 @@ internal static class ScrollOverflowMeasurer
     }
 
     /// <summary>
-    /// The axis on which a flex container's start side is the right or bottom
-    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>.
-    /// Its overflow past the left or top edge is then reachable with negative
-    /// offsets (CSS Flexbox 1 §5.1). Flex layout does not reverse the lines
-    /// of <c>wrap-reverse</c>, so its cross axis keeps the normal range.
+    /// The axes on which a flex container's start side is the right or bottom
+    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>, and
+    /// the cross axis of <c>wrap-reverse</c>. Its overflow past the left or
+    /// top edge is then reachable with negative offsets (CSS Flexbox 1 §5.1).
     /// </summary>
     private static (bool X, bool Y) ReversedAxes(Box.Box box)
     {
@@ -306,12 +305,11 @@ internal static class ScrollOverflowMeasurer
             return (false, false);
         }
 
-        return style.Get(PropertyId.FlexDirection) switch
-        {
-            CssKeyword { Name: "row-reverse" } => (true, false),
-            CssKeyword { Name: "column-reverse" } => (false, true),
-            _ => (false, false),
-        };
+        var direction = style.Get(PropertyId.FlexDirection) is CssKeyword d ? d.Name : "row";
+        var column = direction is "column" or "column-reverse";
+        var reverseMain = direction is "row-reverse" or "column-reverse";
+        var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" };
+        return column ? (reverseCross, reverseMain) : (reverseMain, reverseCross);
     }
 
     /// <summary>
