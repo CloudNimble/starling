@@ -1,6 +1,9 @@
 using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Dom;
 
 namespace Starling.Css.Spec.Tests.CssPropertiesValues1;
 
@@ -70,5 +73,84 @@ public sealed class RegisteredPropertyEngineTests
         // Missing initial-value for a non-universal syntax → invalid → dropped.
         var engine = EngineWith("@property --x { syntax: \"<length>\"; inherits: false; }");
         engine.RegisteredProperties.Should().NotContainKey("--x");
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#initial-value-descriptor", section: "2.3")]
+    [SpecFact]
+    public void Registration_whose_initial_value_does_not_match_its_syntax_is_not_collected()
+    {
+        var engine = EngineWith("@property --x { syntax: \"<length>\"; inherits: false; initial-value: red; }");
+        engine.RegisteredProperties.Should().NotContainKey("--x");
+    }
+
+    private static (ComputedStyle Parent, ComputedStyle Child) ComputePair(string css)
+    {
+        var doc = new Document();
+        var parent = doc.CreateElement("section");
+        var child = doc.CreateElement("div");
+        doc.AppendChild(parent);
+        parent.AppendChild(child);
+        var engine = EngineWith(css);
+        return (engine.Compute(parent), engine.Compute(child));
+    }
+
+    private static CssLength Px(double value) => new(value, CssLengthUnit.Px);
+
+    private const string LengthRegistrations =
+        "@property --len { syntax: \"<length>\"; inherits: false; initial-value: 7px; }"
+        + "@property --ilen { syntax: \"<length>\"; inherits: true; initial-value: 9px; }";
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", section: "2.4")]
+    [SpecFact]
+    public void Value_of_the_wrong_type_is_invalid_at_computed_value_time()
+    {
+        // The non-inherited property takes its initial value, the inherited
+        // one the parent's value.
+        var (_, child) = ComputePair(LengthRegistrations
+            + "section { --ilen: 5px; } div { --len: red; --ilen: red; margin-left: var(--len); margin-right: var(--ilen); }");
+        child.Get(PropertyId.MarginLeft).Should().Be(Px(7));
+        child.Get(PropertyId.MarginRight).Should().Be(Px(5));
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", section: "2.4")]
+    [SpecFact]
+    public void Value_built_by_substitution_is_validated_against_the_syntax()
+    {
+        var (_, child) = ComputePair(LengthRegistrations
+            + "div { --word: red; --size: 3px; --len: var(--word); --ilen: var(--size); margin-left: var(--len); margin-right: var(--ilen); }");
+        child.Get(PropertyId.MarginLeft).Should().Be(Px(7));
+        child.Get(PropertyId.MarginRight).Should().Be(Px(3));
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#inherits-descriptor", section: "2.2")]
+    [SpecFact]
+    public void Undeclared_property_takes_its_initial_value_and_inherits_only_when_registered_to()
+    {
+        var (parent, child) = ComputePair(LengthRegistrations
+            + "section { --len: 1px; --ilen: 2px; margin-left: var(--len); } div { margin-left: var(--len); margin-right: var(--ilen); padding-left: var(--len); }");
+        parent.Get(PropertyId.MarginLeft).Should().Be(Px(1));
+        child.Get(PropertyId.MarginLeft).Should().Be(Px(7));
+        child.Get(PropertyId.MarginRight).Should().Be(Px(2));
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#supported-names", section: "5")]
+    [SpecFact]
+    public void Syntax_alternatives_and_multipliers_accept_matching_values_only()
+    {
+        const string Registrations =
+            "@property --a { syntax: \"<length> | auto\"; inherits: false; initial-value: 5px; }"
+            + "@property --l { syntax: \"<length>+\"; inherits: false; initial-value: 0px; }"
+            + "@property --c { syntax: \"<color>#\"; inherits: false; initial-value: red; }";
+        var (_, accepted) = ComputePair(Registrations
+            + "div { --a: auto; --l: 1px 2px; --c: blue, rgb(1, 2, 3); width: var(--a); margin: var(--l); background-color: var(--c); }");
+        accepted.Get(PropertyId.Width).Should().Be(new CssKeyword("auto"));
+        accepted.Get(PropertyId.MarginTop).Should().Be(Px(1));
+        accepted.Get(PropertyId.MarginRight).Should().Be(Px(2));
+
+        var (_, rejected) = ComputePair(Registrations
+            + "div { --a: none; --l: 1px, 2px; --c: blue 3px; width: var(--a); margin: var(--l); outline-color: var(--c); }");
+        rejected.Get(PropertyId.Width).Should().Be(Px(5));
+        rejected.Get(PropertyId.MarginTop).Should().Be(Px(0));
+        rejected.GetColor(PropertyId.OutlineColor).Should().Be(new Starling.Css.Values.CssColor(255, 0, 0));
     }
 }

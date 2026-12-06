@@ -593,4 +593,39 @@ public sealed class ClipPathPaintTests
         dl.Items.OfType<PushClipPath>().Should().BeEmpty(
             "clip-path:url() is deferred and must not emit a PushClipPath");
     }
+
+    // The rows of column x that hold dark pixels.
+    private static List<int> DarkRows(RenderedBitmap image, int x)
+    {
+        var rows = new List<int>();
+        for (var y = 0; y < image.Height; y++)
+        {
+            var (r, g, b, _) = image.GetPixel(x, y);
+            if (r < 128 && g < 128 && b < 128)
+            {
+                rows.Add(y);
+            }
+        }
+
+        return rows;
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#using-variables", section: "3")]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-clip-path", section: "7")]
+    [TestMethod]
+    [DataRow("--x:4px;clip-path:inset(var(--x) 0 var(--x) 0 round 3px)", DisplayName = "var() inside inset()")]
+    [DataRow("--c:inset(4px 0 4px 0 round 3px);clip-path:var(--c)", DisplayName = "whole value from var()")]
+    public void Clip_path_written_with_var_clips_the_rows_the_literal_clips(string style)
+    {
+        var painter = new Painter();
+        using var literal = painter.RenderDocument(
+            HtmlParser.Parse("<body style='margin:0'><div style='width:100px;height:21px;background:#000;margin:10px;clip-path:inset(4px 0 4px 0 round 3px)'></div></body>"),
+            new LayoutSize(400, 200));
+        using var withVar = painter.RenderDocument(
+            HtmlParser.Parse($"<body style='margin:0'><div style='width:100px;height:21px;background:#000;margin:10px;{style}'></div></body>"),
+            new LayoutSize(400, 200));
+
+        DarkRows(literal, 60).Should().Equal(Enumerable.Range(14, 13));
+        DarkRows(withVar, 60).Should().Equal(Enumerable.Range(14, 13));
+    }
 }

@@ -12,7 +12,8 @@ namespace Starling.Css.PropertiesValues;
 /// Per CSS Properties and Values API 1 §2: a rule is valid only when it has a
 /// <c>--</c>-prefixed name, a <c>syntax</c> descriptor, an <c>inherits</c>
 /// descriptor, and — unless the syntax is the universal <c>*</c> — an
-/// <c>initial-value</c>. Invalid rules are dropped (fail-soft).
+/// <c>initial-value</c>. The syntax must parse, and the initial value must match
+/// it and be computationally independent. Invalid rules are dropped (fail-soft).
 /// </summary>
 public static class PropertyDefinitionParser
 {
@@ -76,7 +77,13 @@ public static class PropertyDefinitionParser
             return false;
         }
 
-        registered = new RegisteredProperty(name, syntax, inherits.Value, initialValue);
+        var candidate = new RegisteredProperty(name, syntax, inherits.Value, initialValue);
+        if (CustomPropertyRegistration.TryCreate(candidate) is null)
+        {
+            return false;
+        }
+
+        registered = candidate;
         return true;
     }
 
