@@ -104,11 +104,13 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(style);
         ArgumentNullException.ThrowIfNull(document);
         if (_scriptBuild is not { } built
-            || style.RuleInputChangeRoots(built.Inputs, document) is not { } roots
-            || style.CaptureRuleInputs() is not { } inputs)
+            || !StyleEngine.SameInteractionState(style.InteractionContext, built.Interaction)
+            || style.RuleInputChangeRoots(built.Inputs, document) is not { } roots)
         {
             return false;
         }
+
+        var inputs = style.CaptureRuleInputs();
 
         // The retained styles resolved cq units and container queries
         // against these sizes.
@@ -287,12 +289,13 @@ public sealed class LayoutSession
             FullBuild(document, viewport, measurer, nowMs: null, abort);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
-            if (QueryContainers.ConvergedSizes(document) is { } sizes && _style.CaptureRuleInputs() is { } inputs)
+            if (QueryContainers.ConvergedSizes(document) is { } sizes)
             {
-                _scriptBuild = new ScriptBuild(inputs, sizes, _style.ContainerSizeLookup, measurer, _images.Version)
+                _scriptBuild = new ScriptBuild(_style.CaptureRuleInputs(), sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
                     Drains = document.StyleChangeDrains,
                     Styles = _builtStyles!,
+                    Interaction = _style.InteractionContext,
                 };
             }
 
@@ -601,10 +604,15 @@ public sealed class LayoutSession
         /// updates in place.</summary>
         public required CascadeCache Styles { get; init; }
 
+        /// <summary>The hover, focus, active and target state the tree was
+        /// styled under.</summary>
+        public required Starling.Css.Selectors.SelectorMatchContext? Interaction { get; init; }
+
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
                 && images.Version == ImageVersion
                 && ReferenceEquals(style.ContainerSizeLookup, ContainerLookup)
+                && StyleEngine.SameInteractionState(style.InteractionContext, Interaction)
                 && style.HasRuleInputs(Inputs);
     }
 
