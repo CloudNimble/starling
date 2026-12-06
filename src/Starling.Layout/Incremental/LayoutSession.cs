@@ -1541,6 +1541,39 @@ public sealed class LayoutSession
         ResetRecount();
         _svgChanges.Clear();
         _relaidNow.Clear();
+        // A splice rebuilds the changed children of a parent and reuses the laid-out
+        // boxes of the others. It walks all the parent's children, so a parent
+        // splices once for all the insertions and removals under it, before the
+        // other changes look up the boxes the splices built. A :has() or :empty
+        // selector that a structural change can restyle elsewhere through, or an
+        // unmapped parent, falls back to a full build.
+        var spliceParents = new List<Element>();
+        var seenParents = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        foreach (var m in batch)
+        {
+            if (m.Kind is LayoutChangeKind.ChildInserted or LayoutChangeKind.ChildRemoved
+                && !(m.Target is Element svgParent && OutermostSvg(svgParent) is not null))
+            {
+                if (_style.StructuralChangeNeedsFullRebuild || m.Target is not Element parent)
+                {
+                    return false;
+                }
+
+                if (seenParents.Add(parent))
+                {
+                    spliceParents.Add(parent);
+                }
+            }
+        }
+
+        foreach (var parent in spliceParents)
+        {
+            if (!SpliceChildren(parent, nowMs, new CascadeCache()))
+            {
+                return false;
+            }
+        }
+
         foreach (var m in batch)
         {
             switch (m.Kind)
@@ -1557,6 +1590,9 @@ public sealed class LayoutSession
                 case LayoutChangeKind.ChildInserted or LayoutChangeKind.ChildRemoved
                     when m.Target is Element svgParent && OutermostSvg(svgParent) is { } outer:
                     SvgChanged(outer, svgParent, childList: true);
+                    break;
+
+                case LayoutChangeKind.TextChanged when m.Target is Starling.Dom.Text { IsConnected: false }:
                     break;
 
                 case LayoutChangeKind.TextChanged:
@@ -1579,24 +1615,8 @@ public sealed class LayoutSession
 
                     break;
 
-                // A child was inserted/removed under the target. Splice the one
-                // changed child into the parent's box children, reusing the
-                // unchanged siblings' laid-out subtrees, and re-bucket the parent's
-                // inline run (plan §3a + §3b). Falls back to a full rebuild when a
-                // :has()/:empty selector means the change could restyle outside the
-                // parent, or when the parent isn't a mapped element.
                 case LayoutChangeKind.ChildInserted:
                 case LayoutChangeKind.ChildRemoved:
-                    if (_style.StructuralChangeNeedsFullRebuild)
-                    {
-                        return false;
-                    }
-
-                    if (m.Target is not Element parent || !SpliceChildren(parent, nowMs, new CascadeCache()))
-                    {
-                        return false;
-                    }
-
                     break;
 
                 case LayoutChangeKind.StyleSheetsChanged:

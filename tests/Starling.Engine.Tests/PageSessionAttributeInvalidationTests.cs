@@ -77,6 +77,34 @@ public sealed class PageSessionAttributeInvalidationTests
     }
 
     [TestMethod]
+    [DataRow("#x{width:100px}", ".t", "", "x", "100")]
+    [DataRow("#x{width:100px}", ".t", "x", "", "50")]
+    [DataRow("#x + p{width:100px}", "#m2", "", "x", "100")]
+    [DataRow("p:has(~ #x){width:100px}", "#m1", "y", "x", "100")]
+    [DataRow("p:has(~ #x){width:100px}", "#m1", "x", "y", "50")]
+    [DataRow("[id=x] span{width:100px}", "#s", "y", "x", "100")]
+    public async Task Script_geometry_after_an_id_write_while_loading_reads_the_new_style(string rule, string measured, string before, string after,
+        string width)
+    {
+        using var files = new Pages();
+        var url = files.Write("ids.html", $$"""
+            <style>body{margin:0;height:400px}p,div,span{display:block;width:50px}{{rule}}</style>
+            <section><p id=m1>a</p><div class=t {{(before.Length == 0 ? "" : $"id={before}")}}>b<span id=s>c</span></div><p id=m2>d</p></section>
+            <script>
+              var m = document.querySelector('{{measured}}');
+              m.offsetWidth;
+              var t = document.querySelector('.t');
+              if ('{{after}}') { t.id = '{{after}}'; } else { t.removeAttribute('id'); }
+              document.body.setAttribute('data-w', String(m.offsetWidth));
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.QueryAsync("body")).Single().Html.Should().Contain($"data-w=\"{width}\"");
+    }
+
+    [TestMethod]
     public async Task Moving_a_child_to_another_slot_changes_the_next_frame()
     {
         using var files = new Pages();

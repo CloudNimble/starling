@@ -8,8 +8,15 @@ namespace Starling.Common.Image;
 /// <remarks>
 /// Each image keeps its few most recently used rasters, so a repeated frame
 /// or a scroll reuses them, and a new size or device scale draws a new one.
-/// The rasters are not pooled: a display list that still holds an evicted
-/// raster keeps it alive until the collector frees it.
+/// A cached raster has three kinds of holder. A <see cref="Borrow"/> reads
+/// it for the length of one draw; the <see cref="BorrowedRaster"/> cannot
+/// outlive the call that took it, and the image counts the borrows. A
+/// <see cref="Rasterize"/> or <see cref="PixelsAtConcreteSize"/> caller gets
+/// a <see cref="DecodedImage"/> it may keep, such as a canvas pattern or an
+/// <c>ImageBitmap</c>, whose pixels never change after. The page's pixel
+/// budget holds a charge keyed by the raster and never reads its pixels. A
+/// change that redraws part of the image therefore redraws a cached raster
+/// in place unless a caller keeps it or a draw is reading it.
 /// </remarks>
 public abstract class VectorImage : ImageSource
 {
@@ -31,6 +38,28 @@ public abstract class VectorImage : ImageSource
 
     private readonly Lock _gate = new();
     private readonly LinkedList<CachedRaster> _rasters = new();
+
+    /// <summary>
+    /// A raster of this image to read during one draw. Dispose it when the
+    /// draw ends; until then a change to the image leaves its pixels alone.
+    /// </summary>
+    public readonly ref struct BorrowedRaster
+    {
+        private readonly VectorImage? _owner;
+        private readonly CachedRaster? _entry;
+
+        internal BorrowedRaster(VectorImage? owner, CachedRaster? entry, DecodedImage image)
+        {
+            _owner = owner;
+            _entry = entry;
+            Image = image;
+        }
+
+        /// <summary>The raster; read it only before <see cref="Dispose"/>.</summary>
+        public DecodedImage Image { get; }
+
+        public void Dispose() => _owner?.Return(_entry!);
+    }
 
     // The raster at the concrete size outlives the recent ones, so every
     // holder of it, such as a pixel budget charge, sees the same pixels.
@@ -58,6 +87,53 @@ public abstract class VectorImage : ImageSource
     /// </summary>
     public DecodedImage Rasterize(int width, int height, float scale)
     {
+        var (entry, raster) = Raster(width, height, scale);
+        if (entry is not null)
+        {
+            lock (_gate)
+            {
+                entry.Kept = true;
+            }
+        }
+
+        return raster;
+    }
+
+    /// <summary>
+    /// The raster <see cref="Rasterize"/> returns, to read during one draw
+    /// and dispose. The caller must not keep its image past the borrow.
+    /// </summary>
+    public BorrowedRaster Borrow(int width, int height, float scale)
+    {
+        var (entry, raster) = Raster(width, height, scale);
+        if (entry is null)
+        {
+            return new BorrowedRaster(null, null, raster);
+        }
+
+        lock (_gate)
+        {
+            if (entry.Cached)
+            {
+                entry.Readers++;
+                return new BorrowedRaster(this, entry, raster);
+            }
+        }
+
+        return new BorrowedRaster(null, null, raster);
+    }
+
+    private void Return(CachedRaster entry)
+    {
+        lock (_gate)
+        {
+            entry.Readers--;
+        }
+    }
+
+    // The cached raster, with its entry; a null entry for one not kept.
+    private (CachedRaster? Entry, DecodedImage Raster) Raster(int width, int height, float scale)
+    {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         if (!(scale > 0))
@@ -78,7 +154,8 @@ public abstract class VectorImage : ImageSource
         {
             if (_concrete is { } concrete && concrete.Key == key)
             {
-                return concrete.Raster;
+                // Callers keep the concrete raster, so a change always copies it.
+                return (null, concrete.Raster);
             }
 
             for (var node = _rasters.First; node is not null; node = node.Next)
@@ -87,7 +164,7 @@ public abstract class VectorImage : ImageSource
                 {
                     _rasters.Remove(node);
                     _rasters.AddFirst(node);
-                    return node.Value.Raster;
+                    return (node.Value, node.Value.Raster);
                 }
             }
         }
@@ -100,20 +177,27 @@ public abstract class VectorImage : ImageSource
         {
             // The budget has no room even without this image's other rasters:
             // the raster serves this draw only and is not kept.
-            return raster;
+            return (null, raster);
         }
 
+        var entry = new CachedRaster(key, raster, pixels, lease);
         lock (_gate)
         {
-            _rasters.AddFirst(new CachedRaster(key, raster, lease));
+            _rasters.AddFirst(entry);
             while (_rasters.Count > CachedRasters)
             {
-                _rasters.Last!.Value.Lease?.Release();
+                Evict(_rasters.Last!.Value);
                 _rasters.RemoveLast();
             }
         }
 
-        return raster;
+        return (entry, raster);
+    }
+
+    private static void Evict(CachedRaster entry)
+    {
+        entry.Lease?.Release();
+        entry.Cached = false;
     }
 
     /// <summary>Drops every cached raster and its budget charge, for an
@@ -124,7 +208,7 @@ public abstract class VectorImage : ImageSource
         {
             foreach (var cached in _rasters)
             {
-                cached.Lease?.Release();
+                Evict(cached);
             }
 
             _rasters.Clear();
@@ -133,31 +217,49 @@ public abstract class VectorImage : ImageSource
     }
 
     /// <summary>
-    /// Replaces each cached raster with a new one drawn from a copy of its
-    /// pixels by <see cref="RenderChange"/>, for an image whose content
-    /// changed in part. A raster that cannot be redrawn in part is dropped.
+    /// Brings each cached raster up to date with a change to part of the
+    /// image through <see cref="RenderChange"/>. A raster no caller keeps and
+    /// no draw reads is redrawn in place; one a caller keeps is redrawn into a
+    /// copy, which replaces it in the cache; one a draw is reading, or that
+    /// cannot be redrawn in part, is dropped.
     /// </summary>
     protected void RepaintRasters()
     {
-        List<CachedRaster> cached;
+        List<CachedRaster> copies = [];
         (RasterKey Key, DecodedImage Raster)? concrete;
         lock (_gate)
         {
-            cached = [.. _rasters];
             concrete = _concrete;
-            _rasters.Clear();
             _concrete = null;
+            for (var node = _rasters.First; node is not null;)
+            {
+                var next = node.Next;
+                var entry = node.Value;
+                var keep = !entry.Kept && entry.Readers == 0
+                    && RenderChange(entry.Pixels, entry.Key.Width, entry.Key.Height, entry.Key.Scale);
+                if (!keep)
+                {
+                    _rasters.Remove(node);
+                    Evict(entry);
+                    if (entry.Kept && entry.Readers == 0)
+                    {
+                        copies.Add(entry);
+                    }
+                }
+
+                node = next;
+            }
         }
 
-        // Each display list that holds an old raster keeps its pixels.
-        foreach (var entry in cached)
+        foreach (var entry in copies)
         {
-            entry.Lease?.Release();
-            if (Repaint(entry.Key, entry.Raster) is not { } raster)
+            var pixels = entry.Raster.Pixels.ToArray();
+            if (!RenderChange(pixels, entry.Key.Width, entry.Key.Height, entry.Key.Scale))
             {
                 continue;
             }
 
+            var raster = DecodedImage.FromBuffer(entry.Key.Width, entry.Key.Height, pixels);
             var lease = Charge(raster);
             if (_budget is not null && lease is null)
             {
@@ -166,7 +268,7 @@ public abstract class VectorImage : ImageSource
 
             lock (_gate)
             {
-                _rasters.AddLast(new CachedRaster(entry.Key, raster, lease));
+                _rasters.AddLast(new CachedRaster(entry.Key, raster, pixels, lease));
             }
         }
 
@@ -216,7 +318,7 @@ public abstract class VectorImage : ImageSource
                     return null;
                 }
 
-                oldest.Value.Lease?.Release();
+                Evict(oldest.Value);
                 _rasters.RemoveLast();
             }
         }
@@ -229,7 +331,27 @@ public abstract class VectorImage : ImageSource
     /// </summary>
     protected abstract void Render(Span<byte> rgba, int width, int height, float scale);
 
-    private readonly record struct RasterKey(int Width, int Height, float Scale);
+    internal readonly record struct RasterKey(int Width, int Height, float Scale);
 
-    private readonly record struct CachedRaster(RasterKey Key, DecodedImage Raster, PixelLease<DecodedImage>? Lease);
+    // A cached raster and its holders, guarded by _gate.
+    internal sealed class CachedRaster(RasterKey key, DecodedImage raster, byte[] pixels, PixelLease<DecodedImage>? lease)
+    {
+        public RasterKey Key { get; } = key;
+
+        public DecodedImage Raster { get; } = raster;
+
+        // The buffer Raster wraps, written in place while no one else holds it.
+        public byte[] Pixels { get; } = pixels;
+
+        public PixelLease<DecodedImage>? Lease { get; } = lease;
+
+        // A caller holds Raster past a draw, so its pixels must not change.
+        public bool Kept { get; set; }
+
+        // The draws reading Raster now.
+        public int Readers { get; set; }
+
+        // In the cache; an evicted raster's borrows end without effect.
+        public bool Cached { get; set; } = true;
+    }
 }

@@ -368,6 +368,12 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                     Key(element, SelectorKeyKind.Id, id);
                 }
 
+                // A form's id decides which controls name it in their form attribute.
+                if (element is { LocalName: "form", Namespace: Element.HtmlNamespace })
+                {
+                    FormAttribute(element);
+                }
+
                 break;
             case "href":
                 foreach (var pseudo in s_linkPseudoClasses)
