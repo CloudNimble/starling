@@ -45,6 +45,41 @@ public sealed class EndToEndRenderTests
         BitmapPixels.CountExact(image, 0, 128, 0).Should().BeGreaterThan(100);
     }
 
+    [TestMethod]
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#using-variables", section: "3")]
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#text-shadow-property", section: "4")]
+    [DataRow("--o:100px;text-shadow:var(--o) 0 0 #f00", DisplayName = "var() offset")]
+    [DataRow("--s:100px 0 0 #f00;text-shadow:var(--s)", DisplayName = "whole value from var()")]
+    public void Text_shadow_written_with_var_paints_the_literal_shadow(string style)
+    {
+        static int RedRightOf100(RenderedBitmap image)
+        {
+            var count = 0;
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var x = 100; x < image.Width; x++)
+                {
+                    var (r, g, b, _) = image.GetPixel(x, y);
+                    if (r > 200 && g < 80 && b < 80)
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        const string Page = "<body style=\"margin:0;font:20px/30px 'Open Sans'\"><div style=\"margin-left:10px;width:300px;color:#000;{0}\">IIII</div></body>";
+        var painter = new Painter();
+        using var literal = painter.RenderDocument(HtmlParser.Parse(string.Format(Page, "text-shadow:100px 0 0 #f00")), new LayoutSize(400, 40));
+        using var withVar = painter.RenderDocument(HtmlParser.Parse(string.Format(Page, style)), new LayoutSize(400, 40));
+
+        var expected = RedRightOf100(literal);
+        expected.Should().BeGreaterThan(50);
+        RedRightOf100(withVar).Should().Be(expected);
+    }
+
     // Bundled Open Sans: hhea ascent 2189 and descent 600 per 2048. At 32px the
     // normal line is round(34.20) + round(9.38) = 43 and the baseline sits
     // 34 + (80 - 43) / 2 = 52.5 below the line top. At 13px: 14 + 4 = 18 and

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -313,5 +314,126 @@ public sealed class VarSubstitutionTests
             "section { color: rgb(1, 2, 3); background-color: rgb(1, 2, 3); } div { color: hsl(0deg, 0%, calc(var(--missing) * 100%)); background-color: rgb(var(--missing), 0, 0); }");
         ComputedStyle.ToCssText(style.Get(PropertyId.Color)).Should().Be("rgb(1, 2, 3)");
         ComputedStyle.ToCssText(style.Get(PropertyId.BackgroundColor)).Should().Be("rgba(0, 0, 0, 0)");
+    }
+
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-clip-path", section: "7")]
+    [SpecFact]
+    public void Var_inside_clip_path_computes_the_same_shape_as_the_literal()
+    {
+        var literal = Compute("div { clip-path: inset(4px 0 4px 0 round 3px); }").Get(PropertyId.ClipPath);
+        literal.Should().BeOfType<CssClipPath>();
+        Compute("div { --x: 4px; clip-path: inset(var(--x) 0 var(--x) 0 round 3px); }").Get(PropertyId.ClipPath)
+            .Should().BeEquivalentTo(literal, options => options.PreferringRuntimeMemberTypes());
+        Compute("div { --c: inset(4px 0 4px 0 round 3px); clip-path: var(--c); }").Get(PropertyId.ClipPath)
+            .Should().BeEquivalentTo(literal, options => options.PreferringRuntimeMemberTypes());
+    }
+
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#text-shadow-property", section: "4")]
+    [SpecFact]
+    public void Var_inside_text_shadow_computes_the_same_layers_as_the_literal()
+    {
+        var expected = new CssTextShadowLayer(100, 0, 0, new Starling.Css.Values.CssColor(255, 0, 0));
+        Layers(Compute("div { text-shadow: 100px 0 0 #f00; }")).Should().Equal(expected);
+        Layers(Compute("div { --o: 100px; text-shadow: var(--o) 0 0 #f00; }")).Should().Equal(expected);
+        Layers(Compute("div { --s: 100px 0 0 #f00; text-shadow: var(--s); }")).Should().Equal(expected);
+    }
+
+    private static IReadOnlyList<CssTextShadowLayer> Layers(ComputedStyle style)
+        => style.Get(PropertyId.TextShadow).Should().BeOfType<CssTextShadow>().Subject.Layers;
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#invalid-at-computed-value-time", section: "3.2")]
+    [SpecFact]
+    public void Substitution_that_fails_the_grammar_of_a_non_inherited_property_computes_to_its_initial_value()
+    {
+        var style = ComputeChild("section { mix-blend-mode: multiply; } div { --m: bogus; mix-blend-mode: var(--m); }");
+        style.Get(PropertyId.MixBlendMode).Should().Be(new CssKeyword("normal"));
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#invalid-at-computed-value-time", section: "3.2")]
+    [SpecFact]
+    public void Substitution_that_fails_the_grammar_of_inherited_properties_inherits_them()
+    {
+        // `font: bogus` is not a valid shorthand, so each inherited longhand
+        // takes the parent's value.
+        var style = ComputeChild("section { font: italic 20px serif; } div { --f: bogus; font: var(--f); }");
+        style.Get(PropertyId.FontSize).Should().Be(Px(20));
+        style.Get(PropertyId.FontStyle).Should().Be(new CssKeyword("italic"));
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#using-variables", section: "3")]
+    [SpecFact]
+    public void Fallback_supplies_a_typed_value_when_the_variable_is_undefined()
+    {
+        var literal = Compute("div { clip-path: inset(4px 0 4px 0 round 3px); }").Get(PropertyId.ClipPath);
+        Compute("div { clip-path: var(--missing, inset(4px 0 4px 0 round 3px)); }").Get(PropertyId.ClipPath)
+            .Should().BeEquivalentTo(literal, options => options.PreferringRuntimeMemberTypes());
+        Compute("div { --m: var(--missing, screen); mix-blend-mode: var(--m); }").Get(PropertyId.MixBlendMode)
+            .Should().Be(new CssKeyword("screen"));
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#cycles", section: "3.3")]
+    [SpecFact]
+    public void Reference_to_a_cyclic_variable_uses_the_fallback_or_is_invalid()
+    {
+        var style = ComputeChild(
+            "section { mix-blend-mode: multiply; font-size: 20px; } "
+            + "div { --a: var(--b); --b: var(--a); mix-blend-mode: var(--a, screen); font-size: var(--b); }");
+        style.Get(PropertyId.MixBlendMode).Should().Be(new CssKeyword("screen"));
+        style.Get(PropertyId.FontSize).Should().Be(Px(20));
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#variables-in-shorthands", section: "3.7")]
+    [SpecFact]
+    public void Shorthand_built_from_variables_expands_after_substitution()
+    {
+        var style = Compute("div { --w: 3px; --s: dashed; --c: rgb(1, 2, 3); border: var(--w) var(--s) var(--c); }");
+        style.Get(PropertyId.BorderTopWidth).Should().Be(Px(3));
+        style.Get(PropertyId.BorderLeftStyle).Should().Be(new CssKeyword("dashed"));
+        ComputedStyle.ToCssText(style.Get(PropertyId.BorderBottomColor)).Should().Be("rgb(1, 2, 3)");
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#defining-variables", section: "2")]
+    [SpecFact]
+    public void Custom_property_inherits_its_substituted_value()
+    {
+        // --b computes on section, where --a is 1px. The child's own --a does
+        // not change the value the child inherits.
+        var style = ComputeChild("section { --a: 1px; --b: var(--a); } div { --a: 2px; margin-left: var(--b); }");
+        style.Get(PropertyId.MarginLeft).Should().Be(Px(1));
+    }
+
+    [Spec("css-values-5", "https://drafts.csswg.org/css-values-5/#resolve-property", section: "A")]
+    [SpecFact]
+    public void Substitution_that_yields_a_css_wide_keyword_applies_the_keyword()
+    {
+        var style = ComputeChild("section { mix-blend-mode: multiply; } div { mix-blend-mode: var(--missing, inherit); }");
+        style.Get(PropertyId.MixBlendMode).Should().Be(new CssKeyword("multiply"));
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#serialize-a-css-value", section: "6.7.2")]
+    [SpecFact]
+    public void Value_awaiting_substitution_serializes_as_written()
+    {
+        var declaration = PropertyRegistry.Parse(new CssDeclaration("margin", new CssParser("var(--m, 1px) 2px").ParseComponentValueList()))
+            .First(d => d.Id == PropertyId.MarginTop);
+        ComputedStyle.ToCssText(declaration.Value).Should().Be("var(--m, 1px) 2px");
+    }
+
+    [Spec("css-values-5", "https://drafts.csswg.org/css-values-5/#attr-substitution", section: "8.7.1")]
+    [SpecFact]
+    public void Attr_substitutes_a_string_or_the_empty_string_when_missing()
+    {
+        var doc = new Document();
+        var el = doc.CreateElement("div");
+        el.SetAttribute("data-v", "hello");
+        doc.AppendChild(el);
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            "div::before { content: attr(data-v) \"-\" attr(data-missing); } div::after { content: attr(data-missing, \"fb\"); }"));
+        var style = engine.Compute(el);
+        engine.ComputePseudoElement(el, PseudoElement.Before, style)!.Get(PropertyId.Content)
+            .Should().BeOfType<CssValueList>().Which.Values.Should().Equal(new CssString("hello"), new CssString("-"), new CssString(""));
+        engine.ComputePseudoElement(el, PseudoElement.After, style)!.Get(PropertyId.Content)
+            .Should().Be(new CssString("fb"));
     }
 }

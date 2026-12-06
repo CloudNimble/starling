@@ -21,7 +21,7 @@ public sealed partial class PageSession
 
         if (host.ParentNode is not Document && (document.FocusedElement is not { } focused || !host.Contains(focused)))
         {
-            Focus(host);
+            HtmlFocus.FocusFromUser(host, FocusTrigger.Pointer);
         }
 
         if (Target(Hit(x, y).Box) is not { } under || !ReferenceEquals(EditingHost.Of(under), host))
