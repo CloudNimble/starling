@@ -542,6 +542,15 @@ public sealed class ComputedStyle
             return ResolvedTransform(transformBox);
         }
 
+        // [Spec] CSSOM 6.7.2: a color resolves to its used value. currentcolor
+        // and the auto of caret-color and outline-color use the color property.
+        if (Get(property) is CssKeyword { Name: var keyword }
+            && (keyword.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)
+                || (property is PropertyId.CaretColor or PropertyId.OutlineColor && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))))
+        {
+            return ToCssText(Get(PropertyId.Color));
+        }
+
         if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
         {
             return GetPropertyValue(name);

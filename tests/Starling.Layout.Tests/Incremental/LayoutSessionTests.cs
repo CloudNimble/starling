@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
@@ -442,6 +443,68 @@ public sealed class LayoutSessionTests
         var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
 
         FindById(after, "d")!.Frame.Width.Should().Be(50);
+    }
+
+    [SpecFact]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animation-fill-mode", "3.9")]
+    [DataRow("none", 20)]
+    [DataRow("forwards", 100)]
+    [DataRow("backwards", 20)]
+    public void An_element_that_stops_animating_between_frames_lays_out_with_its_fill(string fill, int width)
+    {
+        var css = $$"""
+            @keyframes grow { from { width: 0px } to { width: 100px } }
+            #d { width: 20px; height: 10px; animation: grow 300ms linear {{fill}} }
+            #e { width: 20px; height: 10px; animation: grow 1s linear infinite }
+            """;
+        var doc = Parse("<body><div id=d></div><div id=e></div></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(100);
+        FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 100), "d")!.Frame.Width.Should().BeApproximately(100d / 3, 0.01);
+        style.AnimationEngine.Tick(500);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(width);
+        FindById(after, "e")!.Frame.Width.Should().Be(50);
+    }
+
+    [SpecFact]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section", "4.4.16")]
+    public void An_element_whose_animation_is_cancelled_between_frames_lays_out_with_its_own_style()
+    {
+        const string css = """
+            #d { width: 20px; height: 10px }
+            #e { width: 20px; height: 10px; animation: grow 1s linear infinite }
+            @keyframes grow { from { width: 0px } to { width: 100px } }
+            """;
+        var doc = Parse("<body><div id=d></div><div id=e></div></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+        var keyframes = KeyframeList.Create(
+            [
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("width", "0px")]),
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("width", "100px")]),
+            ], out _);
+        var timing = EffectTiming.Default.With(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000) }, out _);
+        var animations = style.AnimationEngine.Document;
+        var animation = new WebAnimation(animations, new KeyframeEffect(doc.GetElementById("d")!, keyframes, timing), animations.Timeline);
+        animation.Play();
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(500);
+        FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500), "d")!.Frame.Width.Should().Be(50);
+        animation.Cancel();
+        style.AnimationEngine.Tick(516);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 516);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(20);
     }
 
     private static IEnumerable<string> AllText(Box.Box box)

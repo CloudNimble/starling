@@ -51,7 +51,7 @@ public sealed class RetainedDisplayList
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(styleOf);
         if (changing is not null && _patchable is { } patchable && Equals(_builtFor, inputs)
-            && patchable.TryPatch(changing, styleOf, scrollOffsets))
+            && patchable.TryPatch(changing, styleOf))
         {
             return patchable.List;
         }

@@ -1417,6 +1417,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 computed = AnimationTimeline.For(document).Compositor.Sample(element, frameBase);
             }
 
+            if (includeAnimations && hasBox && UsedSize(box!, computed, propertyName) is { } used)
+            {
+                return used;
+            }
+
             var transformBox = hasBox ? BoxTransform.Context(box!, computed) : (TransformContext?)null;
             return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
         }
@@ -1451,6 +1456,25 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // The style of the nearest ancestor that generates a box: a
     // display: contents ancestor's children belong to its parent's box.
+    // [Spec] CSSOM 6.7.2: width and height resolve to the used value when they
+    // apply to the box. They do not apply to a non-replaced inline box.
+    private static string? UsedSize(Box box, ComputedStyle style, string propertyName)
+    {
+        var width = propertyName.Equals("width", StringComparison.OrdinalIgnoreCase);
+        if ((!width && !propertyName.Equals("height", StringComparison.OrdinalIgnoreCase)) || box.Kind is BoxKind.Inline or BoxKind.Text)
+        {
+            return null;
+        }
+
+        var size = width ? box.Frame.Width : box.Frame.Height;
+        if (style.Get(PropertyId.BoxSizing) is not CssKeyword { Name: "border-box" })
+        {
+            size -= width ? box.Padding.Horizontal + box.Border.Horizontal : box.Padding.Vertical + box.Border.Vertical;
+        }
+
+        return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
+    }
+
     private ComputedStyle? ParentBoxStyle(Element element)
     {
         for (var parent = element.ParentElement; parent is not null; parent = parent.ParentElement)
