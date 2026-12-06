@@ -125,19 +125,18 @@ public class ModuleConformanceTests
     [TestMethod]
     public void Top_level_await_is_rejected_in_a_classic_script()
     {
-        // The classic-script goal (ParseProgram) does not enable top-level await
-        // as an async context, so the body runs as ordinary (non-async) code and
-        // the VM rejects the suspend with a SyntaxError at runtime.
+        // In a classic script `await` is an identifier, so `await expr` is an
+        // early SyntaxError and nothing runs.
         var runtime = new JsRuntime();
         var vm = new JsVm(runtime);
         var act = () =>
         {
             var chunk = JsCompiler.Compile(
-                new JsParser("await Promise.resolve(1);").ParseProgram(), "<script>");
+                new JsParser("globalThis.ran = true; await Promise.resolve(1);").ParseProgram(), "<script>");
             vm.Run(chunk);
         };
-        act.Should().Throw<JsThrow>()
-            .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
+        act.Should().Throw<JsParseException>();
+        runtime.GetGlobal("ran").IsUndefined.Should().BeTrue();
     }
 
     // -----------------------------------------------------------------------

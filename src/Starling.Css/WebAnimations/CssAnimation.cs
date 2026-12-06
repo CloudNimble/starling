@@ -240,14 +240,14 @@ internal sealed class CssAnimationEffect : KeyframeEffect
 /// <summary>An animation that a <c>transition</c> created (CSS Transitions 2 §4).</summary>
 public sealed class CssTransition : WebAnimation
 {
-    internal CssTransition(DocumentAnimations home, Element owner, PropertyId property, CssValue from, CssValue to, double durationMs, double delayMs, TimingFunction easing)
+    internal CssTransition(DocumentAnimations home, Element owner, AnimatedProperty property, CssValue from, CssValue to, double durationMs, double delayMs, TimingFunction easing)
         : base(home, effect: null, home.Timeline)
     {
         OwningElement = owner;
         Property = property;
         From = from;
         To = to;
-        TransitionProperty = PropertyRegistry.Name(property);
+        TransitionProperty = property.Name;
         var timing = EffectTiming.Default.With(new OptionalEffectTiming
         {
             Duration = new IterationDuration.Milliseconds(durationMs),
@@ -267,7 +267,7 @@ public sealed class CssTransition : WebAnimation
     /// <summary>The transitioned property's name.</summary>
     public string TransitionProperty { get; }
 
-    public PropertyId Property { get; }
+    public AnimatedProperty Property { get; }
 
     public CssValue From { get; }
 
