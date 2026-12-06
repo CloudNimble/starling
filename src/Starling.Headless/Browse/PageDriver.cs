@@ -322,9 +322,11 @@ internal sealed class PageDriver : IDisposable
 
         var down = MouseInput("mousedown", point, relatedTarget: null);
         var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!down.DefaultPrevented)
         {
-            domChanged |= Focus(page, target);
+            var before = page.Document.MutationVersion;
+            HtmlFocus.FocusFromPointer(page.Document, target);
+            domChanged |= page.Document.MutationVersion != before;
         }
 
         domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
