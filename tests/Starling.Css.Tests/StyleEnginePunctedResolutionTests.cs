@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
@@ -148,15 +149,13 @@ public sealed class StyleEnginePunctedResolutionTests
     {
         public string? LastFamily;
         public double LastSize;
-        public string? LastStyle;
-        public double LastWeight;
+        public FontSelection LastSelection;
 
-        public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
+        public FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
         {
             LastFamily = fontFamily;
             LastSize = fontSizePx;
-            LastStyle = fontStyle;
-            LastWeight = fontWeight;
+            LastSelection = selection;
             return new FontMetrics(
                 XHeightPx: 9,
                 CapHeightPx: 14,
@@ -210,7 +209,7 @@ public sealed class StyleEnginePunctedResolutionTests
     // A font whose '0' is 10px wide by default and 8px at optical size 20.
     private sealed class OpticalSizeMetrics : IFontMetricsProvider
     {
-        public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
+        public FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
             => new(XHeightPx: 9, CapHeightPx: 14, ZeroAdvancePx: opticalSizePx == 20 ? 8 : 10, IcAdvancePx: 20, NormalLineHeightPx: 23);
     }
 
@@ -235,15 +234,14 @@ public sealed class StyleEnginePunctedResolutionTests
     public void FontMetrics_provider_receives_cascaded_font_spec()
     {
         var (el, engine) = Setup("""
-            div { font-family: "Helvetica"; font-size: 18px; font-style: italic; font-weight: 700; padding: 1ex; }
+            div { font-family: "Helvetica"; font-size: 18px; font-style: italic; font-weight: 700; font-stretch: condensed; padding: 1ex; }
             """);
         var fake = new FakeFontMetrics();
         engine.FontMetrics = fake;
         engine.Compute(el);
         fake.LastFamily.Should().Be("Helvetica");
         fake.LastSize.Should().Be(18);
-        fake.LastStyle.Should().Be("italic");
-        fake.LastWeight.Should().Be(700);
+        fake.LastSelection.Should().Be(new FontSelection(700f, 75f, FontStyleRequest.Italic));
     }
 
     [TestMethod]

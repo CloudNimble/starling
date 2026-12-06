@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Animations;
 using Starling.Css.CounterStyle;
+using Starling.Css.FontLoading;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
@@ -2069,9 +2070,9 @@ public sealed class StyleEngine
         double fontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, CssValue[] values, (double Width, double Height) container)
     {
         var family = ExtractFontFamily(values);
-        var style = ExtractFontStyle(values);
-        var weight = ExtractFontWeight(values);
-        var metrics = FontMetrics.Resolve(family, fontPx, style, weight, ExtractOpticalSize(values, fontPx));
+        var selection = FontSelection.FromComputed(
+            values[(int)PropertyId.FontWeight], values[(int)PropertyId.FontStretch], values[(int)PropertyId.FontStyle]);
+        var metrics = FontMetrics.Resolve(family, fontPx, selection, ExtractOpticalSize(values, fontPx));
         var lineHeightCtx = CssResolutionContext.Default with
         {
             FontSizePx = fontPx,
@@ -2209,12 +2210,6 @@ public sealed class StyleEngine
             },
             _ => "serif",
         };
-
-    private static string ExtractFontStyle(CssValue[] values)
-        => values[(int)PropertyId.FontStyle] is CssKeyword k ? k.Name : "normal";
-
-    private static double ExtractFontWeight(CssValue[] values)
-        => values[(int)PropertyId.FontWeight] is CssNumber n ? n.Value : FontWeightValue.Normal;
 
     // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the font size;
     // an opsz in font-variation-settings wins. Mirrors FontSpec.FromStyle.

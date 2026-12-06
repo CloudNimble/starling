@@ -122,24 +122,7 @@ public sealed record FontSpec(
     public static FontSelection ExtractSelection(ComputedStyle style)
     {
         ArgumentNullException.ThrowIfNull(style);
-        var weight = style.Get(PropertyId.FontWeight) is CssNumber { Value: >= 1 and <= 1000 } n
-            ? (float)n.Value
-            : (float)FontWeightValue.Normal;
-        var width = style.Get(PropertyId.FontStretch) switch
-        {
-            CssPercentage { Value: >= 0 } pct => (float)pct.Value,
-            CssKeyword kw when StretchKeyword(kw.Name) is { } keyword => keyword,
-            _ => 100f,
-        };
-        var slope = style.Get(PropertyId.FontStyle) switch
-        {
-            CssKeyword { Name: "italic" } => FontStyleRequest.Italic,
-            CssKeyword { Name: "oblique" } => FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle),
-            CssValueList { Values: [CssKeyword { Name: "oblique" }, CssAngle angle, ..] } => FontStyleRequest.Oblique((float)angle.InDegrees),
-            CssValueList { Values: [CssKeyword { Name: "oblique" }, ..] } => FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle),
-            _ => FontStyleRequest.Normal,
-        };
-        return new FontSelection(weight, width, slope);
+        return FontSelection.FromComputed(style.Get(PropertyId.FontWeight), style.Get(PropertyId.FontStretch), style.Get(PropertyId.FontStyle));
     }
 
     /// <summary>
@@ -216,20 +199,6 @@ public sealed record FontSpec(
             }
         }
     }
-
-    private static float? StretchKeyword(string name) => name switch
-    {
-        "ultra-condensed" => 50f,
-        "extra-condensed" => 62.5f,
-        "condensed" => 75f,
-        "semi-condensed" => 87.5f,
-        "normal" => 100f,
-        "semi-expanded" => 112.5f,
-        "expanded" => 125f,
-        "extra-expanded" => 150f,
-        "ultra-expanded" => 200f,
-        _ => null,
-    };
 
     private static IReadOnlyList<string> ExtractFamilies(ComputedStyle style)
     {

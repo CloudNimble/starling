@@ -72,6 +72,30 @@ public sealed class FontWeightMatchingTests
         Width(registry, 550).Should().Be(Width(registry, 700));
     }
 
+    [SpecFact]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/", "#ch")]
+    public void Ch_is_the_zero_advance_of_the_face_font_stretch_selects()
+    {
+        using var registry = new FontFaceRegistry();
+        AddFace(registry, file: 300, new FontFaceTraits(FontRange.Single(400), FontRange.Single(50), FontFaceSlope.Upright));
+        AddFace(registry, file: 700, new FontFaceTraits(FontRange.Single(400), FontRange.Single(100), FontFaceSlope.Upright));
+        var document = HtmlParser.Parse("""
+            <body style="margin:0; font-family: Probe; font-size: 100px">
+              <div id="condensed" style="font-stretch: 50%; width: 10ch; height: 10px"></div>
+              <div id="normal" style="width: 10ch; height: 10px"></div>
+            </body>
+            """);
+
+        var root = new Painter().LayoutDocument(document, new LayoutSize(4000, 600), webFonts: registry);
+
+        Find(root, "condensed").Frame.Width.Should().BeApproximately(10 * Advance(300, "0", 100), 0.5);
+        Find(root, "normal").Frame.Width.Should().BeApproximately(10 * Advance(700, "0", 100), 0.5);
+    }
+
+    private static void AddFace(FontFaceRegistry registry, int file, FontFaceTraits traits) =>
+        registry.TryAdd(new WebFontFace("Probe", DeclaredFontFaceTraits.Of(traits), UnicodeRange: null, FontDisplay.Auto), File.ReadAllBytes(FixturePath(file)))
+            .Should().BeTrue();
+
     private static double Width(FontFaceRegistry registry, float weight)
     {
         using var measurer = new ImageSharpTextMeasurer(webFonts: registry);

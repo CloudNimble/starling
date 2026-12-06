@@ -1,3 +1,5 @@
+using Starling.Css.FontLoading;
+
 namespace Starling.Css.Values;
 
 /// <summary>
@@ -14,16 +16,16 @@ public sealed record FontMetrics(
     double NormalLineHeightPx);
 
 /// <summary>
-/// Provides glyph metrics for the cascaded font specification. The interface is
-/// intentionally string-based so this module stays free of font/shape engine
-/// dependencies (which live above Starling.Css in the module graph).
+/// Provides glyph metrics for the cascaded font specification. It takes only
+/// CSS-level values, so this module stays free of font and shaping engine
+/// dependencies, which live above Starling.Css in the module graph.
 /// </summary>
 public interface IFontMetricsProvider
 {
     /// <summary>Metrics of the font the text uses. <paramref name="opticalSizePx"/>
     /// is the <c>opsz</c> axis value (CSS Fonts 4 §7.9), or null when no
     /// optical size is set.</summary>
-    FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx);
+    FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx);
 }
 
 /// <summary>
@@ -41,7 +43,7 @@ public interface IFontMetricsProvider
 /// </summary>
 public sealed class HeuristicFontMetricsProvider : IFontMetricsProvider
 {
-    public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
+    public FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
         => new(
             XHeightPx: fontSizePx * 0.5,
             CapHeightPx: fontSizePx * 0.7,
