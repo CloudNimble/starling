@@ -296,6 +296,20 @@ internal sealed class BackgroundTileCache
             }
         }
 
+        // A whole vector image draws afresh at the tile's device size; a
+        // slice of one is cut from its pixels.
+        var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
+        if (whole && image.Vector is { } vector && (width != image.Width || height != image.Height))
+        {
+            using var drawn = vector.Rasterize(width, height);
+            return Remember(_rasters, key, Resample(drawn, width, height, resampler, new Rectangle(0, 0, drawn.Width, drawn.Height)));
+        }
+
+        return Remember(_rasters, key, Resample(image, width, height, resampler, crop));
+    }
+
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
         var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
@@ -327,7 +341,7 @@ internal sealed class BackgroundTileCache
             decoded.CopyPixelDataTo(pixels);
         }
 
-        return Remember(_rasters, key, TileSource.FromPixels(pixels, width, height));
+        return TileSource.FromPixels(pixels, width, height);
     }
 
     public TileSource GetGradient(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)

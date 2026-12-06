@@ -436,13 +436,44 @@ public sealed class Document : Node
     }
 
     /// <summary>
-    /// The element with keyboard focus — HTML's <c>document.activeElement</c>.
-    /// Set by the shell when the user clicks a focusable control and by
-    /// <c>element.focus()</c>/<c>.blur()</c>; read by the <c>:focus</c> cascade,
-    /// the text-editing pipeline, and the <c>activeElement</c> JS accessor.
-    /// Null when nothing is focused.
+    /// The element with keyboard focus, or null when the viewport has focus. Only the
+    /// <see cref="HtmlFocus"/> focusing and unfocusing steps change it.
     /// </summary>
-    public Element? FocusedElement { get; set; }
+    public Element? FocusedElement
+    {
+        get;
+        internal set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                var old = field;
+                field = value;
+                old?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+                value?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+            }
+        }
+    }
+
+    /// <summary>True when <see cref="FocusedElement"/> matches <c>:focus-visible</c>.</summary>
+    public bool FocusVisible
+    {
+        get;
+        internal set
+        {
+            if (field != value)
+            {
+                field = value;
+                FocusedElement?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+            }
+        }
+    }
+
+    /// <summary>The kind of input the user last gave, for the <c>:focus-visible</c> heuristic, or
+    /// <see cref="FocusTrigger.Unknown"/> before any input.</summary>
+    internal FocusTrigger InputModality { get; set; }
+
+    /// <summary>HTML autofocus processed flag: autofocus runs at most once per document.</summary>
+    internal bool AutofocusProcessed { get; set; }
 
     public Events.PointerCaptureState PointerCapture { get; } = new();
 

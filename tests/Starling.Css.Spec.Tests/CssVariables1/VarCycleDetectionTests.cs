@@ -80,12 +80,13 @@ public sealed class VarCycleDetectionTests
         return (engine.Compute(parent), engine.Compute(child));
     }
 
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#defining-variables", section: "2")]
     [SpecFact]
-    public void Child_declaration_closes_cycle_through_inherited_properties()
+    public void Child_reference_to_an_inherited_property_closes_no_cycle()
     {
-        // The parent's --a → --b → --c chain is cycle-free there because --c is
-        // undefined. The child defines --c: var(--a), which closes the cycle on
-        // the child only.
+        // §2: a custom property inherits its computed value, with var()
+        // substituted on the parent. The child's --c: var(--a) reads the
+        // inherited "blue", not the parent's references.
         var (parent, child) = ComputeParentAndChild(
             "--a: var(--b); --b: var(--c, blue); color: var(--a, red);",
             "--c: var(--a); color: var(--a, red);");
@@ -93,26 +94,25 @@ public sealed class VarCycleDetectionTests
         parent.GetPropertyValue("--a").Should().Be("blue");
         parent.GetColor(PropertyId.Color).Should().Be(s_blue);
 
-        // §3.3: all three are guaranteed-invalid on the child, so var(--a, red)
-        // takes its fallback.
-        child.GetPropertyValue("--a").Should().BeEmpty();
-        child.GetPropertyValue("--b").Should().BeEmpty();
-        child.GetPropertyValue("--c").Should().BeEmpty();
-        child.GetColor(PropertyId.Color).Should().Be(s_red);
-    }
-
-    [SpecFact]
-    public void Child_declaration_that_closes_no_cycle_keeps_inherited_properties()
-    {
-        // The child overrides --b, which the inherited --a references, and adds
-        // --c, which references the inherited --a. Neither closes a cycle.
-        var (_, child) = ComputeParentAndChild(
-            "--a: var(--b); --b: red;",
-            "--b: blue; --c: var(--a); color: var(--c, red);");
-
         child.GetPropertyValue("--a").Should().Be("blue");
+        child.GetPropertyValue("--b").Should().Be("blue");
         child.GetPropertyValue("--c").Should().Be("blue");
         child.GetColor(PropertyId.Color).Should().Be(s_blue);
+    }
+
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#defining-variables", section: "2")]
+    [SpecFact]
+    public void Child_override_does_not_change_an_inherited_substituted_value()
+    {
+        // --a computed to "red" on the parent. The child's own --b does not
+        // reach into the value the child inherits.
+        var (_, child) = ComputeParentAndChild(
+            "--a: var(--b); --b: red;",
+            "--b: blue; --c: var(--a); color: var(--c, blue);");
+
+        child.GetPropertyValue("--a").Should().Be("red");
+        child.GetPropertyValue("--c").Should().Be("red");
+        child.GetColor(PropertyId.Color).Should().Be(s_red);
     }
 
     [SpecFact]
@@ -142,12 +142,12 @@ public sealed class VarCycleDetectionTests
     }
 
     [SpecFact]
-    public void Cycle_closed_at_the_bottom_of_a_deep_tree_spans_every_level()
+    public void Chain_declared_across_a_deep_tree_inherits_substituted_values()
     {
         // Each of twelve nested elements declares one link of the chain
-        // --v11 → --v10 → … → --v0 = blue. The deepest element closes the cycle
-        // with --v0: var(--v11), so every link is guaranteed-invalid there while
-        // its parent still resolves the whole chain.
+        // --v11 → --v10 → … → --v0 = blue, and each link inherits as "blue".
+        // The deepest element's --v0: var(--v11) reads its own --v11, which
+        // reads the inherited --v10, so no cycle forms (§2, §3.3).
         const int depth = 12;
         var css = new System.Text.StringBuilder(".l0 { --v0: blue; }");
         for (var i = 1; i < depth; i++)
@@ -180,9 +180,9 @@ public sealed class VarCycleDetectionTests
         var bottom = engine.Compute(levels[depth - 1]);
         for (var i = 0; i < depth; i++)
         {
-            bottom.GetPropertyValue($"--v{i}").Should().BeEmpty();
+            bottom.GetPropertyValue($"--v{i}").Should().Be("blue");
         }
 
-        bottom.GetColor(PropertyId.Color).Should().Be(s_red);
+        bottom.GetColor(PropertyId.Color).Should().Be(s_blue);
     }
 }
