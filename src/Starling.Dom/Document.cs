@@ -1212,39 +1212,50 @@ public sealed class Document : Node
         }
     }
 
-    // One live collection per argument, as browsers return the same object for the same argument, so
-    // repeated calls between mutations reuse one walk.
-    private Dictionary<string, LiveElementCollection>? _tagCollections;
-    private Dictionary<string, LiveElementCollection>? _classCollections;
-    private Dictionary<string, LiveElementCollection>? _nameCollections;
+    // One live collection per argument while a caller holds it, as browsers return the same object for
+    // the same argument, so repeated calls between mutations reuse one walk. The references are weak
+    // because a collection's last walk holds the elements it found, even after they leave the document.
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _tagCollections;
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _classCollections;
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _nameCollections;
+
+    private static LiveElementCollection Collection(ref Dictionary<string, WeakReference<LiveElementCollection>>? cache, string key,
+        Func<LiveElementCollection> create)
+    {
+        cache ??= new(StringComparer.Ordinal);
+        if (cache.TryGetValue(key, out var held) && held.TryGetTarget(out var collection))
+        {
+            return collection;
+        }
+
+        foreach (var (name, reference) in cache)
+        {
+            if (!reference.TryGetTarget(out _))
+            {
+                cache.Remove(name);
+            }
+        }
+
+        collection = create();
+        cache[key] = new WeakReference<LiveElementCollection>(collection);
+        return collection;
+    }
 
     public IReadOnlyList<Element> GetElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        _tagCollections ??= new(StringComparer.Ordinal);
-        if (!_tagCollections.TryGetValue(name, out var collection))
-        {
-            collection = new LiveElementCollection(this, element =>
-                name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
-            _tagCollections.Add(name, collection);
-        }
-
-        return collection;
+        return Collection(ref _tagCollections, name, () => new LiveElementCollection(this, element =>
+            name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase)));
     }
 
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        _classCollections ??= new(StringComparer.Ordinal);
-        if (!_classCollections.TryGetValue(names, out var collection))
+        return Collection(ref _classCollections, names, () =>
         {
             var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            collection = new LiveElementCollection(this, element =>
-                classes.Length > 0 && classes.All(element.ClassList.Contains));
-            _classCollections.Add(names, collection);
-        }
-
-        return collection;
+            return new LiveElementCollection(this, element => classes.Length > 0 && classes.All(element.ClassList.Contains));
+        });
     }
 
     /// <summary>HTML §3.1.5 <c>getElementsByName</c>: the elements whose <c>name</c> attribute is
@@ -1252,14 +1263,7 @@ public sealed class Document : Node
     internal IReadOnlyList<Element> ElementsNamed(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        _nameCollections ??= new(StringComparer.Ordinal);
-        if (!_nameCollections.TryGetValue(name, out var collection))
-        {
-            collection = new LiveElementCollection(this, element => element.GetAttribute("name") == name);
-            _nameCollections.Add(name, collection);
-        }
-
-        return collection;
+        return Collection(ref _nameCollections, name, () => new LiveElementCollection(this, element => element.GetAttribute("name") == name));
     }
 
     public IReadOnlyList<Element> GetElementsByTagNameNS(string? @namespace, string localName)
