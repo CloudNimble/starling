@@ -186,6 +186,40 @@ public sealed class ImageSharpBackendTests
             "identity-transform text must produce visible glyphs; an empty canvas would mean the prepared-text path is broken");
     }
 
+    [TestMethod]
+    public void Text_pixels_do_not_depend_on_which_runs_were_drawn_before()
+    {
+        static DrawText Hello(double x, double baselineY) => new()
+        {
+            Text = "hello",
+            X = x,
+            BaselineY = baselineY,
+            FontSize = 17,
+            Color = new CssColor(20, 20, 20, 255),
+            Font = FontSpec.Default,
+        };
+
+        var first = new PaintList();
+        first.Add(Hello(10.3, 30));
+        first.Add(Hello(110.6, 70));
+        var reversed = new PaintList();
+        reversed.Add(Hello(110.6, 70));
+        reversed.Add(Hello(10.3, 30));
+        var elsewhere = new PaintList();
+        elsewhere.Add(Hello(40.85, 50.4));
+
+        using var fresh = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var expected = fresh.Render(first, new LayoutSize(220, 90));
+        using var warmed = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using (warmed.Render(elsewhere, new LayoutSize(220, 90)))
+        {
+        }
+
+        using var afterOthers = warmed.Render(reversed, new LayoutSize(220, 90));
+
+        BitmapPixels.PixelsEqual(afterOthers, expected).Should().BeTrue();
+    }
+
     /// <summary>
     /// A variable font paints at the weight the display item carries. The text
     /// is stems only, and the bundled Geist has a wght axis from 100 to 900.

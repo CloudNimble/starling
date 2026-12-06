@@ -38,7 +38,7 @@ public sealed class ImageSharpTextMeasurerTests
             new ShapedGlyph(1, 0, 0), new ShapedGlyph(2, 4, 0),
             new ShapedGlyph(3, 8, 0), new ShapedGlyph(4, 12, 0),
         };
-        var run = new ImageSharpShapedRun("ab", font, new TextBlock("ab", new TextOptions(font)), glyphs, 16d);
+        var run = new ImageSharpShapedRun("ab", font, new TextBlock("ab", new TextOptions(font)), glyphs, 16d, [font], [], []);
 
         var act = () => run.Slice(0, 4);
         act.Should().NotThrow("glyph-index slicing must clamp to the character string for non-1:1 runs");

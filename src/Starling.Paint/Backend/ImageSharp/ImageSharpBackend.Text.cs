@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
+using System.Numerics;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Drawing;
+using SixLabors.ImageSharp.Drawing.Processing;
+using Starling.Layout.Text;
+
+namespace Starling.Paint.Backend;
+
+internal sealed partial class ImageSharpBackend
+{
+    private GlyphRasterCache Glyphs => Caches.Glyphs;
+
+    private GlyphMaskBatch GlyphBatch => _glyphBatch ??= new GlyphMaskBatch(Glyphs);
+
+    private GlyphMaskBatch? _glyphBatch;
+
+    /// <summary>
+    /// Draws <paramref name="text"/> with its baseline origin at (<paramref name="x"/>, <paramref name="baselineY"/>)
+    /// in the coordinates <paramref name="toDevice"/> maps to the canvas's device pixels.
+    /// </summary>
+    private void DrawTextRun(DrawingCanvas canvas, string text, ShapedRun? shaped, FontSpec spec, float size,
+        double x, double baselineY, Matrix4x4 toDevice, Color color)
+    {
+        var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
+            ? prepared
+            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size));
+        if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color))
+        {
+            return;
+        }
+
+        // A rotated, skewed or stretched run, or one with color glyphs, goes through the text renderer. Its
+        // glyph cache reuses an outline built at one sub-pixel position at every other, so it is cleared before
+        // each run to keep the run's pixels independent of what was drawn before it.
+        _textCache.Clear();
+        canvas.DrawText(run.TextBlock, new PointF((float)x, (float)baselineY), -1, Brushes.Solid(color), null);
+    }
+
+    private bool TryDrawGlyphMasks(DrawingCanvas canvas, ImageSharpShapedRun run, double x, double baselineY,
+        Matrix4x4 toDevice, Color color)
+    {
+        if (toDevice.M12 != 0 || toDevice.M21 != 0 || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
+        {
+            return false;
+        }
+
+        var glyphs = run.PaintGlyphs;
+        if (glyphs.Length == 0)
+        {
+            return true;
+        }
+
+        foreach (var face in run.Faces)
+        {
+            if (Glyphs.IsColored(face))
+            {
+                return false;
+            }
+        }
+
+        var scale = toDevice.M11;
+        var keys = ArrayPool<GlyphRasterKey>.Shared.Rent(glyphs.Length);
+        var masks = ArrayPool<GlyphMask>.Shared.Rent(glyphs.Length);
+        var origins = ArrayPool<(int X, int Y)>.Shared.Rent(glyphs.Length);
+        try
+        {
+            for (var i = 0; i < glyphs.Length; i++)
+            {
+                var glyph = glyphs[i];
+                var (pixelX, phaseX) = Snap(((x + glyph.X) * scale) + toDevice.M41);
+                var (pixelY, phaseY) = Snap(((baselineY + glyph.Y) * scale) + toDevice.M42);
+                keys[i] = new GlyphRasterKey(run.Faces[glyph.Face], glyph.GlyphId, scale, phaseX, phaseY);
+                origins[i] = (pixelX, pixelY);
+            }
+
+            Glyphs.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length), GlyphBatch);
+
+            var count = 0;
+            int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+            for (var i = 0; i < glyphs.Length; i++)
+            {
+                if (masks[i].Width > 0)
+                {
+                    count++;
+                }
+            }
+
+            if (count == 0)
+            {
+                return true;
+            }
+
+            var placed = new PlacedGlyph[count];
+            var next = 0;
+            for (var i = 0; i < glyphs.Length; i++)
+            {
+                var mask = masks[i];
+                if (mask.Width == 0)
+                {
+                    continue;
+                }
+
+                var glyph = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
+                placed[next++] = glyph;
+                left = Math.Min(left, glyph.X);
+                top = Math.Min(top, glyph.Y);
+                right = Math.Max(right, glyph.X + mask.Width);
+                bottom = Math.Max(bottom, glyph.Y + mask.Height);
+            }
+
+            canvas.Save(new DrawingOptions());
+            canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
+            canvas.Restore();
+            return true;
+        }
+        finally
+        {
+            ArrayPool<GlyphRasterKey>.Shared.Return(keys, clearArray: true);
+            ArrayPool<GlyphMask>.Shared.Return(masks, clearArray: true);
+            ArrayPool<(int X, int Y)>.Shared.Return(origins);
+        }
+    }
+
+    /// <summary>The device pixel holding <paramref name="position"/> and its offset in it, in steps of the rasterizer's grid.</summary>
+    private static (int Pixel, byte Phase) Snap(double position)
+    {
+        var pixel = Math.Floor(position);
+        var phase = (int)Math.Round((position - pixel) * GlyphRasterCache.Grid, MidpointRounding.AwayFromZero);
+        if (phase == GlyphRasterCache.Grid)
+        {
+            pixel++;
+            phase = 0;
+        }
+
+        return ((int)pixel, (byte)phase);
+    }
+}

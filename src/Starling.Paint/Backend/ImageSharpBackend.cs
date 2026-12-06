@@ -51,10 +51,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
 
-    // The text cache of every CPU paint scope. It is cleared before each text run because a cached
-    // glyph run serves every later run of the same glyphs whose spacing rounds alike, so without the
-    // clear a run's pixels would depend on which run of those glyphs the list drew first, and a list
-    // culled to a region would shade text differently from the whole list.
+    // The text cache of every CPU paint scope, used only by text drawn through the library's text renderer.
+    // That draw clears it first: a cached glyph run serves later runs of the same glyphs at other sub-pixel
+    // positions, so a run's pixels would depend on which run of those glyphs the list drew first.
     private readonly DrawingTextCache _textCache = new();
 
     // Largest offscreen layer (or visible part of one) a single item may
@@ -790,7 +789,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, _resampler), ToRectPath(bounds));
                     break;
                 case MaskSource.Glyphs glyphs:
-                    DrawGlyphCoverage(c, glyphs.Runs);
+                    DrawGlyphCoverage(c, glyphs.Runs, toLayer);
                     break;
             }
 
@@ -829,9 +828,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
 
     /// <summary>Draws <paramref name="runs"/> in opaque white, positioned in page CSS px.</summary>
-    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs)
+    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs, Matrix4x4 toDevice)
     {
-        var brush = Brushes.Solid(Color.White);
         foreach (var run in runs)
         {
             if (string.IsNullOrEmpty(run.Text))
@@ -839,13 +837,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 continue;
             }
 
-            var size = (float)run.FontSize;
-            var font = ResolveFont(run.Font, size);
-            var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
-                ? shaped.TextBlock
-                : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-            _textCache.Clear();
-            canvas.DrawText(textBlock, new PointF((float)run.X, (float)run.BaselineY), -1, brush, null);
+            DrawTextRun(canvas, run.Text, run.Shaped, run.Font, (float)run.FontSize, run.X, run.BaselineY, toDevice, Color.White);
         }
     }
 
@@ -959,10 +951,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 DrawBoxShadow(canvas, shadow, scale, transforms.Peek(), pendingImageSources);
                 break;
             case DrawText text:
-                DrawText(canvas, text);
+                DrawText(canvas, text, ToCanvasMatrix(transforms.Peek(), scale));
                 break;
             case DrawTextShadow shadow:
-                DrawTextShadow(canvas, shadow, transforms.Peek(), target, pendingImageSources);
+                DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case DrawTextDecoration decoration:
                 DrawTextDecoration(canvas, decoration);
@@ -1299,38 +1291,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             r.BottomRightX * scale, r.BottomRightY * scale,
             r.BottomLeftX * scale, r.BottomLeftY * scale);
 
-    private void DrawText(DrawingCanvas canvas, DrawText text)
+    private void DrawText(DrawingCanvas canvas, DrawText text, Matrix4x4 toDevice)
     {
         if (string.IsNullOrEmpty(text.Text))
         {
             return;
         }
 
-        var size = (float)text.FontSize;
-        var font = ResolveFont(text.Font, size);
-        var color = ToColor(text.Color);
-
-        var originX = (float)text.X;
-        var originY = (float)text.BaselineY;
-        var brush = Brushes.Solid(color);
-
-        // Reusing the layout-time shaped run skips a paint-time reshape; a miss
-        // (no ImageSharp run, or a font-size mismatch) rebuilds the TextBlock
-        // here — re-shaping the run, the cost the postmortem suspected. Track
-        // both so the trace shows the reuse ratio for text-heavy pages.
-        TextBlock textBlock;
-        if (text.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size))
-        {
-            textBlock = shaped.TextBlock;
-        }
-        else
-        {
-            textBlock = new TextBlock(text.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-        }
-
-        _textCache.Clear();
-
-        canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
+        DrawTextRun(canvas, text.Text, text.Shaped, text.Font, (float)text.FontSize, text.X, text.BaselineY, toDevice,
+            ToColor(text.Color));
     }
 
     // ---- CSS Text Decoration 3 (wp:M5-css-15) ----
@@ -1452,7 +1421,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return pb.Build();
     }
 
-    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, LayoutRect target,
+    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, float scale, LayoutRect target,
         DisposableBag pendingImageSources)
     {
         if (string.IsNullOrEmpty(s.Text))
@@ -1468,21 +1437,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var originX = (float)(s.X + s.OffsetX);
         var originY = (float)(s.BaselineY + s.OffsetY);
 
-        TextBlock textBlock;
-        if (s.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size))
-        {
-            textBlock = shaped.TextBlock;
-        }
-        else
-        {
-            textBlock = new TextBlock(s.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-        }
-
         if (s.Blur <= 0)
         {
             // Sharp shadow: just an offset copy of the text in the shadow color.
-            _textCache.Clear();
-            canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
+            DrawTextRun(canvas, s.Text, s.Shaped, s.Font, size, originX, originY, ToCanvasMatrix(current, scale), color);
             return;
         }
 
@@ -1521,9 +1479,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // The layer's top is the ascent above the baseline, plus the padding.
         glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
-            c.Save(new DrawingOptions { Transform = Matrix4x4.CreateScale(1f / reduction) });
-            _textCache.Clear();
-            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null);
+            var toLayer = Matrix4x4.CreateScale(1f / reduction);
+            c.Save(new DrawingOptions { Transform = toLayer });
+            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color);
             c.Restore();
         }));
         LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
