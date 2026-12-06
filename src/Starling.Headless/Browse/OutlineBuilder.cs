@@ -11,10 +11,10 @@ internal sealed record BuiltRow(OutlineRow Row, Element Element, LayoutRect Boun
 
 internal sealed class BuiltOutline
 {
-    public BuiltOutline(string title, string url, IReadOnlyList<BuiltRow> rows)
+    public BuiltOutline(string title, string url, IReadOnlyList<BuiltRow> rows, int? httpStatus)
     {
         Rows = rows;
-        Outline = new PageOutline(title, url, [.. rows.Select(static r => r.Row)]);
+        Outline = new PageOutline(title, url, [.. rows.Select(static r => r.Row)], httpStatus);
     }
 
     public IReadOnlyList<BuiltRow> Rows { get; }
@@ -48,7 +48,7 @@ internal static class OutlineBuilder
         }
 
         var title = root.Name.Length > 0 ? root.Name : page.Title ?? "";
-        return new BuiltOutline(title, page.Url, rows);
+        return new BuiltOutline(title, page.Url, rows, page.HttpStatus);
     }
 
     private static void Flatten(AccessibilityNode node, int depth, List<BuiltRow> rows)

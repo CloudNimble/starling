@@ -116,10 +116,12 @@ public sealed class BrowserSession : IDisposable
     /// Navigates by posting a form to <paramref name="url"/>, with the same
     /// history commit as <see cref="NavigateInteractiveAsync"/>. History keeps
     /// only the URL, so Back, Forward and Reload to that entry load it with GET.
+    /// The initiator is the page that submitted the form, from <see cref="LaidOutPage.InitiatorFor"/>.
     /// </summary>
     public Task<Result<LaidOutPage, RenderError>> PostInteractiveAsync(
         string url,
         FormPost post,
+        Js.Hosting.NavigationInitiator initiator,
         RenderOptions options,
         Action<LaidOutPage>? onFirstPaint,
         CancellationToken ct)
@@ -128,7 +130,25 @@ public sealed class BrowserSession : IDisposable
             url,
             options,
             onFirstPaint,
-            (navigationOptions, onCommit) => _engine.LayoutPostedPageAsync(url, post, navigationOptions, _http, onCommit, ct));
+            (navigationOptions, onCommit) => _engine.LayoutPostedPageAsync(url, post, initiator, navigationOptions, _http, onCommit, ct));
+
+    /// <summary>
+    /// Follows a link or GET form of the shown page, with the same history commit as
+    /// <see cref="NavigateInteractiveAsync"/>. The request sends the initiator's page as its
+    /// referrer. Get the initiator from <see cref="LaidOutPage.InitiatorFor"/>.
+    /// </summary>
+    public Task<Result<LaidOutPage, RenderError>> FollowInteractiveAsync(
+        string url,
+        Js.Hosting.NavigationInitiator initiator,
+        RenderOptions options,
+        Action<LaidOutPage>? onFirstPaint,
+        CancellationToken ct)
+        => NavigateWithHistoryAsync(
+            "follow",
+            url,
+            options,
+            onFirstPaint,
+            (navigationOptions, onCommit) => _engine.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));
 
     private async Task<Result<LaidOutPage, RenderError>> NavigateWithHistoryAsync(
         string operation,

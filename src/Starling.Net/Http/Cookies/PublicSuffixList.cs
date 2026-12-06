@@ -114,6 +114,36 @@ public sealed class PublicSuffixList
     }
 
     /// <summary>
+    /// The registrable domain of <paramref name="host"/>: its public suffix and
+    /// one more label. Null for an IP address, or for a host that is itself a
+    /// public suffix.
+    /// </summary>
+    public string? RegistrableDomain(string host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (host.Length == 0 || host.StartsWith('[') || System.Net.IPAddress.TryParse(host, out _))
+        {
+            return null;
+        }
+
+        var normalized = Normalize(host);
+        var labels = normalized.Split('.');
+        string? registrable = null;
+        for (var i = labels.Length - 2; i >= 0; i--)
+        {
+            var suffix = string.Join('.', labels, i + 1, labels.Length - i - 1);
+            if (!IsPublicSuffix(suffix))
+            {
+                break;
+            }
+
+            registrable = string.Join('.', labels, i, labels.Length - i);
+        }
+
+        return registrable is not null && !IsPublicSuffix(registrable) ? registrable : null;
+    }
+
+    /// <summary>
     /// Parse a PSL data file. Lines beginning with <c>//</c> and blank lines
     /// are skipped. Both ICANN and PRIVATE sections are loaded — the cookie
     /// blocking algorithm doesn't distinguish between them.

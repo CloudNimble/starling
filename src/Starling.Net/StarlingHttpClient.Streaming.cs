@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.WebSockets;
 using Starling.Common;
+using Starling.Common.Diagnostics;
 using Starling.Net.Http;
 using Starling.Net.Tls;
 using StarlingUrl = global::Starling.Url.Url;
@@ -139,23 +141,28 @@ public sealed partial class StarlingHttpClient
             RootCertificates.PreloadSystemTrust();
         }
 
-        if (!request.Headers.Contains("User-Agent"))
-        {
-            request.Headers.Set("User-Agent", _options.UserAgent);
-        }
-
+        AddUserAgentHeaders(request);
         if (includeCredentials)
         {
             ApplyRequestCookies(request, url);
         }
 
+        var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
+        using var httpSpan = StarlingTelemetry.Span("net", "http");
+        Activity.Current?.SetTag("http.method", request.Method);
+        Activity.Current?.SetTag("http.url", url.ToString());
+        Activity.Current?.SetTag("server.address", url.Host);
+        Activity.Current?.SetTag("server.port", port);
+        StarlingTelemetry.Counter("net.http.requests", 1);
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(_options.RequestTimeout);
         var message = BuildRequestMessage(request);
         HttpResponseMessage? response = null;
         try
         {
+            var sendStart = Stopwatch.GetTimestamp();
             response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false);
+            var responseStart = Stopwatch.GetTimestamp();
             lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
             var body = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false);
             var headers = ReadHeaders(response);
@@ -163,13 +170,37 @@ public sealed partial class StarlingHttpClient
             {
                 StoreResponseCookies(headers, url);
             }
-            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime);
+
+            // The pool may serve this request on a freed connection while the
+            // connection it caused is still opening; that one did not carry it.
+            if (message.Options.TryGetValue(SecureConnector.TimingKey, out var connection) && connection.ConnectEnd > responseStart)
+            {
+                connection = null;
+            }
+
+            var protocol = VersionString(response.Version);
+            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime)
+            {
+                // A new connection opens after the send began; the request starts once it is open.
+                RequestStart = Math.Max(sendStart, connection?.ConnectEnd ?? sendStart),
+                ResponseStart = responseStart,
+                Connection = connection,
+                Security = new ConnectionSecurity(protocol, url.IsHttps, url.IsHttps ? _connector.CertificateFor(url.Host!, port) : null),
+            };
+            Activity.Current?.SetTag("http.status_code", result.StatusCode);
+            Activity.Current?.SetTag("network.protocol.version", response.Version.ToString());
+            if (result.StatusCode >= 500)
+            {
+                Activity.Current?.SetStatus(ActivityStatusCode.Error, $"HTTP {result.StatusCode}");
+            }
+
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             Release();
             RecordError(NetworkError.RequestTimeout);
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, nameof(NetworkError.RequestTimeout));
             return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.RequestTimeout);
         }
         catch (HttpRequestException ex)
@@ -177,6 +208,7 @@ public sealed partial class StarlingHttpClient
             Release();
             var error = MapException(ex);
             RecordError(error);
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, error.ToString());
             return Result<HttpStreamResponse, NetworkError>.Err(error);
         }
         catch
@@ -280,6 +312,17 @@ public sealed class HttpStreamResponse : IAsyncDisposable
 
     /// <summary>The body as it arrives. Reads end at the end of the response.</summary>
     public Stream Body { get; }
+
+    /// <summary>When the request went out on its connection, as a <see cref="Stopwatch.GetTimestamp"/> value.</summary>
+    public required long RequestStart { get; init; }
+
+    /// <summary>When the response headers arrived, as a <see cref="Stopwatch.GetTimestamp"/> value.</summary>
+    public required long ResponseStart { get; init; }
+
+    /// <summary>The connection that this request opened. Null when the request reused a pooled connection.</summary>
+    public required ConnectionTiming? Connection { get; init; }
+
+    public required ConnectionSecurity Security { get; init; }
 
     public async ValueTask DisposeAsync()
     {

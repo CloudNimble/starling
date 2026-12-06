@@ -200,7 +200,8 @@ public static class WindowBinding
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         EnvironmentOrigins.Set(document, state.Origin);
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard,
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
+            new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var host = new Hosting.WindowHost(state, navigator, trustedTypes);
@@ -561,12 +562,19 @@ public static class WindowBinding
         }
 
         if (NavigationBindings.For(doc) is not { } navigation
-            || navigation.NavigateLocation(url, replace, WindowProxies.OriginOf(source)) != NavigationOutcome.Handled)
+            || navigation.NavigateLocation(url, replace, InitiatorFor(source)) != NavigationOutcome.Handled)
         {
             target.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
         }
 
         return true;
+    }
+
+    // HTML "Location-object navigate": the source document is that of the script that navigates.
+    private static Hosting.NavigationInitiator InitiatorFor(JsRealm source)
+    {
+        var document = AssociatedDocument(source);
+        return NavigationContext.InitiatorOf(WindowProxies.OriginOf(source), document, UrlFor(source, document), null, UserInvolvement.None);
     }
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
@@ -725,8 +733,7 @@ public static class WindowBinding
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
 
-    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
-    /// it to the window target for host-driven document loading.</summary>
+    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -734,18 +741,8 @@ public static class WindowBinding
         {
             return;
         }
-        // Dispatch on the document so `document.addEventListener('DOMContentLoaded')`
-        // fires (and bubbles through the DOM ancestor chain).
+        // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
-
-        // Per HTML, DOMContentLoaded's propagation path includes the Window, so
-        // `window.addEventListener('DOMContentLoaded', …)` must also fire.
-        // The Window is a separate host EventTarget that is not part of the DOM
-        // node tree, so EventDispatcher's ParentNode walk never reaches it —
-        // fire a sibling event on the window host target to cover it. Deferred-
-        // bundle loaders very commonly register on window, not document.
-        var windowTarget = EventTargetBinding.ResolveHost(JsValue.Object(runtime.Realm.GlobalObject));
-        windowTarget?.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: false, Cancelable: false)));
 
         // HTML §iframe "process the iframe attributes": iframes that carry a src
         // straight from the parser never ran the attribute setter, so kick off
@@ -897,7 +894,7 @@ internal static partial class WindowServicesBindings
     }
 
     private static partial JsValue NavigatorLanguages(JsRealm realm, Hosting.WindowNavigator self, JsObject wrapper) =>
-        JsValue.Object(Languages.GetValue(wrapper, _ => new JsArray(realm, [JsValue.String(self.Language), JsValue.String("en")])));
+        JsValue.Object(Languages.GetValue(wrapper, _ => new JsArray(realm, [.. self.Languages.Select(JsValue.String)])));
 }
 
 /// <summary>Optional knobs for <see cref="WindowBinding.Install"/>.</summary>

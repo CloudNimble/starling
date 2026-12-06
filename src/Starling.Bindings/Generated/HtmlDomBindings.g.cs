@@ -328,6 +328,8 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "releaseEvents");
             return DocumentReleaseEvents(realm, self, thisValue.AsObject);
         });
+        IdlInterfaces.Accessor(realm, prototype, "designMode", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "designMode").DesignMode), (thisValue, value) => IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "designMode").DesignMode = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "execCommand", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "execCommand");

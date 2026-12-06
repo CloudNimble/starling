@@ -75,7 +75,7 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private Func<Element, (double X, double Y)>? _stickyShifts;
 
-    private Func<Box, ComputedStyle?> _styleOf = static b => b.Style;
+    private TransformInputs _transformInputs = TransformInputs.LayoutStyles;
 
     // CSS 2.1 §14.2 / CSS Backgrounds 3 §2.11.2 — the box whose
     // background-color was promoted to the canvas for this Build pass. Its own
@@ -128,7 +128,9 @@ public sealed partial class DisplayListBuilder
     public DisplayList Build(BlockBox root, Rect? viewport, Func<Box, ComputedStyle?>? styleOverride = null, IImageResolver? images = null, Func<Element, (double X, double Y)>? scrollOffsets = null, Rect? canvasRect = null, Func<Element, (double X, double Y)>? stickyShifts = null)
     {
         _stickyShifts = stickyShifts;
-        _styleOf = styleOverride is null ? static b => b.Style : b => styleOverride(b) ?? b.Style;
+        _transformInputs = new TransformInputs(
+            styleOverride is null ? static b => b.Style : b => styleOverride(b) ?? b.Style,
+            scrollOffsets);
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
@@ -284,15 +286,15 @@ public sealed partial class DisplayListBuilder
         // matrix (BoxTransform). Layout is unaffected: items keep their frame
         // coordinates. A matrix that stays affine on the box's plane is a
         // vector transform bracket; a perspective map needs a warped layer.
-        var styleOf = _styleOf;
-        if (BoxTransform.IsBackFaceHidden(box, styleOf))
+        var transformInputs = _transformInputs;
+        if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
             return;
         }
 
         Matrix2D? transformMatrix = null;
         TransformMatrix? planeMatrix = null;
-        if (BoxTransform.TryGetMatrix(box, styleOf, frameX, frameY) is { } effective)
+        if (BoxTransform.TryGetMatrix(box, transformInputs, frameX, frameY) is { } effective)
         {
             if (!effective.IsAffineOnPlane)
             {
