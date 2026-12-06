@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
 
+using Starling.Dom.Events;
+
 namespace Starling.Dom;
 
 /// <summary>HTML §6.7.2 access keys. Starling binds an element's assigned
@@ -38,12 +40,13 @@ public static class HtmlAccessKeys
 
     /// <summary>Runs the access key of <paramref name="key"/> pressed with
     /// Alt+Shift: the first element in tree order with that assigned key gets
-    /// keyboard focus when focusable, then a trusted click. Returns false when
-    /// no element has it.</summary>
-    public static bool Trigger(Document document, string key)
+    /// keyboard focus when focusable, then a trusted click, both fired through
+    /// <paramref name="dispatch"/>. Returns false when no element has it.</summary>
+    public static bool Trigger(Document document, string key, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(dispatch);
         var wanted = key.ToUpperInvariant();
         var element = document.DescendantElements().FirstOrDefault(e => AssignedKey(e) == wanted && !HtmlDialog.IsInert(e));
         if (element is null)
@@ -53,10 +56,10 @@ public static class HtmlAccessKeys
 
         if (HtmlFocus.IsFocusable(element))
         {
-            HtmlFocus.FocusFromUser(element, FocusTrigger.Keyboard);
+            HtmlFocus.FocusFromUser(element, FocusTrigger.Keyboard, dispatch);
         }
 
-        HtmlActivation.ClickFromUser(element);
+        HtmlActivation.ClickFromUser(element, dispatch);
         return true;
     }
 }

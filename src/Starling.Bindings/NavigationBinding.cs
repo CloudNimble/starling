@@ -765,14 +765,18 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
-        // A link that would open or name another navigable has no target here; Starling has one top-level window.
-        if (!TargetsThisNavigable(anchor, "target"))
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        switch (ChooseNavigable(ElementTarget(anchor, "target"), involvement))
         {
-            return true;
+            case NavigableChoice.None:
+                return true;
+            case NavigableChoice.Other other:
+                other.Target.Run(() => other.Target.Navigate(
+                    url, Initiator(anchor, involvement), NavigationHistoryBehavior.Auto, involvement, null, null, null, null));
+                return true;
         }
 
         var outcome = NavigationOutcome.Handled;
-        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         Run(() => outcome = Navigate(url, Initiator(anchor, involvement), NavigationHistoryBehavior.Auto, involvement, anchor, null, null, null));
         return outcome == NavigationOutcome.Handled;
     }
@@ -780,8 +784,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// <summary>The navigation of a form submission. Returns false when the host should load another document.</summary>
     public bool SubmitForm(Element form, Element submitter, bool userInvolved)
     {
-        var targetOwner = !ReferenceEquals(submitter, form) && submitter.HasAttribute("formtarget") ? submitter : form;
-        if (!TargetsThisNavigable(targetOwner, ReferenceEquals(targetOwner, form) ? "target" : "formtarget"))
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        var chosen = ChooseNavigable(
+            !ReferenceEquals(submitter, form) && submitter.GetAttribute("formtarget") is { } formTarget ? formTarget : ElementTarget(form, "target"),
+            involvement);
+        if (chosen is NavigableChoice.None)
         {
             return true;
         }
@@ -796,10 +803,16 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
+        if (chosen is NavigableChoice.Other other)
+        {
+            other.Target.Run(() => other.Target.Navigate(
+                target.Url, Initiator(form, involvement), NavigationHistoryBehavior.Auto, involvement, null, target.Post, null, null));
+            return true;
+        }
+
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
-        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         Run(() => outcome = Navigate(target.Url, Initiator(form, involvement), history, involvement, submitter, target.Post, null, null));
         return outcome == NavigationOutcome.Handled;
     }
@@ -809,18 +822,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// the page's timer clock.</summary>
     public void StartDeclarativeRefresh()
     {
-        Element? meta = null;
-        foreach (var element in Document.DescendantElements())
-        {
-            if (element.LocalName == "meta" && element.GetAttribute("content") is not null
-                && string.Equals(element.GetAttribute("http-equiv")?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase))
-            {
-                meta = element;
-                break;
-            }
-        }
-
-        if (meta is null || DeclarativeRefresh.Parse(meta.GetAttribute("content")!) is not { } refresh)
+        if (DeclarativeRefresh.Of(Document) is not { } refresh)
         {
             return;
         }
@@ -1347,7 +1349,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
         else
         {
-            HtmlFocus.FocusViewport(Document);
+            HtmlFocus.FocusViewport(Document, EventDispatch.Direct);
         }
     }
 
@@ -1560,23 +1562,111 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // HTML "get an element's target" and "the rules for choosing a navigable". An empty target, _self, _top and
     // _parent all name this navigable in a top-level window. A frame window's _top and _parent name other
     // navigables, and _blank or any other name would choose or create another navigable.
-    private bool TargetsThisNavigable(Element element, string attribute)
+    // HTML "get an element's target": the element's attribute, else the first base element's target.
+    private string ElementTarget(Element element, string attribute)
     {
         var target = element.GetAttribute(attribute);
-        if (string.IsNullOrEmpty(target))
+        if (target is null)
         {
             foreach (var candidate in Document.DescendantElements())
             {
-                if (candidate.LocalName == "base" && candidate.HasAttribute("target"))
+                if (candidate.LocalName == "base" && candidate.GetAttribute("target") is { } baseTarget)
                 {
-                    target = candidate.GetAttribute("target");
+                    target = baseTarget;
                     break;
                 }
             }
         }
 
-        var name = target?.Trim().ToLowerInvariant() ?? "";
-        return name is "" or "_self" || (topLevel && name is "_top" or "_parent");
+        // A name that could hide dangling markup opens a new navigable instead.
+        return target is not null && target.AsSpan().IndexOfAny('\t', '\n', '\r') >= 0 && target.Contains('<', StringComparison.Ordinal)
+            ? "_blank"
+            : target ?? "";
+    }
+
+    // HTML "the rules for choosing a navigable" for target. _blank, and a name no navigable has, would
+    // open a new top-level traversable, which Starling does not have, so they choose none. So does a
+    // navigable this document's sandbox does not allow it to navigate.
+    private NavigableChoice ChooseNavigable(string target, UserInvolvement involvement)
+    {
+        JsRealm? chosen;
+        if (target.Length == 0 || target.Equals("_self", StringComparison.OrdinalIgnoreCase))
+        {
+            return new NavigableChoice.Current();
+        }
+        else if (target.Equals("_parent", StringComparison.OrdinalIgnoreCase))
+        {
+            chosen = IFrameBinding.ParentWindow(Realm) ?? Realm;
+        }
+        else if (target.Equals("_top", StringComparison.OrdinalIgnoreCase))
+        {
+            chosen = WindowProxies.TopOf(Realm);
+        }
+        else if (target.Equals("_blank", StringComparison.OrdinalIgnoreCase))
+        {
+            return new NavigableChoice.None();
+        }
+        else
+        {
+            chosen = IFrameBinding.FindNavigable(Realm, target) ?? IFrameBinding.FindNavigable(WindowProxies.TopOf(Realm), target);
+        }
+
+        if (chosen is null)
+        {
+            return new NavigableChoice.None();
+        }
+
+        if (ReferenceEquals(chosen, Realm))
+        {
+            return new NavigableChoice.Current();
+        }
+
+        return AllowedBySandboxingToNavigate(chosen, involvement) && NavigationBindings.For(WindowBinding.AssociatedDocument(chosen)) is { } context
+            ? new NavigableChoice.Other(context)
+            : new NavigableChoice.None();
+    }
+
+    // HTML "allowed by sandboxing to navigate" from this window to target, another window.
+    private bool AllowedBySandboxingToNavigate(JsRealm target, UserInvolvement involvement)
+    {
+        var flags = Document.ActiveSandboxingFlags;
+        var targetIsTop = IFrameBinding.ParentWindow(target) is null;
+        if (!targetIsTop && !IsAncestor(Realm, target) && flags.Has(SandboxingFlag.Navigation))
+        {
+            return false;
+        }
+
+        if (targetIsTop && IsAncestor(target, Realm))
+        {
+            return involvement == UserInvolvement.Activation
+                ? !flags.Has(SandboxingFlag.TopLevelNavigationWithUserActivation)
+                : !flags.Has(SandboxingFlag.TopLevelNavigationWithoutUserActivation);
+        }
+
+        return true;
+    }
+
+    // Whether ancestor contains the frame of descendant's window, at any depth.
+    private static bool IsAncestor(JsRealm ancestor, JsRealm descendant)
+    {
+        for (var current = IFrameBinding.ParentWindow(descendant); current is not null; current = IFrameBinding.ParentWindow(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private abstract record NavigableChoice
+    {
+        public sealed record Current : NavigableChoice;
+
+        public sealed record Other(NavigationContext Target) : NavigableChoice;
+
+        public sealed record None : NavigableChoice;
     }
 
     private AbortSignalObject NewSignal()

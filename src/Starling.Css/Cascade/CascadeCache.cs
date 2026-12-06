@@ -1,65 +1,165 @@
 using System.Collections.Concurrent;
+using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Css.Cascade;
 
 /// <summary>
-/// Per-tree-pass memoization for <see cref="StyleEngine.Compute(Element)"/>.
-/// The cascade entry point recurses up the ancestor chain to compute each
-/// parent's <see cref="ComputedStyle"/>; for a tree of N elements at depth
-/// D that's O(N*D) work and the ancestor styles get recomputed N times.
-/// Threading one of these into the tree-traversal call sites (e.g. the
-/// box-tree builder) collapses repeated ancestor cascades to a single
-/// computation per element per pass.
+/// The computed styles of a document's elements, kept between cascades.
+/// <see cref="StyleEngine"/> fills it, reuses a style while its inputs hold,
+/// and recomputes only the styles that the engine's invalidation methods or a
+/// change of interaction state marked, plus the descendants whose parent
+/// style changed.
 /// </summary>
 /// <remarks>
-/// Reference equality on <see cref="Element"/> is fine: <see cref="Element"/>
-/// is a class and the DOM keeps a single instance per node within a pass.
-/// The cache is only valid while the DOM and stylesheets are stable, so
-/// callers should construct a fresh cache for each layout pass.
-///
-/// A cache holds styles for one <see cref="SelectorMatchContext"/>, the one
-/// of its first use, as pseudo-class state (<c>:hover</c>, <c>:focus</c>,
-/// <c>:active</c>, <c>:target</c>) decides which rules match. The engine
-/// bypasses it for any other context.
+/// A cache serves one document and one rule set at a time. Hover, focus,
+/// active and target state are matching inputs like any other: computing with
+/// a context whose state differs from the last one restyles only the elements
+/// whose pseudo-class matches that difference can change. A recomputed style
+/// equal to the one it replaces keeps the old instance, so its descendants
+/// stay valid.
 /// </remarks>
 public sealed class CascadeCache
 {
-    private static readonly object s_unbound = new();
-    private static readonly object s_noContext = new();
+    private const int Dirty = 0;
 
-    // The context of the first use, s_noContext for none, or s_unbound.
-    private object _context = s_unbound;
-
-    // ConcurrentDictionary so the cache survives the parallel
-    // per-element BFS in StyleEngine.PrecomputeTree without locks.
-    // Single-threaded callers (the box-tree-build walk) pay a tiny
-    // amount of overhead per lookup but stay correct without any
-    // separate code path.
-    private readonly ConcurrentDictionary<Element, ComputedStyle> _styles
+    // Reference-typed values, so a revalidation writes a field, not a node.
+    private readonly ConcurrentDictionary<Element, Entry> _styles
         = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<SharingKey, SharedStyleEntry> _shared = new();
+    private ConcurrentQueue<RestyledElement> _restyled = new();
 
-    /// <summary>Whether the cache holds styles for <paramref name="context"/>.
-    /// The first call binds the cache to its context.</summary>
-    internal bool IsFor(SelectorMatchContext? context)
+    // An entry of an older generation is revalidated against its parent's
+    // current style before reuse. Generation Dirty marks an entry whose own
+    // selector matches may have changed.
+    private int _generation = 1;
+
+    /// <summary>The interaction state the entries were matched under; null
+    /// before the first cascade.</summary>
+    internal InteractionState? Interaction { get; set; }
+
+    internal object Sync { get; } = new();
+
+    private sealed class Entry(ComputedStyle style, ComputedStyle? parent, int generation)
     {
-        var key = (object?)context ?? s_noContext;
-        var bound = Interlocked.CompareExchange(ref _context, key, s_unbound);
-        return ReferenceEquals(bound, s_unbound) || ReferenceEquals(bound, key);
+        public ComputedStyle Style { get; } = style;
+
+        /// <summary>The parent style <see cref="Style"/> inherited from.</summary>
+        public ComputedStyle? Parent { get; } = parent;
+
+        public int Generation = generation;
     }
 
+    /// <summary>Gets the style of <paramref name="element"/> when it is known
+    /// to be current.</summary>
     public bool TryGet(Element element, out ComputedStyle style)
-        => _styles.TryGetValue(element, out style!);
+    {
+        if (_styles.TryGetValue(element, out var entry) && entry.Generation == _generation)
+        {
+            style = entry.Style;
+            return true;
+        }
+
+        style = null!;
+        return false;
+    }
+
+    internal RetainedLookup Lookup(Element element, out ComputedStyle style, out ComputedStyle? parent)
+    {
+        if (_styles.TryGetValue(element, out var entry))
+        {
+            style = entry.Style;
+            parent = entry.Parent;
+            return entry.Generation == _generation ? RetainedLookup.Current
+                : entry.Generation == Dirty ? RetainedLookup.Dirty
+                : RetainedLookup.Stale;
+        }
+
+        style = null!;
+        parent = null;
+        return RetainedLookup.Missing;
+    }
+
+    /// <summary>Marks the entry of <paramref name="element"/> current after its
+    /// inputs proved unchanged.</summary>
+    internal void Revalidate(Element element)
+    {
+        if (_styles.TryGetValue(element, out var entry) && entry.Generation != Dirty)
+        {
+            entry.Generation = _generation;
+        }
+    }
 
     public void Set(Element element, ComputedStyle style)
-        => _styles[element] = style;
+        => _styles[element] = new Entry(style, parent: null, _generation);
+
+    internal void Set(Element element, ComputedStyle style, ComputedStyle? parent)
+        => _styles[element] = new Entry(style, parent, _generation);
 
     /// <summary>Drops the style of <paramref name="element"/> so the next pass
     /// recomputes it.</summary>
     public void Remove(Element element)
         => _styles.TryRemove(element, out _);
+
+    /// <summary>Starts a batch of invalidations: every entry must prove its
+    /// inputs unchanged before its next reuse, and sharing entries, which may
+    /// hold styles about to change, are dropped.</summary>
+    internal void BeginInvalidation()
+    {
+        _generation = _generation == int.MaxValue ? Dirty + 1 : _generation + 1;
+        _shared.Clear();
+    }
+
+    /// <summary>Marks the selector matches of <paramref name="element"/> as
+    /// possibly changed. Returns false when the cache holds no style for it.</summary>
+    internal bool MarkDirty(Element element)
+    {
+        if (_styles.TryGetValue(element, out var entry))
+        {
+            entry.Generation = Dirty;
+            return true;
+        }
+
+        return false;
+    }
+
+    internal void MarkAllDirty()
+    {
+        foreach (var (_, entry) in _styles)
+        {
+            entry.Generation = Dirty;
+        }
+    }
+
+    /// <summary>Drops the styles of elements outside <paramref name="document"/>.</summary>
+    internal void RemoveDisconnected(Document document)
+    {
+        foreach (var (element, _) in _styles)
+        {
+            if (!element.IsConnected || !ReferenceEquals(element.OwnerDocument, document))
+            {
+                _styles.TryRemove(element, out _);
+            }
+        }
+    }
+
+    internal void NoteRestyled(Element element, ComputedStyle before, ComputedStyle after)
+        => _restyled.Enqueue(new RestyledElement(element, RestyledElement.ChangeBetween(before, after)));
+
+    /// <summary>The elements whose retained style a cascade replaced with a
+    /// different one since the last call, in no set order. An element styled
+    /// for the first time, or after its entry was removed, is not listed.</summary>
+    public IReadOnlyList<RestyledElement> TakeRestyled()
+    {
+        if (_restyled.IsEmpty)
+        {
+            return [];
+        }
+
+        return [.. Interlocked.Exchange(ref _restyled, new ConcurrentQueue<RestyledElement>())];
+    }
 
     /// <summary>Drops every style-sharing entry. Element styles stay.</summary>
     public void ClearShared()
@@ -93,11 +193,19 @@ public sealed class CascadeCache
         => _shared[key] = entry;
 
     /// <summary>
-    /// Iterates the per-element entries. Provided for diagnostics — call
-    /// while no parallel work is running (the snapshot is consistent but
-    /// not stable across concurrent writers).
+    /// Iterates the per-element entries, current or not. Call while no
+    /// parallel work is running.
     /// </summary>
-    public IEnumerable<KeyValuePair<Element, ComputedStyle>> ElementEntries => _styles;
+    public IEnumerable<KeyValuePair<Element, ComputedStyle>> ElementEntries
+    {
+        get
+        {
+            foreach (var (element, entry) in _styles)
+            {
+                yield return new KeyValuePair<Element, ComputedStyle>(element, entry.Style);
+            }
+        }
+    }
 
     public int Count => _styles.Count;
 
@@ -107,7 +215,74 @@ public sealed class CascadeCache
     {
         _styles.Clear();
         _shared.Clear();
+        Interaction = null;
     }
+}
+
+internal enum RetainedLookup
+{
+    Missing = 0,
+
+    /// <summary>The style is current.</summary>
+    Current,
+
+    /// <summary>The style holds if its parent style is the one it inherited from.</summary>
+    Stale,
+
+    /// <summary>The element's selector matches may have changed.</summary>
+    Dirty,
+}
+
+/// <summary>An element whose retained computed style a cascade replaced.
+/// <paramref name="Change"/> is the strongest <see cref="PropertyRegistry.ChangeOf"/>
+/// among the properties whose values changed, and
+/// <see cref="PropertyChange.None"/> when only custom properties or the font
+/// and length contexts descendants resolve against did.</summary>
+public sealed record RestyledElement(Element Element, PropertyChange Change)
+{
+    internal static PropertyChange ChangeBetween(ComputedStyle before, ComputedStyle after)
+    {
+        var change = PropertyChange.None;
+        foreach (var property in PropertyRegistry.All)
+        {
+            var kind = PropertyRegistry.ChangeOf(property);
+            if (kind > change && !CssValueEquality.DeepEquals(before.Get(property), after.Get(property)))
+            {
+                change = kind;
+                if (change == PropertyChange.BoxTree)
+                {
+                    break;
+                }
+            }
+        }
+
+        return change;
+    }
+}
+
+/// <summary>The pseudo-class state a context gives selector matching.</summary>
+internal sealed record InteractionState(
+    Element? Hovered,
+    Element? Active,
+    Element? Focused,
+    bool FocusVisible,
+    Element? Target)
+{
+    public static InteractionState None { get; } = new(null, null, null, false, null);
+
+    public static InteractionState Of(SelectorMatchContext? context)
+        => context is null
+            ? None
+            : new(context.HoveredElement, context.ActiveElement, context.FocusedElement, context.FocusVisible, context.TargetElement);
+
+    public bool Matches(SelectorMatchContext? context)
+        => context is null
+            ? Hovered is null && Active is null && Focused is null && !FocusVisible && Target is null
+            : ReferenceEquals(Hovered, context.HoveredElement)
+                && ReferenceEquals(Active, context.ActiveElement)
+                && ReferenceEquals(Focused, context.FocusedElement)
+                && FocusVisible == context.FocusVisible
+                && ReferenceEquals(Target, context.TargetElement);
 }
 
 /// <summary>

@@ -5,7 +5,6 @@ using Starling.Codecs;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
@@ -53,7 +52,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     // The document state and serialization each inline-<svg> image was parsed
     // from. A script can change the subtree after the first layout.
-    private readonly Dictionary<Element, string> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -152,41 +150,23 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     }
 
     /// <summary>
-    /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
-    /// with its computed painting properties to an SVG document and run the
-    /// managed rasterizer, resolving <c>currentColor</c> against the element's
-    /// computed color. Cached per element and redrawn when the serialization
-    /// changes. Fail-soft — a malformed or empty SVG returns false and layout
-    /// falls back to the accessible name.
+    /// The image of an inline <c>&lt;svg&gt;</c>: the document's
+    /// <see cref="InlineSvgScene"/> brings the svg's retained tree up to date
+    /// with the DOM and <paramref name="styleOf"/>, and the image draws again
+    /// only after a change.
     /// </summary>
     public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
-        try
+        if (svg.OwnerDocument is not { } document)
         {
-            // Hover, animations and media change computed style without a DOM
-            // change, so only the serialized text tells whether the image holds.
-            var doc = InlineSvgSerializer.Serialize(svg, styleOf);
-            if (_inlineSvgSources.TryGetValue(svg, out var source) && source == doc && _byElement.TryGetValue(svg, out image))
-            {
-                return true;
-            }
-
-            var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color), Pixels);
-            image = new ResolvedImage(parsed.Natural, parsed);
-            _byElement[svg] = image;
-            _inlineSvgSources[svg] = doc;
-            StarlingTelemetry.Counter("engine.inline_svg", 1);
-            return true;
-        }
-        catch (Exception ex) when (ex is SvgDecodeException or System.Xml.XmlException)
-        {
-            ImageFetcherLog.InlineSvgDecodeFailed(_log, ex.Message);
-            StarlingTelemetry.Counter("engine.inline_svg.failed", 1);
-            _byElement.Remove(svg);
-            _inlineSvgSources.Remove(svg);
             image = default;
             return false;
         }
+
+        var svgImage = InlineSvgScene.For(document).Sync(svg, styleOf, Pixels);
+        image = new ResolvedImage(svgImage.Natural, svgImage);
+        _byElement[svg] = image;
+        return true;
     }
 
     // The display scale for image-set() when no live page tracks it.
@@ -751,8 +731,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
 internal static partial class ImageFetcherLog
 {
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Inline <svg> decode failed: {Message}")]
-    public static partial void InlineSvgDecodeFailed(ILogger logger, string message);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve <img src='{Src}'>")]
     public static partial void CannotResolveImgSrc(ILogger logger, string src);
