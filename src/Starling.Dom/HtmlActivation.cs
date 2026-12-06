@@ -60,6 +60,15 @@ public static class HtmlActivation
     public static void Click(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
+        FireSyntheticClick(element, trusted: false);
+    }
+
+    /// <summary>A click the user agent fires for keyboard activation or implicit submission. It is trusted, so a
+    /// link or form it activates counts as user-involved.</summary>
+    internal static void ClickFromUser(Element element) => FireSyntheticClick(element, trusted: true);
+
+    private static void FireSyntheticClick(Element element, bool trusted)
+    {
         if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
         {
             return;
@@ -78,6 +87,7 @@ public static class HtmlActivation
             {
                 PointerId = PointerEvent.NonPointerId,
                 View = element.OwnerDocument?.WindowTarget,
+                IsTrusted = trusted,
             });
         }
         finally
@@ -229,9 +239,13 @@ public static class HtmlActivation
     private static void FireInputAndChange(Element input)
     {
         HtmlFormControls.SetUserValidityOf(input, value: true);
-        input.DispatchEvent(new Event("input", new EventInit(Bubbles: true, Composed: true)));
-        input.DispatchEvent(new Event("change", new EventInit(Bubbles: true)));
+        input.DispatchEvent(new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
+        FireChange(input);
     }
+
+    /// <summary>[HTML] fires <c>change</c>, which bubbles but is not composed.</summary>
+    internal static void FireChange(Element control)
+        => control.DispatchEvent(new Event("change", new EventInit(Bubbles: true)) { IsTrusted = true });
 
     private static void SubmitFormOwner(Element submitter, bool userInvolved)
     {
@@ -277,6 +291,7 @@ public static class HtmlActivation
                 var submit = new SubmitEvent("submit", new EventInit(Bubbles: true, Cancelable: true))
                 {
                     Submitter = ReferenceEquals(submitter, form) ? null : submitter,
+                    IsTrusted = true,
                 };
                 if (!form.DispatchEvent(submit))
                 {
@@ -315,7 +330,7 @@ public static class HtmlActivation
     public static void Reset(Element form)
     {
         ArgumentNullException.ThrowIfNull(form);
-        if (form.DispatchEvent(new Event("reset", new EventInit(Bubbles: true, Cancelable: true))))
+        if (form.DispatchEvent(new Event("reset", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true }))
         {
             HtmlFormControls.ResetControls(form);
         }

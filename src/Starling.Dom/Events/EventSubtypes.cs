@@ -155,7 +155,7 @@ public class WheelEvent : MouseEvent
     public int DeltaMode { get; init; }
 }
 
-/// <summary>KeyboardEvent — `keydown` / `keyup`. `keypress` is intentionally unimplemented.</summary>
+/// <summary>KeyboardEvent — `keydown`, `keypress` and `keyup`, [UI Events §3.8](https://w3c.github.io/uievents/#interface-keyboardevent).</summary>
 public class KeyboardEvent : UiEvent
 {
     private string _key = string.Empty;
