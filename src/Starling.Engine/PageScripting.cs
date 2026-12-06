@@ -71,14 +71,15 @@ public sealed class PageScripting : IDisposable
 
     /// <summary>The live context of a page that loaded without script. <paramref name="start"/> starts its realm
     /// in the environment the page has at that moment. <paramref name="history"/> is the history the realm will
-    /// read. <paramref name="requestNavigation"/> receives the page's refresh while it has no realm.</summary>
+    /// read. <paramref name="refreshFor"/> makes the pending refresh of a refresh value, due after the given host
+    /// frame time. <paramref name="requestNavigation"/> receives the page's refresh while it has no realm.</summary>
     internal static PageScripting WithoutRealm(
         Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, ImageFetcher.LiveImages images,
         Document document, Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost, SessionHistory history,
-        PendingRefresh? refresh, Action<DocumentNavigationRequest>? requestNavigation)
+        PendingRefresh? refresh, Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor, Action<DocumentNavigationRequest>? requestNavigation)
     {
         var scripting = new PageScripting(
-            new Realm.Unstarted(start, environment, history, refresh, requestNavigation), images, document, scrollState, layoutHost);
+            new Realm.Unstarted(start, environment, history, refresh, refreshFor, requestNavigation), images, document, scrollState, layoutHost);
         scripting.WatchForScript();
         scripting.RunDueRefresh();
         return scripting;
@@ -460,6 +461,17 @@ public sealed class PageScripting : IDisposable
         });
         HtmlActivation.SetHyperlinkHandler(_document, FollowJavaScriptHyperlink);
         HtmlActivation.SetFormSubmissionHandler(_document, SubmitToJavaScriptUrl);
+        HtmlMetaElements.AttachRefreshSteps(_document, StartInsertedRefresh);
+    }
+
+    // HTML refresh pragma for a refresh meta element the host connects to the loaded page: due its delay after now.
+    private void StartInsertedRefresh(Element meta)
+    {
+        if (_realm is Realm.Unstarted unstarted && DeclarativeRefresh.Parse(meta.GetAttribute("content") ?? "") is { } refresh
+            && unstarted.RefreshFor(refresh, unstarted.Environment.FrameMs) is { } pending && HtmlMetaElements.TryBeginRefresh(_document))
+        {
+            unstarted.Refresh = pending;
+        }
     }
 
     private static bool NeedsRealm(Node node) => node is Element element
@@ -471,6 +483,7 @@ public sealed class PageScripting : IDisposable
         _document.NodeConnected = null;
         _document.ResourceAttributeChanged = null;
         _document.AttachEventHandlerAttributes(null);
+        HtmlMetaElements.AttachRefreshSteps(_document, null);
     }
 
     // The one transition from no realm to a running one.
@@ -516,8 +529,10 @@ public sealed class PageScripting : IDisposable
 
         public sealed class Unstarted(
             Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, SessionHistory history, PendingRefresh? refresh,
-            Action<DocumentNavigationRequest>? requestNavigation) : Realm
+            Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor, Action<DocumentNavigationRequest>? requestNavigation) : Realm
         {
+            public Func<DeclarativeRefresh, long, PendingRefresh?> RefreshFor { get; } = refreshFor;
+
             public Func<LateRealmEnvironment, ScriptRealm> Start { get; } = start;
 
             public SessionHistory History { get; } = history;

@@ -821,11 +821,28 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// waiting before this realm existed; null takes the meta element's.</summary>
     public void StartDeclarativeRefresh(long? delayMs)
     {
-        if (DeclarativeRefresh.Of(Document) is not { } refresh)
+        // A refresh that began before this realm existed has set the document's flag already.
+        if (DeclarativeRefresh.Of(Document) is not { } refresh || (delayMs is null && !HtmlMetaElements.TryBeginRefresh(Document)))
         {
             return;
         }
 
+        ScheduleRefresh(refresh, delayMs);
+    }
+
+    /// <summary>HTML refresh pragma for a <c>&lt;meta http-equiv=refresh&gt;</c> connected after the document
+    /// completely loaded: its delay counts from now. One connected while the document loads waits for the load.</summary>
+    internal void StartInsertedRefresh(Element meta)
+    {
+        if (CompletelyLoaded && DeclarativeRefresh.Parse(meta.GetAttribute("content") ?? "") is { } refresh
+            && HtmlMetaElements.TryBeginRefresh(Document))
+        {
+            ScheduleRefresh(refresh, delayMs: null);
+        }
+    }
+
+    private void ScheduleRefresh(DeclarativeRefresh refresh, long? delayMs)
+    {
         var url = refresh.Url is null ? History.Reload() : Resolve(refresh.Url);
         if (url is null || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {

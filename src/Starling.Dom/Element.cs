@@ -556,6 +556,7 @@ public class Element : Node
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
             HtmlImageElements.AttributeChanged(this, attribute.LocalName);
             HtmlIFrameElements.AttributeChanged(this, attribute.LocalName);
+            HtmlScriptElements.AttributeChanged(this, attribute);
             // HTML §4.12.1: adding async clears the "force async" flag.
             if (attribute.LocalName == "async" && LocalName == "script" && ReferenceEquals(attribute.OwnerElement, this))
             {
@@ -568,6 +569,10 @@ public class Element : Node
             else if (LocalName == "dialog")
             {
                 HtmlDialog.AttributeChanged(this, attribute.LocalName, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+            }
+            else if (LocalName == "details" && attribute.LocalName == "open")
+            {
+                HtmlDetails.OpenChanged(this, wasOpen: oldValue is not null, isOpen: ReferenceEquals(attribute.OwnerElement, this));
             }
         }
 
