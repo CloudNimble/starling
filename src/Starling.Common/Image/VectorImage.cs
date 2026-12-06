@@ -132,6 +132,67 @@ public abstract class VectorImage : ImageSource
         }
     }
 
+    /// <summary>
+    /// Replaces each cached raster with a new one drawn from a copy of its
+    /// pixels by <see cref="RenderChange"/>, for an image whose content
+    /// changed in part. A raster that cannot be redrawn in part is dropped.
+    /// </summary>
+    protected void RepaintRasters()
+    {
+        List<CachedRaster> cached;
+        (RasterKey Key, DecodedImage Raster)? concrete;
+        lock (_gate)
+        {
+            cached = [.. _rasters];
+            concrete = _concrete;
+            _rasters.Clear();
+            _concrete = null;
+        }
+
+        // Each display list that holds an old raster keeps its pixels.
+        foreach (var entry in cached)
+        {
+            entry.Lease?.Release();
+            if (Repaint(entry.Key, entry.Raster) is not { } raster)
+            {
+                continue;
+            }
+
+            var lease = Charge(raster);
+            if (_budget is not null && lease is null)
+            {
+                continue;
+            }
+
+            lock (_gate)
+            {
+                _rasters.AddLast(new CachedRaster(entry.Key, raster, lease));
+            }
+        }
+
+        if (concrete is { } c && Repaint(c.Key, c.Raster) is { } repainted)
+        {
+            lock (_gate)
+            {
+                _concrete = (c.Key, repainted);
+            }
+        }
+    }
+
+    private DecodedImage? Repaint(RasterKey key, DecodedImage old)
+    {
+        var pixels = old.Pixels.ToArray();
+        return RenderChange(pixels, key.Width, key.Height, key.Scale) ? DecodedImage.FromBuffer(key.Width, key.Height, pixels) : null;
+    }
+
+    /// <summary>
+    /// Draws the changed part of the image into <paramref name="rgba"/>, which
+    /// holds the image as it was drawn before the change, in the format of
+    /// <see cref="Render"/>. False when the change cannot be drawn in part;
+    /// <paramref name="rgba"/> is then unspecified. Default: false.
+    /// </summary>
+    protected virtual bool RenderChange(Span<byte> rgba, int width, int height, float scale) => false;
+
     // Charges a new raster, dropping this image's cached rasters to make room.
     private PixelLease<DecodedImage>? Charge(DecodedImage raster)
     {
