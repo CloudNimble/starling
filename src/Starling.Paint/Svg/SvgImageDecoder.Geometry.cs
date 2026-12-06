@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Numerics;
+using System.Xml.Linq;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Drawing;
+using Starling.Dom.Svg;
+
+namespace Starling.Paint.Svg;
+
+/// <summary>[Spec] SVG 2 §15.6 <c>pointer-events</c>.</summary>
+internal enum SvgPointerEvents
+{
+    VisiblePainted,
+    VisibleFill,
+    VisibleStroke,
+    Visible,
+    Painted,
+    Fill,
+    Stroke,
+    All,
+    BoundingBox,
+    None,
+}
+
+/// <summary>What hit testing reads from an element's computed style.</summary>
+/// <param name="Displayed">False for <c>display: none</c>, which hides the subtree.</param>
+/// <param name="Visible">True for <c>visibility: visible</c>.</param>
+/// <param name="PointerEvents">The element's <c>pointer-events</c>.</param>
+/// <param name="HasFill">False for <c>fill: none</c>.</param>
+/// <param name="HasStroke">False for <c>stroke: none</c>.</param>
+/// <param name="StrokeWidth">In user units.</param>
+/// <param name="EvenOdd">True for <c>fill-rule: evenodd</c>.</param>
+internal readonly record struct SvgHitStyle(
+    bool Displayed, bool Visible, SvgPointerEvents PointerEvents, bool HasFill, bool HasStroke, float StrokeWidth, bool EvenOdd);
+
+public static partial class SvgImageDecoder
+{
+    // Elements that never render themselves; references draw from them.
+    private static readonly HashSet<string> s_neverRendered = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "defs", "clipPath", "mask", "marker", "pattern", "symbol", "linearGradient", "radialGradient",
+        "filter", "style", "title", "desc", "metadata", "script",
+    };
+
+    /// <summary>
+    /// The map from the root's user space to a <paramref name="width"/> x
+    /// <paramref name="height"/> viewport, and the size percentages resolve
+    /// against: the view box, or one made from the natural size, through
+    /// <c>preserveAspectRatio</c>. Without either, a user unit is
+    /// <paramref name="scale"/> viewport units.
+    /// </summary>
+    internal static (Matrix3x2 Transform, Vector2 Viewport) ViewportOf(SvgImage image, float width, float height, float scale)
+    {
+        var natural = image.Natural;
+        var box = image.ViewBox
+            ?? (natural.Width is { } nw && natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
+        if (box is { } b)
+        {
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, Attr(image.Root, "preserveAspectRatio"), width, height);
+            return (new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty), new Vector2((float)b.Width, (float)b.Height));
+        }
+
+        return (Matrix3x2.CreateScale(scale), new Vector2(width / scale, height / scale));
+    }
+
+    /// <summary>
+    /// The map from <paramref name="node"/>'s user space to the viewport of
+    /// <paramref name="image"/> at <paramref name="width"/> x
+    /// <paramref name="height"/>, through every ancestor's transform and
+    /// nested viewport. Null when the node is not in the image's tree.
+    /// </summary>
+    internal static Matrix3x2? UserToViewport(SvgImage image, XElement node, float width, float height)
+    {
+        var (viewportTransform, viewport) = ViewportOf(image, width, height, 1f);
+        var chain = new List<XElement>();
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            chain.Add(current);
+        }
+
+        if (!ReferenceEquals(chain[^1], image.Root))
+        {
+            return null;
+        }
+
+        var ctx = new SvgRenderContext(new SvgStyleSheet(), NoElements, NoElements, viewport);
+        var transform = viewportTransform;
+        for (var i = chain.Count - 1; i >= 0; i--)
+        {
+            var element = chain[i];
+            transform = LocalTransform(element, ctx) * transform;
+            if (i > 0 && element.Parent is not null && element.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
+            {
+                transform = NestedViewport(element, ctx) * transform;
+            }
+        }
+
+        return transform;
+    }
+
+    /// <summary>The bounding box of <paramref name="node"/> in its own user
+    /// space (SVG 2 §8.10), or null when it has no geometry.</summary>
+    internal static RectangleF? BoundingBox(SvgImage image, XElement node, float width, float height)
+    {
+        var (_, viewport) = ViewportOf(image, width, height, 1f);
+        var ctx = new SvgRenderContext(new SvgStyleSheet(), image.Document.PaintServers, image.Document.ElementsById, viewport);
+        return ObjectBoundingBox(node, ctx, depth: 0);
+    }
+
+    /// <summary>The outline of a shape in its own user space, or null when it is not a shape.</summary>
+    internal static IPath? ShapePath(SvgImage image, XElement node, float width, float height)
+    {
+        var (_, viewport) = ViewportOf(image, width, height, 1f);
+        return GetShapePath(node, new SvgRenderContext(new SvgStyleSheet(), NoElements, NoElements, viewport));
+    }
+
+    /// <summary>
+    /// [Spec] SVG 2 §15.6: the topmost node whose painted or
+    /// <c>pointer-events</c> area holds <paramref name="point"/>, a point in
+    /// the viewport of <paramref name="image"/> at <paramref name="width"/> x
+    /// <paramref name="height"/>. A hit inside a <c>&lt;use&gt;</c> instance
+    /// returns the <c>use</c> element. Null when no node is hit.
+    /// <paramref name="styleOf"/> is null for a node with no style, which is not hit.
+    /// </summary>
+    internal static XElement? HitTest(SvgImage image, float width, float height, Vector2 point, Func<XElement, SvgHitStyle?> styleOf)
+    {
+        var (viewportTransform, viewport) = ViewportOf(image, width, height, 1f);
+        var ctx = new SvgRenderContext(new SvgStyleSheet(), image.Document.PaintServers, image.Document.ElementsById, viewport);
+        return HitNode(image.Root, viewportTransform, point, styleOf, ctx, depth: 0);
+    }
+
+    private static XElement? HitNode(
+        XElement el, Matrix3x2 parentTransform, Vector2 point, Func<XElement, SvgHitStyle?> styleOf, SvgRenderContext ctx, int depth)
+    {
+        if (depth > MaxClipDepth * 4 || s_neverRendered.Contains(el.Name.LocalName) || styleOf(el) is not { Displayed: true } style)
+        {
+            return null;
+        }
+
+        var transform = LocalTransform(el, ctx) * parentTransform;
+
+        // CSS Masking 1 §5.1: outside its clip path nothing in the element is hit.
+        if (UrlReference(el, "clip-path") is { } clipId
+            && ctx.ElementsById.TryGetValue(clipId, out var clip)
+            && clip.Name.LocalName.Equals("clipPath", StringComparison.OrdinalIgnoreCase))
+        {
+            var objectBox = ObjectBoundingBox(el, ctx, depth: 0) ?? RectangleF.Empty;
+            var region = ClipPathRegion(clip, id => ctx.ElementsById.GetValueOrDefault(id), ctx.Viewport, objectBox, transform);
+            if (!region.Contains(point.X, point.Y))
+            {
+                return null;
+            }
+        }
+
+        switch (el.Name.LocalName)
+        {
+            case "svg" or "g" or "a" or "switch":
+                var inner = el.Parent is not null && el.Name.LocalName == "svg" ? NestedViewport(el, ctx) * transform : transform;
+                foreach (var child in el.Elements().Reverse())
+                {
+                    if (HitNode(child, inner, point, styleOf, ctx, depth + 1) is { } hit)
+                    {
+                        return hit;
+                    }
+                }
+
+                return null;
+
+            case "use":
+                if ((Attr(el, "href") ?? Attr(el, "xlink:href"))?.Trim() is ['#', .. var id]
+                    && ctx.ElementsById.TryGetValue(id, out var target))
+                {
+                    var x = ParseLengthPct(Attr(el, "x"), ctx.Viewport.X) ?? 0;
+                    var y = ParseLengthPct(Attr(el, "y"), ctx.Viewport.Y) ?? 0;
+                    var placed = Matrix3x2.CreateTranslation(x, y) * transform;
+                    var hit = target.Name.LocalName.Equals("symbol", StringComparison.OrdinalIgnoreCase)
+                        ? target.Elements().Reverse().Select(child => HitNode(child, placed, point, styleOf, ctx, depth + 1)).FirstOrDefault(h => h is not null)
+                        : HitNode(target, placed, point, styleOf, ctx, depth + 1);
+                    return hit is null ? null : el;
+                }
+
+                return null;
+        }
+
+        return GetShapePath(el, ctx) is { } path && HitsShape(path, transform, point, style) ? el : null;
+    }
+
+    private static bool HitsShape(IPath path, Matrix3x2 transform, Vector2 point, SvgHitStyle style)
+    {
+        if (!Matrix3x2.Invert(transform, out var inverse))
+        {
+            return false;
+        }
+
+        var local = Vector2.Transform(point, inverse);
+        var (fill, stroke, visibleOnly) = style.PointerEvents switch
+        {
+            SvgPointerEvents.None => (false, false, false),
+            SvgPointerEvents.VisibleFill => (true, false, true),
+            SvgPointerEvents.VisibleStroke => (false, true, true),
+            SvgPointerEvents.Visible => (true, true, true),
+            SvgPointerEvents.Painted => (style.HasFill, style.HasStroke, false),
+            SvgPointerEvents.Fill => (true, false, false),
+            SvgPointerEvents.Stroke => (false, true, false),
+            SvgPointerEvents.All or SvgPointerEvents.BoundingBox => (true, true, false),
+            _ => (style.HasFill, style.HasStroke, true),
+        };
+        if (visibleOnly && !style.Visible)
+        {
+            return false;
+        }
+
+        if (style.PointerEvents is SvgPointerEvents.BoundingBox)
+        {
+            return path.Bounds.Contains(local.X, local.Y);
+        }
+
+        // The flattened regions paint and clip-path hit testing use.
+        if (fill && Region(path, style.EvenOdd, transform).Contains(point.X, point.Y))
+        {
+            return true;
+        }
+
+        return stroke && style.StrokeWidth > 0
+            && Region(path.GenerateOutline(style.StrokeWidth), evenOdd: false, transform).Contains(point.X, point.Y);
+    }
+
+    // A nested svg's own viewport: its x and y, then its view box.
+    private static Matrix3x2 NestedViewport(XElement el, SvgRenderContext ctx)
+    {
+        var x = ParseLengthPct(Attr(el, "x"), ctx.Viewport.X) ?? 0;
+        var y = ParseLengthPct(Attr(el, "y"), ctx.Viewport.Y) ?? 0;
+        var inner = Matrix3x2.CreateTranslation(x, y);
+        if (SvgViewport.ViewBox(Attr(el, "viewBox")) is { } v)
+        {
+            var w = ParseLengthPct(Attr(el, "width"), ctx.Viewport.X) ?? ctx.Viewport.X;
+            var h = ParseLengthPct(Attr(el, "height"), ctx.Viewport.Y) ?? ctx.Viewport.Y;
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(v, Attr(el, "preserveAspectRatio"), w, h);
+            inner = new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty) * inner;
+        }
+
+        return inner;
+    }
+}

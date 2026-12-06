@@ -602,16 +602,18 @@ public static partial class SvgImageDecoder
             return null;
         }
 
+        // CSS Syntax 3 §5.4.4: the last declaration of a property wins.
+        string? value = null;
         foreach (var decl in styleStr.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             int colon = decl.IndexOf(':');
             if (colon > 0 && decl.AsSpan(0, colon).Trim().Equals(property, StringComparison.OrdinalIgnoreCase))
             {
-                return decl[(colon + 1)..].Trim();
+                value = decl[(colon + 1)..].Trim();
             }
         }
 
-        return null;
+        return value;
     }
 
     /// <summary>

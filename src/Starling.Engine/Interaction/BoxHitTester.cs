@@ -527,7 +527,7 @@ public static class BoxHitTester
     private static bool Contains(Rect rect, double x, double y)
         => x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;
 
-    private static Rect Intersect(Rect a, Rect b)
+    internal static Rect Intersect(Rect a, Rect b)
     {
         var x = Math.Max(a.X, b.X);
         var y = Math.Max(a.Y, b.Y);
@@ -539,9 +539,10 @@ public static class BoxHitTester
     /// area of its own uses the bounds of its text.</param>
     /// <param name="Visible">The part of <see cref="BorderBox"/> that ancestor overflow clips leave. It can be empty.</param>
     /// <param name="Border">The box's border widths.</param>
+    /// <param name="Padding">The box's padding widths.</param>
     /// <param name="ScrollContainers">The scroll containers that hold the box, innermost first.</param>
     /// <param name="FixedToViewport">True when the box or an ancestor is <c>position: fixed</c>.</param>
-    public sealed record Placement(Rect BorderBox, Rect Visible, Edges Border, IReadOnlyList<DomElement> ScrollContainers,
+    public sealed record Placement(Rect BorderBox, Rect Visible, Edges Border, Edges Padding, IReadOnlyList<DomElement> ScrollContainers,
         bool FixedToViewport);
 
     /// <summary>
@@ -638,7 +639,7 @@ public static class BoxHitTester
             AddScrollContainers(outer, scrollContainers);
         }
 
-        return new Placement(border, visible, target.Border, scrollContainers, fixedToViewport);
+        return new Placement(border, visible, target.Border, target.Padding, scrollContainers, fixedToViewport);
 
         void AddScrollContainers(HitFrame? from, List<DomElement> into)
         {

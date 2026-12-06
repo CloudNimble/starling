@@ -10,6 +10,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Paint.Svg;
 
 namespace Starling.Engine;
 
@@ -407,6 +408,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         EnsureFresh("getClientRects");
         if (!_boxByElement.TryGetValue(element, out var box))
         {
+            AppendSvgClientRect(element, rects);
             return;
         }
 
@@ -431,6 +433,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
         }
+    }
+
+    // An element inside an inline svg has no box: its client rect is its
+    // bounding box in the svg's content box, through the svg box's map.
+    private void AppendSvgClientRect(Element element, List<ViewportRect> rects)
+    {
+        if (InlineSvgScene.OutermostSvg(element) is not { } svg || ReferenceEquals(svg, element)
+            || svg.OwnerDocument is not { } document || !_boxByElement.TryGetValue(svg, out var svgBox))
+        {
+            return;
+        }
+
+        var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
+        if (InlineSvgScene.For(document).Geometry(element, width, height) is not { } geometry)
+        {
+            return;
+        }
+
+        var bounds = geometry.Bounds;
+        rects.Add(_geometry.ToViewport(svgBox, new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height)));
     }
 
     public void GetBoxQuads(Node node, QuadBox edge, Node? relativeTo, List<GeometryQuad> quads)
@@ -1186,15 +1208,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             ? BoxHitTester.HitTest(_root, x, y)
             : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
                 _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style);
-        for (var box = hit.Box; box is not null; box = box.Parent)
-        {
-            if (box.Element is { } element)
-            {
-                return element;
-            }
-        }
-
-        return null;
+        return InlineSvgHitTest.Target(hit.Box, x, y, static box => box.Style, _scrollState);
     }
 
     public Starling.Dom.Editing.ICaretLayout? CaretLayout
