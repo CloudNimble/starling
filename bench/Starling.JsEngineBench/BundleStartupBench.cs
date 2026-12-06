@@ -27,12 +27,12 @@ public class BundleStartupBench
     public void Setup()
     {
         _src = SyntheticBundle.Build(Characters);
-        _program = new JsParser(_src).ParseProgram();
+        _program = new JsParser(_src) { PreParseFunctions = true }.ParseProgram();
         JsCompiler.Compile(_program, "bundle.js");
     }
 
     [Benchmark]
-    public Starling.Js.Ast.Program Parse() => new JsParser(_src).ParseProgram();
+    public Starling.Js.Ast.Program Parse() => new JsParser(_src) { PreParseFunctions = true }.ParseProgram();
 
     /// <summary>Compiles a tree that was compiled before, as a reload of a
     /// cached tree does.</summary>
@@ -40,7 +40,7 @@ public class BundleStartupBench
     public Chunk Compile() => JsCompiler.Compile(_program, "bundle.js");
 
     [Benchmark]
-    public Chunk ParseAndCompile() => JsCompiler.Compile(new JsParser(_src).ParseProgram(), "bundle.js");
+    public Chunk ParseAndCompile() => JsCompiler.Compile(new JsParser(_src) { PreParseFunctions = true }.ParseProgram(), "bundle.js");
 
     [Benchmark]
     public JsValue CompileAndRun() => new JsVm(new JsRuntime()).Run(JsCompiler.Compile(_program, "bundle.js"));
@@ -66,7 +66,7 @@ public class BundleStartupBench
             var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
             var pauseBefore = GC.GetTotalPauseDuration();
             var sw = Stopwatch.StartNew();
-            var program = new JsParser(src).ParseProgram();
+            var program = new JsParser(src) { PreParseFunctions = true }.ParseProgram();
             parse.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart();
             var chunk = JsCompiler.Compile(program, "bundle.js");
