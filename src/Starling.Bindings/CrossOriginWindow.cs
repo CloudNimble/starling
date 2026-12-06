@@ -302,7 +302,7 @@ internal sealed class CrossOriginLocation : JsObject
     {
         var text = IdlMarshal.ToUsvString(_accessor, value);
         var entry = WindowBinding.AssociatedDocument(_accessor);
-        if (Url.UrlParser.Parse(text, WebSocketBinding.BaseUrl(_accessor, entry)) is not { IsOk: true } parsed)
+        if (Url.UrlParser.Parse(text, entry.BaseUrl) is not { IsOk: true } parsed)
         {
             throw DomExceptionBinding.Throw(_accessor, "SyntaxError", $"'{text}' is not a valid URL.");
         }

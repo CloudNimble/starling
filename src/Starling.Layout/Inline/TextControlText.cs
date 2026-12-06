@@ -234,7 +234,7 @@ internal sealed partial class InlineLayout
         _tokens.Remove(run);
 
         var fragments = run.Fragments.ToArray();
-        var rendered = TextTransformer.Apply(paragraph, TextTransformer.Resolve(textStyle));
+        var rendered = TextTransforms.Apply(paragraph, textStyle);
         var (starts, ends) = AlignFragments(rendered, fragments, collapse);
         if (rendered.Length != paragraph.Length)
         {

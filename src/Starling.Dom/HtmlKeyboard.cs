@@ -137,6 +137,14 @@ public static class HtmlKeyboard
             return true;
         }
 
+        // Control or Meta with Z undoes; with Shift+Z, or Control+Y, redoes.
+        if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && (keydown.Key is "z" or "Z" || (keydown.CtrlKey && keydown.Key is "y" or "Y"))
+            && control.OwnerDocument is { } document)
+        {
+            document.Editor.StepHistoryFromUser(control, undo: keydown.Key is "z" or "Z" && !keydown.ShiftKey, dispatch);
+            return true;
+        }
+
         var extend = keydown.ShiftKey;
         var ctrl = keydown.CtrlKey && !keydown.AltKey && !keydown.MetaKey;
         var alt = keydown.AltKey && !keydown.CtrlKey && !keydown.MetaKey;
@@ -151,10 +159,10 @@ public static class HtmlKeyboard
                     HtmlTextEditing.MoveCaret(control, ctrl ? CaretMove.WordStartForward : CaretMove.WordEndForward, extend);
                     return true;
                 case "Backspace":
-                    HtmlTextEditing.Edit(control, TextEdit.DeleteWordBackward, string.Empty, dispatch);
+                    HtmlTextEditing.Edit(control, TextEdit.DeleteWordBackward, string.Empty, EditOrigin.User, dispatch);
                     return true;
                 case "Delete":
-                    HtmlTextEditing.Edit(control, ctrl ? TextEdit.DeleteWordForward : TextEdit.DeleteWordForwardToEnd, string.Empty, dispatch);
+                    HtmlTextEditing.Edit(control, ctrl ? TextEdit.DeleteWordForward : TextEdit.DeleteWordForwardToEnd, string.Empty, EditOrigin.User, dispatch);
                     return true;
             }
         }
@@ -171,10 +179,10 @@ public static class HtmlKeyboard
                     page: keydown.Key is "PageUp" or "PageDown", extend, TextControlView(control, caretLayout));
                 return true;
             case "Backspace":
-                HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, dispatch);
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, EditOrigin.User, dispatch);
                 return true;
             case "Delete":
-                HtmlTextEditing.Edit(control, TextEdit.DeleteContentForward, string.Empty, dispatch);
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentForward, string.Empty, EditOrigin.User, dispatch);
                 return true;
             case "ArrowLeft":
                 HtmlTextEditing.MoveCaret(control, CaretMove.Left, extend);
@@ -236,13 +244,13 @@ public static class HtmlKeyboard
 
         if (keydown.Key != "Enter")
         {
-            HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key, dispatch);
+            HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key, EditOrigin.User, dispatch);
             return;
         }
 
         if (focused.LocalName == "textarea")
         {
-            HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n", dispatch);
+            HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n", EditOrigin.User, dispatch);
         }
         else if (HtmlFormControls.IsTextControl(focused))
         {

@@ -33,13 +33,11 @@ internal static class BeaconBinding
     {
         var realm = runtime.Realm;
         var text = IdlMarshal.ToUsvString(realm, urlValue);
-        var baseUrl = UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } b ? b.Value : null;
-        if (UrlParser.Parse(text, baseUrl) is not { IsOk: true } parsed)
+        if (document.ResolveUrl(text) is not { } url)
         {
             throw new JsThrow(realm.NewTypeError($"sendBeacon: failed to parse URL from {text}."));
         }
 
-        var url = parsed.Value;
         if (!url.IsHttp && !url.IsHttps)
         {
             throw new JsThrow(realm.NewTypeError($"sendBeacon: the URL {text} is not an http or https URL."));

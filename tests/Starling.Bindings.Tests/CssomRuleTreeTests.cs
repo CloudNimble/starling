@@ -118,7 +118,7 @@ public sealed class CssomRuleTreeTests
             "@layer base {\n  p { top: 0px; }\n}",
             "@starting-style {\n  p { opacity: 0; }\n}",
             "@keyframes spin {\n  0% { top: 0px; }\n  50%, 100% { top: 10px; }\n}",
-            "@font-face { font-family: Foo; src: url(foo.woff); }",
+            "@font-face { font-family: Foo; src: url(\"foo.woff\"); }",
             "@property --size { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
             "@counter-style thumbs { system: cyclic; symbols: \"x\" y; suffix: \" \"; }",
             "@page :first { margin: 1in; @top-left { margin-left: 2px; } }",

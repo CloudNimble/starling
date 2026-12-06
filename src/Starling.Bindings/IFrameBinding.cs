@@ -373,7 +373,7 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame))
+        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
         {
             return;
         }
@@ -385,7 +385,7 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
@@ -678,7 +678,7 @@ public static partial class IFrameBinding
         string? resolved = null;
         if (src is not null)
         {
-            resolved = src.Length == 0 ? null : FrameResources.ResolveUrl(frameUrl, src);
+            resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
             if (resolved is not null && !MayEmbed(ctx.Runtime!.Realm, sc, resolved))
             {
                 IFrameBindingLog.SubframeRefused(parent.Log, resolved);
@@ -715,9 +715,11 @@ public static partial class IFrameBinding
             {
                 if (isModule)
                 {
-                    // An inline module registers under the document URL; the session checks its CSP.
-                    var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    session.RunModuleScriptNow(moduleUrl, source, sc);
+                    // The session checks an inline module's CSP.
+                    Js.Hosting.ModuleScriptBody body = src is not null
+                        ? new Js.Hosting.ModuleScriptBody.External(ParseUrl(resolved ?? "") ?? throw new IOException($"'{src}' is not a URL."), source)
+                        : new Js.Hosting.ModuleScriptBody.Inline(sc.OwnerDocument?.BaseUrl ?? throw new IOException("The frame script has no document."), source);
+                    session.RunModuleScriptNow(body, sc);
                 }
                 else
                 {
@@ -771,7 +773,7 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame))
+        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
         {
             return;
         }
@@ -788,7 +790,7 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
@@ -851,6 +853,35 @@ public static partial class IFrameBinding
         }
     }
 
+    // HTML "process the iframe attributes": an iframe with a srcdoc attribute
+    // shows about:srcdoc, whose body is the attribute's value, whatever its src.
+    private static bool TryLoadSrcdoc(JsRealm parentRealm, Element frame)
+    {
+        if (frame.LocalName != "iframe" || frame.GetAttribute("srcdoc") is not { } srcdoc)
+        {
+            return false;
+        }
+
+        AbortFrameFetch(frame);
+        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
+        var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(srcdoc), "text/html; charset=utf-8", [], AboutSrcdoc, []);
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        using var deadline = BlockingDeadline(session?.Lifetime ?? default);
+        try
+        {
+            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame), deadline.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
+        }
+
+        FireLoad(parentRealm, frame);
+        return true;
+    }
+
+    private static readonly Url.Url AboutSrcdoc = Url.UrlParser.Parse("about:srcdoc").Value;
+
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {
         // load events do not bubble; deliver to listeners attached on the
@@ -886,6 +917,10 @@ public static partial class IFrameBinding
     }
 
     public static Document BuildBlankDocument() => FrameContext.BuildBlankDocument();
+
+    // A URL that does not parse stays as written, and the fetch refuses it.
+    private static string ResolveAgainstDocument(Element element, string url) =>
+        element.OwnerDocument?.ResolveUrl(url)?.ToString() ?? url;
 }
 
 internal static partial class IFrameBindingLog

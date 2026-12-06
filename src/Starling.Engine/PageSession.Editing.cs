@@ -13,13 +13,17 @@ public sealed partial class PageSession
     // point and keeps the caret that focus placed.
     private void PlaceCaretFromPointer(Element target, double x, double y)
     {
+        var document = RequirePage().Document;
         if (HtmlFormControls.IsTextControl(target))
         {
-            PlaceTextControlCaret(target, x, y);
+            if (!PlaceTextareaCaret(target, x, y))
+            {
+                PlaceControlCaretFromPointer(target, x, y);
+            }
+
             return;
         }
 
-        var document = RequirePage().Document;
         if (EditingHost.Of(target) is not { } host)
         {
             return;
@@ -39,6 +43,31 @@ public sealed partial class PageSession
         if (CurrentCaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } position)
         {
             document.Editor.CollapseTo(host, position);
+        }
+    }
+
+    // A press in a focused text control collapses its selection at the character boundary nearest
+    // the pointer, measured on the value as the last frame scrolled it.
+    private void PlaceControlCaretFromPointer(Element control, double x, double y)
+    {
+        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control))
+        {
+            return;
+        }
+
+        RelayoutIfNeeded();
+        var page = RequirePage();
+        var scroll = page.ScrollState.Root;
+        if (CaretGeometry.FindControl(page.Root, control) is not { } found
+            || found.PlacedValue(ControlScrollX(control)) is not { } value)
+        {
+            return;
+        }
+
+        var caret = SelectionModel.CaretFromPoint([value], x + scroll.OffsetX, value.Y + value.Height / 2);
+        if (caret.IsValid)
+        {
+            HtmlFormControls.SetSelectionRange(control, caret.CharOffset, caret.CharOffset, "none");
         }
     }
 

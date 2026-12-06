@@ -9,26 +9,29 @@ public sealed partial class PageSession
 {
     private const double TextControlCaretWidth = 1d;
 
-    // A primary press over a laid-out text control that has focus puts the caret at the offset
-    // under the pointer.
-    private void PlaceTextControlCaret(Element control, double x, double y)
+    // A primary press over a focused textarea puts the caret at the offset under the pointer.
+    // Returns false when the control has no lines from layout.
+    private bool PlaceTextareaCaret(Element control, double x, double y)
     {
-        var page = RequirePage();
-        if (!ReferenceEquals(page.Document.FocusedElement, control))
+        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control))
         {
-            return;
+            return true;
         }
 
         RelayoutIfNeeded();
-        if (!ReferenceEquals(Target(Hit(x, y).Box), control)
-            || TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry
-            || geometry.PositionAtViewportPoint(x, y) is not { } position)
+        var page = RequirePage();
+        if (TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry)
         {
-            return;
+            return false;
         }
 
-        HtmlFormControls.CollapseSelectionFromUser(control, position.Offset, position.Affinity);
-        RevealTextControlCaret(control);
+        if (ReferenceEquals(Target(Hit(x, y).Box), control) && geometry.PositionAtViewportPoint(x, y) is { } position)
+        {
+            HtmlFormControls.CollapseSelectionFromUser(control, position.Offset, position.Affinity);
+            RevealTextControlCaret(control);
+        }
+
+        return true;
     }
 
     // The caret and value of the focused text control, to tell whether a key moved or edited it.

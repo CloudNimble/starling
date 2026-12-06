@@ -168,6 +168,15 @@ public static class PropertyRegistry
 
     public static bool Inherits(PropertyId id) => Inherited.Contains(id);
 
+    /// <summary>True for a longhand whose value is a single <c>&lt;color&gt;</c>
+    /// or a keyword alternative to one.</summary>
+    public static bool IsColorProperty(PropertyId id) => id is PropertyId.Color or PropertyId.BackgroundColor
+        or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor
+        or PropertyId.BorderInlineStartColor or PropertyId.BorderInlineEndColor
+        or PropertyId.BorderBlockStartColor or PropertyId.BorderBlockEndColor
+        or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
+        or PropertyId.TextDecorationColor or PropertyId.StopColor;
+
     /// <summary>
     /// True when a change to <paramref name="id"/> can alter box geometry and so
     /// requires a relayout. False for paint- and composite-only properties
@@ -416,6 +425,7 @@ public static class PropertyRegistry
             PropertyId.ContentVisibility => new CssKeyword("visible"),
             PropertyId.WillChange => new CssKeyword("auto"),
             PropertyId.Isolation => new CssKeyword("auto"),
+            PropertyId.BoxDecorationBreak => new CssKeyword("slice"),
             PropertyId.Container => new CssKeyword("none"),
             PropertyId.ContainerType => new CssKeyword("normal"),
             PropertyId.ContainerName => new CssKeyword("none"),
@@ -576,6 +586,17 @@ public static class PropertyRegistry
     {
         switch (name)
         {
+            // CSS Cascade 5 §3.2: all = initial | inherit | unset | revert | revert-layer.
+            case "all":
+                if (values is [var keyword] && IsCssWideKeyword(keyword))
+                {
+                    foreach (var longhand in AllLonghands)
+                    {
+                        yield return new PropertyDeclaration(longhand, keyword, important);
+                    }
+                }
+
+                break;
             case "margin":
                 foreach (var item in Box(PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft, values, important))
                 {
@@ -1200,6 +1221,14 @@ public static class PropertyRegistry
                 }
                 break;
             // Compositing 1 §3.4.1 and §3.4.2: one keyword each.
+            // CSS Break 3 §5.4: slice | clone. The -webkit- alias maps here too.
+            case "box-decoration-break" or "-webkit-box-decoration-break":
+                if (values.Count == 1 && IsValidLonghandValue(PropertyId.BoxDecorationBreak, values[0]))
+                {
+                    yield return new PropertyDeclaration(PropertyId.BoxDecorationBreak, values[0], important);
+                }
+
+                break;
             case "mix-blend-mode" or "isolation":
                 {
                     var compositingId = name == "isolation" ? PropertyId.Isolation : PropertyId.MixBlendMode;
@@ -1294,6 +1323,7 @@ public static class PropertyRegistry
             PropertyId.BackgroundBlendMode => IsBlendModeKeyword(value),
             // Compositing 1 §3.4.2: auto | isolate.
             PropertyId.Isolation => value is CssKeyword { Name: "auto" or "isolate" },
+            PropertyId.BoxDecorationBreak => value is CssKeyword { Name: "slice" or "clone" },
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.
@@ -2394,8 +2424,14 @@ public static class PropertyRegistry
         PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
     ];
 
+    // CSS Cascade 5 §3.2: `all` resets every property except direction,
+    // unicode-bidi and custom properties.
+    private static readonly PropertyId[] AllLonghands =
+        [.. Enum.GetValues<PropertyId>().Where(static id => id is not PropertyId.Direction and not PropertyId.UnicodeBidi)];
+
     private static readonly Dictionary<string, PropertyId[]> ShorthandLonghands = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["all"] = AllLonghands,
         ["margin"] = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft],
         ["padding"] = [PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft],
         ["border-width"] = [PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth],

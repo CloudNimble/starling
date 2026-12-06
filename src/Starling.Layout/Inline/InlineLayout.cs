@@ -144,6 +144,11 @@ internal sealed partial class InlineLayout
         UnbreakableWords? openWords = null;
         var endEdges = new List<(InlineBox Box, int FragmentCount)>();
 
+        // The inline boxes open at the cursor: the text placed before each
+        // began and where its content starts, so a box that closes without
+        // text of its own gets an anchor.
+        var openBoxes = new Stack<(int Fragments, double X, double Y)>();
+
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
@@ -213,10 +218,32 @@ internal sealed partial class InlineLayout
                     var start = metrics.Padding.Left + metrics.Border.Left;
                     cursorX += start;
                     pendingStartEdge += start;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right);
+                    }
+
+                    edge.Box.EmptyAnchor = null;
+                    openBoxes.Push((fragments.Count, cursorX, cursorY));
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    cursorX += metrics.Padding.Right + metrics.Border.Right;
+                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count && outOfFlowDepth == 0)
+                    {
+                        // Content on one line, such as an image, spans the
+                        // anchor; content that wrapped leaves it at the end.
+                        var sameLine = before.Y.Equals(cursorY);
+                        var anchorX = sameLine ? before.X : cursorX;
+                        PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
+                    }
+
+                    var end = metrics.Padding.Right + metrics.Border.Right;
+                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                    }
+
+                    cursorX += end;
                     edge.Box.EndEdgeX = cursorX;
                     endEdges.Add((edge.Box, fragments.Count));
                 }
@@ -243,6 +270,7 @@ internal sealed partial class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case AtomicRun atomic:
                     LayoutAtomic(atomic.Box, availableWidth, lineHeight,
@@ -253,6 +281,7 @@ internal sealed partial class InlineLayout
                     }
 
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
                 case LineBreakRun:
                     // <br>: a forced line break. Close the current line and
@@ -261,6 +290,7 @@ internal sealed partial class InlineLayout
                     cursorX = LineLeft;
                     firstLine = false;
                     pendingStartEdge = 0;
+                    _lineStates.Peek().PlaceContent();
                     break;
             }
 
@@ -359,6 +389,7 @@ internal sealed partial class InlineLayout
                 cursorX = LineLeft;
                 firstLine = false;
                 pendingStartEdge = 0;
+                _lineStates.Peek().PlaceContent();
                 openWords = null;
             }
 
@@ -398,7 +429,7 @@ internal sealed partial class InlineLayout
         // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
         // measuring/shaping so the produced glyphs and advances match the
         // transformed string the painter will draw.
-        var text = TextTransformer.Apply(run.Text, TextTransformer.Resolve(style));
+        var text = TextTransforms.Apply(run.Text, style);
         Token[][] segments = [];
         if (text.Length > 0)
         {
@@ -486,6 +517,7 @@ internal sealed partial class InlineLayout
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
             cursorX += spaceWidth;
             pendingStartEdge = 0;
+            _lineStates.Peek().PlaceContent();
             return;
         }
 
@@ -545,6 +577,7 @@ internal sealed partial class InlineLayout
         }
 
         pendingStartEdge = 0;
+        _lineStates.Peek().PlaceContent();
         if (ws.Wrap && breakMode != BreakMode.None && width > LineRight - LineLeft && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
@@ -961,61 +994,6 @@ internal sealed partial class InlineLayout
         }
     }
 
-    /// <summary>CSS Text 3 §2.1 — <c>text-transform</c> kinds.</summary>
-    private static class TextTransformer
-    {
-        public enum Kind { None, Uppercase, Lowercase, Capitalize }
-
-        public static Kind Resolve(ComputedStyle? style)
-            => style?.Get(PropertyId.TextTransform) is CssKeyword k
-                ? k.Name switch
-                {
-                    "uppercase" => Kind.Uppercase,
-                    "lowercase" => Kind.Lowercase,
-                    "capitalize" => Kind.Capitalize,
-                    _ => Kind.None,
-                }
-                : Kind.None;
-
-        public static string Apply(string text, Kind kind)
-        {
-            if (kind == Kind.None || text.Length == 0)
-            {
-                return text;
-            }
-
-            switch (kind)
-            {
-                case Kind.Uppercase:
-                    return text.ToUpperInvariant();
-                case Kind.Lowercase:
-                    return text.ToLowerInvariant();
-                case Kind.Capitalize:
-                    var chars = text.ToCharArray();
-                    var atWordStart = true;
-                    for (var i = 0; i < chars.Length; i++)
-                    {
-                        if (char.IsWhiteSpace(chars[i]))
-                        {
-                            atWordStart = true;
-                        }
-                        else
-                        {
-                            if (atWordStart && char.IsLetter(chars[i]))
-                            {
-                                chars[i] = char.ToUpperInvariant(chars[i]);
-                            }
-
-                            atWordStart = false;
-                        }
-                    }
-                    return new string(chars);
-                default:
-                    return text;
-            }
-        }
-    }
-
     /// <summary>
     /// Place an inline-block box atomically on the current line. Resolves its
     /// own box model, lays its children out within its content box, and sets
@@ -1357,12 +1335,30 @@ internal sealed partial class InlineLayout
         double width = 0;
         double height = 0;
 
+        var textControl = box.Element is { } control && HtmlFormControls.IsTextControl(control);
         foreach (var child in box.Children)
         {
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
-                var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                if (textControl && !tb.IsPlaceholder)
+                {
+                    // A text control's value keeps every character, one fragment character per value
+                    // character, so caret and selection offsets index the fragment directly.
+                    var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(tb.Text), tb.Style ?? box.Style);
+                    if (value.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var shaped = _measurer.Shape(value, fontSize, spec);
+                    tb.Fragments.Add(new TextFragment(value, width, 0, shaped.Advance, fontSize, baseline, shaped));
+                    width += shaped.Advance;
+                    height = Math.Max(height, fontSize);
+                    continue;
+                }
+
+                var text = TextTransforms.Apply(NormalizeWhitespace(tb.Text), tb.Style ?? box.Style);
                 if (text.Length == 0)
                 {
                     continue;
@@ -1882,6 +1878,28 @@ internal sealed partial class InlineLayout
         return flat ? (Math.Min(minH * w / h, maxW), minH) : (w, h);
     }
 
+    /// <summary>
+    /// Marks the content of an inline box that holds no text with an empty
+    /// fragment from <paramref name="x"/>, <paramref name="width"/> wide, on
+    /// the baseline its own font would set there (CSS 2.2 §10.6.1: the
+    /// content area comes from the font, not from replaced content inside).
+    /// Line alignment moves it like text.
+    /// </summary>
+    private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double width, double y, double lineHeight)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var ascent = _measurer.Baseline(fontSize, spec);
+        var baseline = ascent + HalfLeading(ResolveLineHeight(box.Style, fontSize, spec), fontSize, spec);
+        var anchor = new TextBox(string.Empty, box.Style)
+        {
+            ContentAreaAscent = ascent,
+            ContentAreaHeight = _measurer.NormalLineHeight(fontSize, spec),
+        };
+        box.EmptyAnchor = anchor;
+        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
+    }
+
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)
     {
         owner.Fragments.Add(fragment);
@@ -1991,6 +2009,40 @@ internal sealed partial class InlineLayout
 
         public double Right { get; private set; } = width;
 
+        /// <summary>
+        /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start
+        /// edges of open cloned boxes that begin the current line, and the end
+        /// edges every line of an open cloned box keeps room for.
+        /// </summary>
+        public double CloneStart { get; private set; }
+
+        public double CloneEnd { get; private set; }
+
+        // The start edges of open cloned boxes, and the part of them placed
+        // since the last word, which moves with that word when it wraps.
+        private double _openCloneStart;
+        private double _pendingCloneStart;
+
+        public void OpenClone(double start, double end)
+        {
+            _openCloneStart += start;
+            _pendingCloneStart += start;
+            CloneEnd += end;
+        }
+
+        public void CloseClone(double start, double end)
+        {
+            _openCloneStart -= start;
+            _pendingCloneStart = Math.Max(0, _pendingCloneStart - start);
+            CloneEnd -= end;
+        }
+
+        /// <summary>Content was placed: the open start edges stay on this line.</summary>
+        public void PlaceContent() => _pendingCloneStart = 0;
+
+        /// <summary>A new line starts with the edges of the cloned boxes still open.</summary>
+        public void StartLine() => CloneStart = _openCloneStart - _pendingCloneStart;
+
         /// <summary>Floats that did not fit on the current line. They go
         /// below it (CSS 2.2 §9.5.1).</summary>
         public List<Box.Box> PendingFloats { get; } = [];
@@ -2018,9 +2070,9 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private double LineLeft => _lineStates.Peek().Left;
+    private double LineLeft => _lineStates.Peek() is var line ? line.Left + line.CloneStart : 0;
 
-    private double LineRight => _lineStates.Peek().Right;
+    private double LineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
 
     /// <summary>
     /// CSS 2.2 §9.5: moves an empty line down past floats until content
@@ -2150,6 +2202,7 @@ internal sealed partial class InlineLayout
         currentLineHeight = nextLineHeight;
         line.PlacePendingFloats(cursorY);
         line.FitEdges(cursorY);
+        line.StartLine();
     }
 
     /// <summary>The index of the line that holds content at <paramref name="y"/>.</summary>
@@ -3106,6 +3159,18 @@ internal sealed partial class InlineLayout
         }
         return false;
     }
+
+    // Text controls lay out on one line, so each line break or tab shows as one space.
+    private static string PreserveControlWhitespace(string text)
+        => text.AsSpan().IndexOfAny('\n', '\r', '\t') < 0
+            ? text
+            : string.Create(text.Length, text, static (span, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    span[i] = source[i] is '\n' or '\r' or '\t' ? ' ' : source[i];
+                }
+            });
 
     private static string NormalizeWhitespace(string text)
     {

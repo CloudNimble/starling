@@ -30,13 +30,14 @@ internal enum TextEdit
 /// movement, and committing a changed value with <c>change</c>.</summary>
 public static class HtmlTextEditing
 {
-    /// <summary>The one entry point for a user edit of <paramref name="target"/>. A text control that is not
-    /// disabled or read-only fires a cancelable <c>beforeinput</c>, then changes its value and fires
-    /// <c>input</c>. An edit that changes nothing, such as Backspace at the start, fires no <c>input</c>.
-    /// Inserted text is cut to fit <c>maxlength</c> without splitting a surrogate pair. Other targets ignore
-    /// the edit. <paramref name="dispatch"/> fires the input events, so that the host can run a microtask
-    /// checkpoint after each.</summary>
-    internal static void Edit(Element target, TextEdit edit, string text, Action<EventTarget, Event> dispatch)
+    /// <summary>The one entry point for an edit of <paramref name="target"/>. A text control that is not
+    /// disabled or read-only changes its value and fires <c>input</c>; a user edit first fires a cancelable
+    /// <c>beforeinput</c>, and an <c>execCommand</c> edit does not, as browsers do. An edit that changes
+    /// nothing, such as Backspace at the start, fires no <c>input</c>. Inserted text is cut to fit
+    /// <c>maxlength</c> without splitting a surrogate pair. The edit joins the document's undo history.
+    /// Other targets ignore the edit. <paramref name="dispatch"/> fires the input events, so that the host
+    /// can run a microtask checkpoint after each.</summary>
+    internal static void Edit(Element target, TextEdit edit, string text, EditOrigin origin, Action<EventTarget, Event> dispatch)
     {
         if (!HtmlFormControls.IsTextControl(target) || !IsEditable(target))
         {
@@ -44,18 +45,29 @@ public static class HtmlTextEditing
         }
 
         var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText ? text : null;
-        var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
-        dispatch(target, before);
-        if (before.DefaultPrevented || !IsEditable(target) || EditRange(target, edit, text) is not { } range)
+        if (origin == EditOrigin.User)
+        {
+            var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
+            dispatch(target, before);
+            if (before.DefaultPrevented || !IsEditable(target))
+            {
+                return;
+            }
+        }
+
+        if (EditRange(target, edit, text) is not { } range)
         {
             return;
         }
 
-        var value = HtmlFormControls.EditText(target);
+        var previous = ControlState.Of(target);
+        var value = previous.Value;
         HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
         var caret = range.Start + range.Text.Length;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
-        dispatch(target, InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false));
+        var input = InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false);
+        target.OwnerDocument?.Editor.RecordControlEdit(target, previous, ControlState.Of(target), input.InputType);
+        dispatch(target, input);
     }
 
     /// <summary>Replaces the whole value of a text control as autofill does, with <c>beforeinput</c> and
@@ -66,7 +78,7 @@ public static class HtmlTextEditing
         ArgumentNullException.ThrowIfNull(control);
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(dispatch);
-        Edit(control, TextEdit.InsertReplacementText, value, dispatch);
+        Edit(control, TextEdit.InsertReplacementText, value, EditOrigin.User, dispatch);
     }
 
     /// <summary>Fires <c>change</c> at <paramref name="control"/> when the user edited its value since the last
@@ -280,7 +292,8 @@ public static class HtmlTextEditing
         return Math.Min(previousStart + column, lineStart - 1);
     }
 
-    private static bool IsEditable(Element control)
+    /// <summary>True when the user may change the control's value: it is neither disabled nor read-only.</summary>
+    internal static bool IsEditable(Element control)
         => !HtmlFormControls.IsActuallyDisabled(control)
             && !(control.HasAttribute("readonly")
                 && (control.LocalName == "textarea" || HtmlInputTypes.SupportsReadOnly(HtmlFormControls.InputType(control))));

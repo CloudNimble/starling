@@ -238,6 +238,11 @@ public abstract class Box
     internal double ScrollExtentRight;
     internal double ScrollExtentBottom;
 
+    /// <summary>Out-of-flow descendants left out of the cached extent because
+    /// their containing block is an ancestor of this box; that ancestor adds
+    /// them. Null when there are none. Valid with the extent cache.</summary>
+    internal List<Box>? ScrollEscapees;
+
     /// <summary>True while the box sits in the layout session's relaid-scroller
     /// queue, so a box laid several times in one pass is queued exactly once.</summary>
     internal bool ScrollMeasureQueued;
@@ -305,6 +310,12 @@ public class InlineBox : Box
     /// border, in its inline formatting context's coordinates before line
     /// alignment.</summary>
     internal double EndEdgeX { get; set; }
+
+    /// <summary>An empty text run, outside the box tree, that marks where
+    /// the content of a <c>display:inline</c> box without text sits on its
+    /// line, so the box still has a line fragment with its font's content
+    /// area. Null while the box holds text.</summary>
+    internal TextBox? EmptyAnchor { get; set; }
 }
 
 /// <summary>
