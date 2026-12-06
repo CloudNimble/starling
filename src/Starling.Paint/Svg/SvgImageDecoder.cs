@@ -2,6 +2,8 @@
 using System.Globalization;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using Starling.Paint.Compositing;
+using Starling.Paint.DisplayList;
 using System.Numerics;
 using System.Xml;
 using System.Xml.Linq;
@@ -760,12 +762,6 @@ public static class SvgImageDecoder
     /// </summary>
     private static void SaveClipped(DrawingCanvas canvas, DrawingOptions options, SvgStyle style, SvgRenderContext ctx)
     {
-        // mix-blend-mode blends this element's paint with the backdrop.
-        if (style.BlendMode != PixelColorBlendingMode.Normal)
-        {
-            options.GraphicsOptions.ColorBlendingMode = style.BlendMode;
-        }
-
         canvas.Save(options);
         if (ctx.ClipDevice is { } clip)
         {
@@ -849,7 +845,10 @@ public static class SvgImageDecoder
             maskEl = null;
         }
 
-        if (filterEl is null && maskEl is null)
+        // Compositing and Blending 1 §5.3: mix-blend-mode blends the element's
+        // whole rendering, its subtree included, with the backdrop.
+        var blend = style.BlendMode;
+        if (filterEl is null && maskEl is null && blend == BlendMode.Normal)
         {
             return false;
         }
@@ -907,13 +906,45 @@ public static class SvgImageDecoder
             return false;
         }
 
-        canvas.DrawImage(
-            layer,
-            new Rectangle(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
-            new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
-            KnownResamplers.NearestNeighbor);
+        if (blend == BlendMode.Normal)
+        {
+            canvas.DrawImage(
+                layer,
+                new Rectangle(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
+                new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
+                KnownResamplers.NearestNeighbor);
+        }
+        else
+        {
+            BlendOntoCanvas(canvas, layer, blend);
+        }
+
         ctx.Pending.Add(layer);
         return true;
+    }
+
+    /// <summary>Blends a canvas-sized <paramref name="layer"/> over what the
+    /// canvas holds so far.</summary>
+    private static void BlendOntoCanvas(DrawingCanvas canvas, Image<Rgba32> layer, BlendMode mode)
+    {
+        var width = layer.Width;
+        var height = layer.Height;
+        var pixels = new Rgba32[width * height];
+        layer.CopyPixelDataTo(pixels);
+        canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });
+        canvas.Apply(new RectanglePolygon(0, 0, width, height), c => c.ProcessPixelRowsAsVector4(
+            (backdrop, offset) =>
+            {
+                if (offset.Y < 0 || offset.Y >= height || offset.X < 0 || offset.X >= width)
+                {
+                    return;
+                }
+
+                var count = Math.Min(backdrop.Length, width - offset.X);
+                LayerComposite.CompositeRow(mode, pixels.AsSpan((offset.Y * width) + offset.X, count), backdrop[..count]);
+            },
+            PixelConversionModifiers.Premultiply));
+        canvas.Restore();
     }
 
     /// <summary>Resolve an <c>attr="url(#id)"</c> effect reference to its element of the expected name.</summary>
@@ -929,59 +960,146 @@ public static class SvgImageDecoder
     }
 
     /// <summary>
-    /// Apply the first supported primitive of a <c>&lt;filter&gt;</c> to a
-    /// rendered layer. Supports a single <c>feGaussianBlur</c>, <c>feOffset</c>,
-    /// or <c>feFlood</c>. Returns the result image (possibly the same instance
-    /// blurred in place, possibly a new one), or null if no supported primitive
-    /// is present so the caller renders the element unfiltered.
+    /// Runs the primitives of a <c>&lt;filter&gt;</c> over a rendered layer
+    /// (Filter Effects 1 §9). Each primitive reads <c>in</c> (and <c>in2</c>):
+    /// <c>SourceGraphic</c>, <c>SourceAlpha</c> or an earlier <c>result</c>,
+    /// and the previous primitive's output when absent or unknown. Supports
+    /// <c>feGaussianBlur</c>, <c>feOffset</c>, <c>feFlood</c> and
+    /// <c>feBlend</c>; other primitives are skipped. Returns the last output,
+    /// or null when no primitive is supported so the caller renders the
+    /// element unfiltered.
     /// </summary>
     private static Image<Rgba32>? ApplyFilter(
         Image<Rgba32> layer, XElement filterEl, XElement el, Matrix3x2 transform, SvgRenderContext ctx)
     {
         float scale = DeviceScale(transform);
-        foreach (var prim in filterEl.Elements())
-        {
-            switch (prim.Name.LocalName)
-            {
-                case "feGaussianBlur":
-                    {
-                        var sd = (Attr(prim, "stdDeviation") ?? "0").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
-                        float sigma = sd.Length > 0 && float.TryParse(sd[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0f;
-                        // Clamp to the layer extent: a blur wider than the image adds
-                        // nothing visible and a huge kernel can throw or stall.
-                        sigma = Math.Clamp(sigma * scale, 0f, Math.Max(layer.Width, layer.Height));
-                        if (sigma > 0.01f)
-                        {
-                            try { layer.Mutate(x => x.GaussianBlur(sigma)); }
-                            catch { /* degrade to the unblurred layer */ }
-                        }
-                        return layer;
-                    }
-                case "feOffset":
-                    {
-                        float dx = (ParseLength(Attr(prim, "dx")) ?? 0) * scale;
-                        float dy = (ParseLength(Attr(prim, "dy")) ?? 0) * scale;
-                        var shifted = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
-                        shifted.Mutate(x => x.DrawImage(layer, new Point((int)MathF.Round(dx), (int)MathF.Round(dy)), 1f));
-                        return shifted;
-                    }
-                case "feFlood":
-                    {
-                        var color = SvgColor.TryParse(Attr(prim, "flood-color") ?? "black", Color.Black, out var fc, out var none) && !none
-                            ? fc : Color.Black;
-                        if (float.TryParse(Attr(prim, "flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
-                        {
-                            color = ApplyAlpha(color, Math.Clamp(fo, 0f, 1f)) ?? color;
-                        }
+        var results = new Dictionary<string, Image<Rgba32>>(StringComparer.Ordinal);
+        var outputs = new List<Image<Rgba32>>();
+        Image<Rgba32>? sourceAlpha = null;
+        Image<Rgba32>? previous = null;
 
-                        var region = FilterRegion(el, transform, ctx);
-                        var flood = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
-                        flood.Mutate(x => x.Paint(fc => fc.Fill(Brushes.Solid(color), new RectanglePolygon(region))));
-                        return flood;
+        Image<Rgba32> Input(string? reference)
+        {
+            switch (reference?.Trim())
+            {
+                case "SourceGraphic":
+                    return layer;
+                case "SourceAlpha":
+                    if (sourceAlpha is null)
+                    {
+                        sourceAlpha = AlphaOnly(layer);
+                        outputs.Add(sourceAlpha);
                     }
+
+                    return sourceAlpha;
+                case { Length: > 0 } name when results.TryGetValue(name, out var named):
+                    return named;
+                default:
+                    return previous ?? layer;
             }
         }
-        return null;
+
+        foreach (var prim in filterEl.Elements())
+        {
+            Image<Rgba32>? output = prim.Name.LocalName switch
+            {
+                "feGaussianBlur" => Blur(Input(Attr(prim, "in")), prim, scale),
+                "feOffset" => Offset(Input(Attr(prim, "in")), prim, scale),
+                "feFlood" => Flood(layer, prim, el, transform, ctx),
+                "feBlend" => Blend(Input(Attr(prim, "in")), Input(Attr(prim, "in2")),
+                    BlendModes.FromKeyword((Attr(prim, "mode") ?? "normal").Trim().ToLowerInvariant())),
+                _ => null,
+            };
+            if (output is null)
+            {
+                continue;
+            }
+
+            outputs.Add(output);
+            previous = output;
+            if (Attr(prim, "result")?.Trim() is { Length: > 0 } result)
+            {
+                results[result] = output;
+            }
+        }
+
+        foreach (var image in outputs)
+        {
+            if (!ReferenceEquals(image, previous))
+            {
+                image.Dispose();
+            }
+        }
+
+        return previous;
+    }
+
+    private static Image<Rgba32> Blur(Image<Rgba32> input, XElement prim, float scale)
+    {
+        var sd = (Attr(prim, "stdDeviation") ?? "0").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+        float sigma = sd.Length > 0 && float.TryParse(sd[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0f;
+        // Clamp to the layer extent: a blur wider than the image adds nothing
+        // visible and a huge kernel can throw or stall.
+        sigma = Math.Clamp(sigma * scale, 0f, Math.Max(input.Width, input.Height));
+        var output = input.Clone();
+        if (sigma > 0.01f)
+        {
+            try { output.Mutate(x => x.GaussianBlur(sigma)); }
+            catch { /* degrade to the unblurred input */ }
+        }
+
+        return output;
+    }
+
+    private static Image<Rgba32> Offset(Image<Rgba32> input, XElement prim, float scale)
+    {
+        float dx = (ParseLength(Attr(prim, "dx")) ?? 0) * scale;
+        float dy = (ParseLength(Attr(prim, "dy")) ?? 0) * scale;
+        var shifted = new Image<Rgba32>(input.Width, input.Height, new Rgba32(0, 0, 0, 0));
+        shifted.Mutate(x => x.DrawImage(input, new Point((int)MathF.Round(dx), (int)MathF.Round(dy)), 1f));
+        return shifted;
+    }
+
+    private static Image<Rgba32> Flood(Image<Rgba32> layer, XElement prim, XElement el, Matrix3x2 transform, SvgRenderContext ctx)
+    {
+        var color = SvgColor.TryParse(Attr(prim, "flood-color") ?? "black", Color.Black, out var fc, out var none) && !none
+            ? fc : Color.Black;
+        if (float.TryParse(Attr(prim, "flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
+        {
+            color = ApplyAlpha(color, Math.Clamp(fo, 0f, 1f)) ?? color;
+        }
+
+        var region = FilterRegion(el, transform, ctx);
+        var flood = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
+        flood.Mutate(x => x.Paint(c => c.Fill(Brushes.Solid(color), new RectanglePolygon(region))));
+        return flood;
+    }
+
+    /// <summary>Filter Effects 1 §15.4 <c>feBlend</c>: <paramref name="source"/>
+    /// blended over <paramref name="backdrop"/>.</summary>
+    private static Image<Rgba32> Blend(Image<Rgba32> source, Image<Rgba32> backdrop, BlendMode mode)
+    {
+        var output = backdrop.Clone();
+        LayerComposite.CompositeOnto(output, source, mode);
+        return output;
+    }
+
+    /// <summary>Filter Effects 1 §9.5 <c>SourceAlpha</c>: black with the
+    /// source's alpha.</summary>
+    private static Image<Rgba32> AlphaOnly(Image<Rgba32> layer)
+    {
+        var alpha = layer.Clone();
+        alpha.ProcessPixelRows(rows =>
+        {
+            for (var y = 0; y < rows.Height; y++)
+            {
+                foreach (ref var pixel in rows.GetRowSpan(y))
+                {
+                    pixel = new Rgba32(0, 0, 0, pixel.A);
+                }
+            }
+        });
+        return alpha;
     }
 
     /// <summary>Device-space rectangle covering an element's geometry (its filter region).</summary>
