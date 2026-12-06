@@ -354,6 +354,9 @@ public sealed partial class JsRuntime
     /// stays an implementation detail of the helper.</summary>
     private JsVm? _primaryVm;
 
+    // Shared with the runtimes on the same event loop.
+    private ScriptThread _scriptThread = new();
+
     private JsVm GetOrCreatePrimaryVm() => _primaryVm ??= new JsVm(this);
 
     /// <summary>wp:M3-83 — establish a running execution context for this
@@ -368,11 +371,20 @@ public sealed partial class JsRuntime
     internal JsValue WithActiveVm(Func<JsVm, JsValue> body)
     {
         ArgumentNullException.ThrowIfNull(body);
+        var thread = _scriptThread;
+        thread.Enter();
         var previous = Realm.ActiveVm;
         var vm = previous ?? GetOrCreatePrimaryVm();
         Realm.ActiveVm = vm;
-        try { return body(vm); }
-        finally { Realm.ActiveVm = previous; }
+        try
+        {
+            return body(vm);
+        }
+        finally
+        {
+            Realm.ActiveVm = previous;
+            thread.Exit();
+        }
     }
 
     /// <summary>
@@ -383,9 +395,13 @@ public sealed partial class JsRuntime
     /// dispatch). Restores the previous <see cref="JsRealm.ActiveVm"/> on
     /// exit, even when the body throws.
     /// </summary>
+    /// <exception cref="InvalidOperationException">Another thread is running
+    /// script on this runtime's event loop.</exception>
     public void WithActiveVm(Action body)
     {
         ArgumentNullException.ThrowIfNull(body);
+        var thread = _scriptThread;
+        thread.Enter();
         var previous = Realm.ActiveVm;
         Realm.ActiveVm = previous ?? GetOrCreatePrimaryVm();
         try
@@ -399,7 +415,62 @@ public sealed partial class JsRuntime
         finally
         {
             Realm.ActiveVm = previous;
+            thread.Exit();
         }
+    }
+
+    /// <summary>Marks the calling thread as the one running this runtime's event
+    /// loop until the scope is disposed, as <see cref="WithActiveVm(Action)"/>
+    /// does. A host holds it across a pump that waits on other threads, so a
+    /// completion that enters the runtime from one of them throws instead of
+    /// running script beside the pump.</summary>
+    /// <exception cref="InvalidOperationException">Another thread is running
+    /// script on this runtime's event loop.</exception>
+    public ScriptThreadScope EnterScriptThread()
+    {
+        var thread = _scriptThread;
+        thread.Enter();
+        return new ScriptThreadScope(thread);
+    }
+
+    /// <summary>Runs <paramref name="body"/> on a new thread with a stack of
+    /// <paramref name="maxStackSize"/> bytes while the calling thread waits for
+    /// it. The new thread may run script on this runtime's event loop in place
+    /// of the caller.</summary>
+    public T RunOnDedicatedThread<T>(Func<T> body, int maxStackSize, string threadName)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var scriptThread = _scriptThread;
+        var caller = Environment.CurrentManagedThreadId;
+        T result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            var took = scriptThread.TryTakeFrom(caller);
+            try
+            {
+                result = body();
+            }
+            catch (Exception ex)
+            {
+                failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+            }
+            finally
+            {
+                if (took)
+                {
+                    scriptThread.ReturnTo(caller);
+                }
+            }
+        }, maxStackSize)
+        {
+            Name = threadName,
+        };
+
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
+        return result;
     }
 
     /// <summary>Register a host-side function as a global named <paramref name="name"/>.
@@ -478,4 +549,15 @@ internal sealed class JsRuntimeDiagnostics
 
     internal void RecordContinuationThreadStart()
         => Interlocked.Increment(ref _continuationThreadStarts);
+}
+
+/// <summary>The span in which a thread runs a runtime's event loop. Dispose it
+/// on the thread that entered.</summary>
+public readonly ref struct ScriptThreadScope
+{
+    private readonly ScriptThread? _thread;
+
+    internal ScriptThreadScope(ScriptThread thread) => _thread = thread;
+
+    public void Dispose() => _thread?.Exit();
 }
