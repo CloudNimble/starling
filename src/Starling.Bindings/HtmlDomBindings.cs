@@ -495,6 +495,11 @@ internal static partial class HtmlDomBindings
     {
         var commandId = IdlMarshal.RequireString(realm, args, 0, "execCommand", 1);
         _ = JsValue.ToBoolean(IdlMarshal.Argument(args, 1));
+        if (ClipboardCommand(commandId) is { } clipboardAction)
+        {
+            return JsValue.Boolean(ExecClipboardCommand(realm, self, clipboardAction));
+        }
+
         var rawValue = IdlMarshal.Argument(args, 2);
         if (rawValue.IsUndefined)
         {
@@ -507,7 +512,29 @@ internal static partial class HtmlDomBindings
         return JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
     }
 
-    private static DocumentFragment ParseEditingFragment(Element context, string markup) =>
+    // copy and cut run with transient activation, as a user's copy and cut do. paste never runs for page
+    // script, as in Chrome and Firefox.
+    private static bool ExecClipboardCommand(JsRealm realm, Document document, ClipboardAction action)
+    {
+        if (action == ClipboardAction.Paste || !WindowBinding.HasTransientActivation(realm)
+            || WindowBinding.NavigatorFor(realm) is not { } navigator)
+        {
+            return false;
+        }
+
+        EditingClipboard.Run(document, action, navigator.Clipboard.Store, EditOrigin.Script, static (target, @event) => target.DispatchEvent(@event));
+        return true;
+    }
+
+    private static ClipboardAction? ClipboardCommand(string commandId) => commandId.ToLowerInvariant() switch
+    {
+        "copy" => ClipboardAction.Copy,
+        "cut" => ClipboardAction.Cut,
+        "paste" => ClipboardAction.Paste,
+        _ => null,
+    };
+
+    internal static DocumentFragment ParseEditingFragment(Element context, string markup) =>
         HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument!);
 
     private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
@@ -517,7 +544,7 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
         JsValue.Boolean(self.Editor.QueryCommandState(commandId));
     private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
-        JsValue.Boolean(Editor.QueryCommandSupported(commandId));
+        JsValue.Boolean(Editor.QueryCommandSupported(commandId) || ClipboardCommand(commandId) is not null);
     private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
         JsValue.String(self.Editor.QueryCommandValue(commandId));
 }

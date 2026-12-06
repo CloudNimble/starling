@@ -32,7 +32,7 @@ public ref partial struct JsParser
 
     /// <summary>The strict-mode FutureReservedWords (§12.7.2) that may not be
     /// used as a BindingIdentifier when the scope is strict.</summary>
-    private static bool IsStrictReservedWord(string name) => name is
+    private static bool IsStrictReservedWord(ReadOnlySpan<char> name) => name is
         "implements" or "interface" or "let" or "package" or "private"
         or "protected" or "public" or "static" or "yield";
 
@@ -129,7 +129,7 @@ public ref partial struct JsParser
                 CheckPatternBindingNames(ap.Target);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is ArrayPatternBindingElement be)
                     {
@@ -142,7 +142,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     CheckPatternBindingNames(prop.Target);
                 }
@@ -183,7 +183,7 @@ public ref partial struct JsParser
                 CheckAssignmentTarget(ap.Target, ap.Target.Start);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is ArrayPatternBindingElement be)
                     {
@@ -196,7 +196,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     CheckAssignmentTarget(prop.Target, prop.Target.Start);
                 }
@@ -225,7 +225,7 @@ public ref partial struct JsParser
         // a simple sloppy list (no Annex B legacy exception for arrows).
         var forbidDuplicates = strict || !simple || forceDuplicateCheck;
         HashSet<string>? seen = forbidDuplicates ? new HashSet<string>(StringComparer.Ordinal) : null;
-        foreach (var p in @params)
+        foreach (var p in NodeLists.Each(@params))
         {
             ValidateParameterElement(p, strict, forbidDuplicates, seen);
         }
@@ -259,14 +259,14 @@ public ref partial struct JsParser
                 ValidateParameterElement(re.Argument, strict, forbidDuplicates, seen);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     ValidateArrayPatternElement(el, strict, forbidDuplicates, seen);
                 }
 
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     ValidateParameterElement(prop.Target, strict, forbidDuplicates, seen);
                 }
@@ -298,7 +298,7 @@ public ref partial struct JsParser
     /// non-simple list forbids duplicate names even in sloppy mode.</summary>
     private static bool AreSimpleParams(IReadOnlyList<Expression> @params)
     {
-        foreach (var p in @params)
+        foreach (var p in NodeLists.Each(@params))
         {
             if (p is not Identifier)
             {
