@@ -101,7 +101,7 @@ public static partial class PropertyRegistry
         or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StopColor or PropertyId.FillOpacity
         or PropertyId.FillRule or PropertyId.StrokeOpacity or PropertyId.StrokeDasharray
         or PropertyId.StrokeDashoffset or PropertyId.StrokeLinecap or PropertyId.StrokeLinejoin
-        or PropertyId.StrokeMiterlimit or PropertyId.StopOpacity or PropertyId.PaintOrder or PropertyId.MarkerStart
+        or PropertyId.StrokeMiterlimit or PropertyId.StopOpacity or PropertyId.PaintOrder or PropertyId.VectorEffect or PropertyId.MarkerStart
         or PropertyId.MarkerMid or PropertyId.MarkerEnd or PropertyId.ClipRule or PropertyId.FloodColor
         or PropertyId.FloodOpacity or PropertyId.BorderImageSource or PropertyId.BorderImageSlice
         or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset or PropertyId.BorderImageRepeat
