@@ -80,6 +80,37 @@ public sealed class AnimationFrameTests
     }
 
     [SpecFact]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-rendering", "6")]
+    [DataRow("transform", "@keyframes a { to { transform: translateX(60px) rotate(90deg) } }")]
+    [DataRow("opacity", "@keyframes a { 0% { opacity: 1 } 50% { opacity: 0.2 } 100% { opacity: 1 } }")]
+    [DataRow("transform with outline and text", "@keyframes a { to { transform: translate(40px, 30px) scale(1.5) } } #a { outline: 3px solid #800080 }")]
+    public async Task Each_frame_of_one_animation_on_a_static_page_paints_as_a_render_from_scratch(string name, string css)
+    {
+        _ = name;
+        using var files = new Pages();
+        var url = files.Write("one.html", $$"""
+            <style>
+            body { margin: 0; font: 12px sans-serif }
+            #a { position: absolute; left: 10px; top: 10px; width: 20px; height: 14px; background: #c02020; animation: a 1s linear infinite }
+            p { margin: 2px; border-bottom: 1px solid #2040c0 }
+            {{css}}
+            </style>
+            <div id=a>x</div><p>static one</p><p>static two</p><p>static three</p><p>static four</p><p>static five</p>
+            """);
+        await using var live = await Open(url);
+        for (var time = 16L; time <= 400; time += 48)
+        {
+            await live.AdvanceAsync(time);
+            using var frame = await live.RenderAsync();
+
+            await using var fresh = await Open(url);
+            await fresh.AdvanceAsync(time);
+            using var reference = await fresh.RenderAsync();
+            frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
+        }
+    }
+
+    [SpecFact]
     [DataRow("sibling class under transform", "@keyframes a { to { transform: rotate(360deg) } } div { animation: a 1s linear infinite }",
         "document.querySelector('span').className = 'wide'")]
     [DataRow("sibling class under width", "@keyframes a { from { width: 10px } to { width: 60px } } div { animation: a 1s linear infinite }",

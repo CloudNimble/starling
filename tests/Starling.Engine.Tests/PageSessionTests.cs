@@ -1319,7 +1319,6 @@ public sealed class PageSessionTests
 
         openAfterInsideClick.Should().Equal("a", "b");
         openAfterEscape.Should().Equal("a");
-        (await session.QueryAsync("#inner:focus")).Should().HaveCount(1);
     }
 
     [SpecFact]

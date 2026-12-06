@@ -32,17 +32,37 @@ public sealed class RetainedFrameRepaintTests
     [DataRow("li { transition: background-color 200ms linear } li:hover { background-color: rgb(250, 200, 0) }", 1.0, 50)]
     [DataRow("@property --c { syntax: '<color>'; inherits: true; initial-value: rgb(0, 0, 0) } @keyframes c { to { --c: rgb(255, 0, 0) } } ul { animation: c 1s linear infinite } span { background-color: var(--c) } li:hover { color: rgb(0, 0, 255) }")]
     [DataRow("@property --c { syntax: '<color>'; inherits: true; initial-value: rgb(0, 0, 0) } @keyframes c { to { --c: rgb(255, 0, 0) } } ul { animation: c 1s linear infinite } span { background-color: var(--c) } li:hover { color: rgb(0, 0, 255) }", 1.0, 16)]
-    public async Task A_frame_after_a_hover_move_matches_a_full_paint(string rule, double scale = 1, int advanceMs = 0)
+    [DataRow("li:hover { background-color: rgb(230, 230, 250); color: rgb(0, 0, 255) }", 1.0, 0, "dialog")]
+    [DataRow("li:hover { outline: 6px solid rgb(255, 0, 0); outline-offset: 4px }", 1.5, 0, "dialog")]
+    [DataRow("li:hover { box-shadow: 0 0 12px rgb(255, 0, 0) }", 1.0, 0, "popover")]
+    [DataRow("li:hover { background-color: rgb(230, 230, 250); color: rgb(0, 0, 255) }", 1.0, 0, "over")]
+    public async Task A_frame_after_a_hover_move_matches_a_full_paint(string rule, double scale = 1, int advanceMs = 0, string container = "")
     {
         var html = new StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif } ul { margin: 0; padding: 8px }")
-            .Append(rule).Append("</style><ul>");
+            .Append("#over { inset: 40px auto auto 60px; margin: 0; width: 80px; height: 90px; background: rgb(200, 240, 200) }")
+            .Append(rule).Append("</style>")
+            .Append(container switch
+            {
+                "dialog" => "<dialog id=top>",
+                "popover" => "<div id=top popover>",
+                "over" => "<div id=over popover>over</div>",
+                _ => "",
+            })
+            .Append("<ul>");
         for (var i = 0; i < 12; i++)
         {
             html.Append("<li>item number ").Append(i).Append(" <span>tail</span></li>");
         }
 
         var path = Path.Combine(Path.GetTempPath(), "starling-retained-repaint-" + Guid.NewGuid() + ".html");
-        await File.WriteAllTextAsync(path, html.Append("</ul><p>after</p>").ToString());
+        html.Append("</ul><p>after</p>").Append(container switch
+        {
+            "dialog" => "</dialog><script>document.getElementById('top').showModal()</script>",
+            "popover" => "</div><script>document.getElementById('top').showPopover()</script>",
+            "over" => "<script>document.getElementById('over').showPopover()</script>",
+            _ => "",
+        });
+        await File.WriteAllTextAsync(path, html.ToString());
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
         try
         {
@@ -57,6 +77,8 @@ public sealed class RetainedFrameRepaintTests
         {
         }
 
+        var root = (await session.LaidOutPageAsync()).Root;
+
         foreach (var y in new double[] { 30, 50, 70, 70, 150, 290, 30 })
         {
             await session.MoveAsync(20, y);
@@ -69,6 +91,11 @@ public sealed class RetainedFrameRepaintTests
             await session.SetDeviceScaleAsync(scale);
             using var full = await session.RenderAsync();
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after hovering at y {y} matches a full paint");
+        }
+
+        if (container.Length > 0)
+        {
+            (await session.LaidOutPageAsync()).Root.Should().BeSameAs(root, "hovering in or beside the top layer keeps the retained tree");
         }
     }
 }

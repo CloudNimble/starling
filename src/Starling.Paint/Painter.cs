@@ -240,6 +240,49 @@ public sealed class Painter
             scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        return RasterRegion(list, viewport, scale, webFonts, pixels, region);
+    }
+
+    /// <summary>
+    /// <see cref="RepaintCpuViewportRegion(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, byte[], LayoutRect)"/>
+    /// for an animation frame, from the display list <paramref name="displayList"/> takes from the last
+    /// frame; see <see cref="RetainedDisplayList.Frame"/>.
+    /// </summary>
+    public bool RepaintCpuViewportRegion(
+        RetainedDisplayList displayList, object builtFrom, IReadOnlySet<Element>? changing,
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, byte[] pixels, LayoutRect region)
+    {
+        ArgumentNullException.ThrowIfNull(displayList);
+        ArgumentNullException.ThrowIfNull(pixels);
+        var list = displayList.Frame(builtFrom, changing, root, viewport, styleOf, images,
+            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+            canvasRect: viewport,
+            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        return RasterRegion(list, viewport, scale, webFonts, pixels, region);
+    }
+
+    private bool RasterRegion(PaintList list, LayoutRect viewport, float scale, FontFaceRegistry? webFonts, byte[] pixels, LayoutRect region)
+    {
+        var (width, height) = CpuViewportPixelSize(viewport.Width, viewport.Height, scale);
+        if (pixels.Length != width * height * 4)
+        {
+            return false;
+        }
+
+        var left = Math.Clamp((int)Math.Floor((region.X - viewport.X) * scale), 0, width);
+        var top = Math.Clamp((int)Math.Floor((region.Y - viewport.Y) * scale), 0, height);
+        var right = Math.Clamp((int)Math.Ceiling((region.X + region.Width - viewport.X) * scale), left, width);
+        var bottom = Math.Clamp((int)Math.Ceiling((region.Y + region.Height - viewport.Y) * scale), top, height);
+        if (right == left || bottom == top)
+        {
+            return true;
+        }
+
+        var canvasRight = Math.Min(width, right + RegionGuardPixels);
+        var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
+        var canvas = new LayoutRect(viewport.X, viewport.Y, canvasRight / (double)scale, canvasBottom / (double)scale);
         foreach (var item in list.Items)
         {
             if (item is PushFilter or DrawBackdropFilter or PushBlendGroup or PushMask or PushPlane)
