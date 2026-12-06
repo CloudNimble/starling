@@ -88,6 +88,21 @@ public sealed class LayoutSession
     /// <summary>The retained box tree's root, or null before the first layout.</summary>
     public BlockBox? Root => _root;
 
+    /// <summary>Advances whenever a layout changes the tree under <see cref="Root"/>: a
+    /// rebuild, a relayout, or a script layout. Equal versions mean equal geometry.</summary>
+    public int Version { get; private set; }
+
+    // The elements that animated in the last frame, and those of this one.
+    private HashSet<Element> _animatedBefore = new(ReferenceEqualityComparer.Instance);
+    private HashSet<Element> _animatedNow = new(ReferenceEqualityComparer.Instance);
+
+    // The elements this frame built again.
+    private readonly HashSet<Element> _relaidNow = new(ReferenceEqualityComparer.Instance);
+
+    // What the last frame laid out with. A frame with the same inputs, no
+    // mutations and nothing animated that moves geometry keeps the tree as is.
+    private (ITextMeasurer Measurer, int Scroll, int Images)? _laidOutWith;
+
     /// <summary>The style engine every layout of this session cascades with.</summary>
     public StyleEngine Style => _style;
 
@@ -155,6 +170,21 @@ public sealed class LayoutSession
         var batch = document.DrainLayoutMutations();
 
         var scroll = ScrollState;
+        var laidOutWith = _laidOutWith;
+        _laidOutWith = null;
+        bool? reconciled = null;
+        if (batch.Count == 0 && _root is { SubtreeDirty: false } && viewport == _viewport
+            && laidOutWith == (measurer, scroll?.OffsetVersion ?? 0, _images.Version))
+        {
+            reconciled = TryReconcile(batch, nowMs);
+            if (reconciled == true && !_root.SubtreeDirty)
+            {
+                _laidOutWith = laidOutWith;
+                return _root;
+            }
+        }
+
+        var laidOut = false;
         scroll?.BeginLayoutPass();
         try
         {
@@ -167,7 +197,7 @@ public sealed class LayoutSession
             var cachesWereCoherent = _scrollCachesCoherent;
             _scrollCachesCoherent = false;
 
-            if (_root is not null && viewport == _viewport && TryReconcile(batch, nowMs))
+            if (_root is not null && viewport == _viewport && (reconciled ?? TryReconcile(batch, nowMs)))
             {
                 // Scoped scroll measurement needs the extent caches to mirror
                 // the tree, which holds only if every relayout since the last
@@ -195,6 +225,7 @@ public sealed class LayoutSession
                 }
 
                 _scrollCachesCoherent = scroll is not null;
+                laidOut = true;
                 return _root;
             }
 
@@ -203,14 +234,28 @@ public sealed class LayoutSession
                 FullBuild(document, viewport, measurer, nowMs, abort);
             }
 
+            _animatedBefore.Clear();
+            if (nowMs is not null)
+            {
+                _animatedBefore.UnionWith(_style.AnimationEngine.ActiveElements);
+                _animatedBefore.UnionWith(_style.TransitionEngine.ActiveElements);
+                _animatedBefore.UnionWith(_style.Compositor.CustomPropertyLayoutTargets());
+            }
+
             StarlingTelemetry.Counter("layout.incremental.full_rebuild", 1);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
+            laidOut = true;
             return _root!;
         }
         finally
         {
+            Version++;
             scroll?.EndLayoutPass();
+            if (laidOut)
+            {
+                _laidOutWith = (measurer, scroll?.OffsetVersion ?? 0, _images.Version);
+            }
         }
     }
 
@@ -235,6 +280,8 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(measurer);
 
+        Version++;
+        _laidOutWith = null;
         var missedChanges = document.StyleChangeDrains != _scriptBuild?.Drains;
         var logComplete = QueryContainers.DrainStyleChanges(document, out var changes) && !missedChanges;
         var built = _scriptBuild;
@@ -839,9 +886,13 @@ public sealed class LayoutSession
         // measures and ~9 ms of layout per frame for transform-only spins.
         if (nowMs is not null)
         {
+            var animated = _animatedNow;
+            animated.Clear();
+            _relaidNow.Clear();
             foreach (var el in _style.AnimationEngine.ActiveElements)
             {
-                if (_style.AnimationEngine.HasLayoutAffectingProperty(el) && !MarkAnimated(el, nowMs))
+                animated.Add(el);
+                if (!RelayoutAnimated(el, _style.AnimationEngine.HasLayoutAffectingProperty(el), nowMs))
                 {
                     return false;
                 }
@@ -849,7 +900,8 @@ public sealed class LayoutSession
 
             foreach (var el in _style.TransitionEngine.ActiveElements)
             {
-                if (_style.TransitionEngine.HasLayoutAffectingProperty(el) && !MarkAnimated(el, nowMs))
+                animated.Add(el);
+                if (!RelayoutAnimated(el, _style.TransitionEngine.HasLayoutAffectingProperty(el), nowMs))
                 {
                     return false;
                 }
@@ -858,11 +910,24 @@ public sealed class LayoutSession
             // Restyling an element recomputes its frame, so the targets are copied first.
             foreach (var el in _style.Compositor.CustomPropertyLayoutTargets().ToArray())
             {
-                if (!MarkAnimated(el, nowMs))
+                animated.Add(el);
+                if (!RelayoutAnimated(el, affectsLayout: true, nowMs))
                 {
                     return false;
                 }
             }
+
+            // A box built while its element animated holds that frame's style,
+            // so an element that stopped animating is built again from its own.
+            foreach (var el in _animatedBefore)
+            {
+                if (!animated.Contains(el) && !RelayoutAnimated(el, affectsLayout: true, nowMs))
+                {
+                    return false;
+                }
+            }
+
+            (_animatedBefore, _animatedNow) = (animated, _animatedBefore);
         }
 
         return RecountIfNeeded(nowMs);
@@ -921,6 +986,32 @@ public sealed class LayoutSession
 
         MarkDirtyPath(parentBox);
         return true;
+    }
+
+    // Builds again, once per frame, the box an animated element's frame
+    // changes; false when that forces a full rebuild.
+    private bool RelayoutAnimated(Element element, bool affectsLayout, double? nowMs)
+    {
+        var target = OuterSvg(element) ?? (affectsLayout ? element : null);
+        return target is null || !_relaidNow.Add(target) || MarkAnimated(target, nowMs);
+    }
+
+    // An inline svg draws its shapes into one image when its box is built,
+    // so whatever a shape animates builds the outermost svg's box again.
+    private static Element? OuterSvg(Element element)
+    {
+        if (element.Namespace != Dom.Svg.SvgElement.SvgNamespace)
+        {
+            return null;
+        }
+
+        var outer = element;
+        while (outer.ParentElement is { Namespace: Dom.Svg.SvgElement.SvgNamespace } parent)
+        {
+            outer = parent;
+        }
+
+        return outer;
     }
 
     private bool MarkAnimated(Element el, double? nowMs)
