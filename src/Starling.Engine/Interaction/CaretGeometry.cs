@@ -13,10 +13,12 @@ internal sealed class CaretGeometry : ICaretLayout
     private readonly List<Placed> _fragments = [];
     private readonly List<EmptyLine> _emptyBlocks = [];
     private readonly Dictionary<Text, (int First, int Last)> _byText = new(ReferenceEqualityComparer.Instance);
+    private readonly BlockBox _root;
 
     public CaretGeometry(BlockBox root)
     {
         ArgumentNullException.ThrowIfNull(root);
+        _root = root;
         var cursors = new Dictionary<Text, int>(ReferenceEqualityComparer.Instance);
         Collect(root, 0, 0, cursors);
     }
@@ -90,6 +92,11 @@ internal sealed class CaretGeometry : ICaretLayout
 
         return null;
     }
+
+    public TextControlView? GetTextControlView(Element control)
+        => TextControlGeometry.Find(_root, control, scroll: null) is { } geometry
+            ? new TextControlView(geometry.Lines, geometry.VisibleHeight)
+            : null;
 
     public CaretPosition? GetPositionFromPoint(Element root, double x, double y)
     {

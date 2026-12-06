@@ -194,6 +194,34 @@ public sealed class ClipPaintTests
         bmp.GetPixel(cutX, cutY).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the clip cuts this point");
     }
 
+    // A box at (50, 50) with a 10px blue border clips a red child that
+    // overflows it on every side. Each row names a point on the border.
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-clip-edge")]
+    [DataRow("overflow:hidden", 165, 100)]
+    [DataRow("overflow:scroll", 165, 100)]
+    [DataRow("overflow:auto", 165, 100)]
+    [DataRow("overflow:hidden", 100, 55)]
+    [DataRow("overflow:hidden;border-radius:30px", 63, 63)]
+    public void Clipping_overflow_does_not_paint_content_over_the_border(string overflow, int x, int y)
+    {
+        var html =
+            "<body style='margin:0'>" +
+            $"<div style='position:absolute;left:50px;top:50px;width:100px;height:100px;border:10px solid #0000ff;{overflow}'>" +
+            "<div style='margin:-60px;width:240px;height:240px;background:#ff0000'></div>" +
+            "</div></body>";
+
+        var document = HtmlParser.Parse(html);
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
+        var dl = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(dl, new LayoutSize(400, 300));
+
+        bmp.GetPixel(x, y).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255), "the border paints over nothing the box clips");
+        bmp.GetPixel(100, 100).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the padding box shows the child");
+    }
+
     [TestMethod]
     public void Rounded_overflow_hidden_clips_to_corner()
     {
