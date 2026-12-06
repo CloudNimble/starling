@@ -202,6 +202,10 @@ public sealed class BackgroundLayerPaintTests
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         bmp.GetPixel(5, 5).Should().Be(White, "the tile scrolled up out of view with the content");
+
+        using var unscrolled = new ImageSharpBackend(FontResolver.Default, webFonts: null)
+            .Render(new DisplayListBuilder().Build(root, viewport: null, scrollOffsets: _ => (0, 0)), new LayoutSize(100, 100));
+        unscrolled.GetPixel(5, 5).Should().Be(Red);
     }
 
     [TestMethod]
@@ -219,6 +223,70 @@ public sealed class BackgroundLayerPaintTests
 
         bmp.GetPixel(2, 2).Should().Be(Red, "the canvas paints the body's image outside the body's margin");
         bmp.GetPixel(95, 95).Should().Be(Red);
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#body-background", section: "3.11.2")]
+    public void Blended_body_background_paints_once_on_the_canvas_grid()
+    {
+        // The body's tiles start at the canvas origin, not again at the body's
+        // 8px margin, so x=9 is in the blue half of the tile from 0 to 10.
+        using var bmp = RenderCanvas($"""
+            <html><body style="margin:8px; height:50px; background:{Halves} 0 0 / 10px 10px, #ffffff; background-blend-mode:multiply"></body></html>
+            """, 100, 100);
+
+        bmp.GetPixel(9, 20).Should().Be(Blue);
+        bmp.GetPixel(2, 20).Should().Be(Red);
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#body-background", section: "3.11.2")]
+    public void Fixed_body_background_stays_at_the_viewport_on_the_canvas()
+    {
+        var viewport = new LayoutRect(0, 300, 100, 100);
+        var document = HtmlParser.Parse($"""
+            <html><body style="margin:0; height:2000px; background:{Solid} 0 0 / 20px 20px no-repeat fixed"></body></html>
+            """);
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
+        var list = new DisplayListBuilder().Build(root, viewport, canvasRect: viewport);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, viewport);
+
+        bmp.GetPixel(5, 5).Should().Be(Red);
+        bmp.GetPixel(50, 50).Should().Be(White);
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-color", section: "3.2")]
+    public void Color_clips_to_the_bottom_layer_clip_box()
+    {
+        // Three image layers and two clips: the bottom layer repeats the
+        // first clip, content-box, so the padding stays unpainted.
+        using var bmp = Render("""
+            <div style="width:40px; height:40px; padding:10px; background-color:red;
+                        background-image:none, none, none; background-clip:content-box, border-box"></div>
+            """, 60, 60);
+
+        bmp.GetPixel(5, 5).Should().Be(White);
+        bmp.GetPixel(15, 15).Should().Be(Red);
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-repeat", section: "3.5")]
+    public void Tiles_land_on_device_pixels_at_scale_two()
+    {
+        var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:40px; height:10px; background:{Halves} 0 0 / 10px 10px"></div></body>""");
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(40, 10));
+        var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(40, 10), scale: 2);
+
+        // A 10px tile is 20 device pixels: red 0-9, blue 10-19, red again from 20.
+        bmp.GetPixel(9, 5).Should().Be(Red);
+        bmp.GetPixel(10, 5).Should().Be(Blue);
+        bmp.GetPixel(19, 5).Should().Be(Blue);
+        bmp.GetPixel(20, 5).Should().Be(Red);
+        bmp.GetPixel(79, 5).Should().Be(Blue);
     }
 
     [TestMethod]
@@ -332,6 +400,15 @@ public sealed class BackgroundLayerPaintTests
             : new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new LayoutSize(width, height));
+    }
+
+    private static RenderedBitmap RenderCanvas(string html, int width, int height)
+    {
+        var document = HtmlParser.Parse(html);
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
+        var list = new DisplayListBuilder().Build(root, viewport: null, canvasRect: new LayoutRect(0, 0, width, height));
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }

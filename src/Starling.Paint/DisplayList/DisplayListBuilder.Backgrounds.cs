@@ -43,6 +43,20 @@ public sealed partial class DisplayListBuilder
         }
     }
 
+    // The bottom layer's clip: the clip list repeated to the number of
+    // background-image entries, counting `none` entries too.
+    private static BackgroundClip BottomLayerClip(ComputedStyle style)
+    {
+        var clips = CssBackground.ParseClips(style.Get(PropertyId.BackgroundClip));
+        if (clips.Length == 0)
+        {
+            return BackgroundClip.BorderBox;
+        }
+
+        var images = CssBackground.ParseImages(style.Get(PropertyId.BackgroundImage)).Length;
+        return clips[(Math.Max(images, 1) - 1) % clips.Length];
+    }
+
     private static BackgroundClip ToBox(BackgroundOrigin origin) => origin switch
     {
         BackgroundOrigin.BorderBox => BackgroundClip.BorderBox,

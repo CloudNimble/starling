@@ -146,6 +146,7 @@ public sealed partial class DisplayListBuilder
             if (donor is not null)
             {
                 var donorStyle = EffectiveStyle(donor, styleOverride)!;
+                var canvasStart = list.Items.Count;
                 var canvasColor = donorStyle.GetColor(PropertyId.BackgroundColor);
                 if (canvasColor.A > 0)
                 {
@@ -154,6 +155,11 @@ public sealed partial class DisplayListBuilder
 
                 var rootBox = new Rect(root.Frame.X, root.Frame.Y, root.Frame.Width, root.Frame.Height);
                 EmitBackgroundLayers(root, donorStyle, BackgroundBoxes.Of(root, rootBox, CornerRadii.None), canvas, canvas, list, Matrix2D.Identity, cull, images);
+                if (HasBlendedLayer(donorStyle.Get(PropertyId.BackgroundBlendMode)))
+                {
+                    WrapInBlendGroup(list, canvasStart, canvas, BlendMode.Normal);
+                }
+
                 _canvasDonor = donor;
             }
         }
@@ -655,18 +661,18 @@ public sealed partial class DisplayListBuilder
             {
                 // Compositing 1 §3.4.3 — blended background layers blend only
                 // with the layers and color below them, as an isolated group.
-                // A canvas donor repaints its color inside that group, since
-                // the canvas copy lies outside it.
+                // The canvas donor's background already painted on the canvas.
                 var backgroundStart = activeList.Items.Count;
                 var blendsBackground = HasBlendedLayer(style.Get(PropertyId.BackgroundBlendMode));
+                var paintsOwnBackground = !ReferenceEquals(box, _canvasDonor);
+                var boxes = BackgroundBoxes.Of(box, bounds, radii);
                 var bg = style.GetColor(PropertyId.BackgroundColor);
-                if (bg is { A: > 0 } && (blendsBackground || !ReferenceEquals(box, _canvasDonor)))
+                if (bg is { A: > 0 } && paintsOwnBackground)
                 {
-                    // CSS Backgrounds 3 §2.4 — background-color is clipped by the
-                    // bottom (last) layer's background-clip box, with the corner
-                    // radii corrected to that box's inner edge.
-                    var (colorRect, colorRadii) = ResolveBackgroundPaintBox(
-                        box, bounds, radii, LastLayerValue(style.Get(PropertyId.BackgroundClip)), "border-box");
+                    // [Spec] CSS Backgrounds 3 §3.10: background-color is
+                    // clipped by the bottom layer's background-clip box, with
+                    // the corner radii corrected to that box's inner edge.
+                    var (colorRect, colorRadii) = boxes.Area(BottomLayerClip(style));
                     if (colorRect.Width > 0 && colorRect.Height > 0)
                     {
                         if (colorRadii.IsZero)
@@ -680,10 +686,9 @@ public sealed partial class DisplayListBuilder
                     }
                 }
 
-                // A blended donor repaints its layers inside the group too.
-                if (blendsBackground || !ReferenceEquals(box, _canvasDonor))
+                if (paintsOwnBackground)
                 {
-                    EmitBackgroundLayers(box, style, BackgroundBoxes.Of(box, bounds, radii), bounds, canvas: null, activeList, current, cull, images);
+                    EmitBackgroundLayers(box, style, boxes, bounds, canvas: null, activeList, current, cull, images);
                 }
 
                 if (blendsBackground)
@@ -1893,60 +1898,6 @@ public sealed partial class DisplayListBuilder
             S(r.TopRightX, right), S(r.TopRightY, top),
             S(r.BottomRightX, right), S(r.BottomRightY, bottom),
             S(r.BottomLeftX, left), S(r.BottomLeftY, bottom));
-    }
-
-    /// <summary>Returns the LAST layer's value of a layered background
-    /// longhand (the bottom layer — the one background-color is clipped by
-    /// per CSS Backgrounds 3 §2.4), or the value itself when it is a single
-    /// shared value.</summary>
-    private static CssValue? LastLayerValue(CssValue? value)
-        => value is CssValueList { Values.Count: > 0 } l ? l.Values[^1] : value;
-
-    /// <summary>
-    /// Resolves a background box keyword (<c>border-box | padding-box |
-    /// content-box</c>, CSS Backgrounds 3 §2.4/§2.6) to its document-space
-    /// rectangle and corrected corner radii. <paramref name="borderBounds"/> /
-    /// <paramref name="radii"/> are the border box and its radii;
-    /// <paramref name="fallback"/> supplies the per-property initial keyword
-    /// (<c>padding-box</c> for origin, <c>border-box</c> for clip) when the
-    /// style carries no keyword. Unrecognised keywords (e.g. <c>text</c>,
-    /// which is handled by the dedicated glyph-clip path) resolve to the
-    /// border box.
-    /// </summary>
-    private static (Rect Rect, CornerRadii Radii) ResolveBackgroundPaintBox(Box box, Rect borderBounds, CornerRadii radii, CssValue? keyword, string fallback)
-    {
-        var name = keyword is CssKeyword k ? k.Name : fallback;
-        double top, right, bottom, left;
-        if (name.Equals("content-box", StringComparison.OrdinalIgnoreCase))
-        {
-            top = box.Border.Top + box.Padding.Top;
-            right = box.Border.Right + box.Padding.Right;
-            bottom = box.Border.Bottom + box.Padding.Bottom;
-            left = box.Border.Left + box.Padding.Left;
-        }
-        else if (name.Equals("padding-box", StringComparison.OrdinalIgnoreCase))
-        {
-            top = box.Border.Top;
-            right = box.Border.Right;
-            bottom = box.Border.Bottom;
-            left = box.Border.Left;
-        }
-        else
-        {
-            return (borderBounds, radii);
-        }
-
-        if (top == 0 && right == 0 && bottom == 0 && left == 0)
-        {
-            return (borderBounds, radii);
-        }
-
-        var rect = new Rect(
-            borderBounds.X + left,
-            borderBounds.Y + top,
-            Math.Max(0, borderBounds.Width - left - right),
-            Math.Max(0, borderBounds.Height - top - bottom));
-        return (rect, radii.IsZero ? radii : ShrinkRadiiPerSide(radii, top, right, bottom, left));
     }
 
     /// <summary>
