@@ -33,8 +33,9 @@ internal enum SvgPointerEvents
 /// <param name="HasStroke">False for <c>stroke: none</c>.</param>
 /// <param name="StrokeWidth">In user units.</param>
 /// <param name="EvenOdd">True for <c>fill-rule: evenodd</c>.</param>
+/// <param name="Pen">The stroke width, caps, joins and dashes the stroke area is outlined with.</param>
 internal readonly record struct SvgHitStyle(
-    bool Displayed, bool Visible, SvgPointerEvents PointerEvents, bool HasFill, bool HasStroke, float StrokeWidth, bool EvenOdd);
+    bool Displayed, bool Visible, SvgPointerEvents PointerEvents, bool HasFill, bool HasStroke, float StrokeWidth, bool EvenOdd, SvgStyle Pen);
 
 public static partial class SvgImageDecoder
 {
@@ -135,11 +136,24 @@ public static partial class SvgImageDecoder
     {
         var (viewportTransform, viewport) = ViewportOf(image, width, height, 1f);
         var ctx = new SvgRenderContext(new SvgStyleSheet(), image.Document.PaintServers, image.Document.ElementsById, viewport);
-        return HitNode(image.Root, viewportTransform, point, styleOf, ctx, depth: 0);
+        return HitNode(image.Root, viewportTransform, point, styleOf, ctx, depth: 0, all: null);
     }
 
+    /// <summary>Every node <see cref="HitTest"/> could return at
+    /// <paramref name="point"/>, topmost first.</summary>
+    internal static List<XElement> HitTestAll(SvgImage image, float width, float height, Vector2 point, Func<XElement, SvgHitStyle?> styleOf)
+    {
+        var (viewportTransform, viewport) = ViewportOf(image, width, height, 1f);
+        var ctx = new SvgRenderContext(new SvgStyleSheet(), image.Document.PaintServers, image.Document.ElementsById, viewport);
+        var all = new List<XElement>();
+        HitNode(image.Root, viewportTransform, point, styleOf, ctx, depth: 0, all);
+        return all;
+    }
+
+    // Returns the topmost hit. With all, also adds every hit to it, topmost first.
     private static XElement? HitNode(
-        XElement el, Matrix3x2 parentTransform, Vector2 point, Func<XElement, SvgHitStyle?> styleOf, SvgRenderContext ctx, int depth)
+        XElement el, Matrix3x2 parentTransform, Vector2 point, Func<XElement, SvgHitStyle?> styleOf, SvgRenderContext ctx, int depth,
+        List<XElement>? all)
     {
         if (depth > MaxClipDepth * 4 || s_neverRendered.Contains(el.Name.LocalName) || styleOf(el) is not { Displayed: true } style)
         {
@@ -165,15 +179,21 @@ public static partial class SvgImageDecoder
         {
             case "svg" or "g" or "a" or "switch":
                 var inner = el.Parent is not null && el.Name.LocalName == "svg" ? NestedViewport(el, ctx) * transform : transform;
+                XElement? topmost = null;
                 foreach (var child in el.Elements().Reverse())
                 {
-                    if (HitNode(child, inner, point, styleOf, ctx, depth + 1) is { } hit)
+                    if (HitNode(child, inner, point, styleOf, ctx, depth + 1, all) is { } hit)
                     {
-                        return hit;
+                        if (all is null)
+                        {
+                            return hit;
+                        }
+
+                        topmost ??= hit;
                     }
                 }
 
-                return null;
+                return topmost;
 
             case "use":
                 if ((Attr(el, "href") ?? Attr(el, "xlink:href"))?.Trim() is ['#', .. var id]
@@ -183,15 +203,42 @@ public static partial class SvgImageDecoder
                     var y = ParseLengthPct(Attr(el, "y"), ctx.Viewport.Y) ?? 0;
                     var placed = Matrix3x2.CreateTranslation(x, y) * transform;
                     var hit = target.Name.LocalName.Equals("symbol", StringComparison.OrdinalIgnoreCase)
-                        ? target.Elements().Reverse().Select(child => HitNode(child, placed, point, styleOf, ctx, depth + 1)).FirstOrDefault(h => h is not null)
-                        : HitNode(target, placed, point, styleOf, ctx, depth + 1);
-                    return hit is null ? null : el;
+                        ? target.Elements().Reverse().Select(child => HitNode(child, placed, point, styleOf, ctx, depth + 1, all: null)).FirstOrDefault(h => h is not null)
+                        : HitNode(target, placed, point, styleOf, ctx, depth + 1, all: null);
+                    return hit is null ? null : Found(el);
                 }
 
                 return null;
+
+            // [Spec] SVG 2 §15.6: text is hit in its glyph cells.
+            case "text":
+                foreach (var (owner, cell) in TextCells(el, ctx.Viewport).Reverse())
+                {
+                    if (HitsShape(new RectanglePolygon(cell), transform, point, style with { HasStroke = false }, nonScalingStroke: false))
+                    {
+                        return Found(owner);
+                    }
+                }
+
+                return null;
+
+            // An image is hit in its viewport, as if filled.
+            case "image":
+                var area = new RectanglePolygon(
+                    ParseLengthPct(Attr(el, "x"), ctx.Viewport.X) ?? 0,
+                    ParseLengthPct(Attr(el, "y"), ctx.Viewport.Y) ?? 0,
+                    ParseLengthPct(Attr(el, "width"), ctx.Viewport.X) ?? 0,
+                    ParseLengthPct(Attr(el, "height"), ctx.Viewport.Y) ?? 0);
+                return HitsShape(area, transform, point, style with { HasFill = true, HasStroke = false }, nonScalingStroke: false) ? Found(el) : null;
         }
 
-        return GetShapePath(el, ctx) is { } path && HitsShape(path, transform, point, style, IsNonScalingStroke(el)) ? el : null;
+        return GetShapePath(el, ctx) is { } path && HitsShape(path, transform, point, style, IsNonScalingStroke(el)) ? Found(el) : null;
+
+        XElement Found(XElement hit)
+        {
+            all?.Add(hit);
+            return hit;
+        }
     }
 
     private static bool HitsShape(IPath path, Matrix3x2 transform, Vector2 point, SvgHitStyle style, bool nonScalingStroke)
@@ -231,10 +278,11 @@ public static partial class SvgImageDecoder
         }
 
         // A non-scaling stroke's width is in the viewport's units, where the point is.
+        // The outline the renderer strokes, with its caps, joins and dashes.
         return stroke && style.StrokeWidth > 0
             && (nonScalingStroke
-                ? Region(path.Transform(new Matrix4x4(transform)).GenerateOutline(style.StrokeWidth), evenOdd: false, Matrix3x2.Identity)
-                : Region(path.GenerateOutline(style.StrokeWidth), evenOdd: false, transform)).Contains(point.X, point.Y);
+                ? Region(BuildPen(Color.Black, style.Pen).GeneratePath(path.Transform(new Matrix4x4(transform))), evenOdd: false, Matrix3x2.Identity)
+                : Region(BuildPen(Color.Black, style.Pen).GeneratePath(path), evenOdd: false, transform)).Contains(point.X, point.Y);
     }
 
     /// <summary>True when <paramref name="point"/>, in the path's space, is in its fill area.</summary>

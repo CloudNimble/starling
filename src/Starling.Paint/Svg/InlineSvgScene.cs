@@ -29,6 +29,12 @@ public sealed class InlineSvgScene
     // Every property the decoder reads. The decoder sees neither document
     // style sheets nor var(), so each node carries the computed value in its
     // style attribute, which the decoder applies last.
+    private static readonly PropertyId[] s_penProperties =
+    [
+        PropertyId.StrokeDasharray, PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin,
+        PropertyId.StrokeMiterlimit,
+    ];
+
     private static readonly (PropertyId Id, string Name)[] s_paintProperties =
     [
         (PropertyId.Fill, "fill"),
@@ -179,6 +185,28 @@ public sealed class InlineSvgScene
         return node is null ? null : ElementOf(node);
     }
 
+    /// <summary>Every element <see cref="HitTest"/> could return at the
+    /// point, topmost first.</summary>
+    public IReadOnlyList<Element> HitTestAll(Element svg, double x, double y, double width, double height)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
+        if (!_images.TryGetValue(svg, out var image) || !(width > 0) || !(height > 0))
+        {
+            return [];
+        }
+
+        var hits = new List<Element>();
+        foreach (var node in SvgImageDecoder.HitTestAll(image, (float)width, (float)height, new Vector2((float)x, (float)y), HitStyle))
+        {
+            if (ElementOf(node) is { } element)
+            {
+                hits.Add(element);
+            }
+        }
+
+        return hits;
+    }
+
     /// <summary>
     /// The geometry of <paramref name="element"/>, a descendant of an inline
     /// svg whose content box is <paramref name="width"/> x
@@ -301,7 +329,22 @@ public sealed class InlineSvgScene
             HasFill: !IsKeyword(style.Get(PropertyId.Fill), "none"),
             HasStroke: !IsKeyword(style.Get(PropertyId.Stroke), "none"),
             StrokeWidth: StrokeWidthOf(style),
-            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"));
+            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"),
+            Pen: PenOf(style));
+    }
+
+    private static SvgStyle PenOf(ComputedStyle style)
+    {
+        var pen = new SvgStyle();
+        var text = new StringBuilder();
+        foreach (var id in s_penProperties)
+        {
+            Append(text, PropertyRegistry.Name(id), ValueText(id, style.Get(id), style));
+        }
+
+        pen.ApplyStyleString(text.ToString());
+        pen.StrokeWidth = StrokeWidthOf(style);
+        return pen;
     }
 
     /// <summary>The tree node of <paramref name="element"/>, or null when no sync has reached it.</summary>

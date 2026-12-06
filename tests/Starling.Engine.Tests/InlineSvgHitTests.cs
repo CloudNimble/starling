@@ -52,6 +52,15 @@ public sealed class InlineSvgHitTests
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 17, 50, "s")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 20, 50, "r")]
     [DataRow("""<style>.thin{vector-effect:non-scaling-stroke}</style><g transform="scale(4)"><rect id="r" class="thin" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2"/></g>""", 17, 50, "s")]
+    [DataRow("""<line id="l" x1="0" y1="50" x2="100" y2="50" stroke="#000" stroke-width="10" stroke-dasharray="10 10"/>""", 5, 50, "l")]
+    [DataRow("""<line id="l" x1="0" y1="50" x2="100" y2="50" stroke="#000" stroke-width="10" stroke-dasharray="10 10"/>""", 15, 50, "s")]
+    [DataRow("""<line id="l" x1="20" y1="50" x2="80" y2="50" stroke="#000" stroke-width="10"/>""", 17, 50, "s")]
+    [DataRow("""<line id="l" x1="20" y1="50" x2="80" y2="50" stroke="#000" stroke-width="10" stroke-linecap="square"/>""", 17, 50, "l")]
+    [DataRow("""<text id="t" x="10" y="40" font-size="30">Hi</text>""", 15, 30, "t")]
+    [DataRow("""<text id="t" x="10" y="40" font-size="30">Hi</text>""", 90, 90, "s")]
+    [DataRow("""<text x="10" y="40" font-size="30">A<tspan id="t">BC</tspan></text>""", 45, 30, "t")]
+    [DataRow("""<image id="i" x="50" y="50" width="40" height="40" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"/>""", 70, 70, "i")]
+    [DataRow("""<image id="i" x="50" y="50" width="40" height="40" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"/>""", 20, 20, "s")]
     public async Task Element_from_point_reaches_the_shape_under_the_point(string content, int x, int y, string expected)
     {
         using var files = new Pages();
@@ -86,6 +95,23 @@ public sealed class InlineSvgHitTests
             """);
 
         (await OutAsync(session)).Should().Be("0");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint", "5")]
+    public async Task Elements_from_point_lists_the_shapes_under_the_point_topmost_first()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <svg id="s" width="100" height="100"><rect id="a" width="60" height="60"/>
+            <g><rect id="b" x="20" y="20" width="60" height="60"/><rect id="c" x="70" y="70" width="20" height="20"/></g></svg>
+            <script>
+              document.getElementById('out').textContent =
+                document.elementsFromPoint(40, 40).map(function (e) { return e.id || e.localName; }).join(',');
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("b,a,s,body,html");
     }
 
     [SpecFact]

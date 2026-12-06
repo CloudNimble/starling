@@ -1250,6 +1250,17 @@ public static partial class SvgImageDecoder
         }
     }
 
+    /// <summary>The glyph cells of each text run: its advance box, owned by the
+    /// text or tspan that holds the run, in paint order.</summary>
+    internal static IEnumerable<(XElement Owner, RectangleF Cell)> TextCells(XElement el, Vector2 viewport)
+    {
+        foreach (var run in TextRuns(el, viewport))
+        {
+            var advance = TextMeasurer.MeasureAdvance(run.Text, new TextOptions(run.Options) { Origin = Vector2.Zero });
+            yield return (run.Owner, new RectangleF(run.Origin.X, run.Origin.Y, advance.Width, advance.Height));
+        }
+    }
+
     /// <summary>One run of text, the element that owns it, and where its top-left starts.</summary>
     private readonly record struct TextRun(string Text, XElement Owner, TextOptions Options, PointF Origin);
 
