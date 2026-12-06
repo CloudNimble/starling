@@ -58,6 +58,18 @@ public sealed class AnimationCompositor
     /// </summary>
     public IEnumerable<Element> CustomPropertyLayoutTargets() => _customFrames.LayoutTargets();
 
+    /// <summary>The value <c>commitStyles()</c> writes for the custom
+    /// property <paramref name="key"/>: the effects through
+    /// <paramref name="last"/> over the element's own value, typed by its
+    /// registration. Null when no effect sets it.</summary>
+    public IReadOnlyList<CssComponentValue>? CommitValue(WebAnimations.WebAnimation last, Element element, AnimatedProperty.Custom key)
+    {
+        ArgumentNullException.ThrowIfNull(last);
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(key);
+        return _customFrames.SampleThrough(last, element, key);
+    }
+
     /// <summary>
     /// The elements whose styles the animations and transitions can change at
     /// any time, when every change is to a property <paramref name="changes"/>

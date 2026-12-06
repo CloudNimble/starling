@@ -193,6 +193,35 @@ public sealed class PageSessionCustomPropertyAnimationTests
     }
 
     [SpecFact]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-animation-commitstyles", "6.4")]
+    public async Task Commit_styles_writes_custom_properties_inline()
+    {
+        using var files = new Pages();
+        var url = files.Write("commit.html", """
+            <style>@property --len { syntax: "<length>"; inherits: false; initial-value: 0px; }</style>
+            <div></div>
+            <script>
+            var div = document.querySelector('div');
+            var animation = div.animate({ '--len': ['0px', '100px'], '--tag': ['a', 'b'] }, 1000);
+            animation.pause();
+            animation.currentTime = 250;
+            document.addEventListener('click', function(){
+              animation.commitStyles();
+              animation.cancel();
+              document.title = [div.style.getPropertyValue('--len'), div.style.getPropertyValue('--tag'), getComputedStyle(div).getPropertyValue('--len')].join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("25px a 25px");
+    }
+
+    [SpecFact]
     [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#at-import", "2")]
     [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-cssstylesheet", "6.1.2")]
     [DataRow("imported by a style element", "<style>@import url(css/site.css);</style>", "", "/css/img/a.png")]

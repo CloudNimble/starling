@@ -236,7 +236,7 @@ public sealed class DocumentAnimations
     /// over <paramref name="underlying"/>. A removed <paramref name="last"/>
     /// still contributes. Returns null when no effect in that stack sets it.
     /// </summary>
-    public CssValue? SampleThrough(WebAnimation last, Element element, AnimatedProperty property, CssValue underlying)
+    public CssValue? SampleThrough(WebAnimation last, Element element, AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve = null)
     {
         ArgumentNullException.ThrowIfNull(last);
         var stack = AnimationsTargeting(element).ToList();
@@ -251,7 +251,7 @@ public sealed class DocumentAnimations
         foreach (var animation in stack)
         {
             if (animation is not CssTransition && animation.Effect is KeyframeEffect { PseudoElement: null } effect
-                && effect.Sample(property, current, resolve: null) is { } value)
+                && effect.Sample(property, current, resolve) is { } value)
             {
                 result = current = value;
             }
