@@ -105,6 +105,12 @@ internal sealed partial class SelectorDependencies
     /// <summary>Whether a pseudo-class after <c>::part()</c> tests <paramref name="name"/>.</summary>
     public bool TestsPartState(string name) => _partPseudoClasses.Contains(name);
 
+    /// <summary>Adds the <c>&lt;scope-start&gt;</c> or <c>&lt;scope-end&gt;</c>
+    /// selectors of an <c>@scope</c>, whose matches decide the scope of
+    /// themselves and their descendants.</summary>
+    public void AddScopeBound(SelectorList selectors)
+        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: false);
+
     public void AddRule(SelectorList selectors)
     {
         foreach (var complex in selectors.Selectors)

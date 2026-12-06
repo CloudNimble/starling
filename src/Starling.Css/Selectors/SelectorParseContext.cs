@@ -21,4 +21,10 @@ public sealed record SelectorParseContext
     /// nested style rule, <c>:where(:scope)</c> inside <c>@scope</c>; null
     /// where <c>&amp;</c> is not a selector.</summary>
     public SimpleSelector? Nesting { get; init; }
+
+    /// <summary>CSS Cascade 6 §2.5: whether an explicit <c>:scope</c>, like
+    /// <c>&amp;</c>, keeps a relative selector from taking
+    /// <see cref="Nesting"/> as its implied start, as in the style rules
+    /// directly inside <c>@scope</c>.</summary>
+    public bool ScopeAnchors { get; init; }
 }

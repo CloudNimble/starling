@@ -396,7 +396,9 @@ public static class SelectorMatcher
 
         // CSS Shadow 1 §3.2.2: within its own shadow tree the host is
         // featureless. A compound matches it only through a host pseudo-class,
-        // so an implied universal selector, as in `::before`, does not.
+        // or :scope when it is the scoping root, so an implied universal
+        // selector, as in `::before`, does not. :is() and :where() test their
+        // arguments by the same rule.
         var featureless = ReferenceEquals(element, context.ShadowHost);
         var namesHost = false;
         for (var i = 0; i < simples.Count; i++)
@@ -411,7 +413,7 @@ public static class SelectorMatcher
 
             if (featureless)
             {
-                if (simple is not PseudoClassSelector { Name: "host" or "host-context" })
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" })
                 {
                     return false;
                 }

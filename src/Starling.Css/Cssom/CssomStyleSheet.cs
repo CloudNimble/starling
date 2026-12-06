@@ -42,11 +42,36 @@ public sealed class CssomStyleSheet : IStyleSheet
 
         // The parsed sheet keeps its identity until the first edit, so the
         // cascade can reuse its index.
-        _cascade = Media.Length == 0 ? parsed with { Media = null } : parsed with { Media = Media.MediaText };
-        if (_cascade.Media == parsed.Media)
+        // A sheet fetched once for several links shares one index unless an
+        // @scope needs its owner.
+        _cascade = parsed with
+        {
+            Media = Media.Length == 0 ? null : Media.MediaText,
+            OwnerNode = HasScopeRule(parsed.Rules) ? ownerNode : parsed.OwnerNode,
+        };
+        if (_cascade.Media == parsed.Media && _cascade.OwnerNode == parsed.OwnerNode)
         {
             _cascade = parsed;
         }
+    }
+
+    private static bool HasScopeRule(IReadOnlyList<CssRule> rules)
+    {
+        foreach (var rule in rules)
+        {
+            var found = rule switch
+            {
+                AtRule at => at.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) || HasScopeRule(at.Rules),
+                StyleRule style => HasScopeRule(style.NestedRulesOrEmpty),
+                _ => false,
+            };
+            if (found)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The sheet that <paramref name="ownerRule"/> imported from <paramref name="href"/>.</summary>
@@ -160,6 +185,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     {
         Media = Media.Length == 0 ? null : Media.MediaText,
         BaseUrl = _baseUrl,
+        OwnerNode = OwnerNode,
     };
 
     /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws SyntaxError when
