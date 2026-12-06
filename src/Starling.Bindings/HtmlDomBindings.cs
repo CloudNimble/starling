@@ -26,7 +26,7 @@ internal static partial class HtmlDomBindings
         self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");
 
     private static partial JsValue NodeBaseURI(JsRealm realm, Node self, JsObject wrapper) =>
-        JsValue.String((self as Document ?? self.OwnerDocument) is { } document ? NodeBindings.DocumentBaseUri(realm, document) : "");
+        JsValue.String((self as Document ?? self.OwnerDocument) is { } document ? document.BaseUrl.ToString() : "");
 
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
     {

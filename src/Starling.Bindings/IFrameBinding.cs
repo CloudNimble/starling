@@ -386,7 +386,7 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
@@ -597,7 +597,7 @@ public static partial class IFrameBinding
             var src = sc.GetAttribute("src");
             if (!string.IsNullOrEmpty(src))
             {
-                var resolved = FrameResources.ResolveUrl(frameUrl, src);
+                var resolved = ResolveAgainstDocument(sc, src);
                 if (!MayEmbed(ctx.Runtime.Realm, sc, resolved))
                 {
                     IFrameBindingLog.SubframeRefused(parent.Log, resolved);
@@ -685,7 +685,7 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
@@ -783,6 +783,10 @@ public static partial class IFrameBinding
     }
 
     public static Document BuildBlankDocument() => FrameContext.BuildBlankDocument();
+
+    // A URL that does not parse stays as written, and the fetch refuses it.
+    private static string ResolveAgainstDocument(Element element, string url) =>
+        element.OwnerDocument?.ResolveUrl(url)?.ToString() ?? url;
 }
 
 internal static partial class IFrameBindingLog

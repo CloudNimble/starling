@@ -78,7 +78,7 @@ internal sealed class DedicatedWorkerScope
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
         DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
         _modules = new ModuleLoader(_runtime, _moduleHost);
         // Violation events fire only in windows.
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });

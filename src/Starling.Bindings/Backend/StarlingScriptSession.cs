@@ -171,7 +171,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // the NodeConnected hook so the hook can route script-inserted async /
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
-            _loggerFactory, _runtime, _baseUrl,
+            _loggerFactory, _runtime,
             (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -186,7 +186,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
-        _moduleHost = new StarlingModuleHost(_baseUrl,
+        _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
             async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
                 new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
                 EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
@@ -579,22 +579,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
+    public async Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(element);
+        var source = body.Source;
         ct.ThrowIfCancellationRequested();
         if (_scriptingDisabled)
         {
             return;
         }
 
-        // Entry modules with a real URL load from that URL; an inline module
-        // (url == baseUrl with source provided) is registered under a synthetic
-        // key so its imports resolve against the document base.
-        var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
-        if (isInline)
+        if (body is ModuleScriptBody.Inline)
         {
             if (PrepareScriptText(element, source) is not { } prepared)
             {
@@ -619,15 +615,20 @@ internal sealed class StarlingScriptSession : IScriptSession
             using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
+                // An inline module registers under a synthetic key whose imports
+                // resolve against its base URL. An external module loads from its URL.
                 string key;
-                if (isInline)
+                switch (body)
                 {
-                    key = _moduleHost.RegisterInlineModule(source);
-                }
-                else
-                {
-                    _moduleHost.PrimeSource(url.ToString(), source);
-                    key = url.ToString();
+                    case ModuleScriptBody.Inline inline:
+                        key = _moduleHost.RegisterInlineModule(source, inline.BaseUrl);
+                        break;
+                    case ModuleScriptBody.External external:
+                        _moduleHost.PrimeSource(external.Url.ToString(), source);
+                        key = external.Url.ToString();
+                        break;
+                    default:
+                        throw new InvalidOperationException("Unknown module script body.");
                 }
 
                 // HTML §8.1.4.2: a graph with a module that cannot be fetched
@@ -664,7 +665,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             DispatchEvent(element, new Event("error"));
         }
-        else if (!isInline)
+        else if (body is ModuleScriptBody.External)
         {
             DispatchEvent(element, new Event("load"));
         }

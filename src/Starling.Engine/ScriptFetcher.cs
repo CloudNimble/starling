@@ -101,14 +101,14 @@ internal sealed class ScriptFetcher : IDisposable
     /// through one mechanism).</summary>
     public IReadOnlyList<LoadedScript> ModuleScripts => _moduleScripts;
 
-    public async Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchMatchingAsync(document, baseUrl, ScriptFetchPhase.All, ct).ConfigureAwait(false);
+    public async Task FetchAllAsync(Document document, CancellationToken ct)
+        => await FetchMatchingAsync(document, ScriptFetchPhase.All, ct).ConfigureAwait(false);
 
-    public async Task FetchBlockingAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchMatchingAsync(document, baseUrl, ScriptFetchPhase.Blocking, ct).ConfigureAwait(false);
+    public async Task FetchBlockingAsync(Document document, CancellationToken ct)
+        => await FetchMatchingAsync(document, ScriptFetchPhase.Blocking, ct).ConfigureAwait(false);
 
-    public async Task FetchDeferredAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchMatchingAsync(document, baseUrl, ScriptFetchPhase.Deferred, ct).ConfigureAwait(false);
+    public async Task FetchDeferredAsync(Document document, CancellationToken ct)
+        => await FetchMatchingAsync(document, ScriptFetchPhase.Deferred, ct).ConfigureAwait(false);
 
     public static bool HasRunnableScripts(Document document)
     {
@@ -127,11 +127,13 @@ internal sealed class ScriptFetcher : IDisposable
 
     private async Task FetchMatchingAsync(
         Document document,
-        StarlingUrl? baseUrl,
         ScriptFetchPhase phase,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
+        // HTML "prepare the script element": a script's URL and its base URL come
+        // from the document base URL.
+        StarlingUrl baseUrl = document.BaseUrl;
 
         // Two-pass fetch so external scripts download in parallel while their
         // results stay bucketed in document order. HTML §4.12.1 constrains

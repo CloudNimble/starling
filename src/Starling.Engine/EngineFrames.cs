@@ -269,7 +269,7 @@ public sealed partial class StarlingEngine
         private sealed class LiveFrame : IDisposable
         {
             private readonly LiveFrames _owner;
-            private readonly StarlingUrl? _baseUrl;
+            private readonly StarlingUrl? _documentUrl;
             private readonly ImageFetcher _images;
             private readonly StylesheetFetcher _stylesheets;
             private readonly FontFaceRegistry _webFonts;
@@ -279,16 +279,16 @@ public sealed partial class StarlingEngine
             private int _loadedCount;
             private (int Version, int Width, int Height, DecodedImage Image)? _painted;
 
-            public LiveFrame(LiveFrames owner, Element element, Document document, StarlingUrl? baseUrl)
+            public LiveFrame(LiveFrames owner, Element element, Document document, StarlingUrl? documentUrl)
             {
                 _owner = owner;
                 Element = element;
                 Document = document;
-                _baseUrl = baseUrl;
+                _documentUrl = documentUrl;
                 var engine = owner._engine;
                 // The frame document's own fetches are made by its origin.
-                var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
-                var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, baseUrl),
+                var url = documentUrl ?? UrlParser.Parse("about:blank").Value;
+                var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, documentUrl),
                     Js.Hosting.DocumentLocalFiles.For(document) ?? new LocalFileGuard(LocalFileReads.None.Instance, engine.ReportConsoleError));
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
@@ -328,23 +328,23 @@ public sealed partial class StarlingEngine
                 {
                     async Task FetchSheetsThenFontsAsync()
                     {
-                        await _stylesheets.FetchAllAsync(Document, baseUrl: _baseUrl, ct).ConfigureAwait(false);
+                        await _stylesheets.FetchAllAsync(Document, ct).ConfigureAwait(false);
                         var outcomes = await _fontFaces
-                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), Document.Fonts.Media, _webFonts, ct)
+                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(Document, outcomes);
                     }
 
                     await Task.WhenAll(
-                        _images.FetchAllAsync(Document, baseUrl: _baseUrl, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                        _images.FetchAllAsync(Document, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                         FetchSheetsThenFontsAsync()).ConfigureAwait(false);
                     await _images
-                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, ct)
+                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _stylesheets), ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    StarlingEngineFrameLog.FrameLoadFailed(_owner._engine._log, _baseUrl?.ToString() ?? "", ex.Message);
+                    StarlingEngineFrameLog.FrameLoadFailed(_owner._engine._log, _documentUrl?.ToString() ?? "", ex.Message);
                 }
                 finally
                 {

@@ -4,7 +4,6 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using StyleSheet = Starling.Css.Parser.StyleSheet;
 using Starling.Dom;
-using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
@@ -43,10 +42,10 @@ internal sealed partial class ImageFetcher
     /// until they near the viewport; a one-shot render loads them at once.
     /// </summary>
     public LiveImages AttachLive(
-        Document document, StarlingUrl documentUrl, ImageSourceContext context,
+        Document document, ImageSourceContext context,
         Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
     {
-        _live = new LiveImages(this, document, documentUrl, context, sheets, honorLazy);
+        _live = new LiveImages(this, document, context, sheets, honorLazy);
         HtmlImageElements.Attach(document, _live.Schedule);
         foreach (var image in document.GetElementsByTagName("img"))
         {
@@ -67,7 +66,6 @@ internal sealed partial class ImageFetcher
 
         private readonly ImageFetcher _owner;
         private readonly Document _document;
-        private readonly StarlingUrl _documentUrl;
         private ImageSourceContext _context;
         private readonly Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> _sheets;
         private readonly bool _honorLazy;
@@ -82,12 +80,11 @@ internal sealed partial class ImageFetcher
         public bool IsDetached => _detached;
 
         public LiveImages(
-            ImageFetcher owner, Document document, StarlingUrl documentUrl, ImageSourceContext context,
+            ImageFetcher owner, Document document, ImageSourceContext context,
             Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
         {
             _owner = owner;
             _document = document;
-            _documentUrl = documentUrl;
             _context = context;
             _sheets = sheets;
             _honorLazy = honorLazy;
@@ -205,7 +202,7 @@ internal sealed partial class ImageFetcher
                 while (_owner._missedCssUrls.TryDequeue(out var raw))
                 {
                     bases ??= SheetBases();
-                    var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _documentUrl : _documentUrl;
+                    var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
                         _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._lifetime.Token)));
@@ -340,24 +337,7 @@ internal sealed partial class ImageFetcher
         public static bool IsNear(double top, double bottom, double viewportTop, double viewportHeight) =>
             bottom >= viewportTop - LazyMarginPx && top <= viewportTop + viewportHeight + LazyMarginPx;
 
-        private StarlingUrl? ResolveUrl(string value)
-        {
-            var baseUrl = _documentUrl;
-            foreach (var element in _document.GetElementsByTagName("base"))
-            {
-                if (element.GetAttribute("href") is { } href && !string.IsNullOrWhiteSpace(href))
-                {
-                    if (UrlParser.Parse(href, _documentUrl) is { IsOk: true } parsed && Bindings.DocumentDirectives.AllowsBase(element, parsed.Value))
-                    {
-                        baseUrl = parsed.Value;
-                    }
-
-                    break;
-                }
-            }
-
-            return UrlParser.Parse(value.Trim(), baseUrl) is { IsOk: true } url ? url.Value : null;
-        }
+        private StarlingUrl? ResolveUrl(string value) => _document.ResolveUrl(value.Trim());
 
         // HTML §4.8.4.3.5 "select an image source".
         private ImageSourceSelection? SelectSource(Element image)

@@ -108,7 +108,7 @@ internal static class FontFaceBinding
         var page = PageOf(realm);
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
-            : WebSocketBinding.BaseUrl(realm, page.Document);
+            : page.Document.BaseUrl;
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
@@ -314,7 +314,7 @@ internal static class FontFaceBinding
         }
 
         var page = PageOf(realm);
-        var baseUrl = NodeBindings.DocumentBaseUri(realm, page.Document);
+        var baseUrl = page.Document.BaseUrl.ToString();
         return FontFaceModel.Create(family, IdlMarshal.ToDomString(realm, source), init, baseUrl);
     }
 }

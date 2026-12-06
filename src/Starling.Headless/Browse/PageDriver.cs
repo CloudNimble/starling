@@ -261,7 +261,7 @@ internal sealed class PageDriver : IDisposable
             case Navigation.Link link:
                 return await FollowAsync(open, link.Href, domChanged, ct).ConfigureAwait(false);
             case Navigation.Submit submit:
-                return await SubmitAsync(submit.Form, submit.Submitter, open.Page.Url, ct).ConfigureAwait(false);
+                return await SubmitAsync(submit.Form, submit.Submitter, ct).ConfigureAwait(false);
         }
 
         if (!click.DefaultPrevented && UnsentFormProblem(activated) is { } problem)
@@ -437,7 +437,7 @@ internal sealed class PageDriver : IDisposable
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
         }
 
-        if (LinkResolver.Resolve(href, open.Page.Url) is not { } resolved)
+        if (open.Page.Document.ResolveUrl(href)?.ToString() is not { } resolved)
         {
             return new DriveResult.Failed($"Cannot resolve link \"{href}\".");
         }
@@ -477,8 +477,8 @@ internal sealed class PageDriver : IDisposable
             ct);
     }
 
-    private async Task<DriveResult> SubmitAsync(Element form, Element submitter, string documentUrl, CancellationToken ct) =>
-        FormSubmission.Build(form, submitter, documentUrl) switch
+    private async Task<DriveResult> SubmitAsync(Element form, Element submitter, CancellationToken ct) =>
+        FormSubmission.Build(form, submitter) switch
         {
             FormSubmission.Navigate navigate => await NavigateAsync(navigate.Url, ct).ConfigureAwait(false),
             FormSubmission.Post post => await PostAsync(post.Url, post.Body, ct).ConfigureAwait(false),

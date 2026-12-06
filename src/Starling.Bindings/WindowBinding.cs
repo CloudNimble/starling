@@ -80,6 +80,10 @@ public static class WindowBinding
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
         var address = Hosting.DocumentAddress.Attach(document, state.History);
+        document.BaseUrlCheck = DocumentDirectives.AllowsBase;
+        document.SetUrlSource(() =>
+            (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
+            ?? AboutBlankUrl);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -419,6 +423,7 @@ public static class WindowBinding
 
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
+            () => (JsVm.RunningRealm is { } running && RealmToDocument.TryGetValue(running, out var entry) ? entry : doc).BaseUrl,
             // Only script of the window's own origin reaches this Location: other origins get a CrossOriginLocation.
             (url, replace) =>
             {
@@ -476,7 +481,13 @@ public static class WindowBinding
 
     /// <summary>Gives a document made by DOMParser its URL. The document stays
     /// without a browsing context.</summary>
-    internal static void SetParsedDocumentUrl(Document doc, string url) => ParsedDocumentUrls.AddOrUpdate(doc, url);
+    internal static void SetParsedDocumentUrl(Document doc, string url)
+    {
+        ParsedDocumentUrls.AddOrUpdate(doc, url);
+        doc.SetUrl(global::Starling.Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlankUrl, aboutBaseUrl: null);
+    }
+
+    private static readonly global::Starling.Url.Url AboutBlankUrl = global::Starling.Url.UrlParser.Parse("about:blank").Value;
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
     private static readonly ConditionalWeakTable<JsRealm, Func<JsValue>> TopResolvers = new();
@@ -571,12 +582,6 @@ public static class WindowBinding
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
         ActiveRealms.TryGetValue(doc, out var active) && ReferenceEquals(active, realm);
-
-    /// <summary>Get the document's base URL (without falling back to
-    /// about:blank). Returns null when the document was installed without one;
-    /// the fetch binding uses this for relative-URL resolution.</summary>
-    public static string? UrlForDocumentOrNull(Document doc)
-        => Hosting.DocumentAddress.For(doc)?.InitialUrl;
 
     // Web IDL §3.7.3 and §3.7.4: Window.prototype inherits from the named properties
     // object, which inherits from EventTarget.prototype and has no interface object.

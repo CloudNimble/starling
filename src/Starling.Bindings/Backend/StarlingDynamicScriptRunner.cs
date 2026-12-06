@@ -7,8 +7,6 @@ using Starling.Js.Bytecode;
 using Starling.Js.Hosting;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
-using Starling.Url;
-using StarlingUrl = global::Starling.Url.Url;
 using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
@@ -33,26 +31,24 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _log;
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
-    private readonly StarlingUrl _baseUrl;
     private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<Net.Csp.CspList> _documentCsp;
     private readonly Func<Net.LocalFileGuard> _localFiles;
-    private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
+    private readonly Func<ModuleScriptBody, Element, CancellationToken, Task> _runModule;
 
     private readonly Queue<Element> _pending = new();
 
     public StarlingDynamicScriptRunner(
-        ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
+        ILoggerFactory loggerFactory, JsRuntime runtime,
         ScriptFetcherDelegate fetch,
         Func<Net.Csp.CspList> documentCsp,
         Func<Net.LocalFileGuard> localFiles,
-        Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
+        Func<ModuleScriptBody, Element, CancellationToken, Task> runModule)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingDynamicScriptRunner>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
         _runtime = runtime;
-        _baseUrl = baseUrl;
         _fetch = fetch;
         _documentCsp = documentCsp;
         _localFiles = localFiles;
@@ -128,7 +124,7 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        var absolute = ResolveAbsolute(src, _baseUrl);
+        var absolute = script.OwnerDocument?.ResolveUrl(src);
         if (absolute is null)
         {
             StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
@@ -219,15 +215,15 @@ internal sealed class StarlingDynamicScriptRunner
         if (src is null)
         {
             var inline = script.TextContent;
-            if (!string.IsNullOrWhiteSpace(inline))
+            if (!string.IsNullOrWhiteSpace(inline) && script.OwnerDocument is { } document)
             {
-                await RunModuleEntryAsync(_baseUrl, inline, script, "<inserted inline module>", ct).ConfigureAwait(false);
+                await RunModuleEntryAsync(new ModuleScriptBody.Inline(document.BaseUrl, inline), script, "<inserted inline module>", ct).ConfigureAwait(false);
             }
 
             return;
         }
 
-        var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
+        var absolute = string.IsNullOrEmpty(src) ? null : script.OwnerDocument?.ResolveUrl(src);
         if (absolute is null)
         {
             StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
@@ -260,14 +256,14 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        await RunModuleEntryAsync(absolute, source.Text, script, absolute.ToString(), ct).ConfigureAwait(false);
+        await RunModuleEntryAsync(new ModuleScriptBody.External(absolute, source.Text), script, absolute.ToString(), ct).ConfigureAwait(false);
     }
 
-    private async Task RunModuleEntryAsync(StarlingUrl url, string source, Element script, string label, CancellationToken ct)
+    private async Task RunModuleEntryAsync(ModuleScriptBody body, Element script, string label, CancellationToken ct)
     {
         try
         {
-            await _runModule(url, source, script, ct).ConfigureAwait(false);
+            await _runModule(body, script, ct).ConfigureAwait(false);
         }
         catch (ScriptThrow ex)
         {
@@ -297,13 +293,6 @@ internal sealed class StarlingDynamicScriptRunner
 
     private Net.Csp.CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _documentCsp();
 
-    private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)
-    {
-        var parsed = baseUrl is null
-            ? UrlParser.Parse(href)
-            : UrlParser.Parse(href, baseUrl);
-        return parsed.IsOk ? parsed.Value : null;
-    }
 }
 
 internal static partial class StarlingDynamicScriptRunnerLog

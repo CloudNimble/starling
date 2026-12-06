@@ -213,7 +213,7 @@ public static class WorkerBinding
         var nameValue = IdlMarshal.DictionaryMember(realm, options, "name");
         var name = nameValue.IsUndefined ? "" : IdlMarshal.ToDomString(realm, nameValue);
 
-        var baseUrl = WebSocketBinding.BaseUrl(realm, page.Document);
+        var baseUrl = page.Document.BaseUrl;
         var parsed = baseUrl is null ? UrlParser.Parse(text) : UrlParser.Parse(text, baseUrl);
         if (parsed.IsErr)
         {
