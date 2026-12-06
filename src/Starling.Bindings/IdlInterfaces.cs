@@ -49,6 +49,16 @@ internal static class IdlInterfaces
     /// realm. Returns false when it ran before, so the installer does nothing.</summary>
     public static bool TryBeginGroup(JsRealm realm, string group) => State(realm).Groups.Add(group);
 
+    /// <summary>Web IDL §3.7.3: an interface prototype object's <c>@@toStringTag</c>
+    /// is the interface's identifier, which Object.prototype.toString reports as the
+    /// class string of every object that implements it.</summary>
+    public static void DefineClassString(JsObject prototype, string name)
+    {
+        ArgumentNullException.ThrowIfNull(prototype);
+        prototype.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String(name), writable: false, enumerable: false, configurable: true));
+    }
+
     /// <summary>Defines an interface that script cannot construct, and returns
     /// its prototype. <paramref name="parent"/> is null for an interface that
     /// inherits from no other; otherwise that interface is already defined.</summary>
@@ -126,8 +136,7 @@ internal static class IdlInterfaces
             PropertyDescriptor.Data(JsValue.Object(prototype), writable: false, enumerable: false, configurable: false));
         prototype.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(interfaceObject), writable: true, enumerable: false, configurable: true));
-        prototype.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String(name), writable: false, enumerable: false, configurable: true));
+        DefineClassString(prototype, name);
         realm.GlobalObject.DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.Object(interfaceObject), writable: true, enumerable: false, configurable: true));
         state.ByName.Add(name, (interfaceObject, prototype));

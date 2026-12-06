@@ -151,7 +151,9 @@ public static partial class IFrameBinding
         var context = new BrowsingContext(new FrameContext(element, DocumentSandboxing.CreationFlags(element)));
         if (element.OwnerDocument is { } owner)
         {
-            owner.FrameElementRemoved ??= FrameRemoved;
+            // Once per document, however many of its frames get a navigable.
+            owner.FrameElementRemoved -= FrameRemoved;
+            owner.FrameElementRemoved += FrameRemoved;
             // HTML "create a new child navigable": the initial about:blank document
             // takes the origin of the document that contains the frame.
         }
