@@ -70,7 +70,7 @@ public static class DomWrappers
         var proto = node switch
         {
             Document { IsHtml: false } => realm.XmlDocumentPrototype ?? realm.DocumentPrototype ?? realm.ObjectPrototype,
-            Document => realm.DocumentPrototype ?? realm.ObjectPrototype,
+            Document => realm.HtmlDocumentPrototype ?? realm.DocumentPrototype ?? realm.ObjectPrototype,
             Element el => SelectElementPrototype(realm, el),
             AttrNode => realm.AttrPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             CData => NodeBindings.CDataSectionPrototypeFor(realm) ?? realm.TextPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
