@@ -15,7 +15,10 @@ public sealed partial class PageSession
     private LayoutInputs? _styledInputs;
 
     // The selection and DOM state the caret blink restarted at, and when.
-    private (SelectionInputs Selection, int DomVersion, long StartMs)? _caretBlink;
+    private (EditingSelection Selection, int DomVersion, long StartMs)? _caretBlink;
+
+    // The horizontal scroll of the focused text control's value, kept between frames.
+    private (Element Control, double ScrollX)? _controlScroll;
 
     // [Spec] HTML leaves caret blinking to the user agent; Chrome and Firefox show and hide it every 500 ms.
     private const long CaretBlinkMs = 500;
@@ -63,22 +66,37 @@ public sealed partial class PageSession
     {
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
+        var editing = ResolveEditingPaint(page);
         var frame = _painter.PaintCpuViewport(page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
             (float)_options.DeviceScaleFactor, page.Images, page.WebFonts, page.ScrollState,
             _hoverPaintStyles.Count == 0 ? null : HoverPaintStyle,
-            EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, CaretPhase(page) == true));
+            editing);
         _renderedInputs = CurrentFrameInputs();
         return frame;
     }
+
+    private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)
+    {
+        var focused = page.Document.FocusedElement;
+        var previousScroll = _controlScroll is { } kept && ReferenceEquals(kept.Control, focused) ? kept.ScrollX : 0;
+        var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, CaretPhase(page) == true, previousScroll);
+        _controlScroll = focused is not null && editing?.ControlScroll is { } scroll ? (focused, scroll.ScrollX) : null;
+        return editing;
+    }
+
+    /// <summary>The focused text control's value scroll for hit testing, or 0.</summary>
+    private double ControlScrollX(Element control)
+        => _controlScroll is { } kept && ReferenceEquals(kept.Control, control) ? kept.ScrollX : 0;
 
     /// <summary>Whether the caret blink shows the caret now, or null when no caret can show. The
     /// blink restarts with the caret shown whenever the selection or the document changes.</summary>
     private bool? CaretPhase(LaidOutPage page)
     {
         var document = page.Document;
-        var selection = SelectionInputs.Of(document.Selection);
-        if (!selection.Collapsed || EditingHost.ForInput(document) is null || document.Editor.IsComposing)
+        var selection = EditingSelection.Of(document);
+        if (!selection.Collapsed || document.Editor.IsComposing
+            || (EditingHost.ForInput(document) is null && selection.Control is null))
         {
             _caretBlink = null;
             return null;
@@ -105,7 +123,7 @@ public sealed partial class PageSession
             ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
-                Editing = new EditingInputs(SelectionInputs.Of(page.Document.Selection), page.Document.Editor.CompositionRange is { } composition
+                Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page)),
             }
             : null;
@@ -150,7 +168,18 @@ public sealed partial class PageSession
     }
 
     // The caret phase is null without a caret, so time alone invalidates a frame only while a caret shows.
-    private readonly record struct EditingInputs(SelectionInputs Selection, (int Start, int End)? Composition, bool? CaretShown);
+    private readonly record struct EditingInputs(EditingSelection Selection, (int Start, int End)? Composition, bool? CaretShown);
+
+    /// <summary>The document selection and, while a text control has focus, the control's own selection.</summary>
+    private readonly record struct EditingSelection(SelectionInputs Document, Element? Control, int ControlStart, int ControlEnd)
+    {
+        public bool Collapsed => Control is null ? Document.Collapsed : ControlStart == ControlEnd;
+
+        public static EditingSelection Of(Document document)
+            => document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+                ? new EditingSelection(SelectionInputs.Of(document.Selection), focused, focused.SelectionStart, focused.SelectionEnd)
+                : new EditingSelection(SelectionInputs.Of(document.Selection), null, 0, 0);
+    }
 
     // Live range edits move the selection without a selection method, so the boundaries are compared too.
     private readonly record struct SelectionInputs(int Version, Node? Start, int StartOffset, Node? End, int EndOffset)

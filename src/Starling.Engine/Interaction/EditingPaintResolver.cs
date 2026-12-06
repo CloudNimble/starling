@@ -28,52 +28,109 @@ internal sealed class EditingPaintResolver
         _style = style;
     }
 
-    /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.</summary>
-    public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, bool caretVisible)
+    /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.
+    /// <paramref name="controlScrollX"/> is the focused text control's scroll from the last frame.</summary>
+    public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, bool caretVisible, double controlScrollX)
     {
-        var selection = document.Selection;
-        if (selection.RangeCount == 0)
-        {
-            return null;
-        }
-
-        var range = selection.GetRangeAt(0);
-        var composition = document.Editor.CompositionRange;
-        var host = range.Collapsed && caretVisible && composition is null ? EditingHost.ForInput(document) : null;
-        if (range.Collapsed && host is null && composition is null)
-        {
-            return null;
-        }
-
-        var geometry = new CaretGeometry(root);
         var resolver = new EditingPaintResolver(style);
         var text = new Dictionary<TextBox, IReadOnlyList<TextMark>>(ReferenceEqualityComparer.Instance);
         var replaced = new Dictionary<Box, SelectionStyle>(ReferenceEqualityComparer.Instance);
-        if (!range.Collapsed)
-        {
-            resolver.MarkSelection(geometry, range, text);
-            resolver.MarkReplaced(root, range, replaced);
-        }
-
-        if (composition is not null)
-        {
-            MarkComposition(geometry, composition, text);
-        }
-
         CaretPaint? caret = null;
-        if (host is not null && selection.FocusNode is { } focus
-            && geometry.Locate(new DomPoint(focus, selection.FocusOffset), document.Editor.FocusAffinity) is { } located)
+        ControlTextScroll? scroll = null;
+
+        var selection = document.Selection;
+        var range = selection.RangeCount == 0 ? null : selection.GetRangeAt(0);
+        var composition = document.Editor.CompositionRange;
+        var host = range is { Collapsed: true } && caretVisible && composition is null ? EditingHost.ForInput(document) : null;
+        if ((range is { Collapsed: false } || host is not null || composition is not null))
         {
-            var rect = located.Rect;
-            caret = new CaretPaint(located.Owner,
-                new PaintRect(rect.X - located.OwnerX, rect.Y - located.OwnerY, CaretWidth, rect.Height),
-                CaretColor(located.Owner.Style));
+            var geometry = new CaretGeometry(root);
+            if (range is { Collapsed: false })
+            {
+                resolver.MarkSelection(geometry, range, text);
+                resolver.MarkReplaced(root, range, replaced);
+            }
+
+            if (composition is not null)
+            {
+                MarkComposition(geometry, composition, text);
+            }
+
+            if (host is not null && selection.FocusNode is { } focus
+                && geometry.Locate(new DomPoint(focus, selection.FocusOffset), document.Editor.FocusAffinity) is { } located)
+            {
+                var rect = located.Rect;
+                caret = new CaretPaint(located.Owner,
+                    new PaintRect(rect.X - located.OwnerX, rect.Y - located.OwnerY, CaretWidth, rect.Height),
+                    CaretColor(located.Owner.Style));
+            }
         }
 
-        return text.Count == 0 && replaced.Count == 0 && caret is null
+        if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+            && CaretGeometry.FindControl(root, focused) is { } control)
+        {
+            resolver.MarkControl(focused, control, caretVisible, controlScrollX, text, ref caret, ref scroll);
+        }
+
+        return text.Count == 0 && replaced.Count == 0 && caret is null && scroll is null
             ? null
-            : new EditingPaint { Text = text, Replaced = replaced, Caret = caret };
+            : new EditingPaint { Text = text, Replaced = replaced, Caret = caret, ControlScroll = scroll };
     }
+
+    /// <summary>The selection or caret of a focused text control. Its text scrolls so the
+    /// selection's focus stays inside the content box, as in Chrome and Firefox.</summary>
+    private void MarkControl(Element element, CaretGeometry.ControlText control, bool caretVisible, double previousScrollX,
+        Dictionary<TextBox, IReadOnlyList<TextMark>> marks, ref CaretPaint? caret, ref ControlTextScroll? scroll)
+    {
+        var start = element.SelectionStart;
+        var end = element.SelectionEnd;
+        if (control.PlacedValue(0) is not { } value || control.Value is not { } run)
+        {
+            if (caretVisible && start == end)
+            {
+                var left = control.Control.Border.Left + control.Control.Padding.Left;
+                var top = control.Control.Border.Top + control.Control.Padding.Top;
+                caret = new CaretPaint(control.Control, new PaintRect(left, top, CaretWidth, control.ContentHeight), CaretColor(control.Control.Style));
+            }
+
+            return;
+        }
+
+        var fragment = run.Box.Fragments[0];
+        var focusOffset = string.Equals(element.SelectionDirection, "backward", StringComparison.Ordinal) ? start : end;
+        var focusX = XAt(value, focusOffset);
+        var width = control.ContentWidth;
+        var scrollX = previousScrollX;
+        if (focusX - scrollX < 0)
+        {
+            scrollX = focusX;
+        }
+        else if (focusX + CaretWidth - scrollX > width)
+        {
+            scrollX = focusX + CaretWidth - width;
+        }
+
+        scrollX = Math.Clamp(scrollX, 0, Math.Max(0, value.Width + CaretWidth - width));
+        scroll = new ControlTextScroll(run.Box, scrollX,
+            new PaintRect(control.ContentLeft - run.OriginX, control.ContentTop - run.OriginY, width, control.ContentHeight));
+
+        if (start < end)
+        {
+            var left = XAt(value, start);
+            var right = XAt(value, end);
+            if (right > left)
+            {
+                Add(marks, run, new TextMark.Selected(0, left, right, StyleFor(element)));
+            }
+        }
+        else if (caretVisible)
+        {
+            caret = new CaretPaint(run.Box, new PaintRect(fragment.X + focusX, fragment.Y, CaretWidth, fragment.Height), CaretColor(run.Box.Style));
+        }
+    }
+
+    private static double XAt(BoxHitTester.PlacedFragment value, int offset)
+        => SelectionModel.XAt(value, Math.Clamp(offset, 0, value.Text.Length));
 
     /// <summary>[Spec] CSS UI 4 §6.2: <c>caret-color: auto</c> is <c>currentcolor</c>.</summary>
     private static CssColor CaretColor(ComputedStyle? style)

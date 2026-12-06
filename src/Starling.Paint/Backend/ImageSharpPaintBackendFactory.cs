@@ -16,8 +16,8 @@ internal sealed class ImageSharpPaintBackendFactory : IPaintBackendFactory
     public PaintBackendKind Kind
         => _useWebGpu ? PaintBackendKind.ImageSharpWebGpu : PaintBackendKind.ImageSharp;
 
-    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts)
-        => new ImageSharpBackend(fonts, webFonts, useWebGpu: _useWebGpu);
+    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, BackgroundTileCache backgroundTiles)
+        => new ImageSharpBackend(fonts, webFonts, useWebGpu: _useWebGpu) { BackgroundTiles = backgroundTiles };
 
     public ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)
         => new ImageSharpTextMeasurer(fonts, webFonts);
