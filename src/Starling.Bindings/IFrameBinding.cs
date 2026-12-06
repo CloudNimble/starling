@@ -949,13 +949,11 @@ public static partial class IFrameBinding
         return null;
     }
 
-    /// <summary>HTML §iframe — synchronously load a parser-inserted iframe's
-    /// <c>src</c> during the parent's load lifecycle (DOMContentLoaded). Unlike
-    /// <see cref="OnSrcSet"/> (which fetches off-thread for a script-driven src
-    /// write), this fetches + parses inline so <c>contentDocument</c> is ready
-    /// before the parent's <c>load</c> event, which conformance tests wait on.
-    /// The subframe fetch is same-origin/localhost and small, matching the
-    /// already-synchronous external-script fetch in <see cref="ExecuteFrameScripts"/>.</summary>
+    /// <summary>HTML "process the iframe attributes" for a frame the parser inserted,
+    /// once the parent has fired <c>DOMContentLoaded</c>. The load runs like a src
+    /// change: the fetch runs off the page thread and its completion is a task on
+    /// the page's event loop. The parent's settle phase waits for it, so the frame
+    /// fires <c>load</c> before the parent does. The load ends with the page.</summary>
     public static void LoadSubframeNow(JsRealm parentRealm, Element frame)
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
@@ -983,80 +981,9 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
-        if (!MayEmbed(parentRealm, frame, resolved))
-        {
-            IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-            ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
-            FireLoad(parentRealm, frame);
-            return;
-        }
-
-        if (!MayLoad(frame, resolved))
-        {
-            ShowRefusal(frame, sandboxingFlags);
-            return;
-        }
-
-        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
-        {
-            return;
-        }
-
-        var ctx = EnsureContext(frame);
-        var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
-        var aborted = false;
-        var settled = false;
-        // The frame's module scripts can finish its load from a later task.
-        void Loaded()
-        {
-            if (settled)
-            {
-                return;
-            }
-
-            settled = true;
-            EndFrameFetch(frame, fetch);
-            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
-            if (!aborted)
-            {
-                FireLoad(parentRealm, frame);
-            }
-        }
-
-        try
-        {
-            Result<DocumentBody, string> fetched;
-            try
-            {
-                using var deadline = BlockingDeadline(fetch.Token);
-                var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
-                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, blob, frame, deadline.Token).GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException ex)
-            {
-                aborted = fetch.IsCancellationRequested;
-                fetched = Result<DocumentBody, string>.Err(ex.Message);
-            }
-
-            session?.EndFrameLoad();
-            session = null;
-            if (aborted)
-            {
-                Loaded();
-            }
-            else
-            {
-                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, fetch.Token, Loaded);
-            }
-        }
-        catch (Exception ex)
-        {
-            IFrameBindingLog.SubframeSyncLoadFailed(parentEnv.Log, ex, resolved);
-            session?.EndFrameLoad();
-            Loaded();
-        }
+        // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
+        var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, () => RetryLoad(parentRealm, frame, src));
     }
 
     /// <summary>HTML iframe attribute change steps for <c>srcdoc</c>: the frame shows
@@ -1334,9 +1261,6 @@ internal static partial class IFrameBindingLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "subframe script error in {Label}")]
     public static partial void SubframeScriptError(ILogger logger, Exception ex, string label);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "subframe sync load failed: {Url}")]
-    public static partial void SubframeSyncLoadFailed(ILogger logger, Exception ex, string url);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "X-Frame-Options refused framing {Url}")]
     public static partial void SubframeRefused(ILogger logger, string url);

@@ -1786,6 +1786,11 @@ public sealed partial class StarlingEngine
         // `load`, so this loop is what lets bundle #2..N run after #1.
         var clock = new SettleClock(s.Session.ClockMilliseconds);
         await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
+
+        // Parser-inserted frames load on the event loop during the pump, so their
+        // documents' style sheets, fonts and images load here, before load.
+        await s.Images.WhenFetchesSettle().WaitAsync(ct).ConfigureAwait(false);
+        await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
         var tPump1 = sw.ElapsedMilliseconds;
 
         // load event after subresources have settled, then one more drain pass
