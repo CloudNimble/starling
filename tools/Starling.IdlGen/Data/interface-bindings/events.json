@@ -49,7 +49,7 @@
     "WheelEvent.constructor",
     "KeyboardEvent.constructor", "KeyboardEvent.initKeyboardEvent",
     "InputEvent.constructor", "FocusEvent.constructor",
-    "CompositionEvent.constructor", "CompositionEvent.initCompositionEvent",
+    "CompositionEvent.constructor", "CompositionEvent.initCompositionEvent", "InputEvent.getTargetRanges",
     "Touch.constructor", "TouchEvent.constructor",
     "PopStateEvent.constructor", "PopStateEvent.state",
     "HashChangeEvent.constructor", "PageTransitionEvent.constructor",
@@ -60,5 +60,5 @@
     "StorageEvent.constructor", "TextEvent.initTextEvent",
     "SecurityPolicyViolationEvent.constructor", "SecurityPolicyViolationEvent.disposition"
   ],
-  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY"]
+  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY", "InputEvent.dataTransfer"]
 }

@@ -205,6 +205,13 @@ public class InputEvent : UiEvent
     public string? Data { get; init; }
     public bool IsComposing { get; init; }
     public string InputType { get; init; } = string.Empty;
+
+    /// <summary>Input Events §3.1: the ranges the default action will change. Empty for
+    /// <c>input</c> events and for <c>beforeinput</c> events that change no range.</summary>
+    public IReadOnlyList<StaticRange> TargetRanges { get; init; } = [];
+
+    /// <summary>Input Events §3.1 <c>getTargetRanges()</c>.</summary>
+    public IReadOnlyList<StaticRange> GetTargetRanges() => TargetRanges;
 }
 
 /// <summary>CompositionEvent — [UI Events §3.9](https://w3c.github.io/uievents/#interface-compositionevent).</summary>

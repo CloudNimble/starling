@@ -9,8 +9,8 @@ namespace Starling.Dom;
 public static class HtmlFocus
 {
     /// <summary>True for an element the user or script can focus: not inert,
-    /// not actually disabled, and focusable by default or given a valid
-    /// <c>tabindex</c>.</summary>
+    /// not actually disabled, and focusable by default, an editing host or given
+    /// a valid <c>tabindex</c>.</summary>
     public static bool IsFocusable(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -21,7 +21,7 @@ public static class HtmlFocus
             return false;
         }
 
-        return HasValidTabIndex(element) || element.LocalName switch
+        return HasValidTabIndex(element) || Editing.EditingHost.IsEditingHost(element) || element.LocalName switch
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,

@@ -23,6 +23,16 @@ internal static partial class SelectionBindings
     private static partial JsValue WindowGetSelection(JsRealm realm) =>
         IdlInterfaces.Wrap(realm, WindowBinding.AssociatedDocument(realm).Selection);
 
+    // Line moves need caret geometry, which only the realm's layout host has.
+    private static partial JsValue SelectionModify(JsRealm realm, DomSelection self, JsObject wrapper, string? alter, string? direction, string? granularity)
+    {
+        var layout = ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document)
+            ? WindowBinding.LayoutHostForRealm(realm)?.CaretLayout
+            : null;
+        self.Modify(alter, direction, granularity, layout);
+        return JsValue.Undefined;
+    }
+
     // GetComposedRangesOptions holds ShadowRoot objects, which Starling does not
     // have. The result is always empty.
     private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args) =>
