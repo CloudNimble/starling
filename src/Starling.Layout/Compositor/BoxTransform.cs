@@ -131,9 +131,10 @@ public static class BoxTransform
     /// <summary>
     /// CSS Transforms 2 §6.1: the used value of <c>transform-style</c> is
     /// preserve-3d only when no grouping property forces the box flat. The
-    /// grouping properties are overflow other than visible or clip, opacity
+    /// grouping properties are overflow other than visible, opacity
     /// below 1, filter, clip-path, mask-image, isolation: isolate,
-    /// mix-blend-mode other than normal, and paint containment.
+    /// mix-blend-mode other than normal, and paint containment, including
+    /// the containment <c>content-visibility</c> applies.
     /// </summary>
     public static bool UsesPreserveThreeD(ComputedStyle style)
     {
@@ -201,8 +202,8 @@ public static class BoxTransform
     }
 
     private static bool HasGroupingProperty(ComputedStyle style)
-        => !IsVisibleOrClip(style.Get(PropertyId.OverflowX))
-            || !IsVisibleOrClip(style.Get(PropertyId.OverflowY))
+        => !IsVisible(style.Get(PropertyId.OverflowX))
+            || !IsVisible(style.Get(PropertyId.OverflowY))
             || style.Get(PropertyId.Opacity) switch
             {
                 CssNumber number => number.Value < 1,
@@ -214,10 +215,11 @@ public static class BoxTransform
             || style.Get(PropertyId.MaskImage) is not (null or CssKeyword { Name: "none" })
             || style.Get(PropertyId.Isolation) is CssKeyword { Name: "isolate" }
             || style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: not "normal" }
-            || ContainsPaint(style.Get(PropertyId.Contain));
+            || ContainsPaint(style.Get(PropertyId.Contain))
+            || style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" };
 
-    private static bool IsVisibleOrClip(CssValue? value)
-        => value is null or CssKeyword { Name: "visible" or "clip" };
+    private static bool IsVisible(CssValue? value)
+        => value is null or CssKeyword { Name: "visible" };
 
     private static bool ContainsPaint(CssValue? value) => value switch
     {

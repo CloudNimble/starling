@@ -170,7 +170,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
-        _moduleHost = new StarlingModuleHost(_baseUrl,
+        _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
             (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
@@ -188,7 +188,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // the NodeConnected hook so the hook can route script-inserted async /
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
-            _loggerFactory, _runtime, _baseUrl,
+            _loggerFactory, _runtime,
             (url, cors, metadata, csp, referrerPolicy, localFiles, token) => _fetcher(url, cors, metadata, csp, referrerPolicy, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -616,13 +616,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
+    public async Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
-        if (StartModuleScript(element, EntryOf(url, source)) is not { } pending)
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
             return;
         }
@@ -642,9 +641,9 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     /// <summary>Runs a module script before returning, waiting on this thread
     /// for its graph. For a host that cannot return to the event loop first.</summary>
-    internal void RunModuleScriptNow(StarlingUrl url, string source, Element element)
+    internal void RunModuleScriptNow(ModuleScriptBody body, Element element)
     {
-        if (StartModuleScript(element, EntryOf(url, source)) is not { } pending)
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
             return;
         }
@@ -653,11 +652,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         pending.Run();
     }
 
-    // An inline module comes with the document base URL as its URL.
-    private ModuleEntry EntryOf(StarlingUrl url, string source) =>
-        string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal)
-            ? new ModuleEntry.Inline(source)
-            : new ModuleEntry.External(url, Task.FromResult<string?>(source));
+    private static ModuleEntry EntryOf(ModuleScriptBody body) => body switch
+    {
+        ModuleScriptBody.Inline inline => new ModuleEntry.Inline(inline.BaseUrl, inline.Source),
+        ModuleScriptBody.External external => new ModuleEntry.External(external.Url, Task.FromResult<string?>(external.Source)),
+        _ => throw new System.Diagnostics.UnreachableException(),
+    };
 
     /// <summary>HTML "fetch an inline module script graph" or "fetch an
     /// external module script graph" for <paramref name="element"/>. Returns
@@ -679,7 +679,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                     return null;
                 }
 
-                key = _moduleHost.RegisterInlineModule(prepared);
+                key = _moduleHost.RegisterInlineModule(prepared, inline.BaseUrl);
                 break;
             case ModuleEntry.External external:
                 key = external.Url.ToString();
@@ -1477,6 +1477,9 @@ public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) :
 
     public PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct)
         => new StarlingPreparedClassicScript(BackgroundCompile.Script(sourceCache, source, label, ct), label);
+
+    public void PrepareModuleScript(string source, CancellationToken ct)
+        => BackgroundCompile.ParseModule(sourceCache, source, ct);
 }
 
 /// <summary>A classic script with its <see cref="PendingCompile{T}"/>.</summary>

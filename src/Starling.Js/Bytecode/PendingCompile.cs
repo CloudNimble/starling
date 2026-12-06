@@ -50,6 +50,40 @@ public static class BackgroundCompile
         return Start(new PendingCompile<ModuleCompilation>(source, () => JsCompiler.CompileModule(cache.ParseModule(source), url), cancellationToken));
     }
 
+    /// <summary>Starts parsing <paramref name="source"/> as a module into
+    /// <paramref name="cache"/>, for a module whose text arrives before its
+    /// loader asks for it. The loader's parse then finds the tree, or waits
+    /// for this parse.</summary>
+    /// <param name="cache">The cache that keeps the tree.</param>
+    /// <param name="source">The module text.</param>
+    /// <param name="cancellationToken">Stops the parse if it has not started.</param>
+    public static void ParseModule(ParsedSourceCache cache, string source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Length < MinBackgroundLength)
+        {
+            return;
+        }
+
+        CompileThreads.Queue(() =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                cache.ParseModule(source);
+            }
+            catch (JsParseException)
+            {
+                // The loader parses again and reports the error where the module runs.
+            }
+        });
+    }
+
     private static PendingCompile<T> Start<T>(PendingCompile<T> pending)
         where T : class
     {
@@ -78,7 +112,10 @@ public static class BackgroundCompile
         public static void Queue(Action work)
         {
             s_work.Add(work);
-            if (Volatile.Read(ref s_idle) > 0)
+
+            // Idle threads take queued work one item each, so a burst needs as
+            // many threads as items, up to the limit.
+            if (s_work.Count <= Volatile.Read(ref s_idle))
             {
                 return;
             }
@@ -123,8 +160,15 @@ public sealed class PendingCompile<T>
     {
         Unset = 0,
         Queued,
+
+        /// <summary>A compile thread is compiling.</summary>
         Running,
+
+        /// <summary>The compile thread finished and holds the result.</summary>
         Done,
+
+        /// <summary>A caller of <see cref="Take"/> has the result or is compiling it.</summary>
+        Taken,
     }
 
     private readonly Func<T> _compile;
@@ -149,15 +193,21 @@ public sealed class PendingCompile<T>
     /// this thread compiles; if it is compiling, this thread waits for it.
     /// Call it once: the result belongs to one runtime.</summary>
     /// <exception cref="JsParseException">The source does not parse or compile.</exception>
+    /// <exception cref="InvalidOperationException">The result was taken before.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled
     /// before the compile started.</exception>
     public T Take()
     {
         lock (_gate)
         {
+            if (_state == State.Taken)
+            {
+                throw new InvalidOperationException("The compiled code was taken before.");
+            }
+
             if (_state == State.Queued)
             {
-                _state = State.Running;
+                _state = State.Taken;
             }
             else
             {
@@ -168,11 +218,9 @@ public sealed class PendingCompile<T>
 
                 var result = _result;
                 var error = _error;
-
-                // The runtime owns the result now. A second call compiles again.
                 _result = null;
                 _error = null;
-                _state = State.Running;
+                _state = State.Taken;
 
                 // The background thread's stack is not this thread's. Deep
                 // nesting decides on the stack of the thread that runs it.

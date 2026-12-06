@@ -27,12 +27,13 @@ internal abstract record FormSubmission
     /// <summary>
     /// Builds the submission of <paramref name="form"/> by <paramref name="submitter"/>.
     /// The submitter's <c>formaction</c>, <c>formmethod</c> and <c>formenctype</c>
-    /// override the form's attributes.
+    /// override the form's attributes. An empty action is the form document's URL;
+    /// any other action resolves against the submitter's document base URL.
     /// </summary>
-    public static FormSubmission Build(Element form, Element submitter, string documentUrl)
+    public static FormSubmission Build(Element form, Element submitter)
     {
         var actionText = Attribute(submitter, form, "formaction", "action");
-        var action = string.IsNullOrEmpty(actionText) ? documentUrl : LinkResolver.Resolve(actionText, documentUrl);
+        var action = string.IsNullOrEmpty(actionText) ? form.OwnerDocument?.Url.ToString() : submitter.OwnerDocument?.ResolveUrl(actionText)?.ToString();
         if (action is null || !Uri.TryCreate(action, UriKind.Absolute, out var actionUri))
         {
             return new Refused($"cannot resolve the form action \"{actionText}\".");

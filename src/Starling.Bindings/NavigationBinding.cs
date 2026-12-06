@@ -582,10 +582,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // A navigation this document starts from its own links, forms, refresh or navigation API has its origin as initiator.
     private Url.Origin OwnOrigin => WindowProxies.OriginOf(Realm);
 
-    public string? Resolve(string url) =>
-        UrlParser.Parse(History.Reload()) is { IsOk: true } current && UrlParser.Parse(url, current.Value) is { IsOk: true } resolved
-            ? resolved.Value.ToString()
-            : null;
+    // Links, refresh and the navigation API all parse against the document base URL.
+    public string? Resolve(string url) => Document.ResolveUrl(url)?.ToString();
 
     // ---- Entry points ------------------------------------------------------------
 
@@ -788,7 +786,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
-        if (FormNavigation.Build(form, submitter, History.Reload()) is not { } target)
+        if (FormNavigation.Build(form, submitter) is not { } target)
         {
             return false;
         }
@@ -891,23 +889,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     internal static CreatorEnvironment CreatorOf(Url.Origin origin, Document source, string sourceUrl)
     {
         var url = UrlParser.Parse(sourceUrl) is { IsOk: true } parsed ? parsed.Value : UrlParser.Parse("about:blank").Value;
-        return new CreatorEnvironment(origin, url, DocumentBaseUrl(source, url));
-    }
-
-    // HTML "document base URL": the first base element with an href, else the fallback base URL.
-    private static Url.Url DocumentBaseUrl(Document document, Url.Url documentUrl)
-    {
-        foreach (var element in document.DescendantElements())
-        {
-            if (element is { LocalName: "base" } && element.GetAttribute("href") is { } href)
-            {
-                return UrlParser.Parse(href, documentUrl) is { IsOk: true } resolved && DocumentDirectives.AllowsBase(element, resolved.Value)
-                    ? resolved.Value
-                    : WindowBinding.FallbackBaseUrl(document, documentUrl);
-            }
-        }
-
-        return WindowBinding.FallbackBaseUrl(document, documentUrl);
+        return new CreatorEnvironment(origin, url, source.BaseUrl);
     }
 
     /// <summary>HTML "shared history push/replace state steps" after the URL checks.</summary>

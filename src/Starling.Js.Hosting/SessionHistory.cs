@@ -151,14 +151,6 @@ public sealed class SessionHistory
         });
     }
 
-    /// <summary>Resolve a reference against the active entry. An empty reference keeps its URL.</summary>
-    public string ResolveUrl(string? reference)
-    {
-        var current = Reload();
-        return !string.IsNullOrEmpty(reference) && Uri.TryCreate(current, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, reference, out var target) ? target.AbsoluteUri : current;
-    }
-
     /// <summary>HTML "can have its URL rewritten" for the active entry's document.</summary>
     public bool CanRewriteUrl(string url)
     {

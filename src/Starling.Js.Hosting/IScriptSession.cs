@@ -147,13 +147,12 @@ public interface IScriptSession : IDisposable
     /// here.</summary>
     void RunClassicScript(PreparedClassicScript script, Element? element, bool mutedErrors);
 
-    /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
-    /// graph rooted at <paramref name="url"/>. Imported modules are fetched via
-    /// the session's <see cref="ScriptFetcherDelegate"/>. When a module in the
-    /// graph cannot be fetched, <paramref name="element"/> gets an
-    /// <c>error</c> event and nothing runs. An external module fires
-    /// <c>load</c> at it after evaluation.</summary>
-    Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct);
+    /// <summary>Evaluate <paramref name="body"/> as the entry of an ES module
+    /// graph. Imported modules are fetched via the session's
+    /// <see cref="ScriptFetcherDelegate"/>. When a module in the graph cannot be
+    /// fetched, <paramref name="element"/> gets an <c>error</c> event and nothing
+    /// runs. An external module fires <c>load</c> at it after evaluation.</summary>
+    Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct);
 
     /// <summary>Run, in order, the deferred classic and module scripts that
     /// <c>document.write</c> calls made by the page parser script
@@ -337,6 +336,12 @@ public interface IScriptEngineFactory
     /// <param name="ct">Stops work that has not started, such as for a
     /// navigation that ends.</param>
     PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct);
+
+    /// <summary>Starts parsing a module on a background thread, so the module
+    /// loader finds its syntax tree when the module's turn comes.</summary>
+    /// <param name="source">The module text.</param>
+    /// <param name="ct">Stops the parse if it has not started.</param>
+    void PrepareModuleScript(string source, CancellationToken ct);
 }
 
 /// <summary>
@@ -365,4 +370,15 @@ public sealed class ScriptThrow : Exception
 
     /// <summary>The JS-side stack trace, if the backend produced one.</summary>
     public string? JsStack { get; }
+}
+
+/// <summary>The entry module of a module script element.</summary>
+public abstract record ModuleScriptBody(string Source)
+{
+    /// <summary>A module fetched from <paramref name="Url"/>, which its imports resolve against.</summary>
+    public sealed record External(StarlingUrl Url, string Source) : ModuleScriptBody(Source);
+
+    /// <summary>An inline module. Its imports resolve against <paramref name="BaseUrl"/>,
+    /// the document base URL when the script element was prepared.</summary>
+    public sealed record Inline(StarlingUrl BaseUrl, string Source) : ModuleScriptBody(Source);
 }
