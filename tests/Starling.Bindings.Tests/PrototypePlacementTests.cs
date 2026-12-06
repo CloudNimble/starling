@@ -45,6 +45,25 @@ public sealed class PrototypePlacementTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#ref-for-dfn-class-string", "3.7.3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#the-document-object", "3.1.1")]
+    public void Platform_objects_report_their_class_string_in_their_own_realm_and_a_frame()
+    {
+        // HTML 3.1.1: HTMLDocument names the Document interface object, so an HTML document is a Document.
+        Results("""
+            var frame = document.body.appendChild(document.createElement('iframe'));
+            var w = frame.contentWindow;
+            var toString = Object.prototype.toString;
+            [window, w].forEach(function (win) {
+              out([String(win.document), toString.call(win), toString.call(win.document.body), String(win.document.createElement('p')),
+                toString.call(win.location), toString.call(win.document.createTextNode('t')), toString.call(new win.Event('e'))].join());
+            });
+            """).Should().Equal(
+                "[object Document],[object Window],[object HTMLBodyElement],[object HTMLParagraphElement],[object Location],[object Text],[object Event]",
+                "[object Document],[object Window],[object HTMLBodyElement],[object HTMLParagraphElement],[object Location],[object Text],[object Event]");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#interface-characterdata", "4.10")]
     public void Node_prototype_holds_only_Node_members()
     {

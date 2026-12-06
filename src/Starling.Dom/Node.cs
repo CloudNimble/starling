@@ -1093,7 +1093,7 @@ public abstract class Node : EventTarget
         // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
         // cascade with it, and a style element's sheet follows its children.
         var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleElement(this) || IsStyleElement(parent));
-        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
+        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemovedHandlers : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
         if ((OwnerDocument ?? this as Document) is { } doc)
