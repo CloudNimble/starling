@@ -322,6 +322,8 @@ internal static partial class EventsBindings
         var inputType = init.String("inputType");
         var isComposing = init.Boolean("isComposing");
         var targetRanges = init.Sequence("targetRanges", item => IdlMarshal.ToInterface<StaticRange>(realm, item, "StaticRange"));
+        var transfer = init.Get("dataTransfer");
+        var dataTransfer = transfer.IsNullish ? null : IdlMarshal.ToInterface<DataTransfer>(realm, transfer, "DataTransfer");
         return () => new InputEvent(type, eventInit)
         {
             Detail = ui.Detail,
@@ -331,6 +333,7 @@ internal static partial class EventsBindings
             InputType = inputType,
             IsComposing = isComposing,
             TargetRanges = targetRanges,
+            DataTransfer = dataTransfer,
         };
     }
 

@@ -251,6 +251,8 @@ internal static partial class EventsBindings
             JsValue.Boolean(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "isComposing").IsComposing));
         IdlInterfaces.Getter(realm, prototype, "inputType", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "inputType").InputType));
+        IdlInterfaces.Getter(realm, prototype, "dataTransfer", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "dataTransfer").DataTransfer));
         IdlInterfaces.Operation(realm, prototype, "getTargetRanges", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "getTargetRanges");
