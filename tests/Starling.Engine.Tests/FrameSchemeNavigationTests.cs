@@ -149,6 +149,36 @@ public sealed class FrameSchemeNavigationTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task Script_navigates_a_frame_through_its_location_and_its_links()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/a.html", "<a id=l href=/c.html>c</a><script>parent.postMessage('a', '*');</script>");
+        origins.OnA("/b.html", "<script>parent.postMessage('b', '*');</script>");
+        origins.OnA("/c.html", "<script>parent.postMessage('c', '*');</script>");
+        origins.OnA("/d.html", """
+            <script>
+            parent.postMessage('d', '*');
+            location.href = "data:text/html,%3Cscript%3Eparent.postMessage('data:' + self.origin, '*')%3C/script%3E";
+            </script>
+            """);
+        var parent = origins.OnA("/parent.html", Messages + """
+            <iframe id="x" src="/a.html"></iframe><iframe id="y"></iframe><iframe id="z" src="/d.html"></iframe>
+            <script>
+            addEventListener('load', function () {
+              document.getElementById('x').contentDocument.getElementById('l').click();
+              document.getElementById('y').contentWindow.location = '/b.html';
+            });
+            </script>
+            """);
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+
+        (await TitleAfterTasksAsync(session)).Should().Be("a b c d data:null");
+    }
+
+    [SpecFact]
     [Spec("url", "https://url.spec.whatwg.org/#concept-url-blob-entry", "4.4")]
     public async Task A_blob_frame_loads_its_entry_after_the_url_is_revoked()
     {
