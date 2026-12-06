@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Geometry;
 using Starling.Css.Svg;
 using Starling.Dom.Svg;
 using Starling.Js.Runtime;
@@ -6,7 +7,8 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 // The SVG members that take a DOMMatrix2DInit dictionary or a Trusted Types
-// union, which the generator converts neither of, and the style element's sheet.
+// union, which the generator converts neither of, the style element's sheet,
+// and the geometry members, which read the layout.
 internal static partial class SvgBindings
 {
     private static partial JsValue GetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper) =>
@@ -37,4 +39,50 @@ internal static partial class SvgBindings
 
     private static partial void SetSVGStyleElementDisabled(JsRealm realm, SvgStyleElement self, JsObject wrapper, JsValue value) =>
         CssomBinding.SetStyleElementDisabled(self, value);
+
+    // SVG 2 §8.10: an element that is not rendered has an empty box.
+    private static partial JsValue SVGGraphicsElementGetBBox(JsRealm realm, SvgGraphicsElement self, JsValue[] args)
+    {
+        var box = Geometry(realm, self)?.BoundingBox ?? default;
+        GeometryBindings.InstallWindow(realm);
+        return IdlInterfaces.Wrap(realm, new DomRect(box.X, box.Y, box.Width, box.Height));
+    }
+
+    private static partial JsValue SVGGraphicsElementGetCTM(JsRealm realm, SvgGraphicsElement self, JsObject wrapper) =>
+        Geometry(realm, self) is { } geometry ? WrapMatrix(realm, geometry.Ctm) : JsValue.Null;
+
+    private static partial JsValue SVGGraphicsElementGetScreenCTM(JsRealm realm, SvgGraphicsElement self, JsObject wrapper) =>
+        Geometry(realm, self) is { } geometry ? WrapMatrix(realm, geometry.ScreenCtm) : JsValue.Null;
+
+    private static partial JsValue SVGGeometryElementGetTotalLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper) =>
+        JsValue.Number((float)(Geometry(realm, self)?.TotalLength ?? 0));
+
+    private static partial JsValue SVGGeometryElementGetPointAtLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper, float distance)
+    {
+        var (x, y) = Geometry(realm, self)?.PointAtLength(distance) ?? (0, 0);
+        GeometryBindings.InstallWindow(realm);
+        return IdlInterfaces.Wrap(realm, new DomPoint(x, y, 0, 1));
+    }
+
+    private static partial JsValue SVGGeometryElementIsPointInFill(JsRealm realm, SvgGeometryElement self, JsValue[] args)
+    {
+        var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
+        return JsValue.Boolean(Geometry(realm, self)?.IsPointInFill(point.X, point.Y) == true);
+    }
+
+    private static partial JsValue SVGGeometryElementIsPointInStroke(JsRealm realm, SvgGeometryElement self, JsValue[] args)
+    {
+        var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
+        return JsValue.Boolean(Geometry(realm, self)?.IsPointInStroke(point.X, point.Y) == true);
+    }
+
+    private static ISvgGeometry? Geometry(JsRealm realm, Starling.Dom.Element element) =>
+        WindowBinding.LayoutHostForRealm(realm)?.GetSvgGeometry(element);
+
+    private static JsValue WrapMatrix(JsRealm realm, AffineMatrix m)
+    {
+        AbstractMatrix.TryFromSequence([m.A, m.B, m.C, m.D, m.E, m.F], out var matrix);
+        GeometryBindings.InstallWindow(realm);
+        return IdlInterfaces.Wrap(realm, new DomMatrix(matrix!));
+    }
 }

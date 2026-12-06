@@ -10,15 +10,21 @@ namespace Starling.Engine;
 /// <summary>A laid-out text control and its scroll offset: maps its <see cref="TextControlLines"/>
 /// between value offsets, the control's border box and the viewport. Paint, pointer input,
 /// caret movement and caret scrolling all read the control through this.</summary>
+/// <remarks>A control that is a scroll container, such as a textarea, scrolls as a box. Any other,
+/// such as a single-line input, scrolls only its text, by an offset the session keeps.</remarks>
 internal sealed class TextControlGeometry
 {
     private readonly ScrollStateStore? _scroll;
+    private readonly double _textScrollX;
 
-    private TextControlGeometry(Box box, TextControlLayout layout, ScrollStateStore? scroll)
+    private TextControlGeometry(Box box, TextControlLayout layout, ScrollStateStore? scroll, double textScrollX)
     {
         Box = box;
         Layout = layout;
         _scroll = scroll;
+        ScrollsAsBox = scroll is not null && scroll.TryGet(box.Element!, out _);
+        _textScrollX = textScrollX;
+        (RunLeft, RunTop) = RunOrigin(box, layout.Text);
     }
 
     public Box Box { get; }
@@ -29,17 +35,28 @@ internal sealed class TextControlGeometry
 
     public Element Control => Box.Element!;
 
+    /// <summary>True when the control is a scroll container; otherwise only its text scrolls.</summary>
+    public bool ScrollsAsBox { get; }
+
     /// <summary>The control's scroll offset.</summary>
-    public (double X, double Y) Scroll => _scroll?.GetOffset(Control) ?? (0, 0);
+    public (double X, double Y) Scroll => ScrollsAsBox ? _scroll!.GetOffset(Control) : (_textScrollX, 0);
 
     /// <summary>The height of the content box, the part of the lines a page of scrolling shows.</summary>
     public double VisibleHeight => Math.Max(0, Box.Frame.Height - Box.Border.Vertical - Box.Padding.Vertical);
 
+    /// <summary>The origin of the coordinates of <see cref="Lines"/>, the content box of the box that
+    /// holds the value run, relative to the control's content box.</summary>
+    public double RunLeft { get; }
+
+    /// <inheritdoc cref="RunLeft"/>
+    public double RunTop { get; }
+
     private double VisibleWidth => Math.Max(0, Box.Frame.Width - Box.Border.Horizontal - Box.Padding.Horizontal);
 
     /// <summary>The laid-out text control box of <paramref name="control"/> in the tree under
-    /// <paramref name="root"/>, or null when it has none.</summary>
-    public static TextControlGeometry? Find(Box root, Element control, ScrollStateStore? scroll)
+    /// <paramref name="root"/>, or null when it has none. <paramref name="textScrollX"/> is how far
+    /// the text of a control that does not scroll as a box is scrolled.</summary>
+    public static TextControlGeometry? Find(Box root, Element control, ScrollStateStore? scroll, double textScrollX = 0)
     {
         var pending = new Stack<Box>();
         pending.Push(root);
@@ -47,7 +64,7 @@ internal sealed class TextControlGeometry
         {
             if (ReferenceEquals(box.Element, control))
             {
-                return box.TextControl is { } layout ? new TextControlGeometry(box, layout, scroll) : null;
+                return box.TextControl is { } layout ? new TextControlGeometry(box, layout, scroll, textScrollX) : null;
             }
 
             for (var i = box.Children.Count - 1; i >= 0; i--)
@@ -65,7 +82,7 @@ internal sealed class TextControlGeometry
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (scrollX, scrollY) = Scroll;
-        return new Rect(ContentLeft + caret.X - scrollX, ContentTop + caret.Y - scrollY, width, caret.Height);
+        return new Rect(ContentLeft + RunLeft + caret.X - scrollX, ContentTop + RunTop + caret.Y - scrollY, width, caret.Height);
     }
 
     /// <summary>The caret position under the viewport point (<paramref name="x"/>,
@@ -78,17 +95,23 @@ internal sealed class TextControlGeometry
         }
 
         var (scrollX, scrollY) = Scroll;
-        return Lines.PositionAt(localX - ContentLeft + scrollX, localY - ContentTop + scrollY);
+        return Lines.PositionAt(localX - ContentLeft - RunLeft + scrollX, localY - ContentTop - RunTop + scrollY);
     }
 
     /// <summary>The scroll offset that brings the caret at <paramref name="offset"/> into the
-    /// content box with the least movement.</summary>
+    /// content box with the least movement. Text that scrolls alone also stops scrolling where
+    /// its widest line and the caret end.</summary>
     public (double X, double Y) ScrollToShow(int offset, CaretAffinity affinity, double caretWidth)
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (x, y) = Scroll;
-        y = Reveal(y, caret.Y, caret.Bottom, VisibleHeight);
-        x = Reveal(x, caret.X, caret.X + caretWidth, VisibleWidth);
+        y = Reveal(y, RunTop + caret.Y, RunTop + caret.Bottom, VisibleHeight);
+        x = Reveal(x, RunLeft + caret.X, RunLeft + caret.X + caretWidth, VisibleWidth);
+        if (!ScrollsAsBox)
+        {
+            x = Math.Min(x, Math.Max(0, RunLeft + TextRight() + caretWidth - VisibleWidth));
+        }
+
         return (x, y);
 
         static double Reveal(double position, double start, double end, double size)
@@ -102,7 +125,32 @@ internal sealed class TextControlGeometry
         }
     }
 
+    private double TextRight()
+    {
+        var right = 0d;
+        foreach (var line in Lines.Lines)
+        {
+            right = Math.Max(right, line.XOf(line.End));
+        }
+
+        return right;
+    }
+
     private double ContentLeft => Box.Border.Left + Box.Padding.Left;
 
     private double ContentTop => Box.Border.Top + Box.Padding.Top;
+
+    // A blockified control wraps its run in anonymous blocks.
+    private static (double Left, double Top) RunOrigin(Box control, TextBox run)
+    {
+        var left = 0d;
+        var top = 0d;
+        for (var box = run.Parent; box is not null && !ReferenceEquals(box, control); box = box.Parent)
+        {
+            left += box.Frame.X + box.Border.Left + box.Padding.Left;
+            top += box.Frame.Y + box.Border.Top + box.Padding.Top;
+        }
+
+        return (left, top);
+    }
 }
