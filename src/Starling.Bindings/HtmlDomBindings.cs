@@ -307,6 +307,55 @@ internal static partial class HtmlDomBindings
         return GeometryBindings.WrapRectList(realm, rects);
     }
 
+    // CSSOM View §8 getBoxQuads: one DOMQuad per box fragment, after transforms.
+    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args)
+    {
+        var edge = QuadBox.Border;
+        Node? relativeTo = null;
+        var options = IdlMarshal.Argument(args, 0);
+        if (!options.IsUndefined && !options.IsNull)
+        {
+            if (!options.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("getBoxQuads: options must be an object"));
+            }
+
+            var box = AbstractOperations.Get(realm.ActiveVm, options.AsObject, "box");
+            if (!box.IsUndefined)
+            {
+                edge = IdlMarshal.ToDomString(realm, box) switch
+                {
+                    "margin" => QuadBox.Margin,
+                    "border" => QuadBox.Border,
+                    "padding" => QuadBox.Padding,
+                    "content" => QuadBox.Content,
+                    var other => throw new JsThrow(realm.NewTypeError($"getBoxQuads: '{other}' is not a valid CSSBoxType")),
+                };
+            }
+
+            var relative = AbstractOperations.Get(realm.ActiveVm, options.AsObject, "relativeTo");
+            if (!relative.IsUndefined)
+            {
+                relativeTo = DomWrappers.UnwrapNode(relative) is { } node and (Element or Text or Document)
+                    ? node
+                    : throw new JsThrow(realm.NewTypeError("getBoxQuads: relativeTo must be a Text, Element or Document"));
+            }
+        }
+
+        var quads = new List<GeometryQuad>();
+        WindowBinding.LayoutHostForRealm(realm)?.GetBoxQuads(self, edge, relativeTo, quads);
+        GeometryBindings.InstallWindow(realm);
+        var items = new List<JsValue>(quads.Count);
+        foreach (var q in quads)
+        {
+            items.Add(IdlInterfaces.Wrap(realm, Starling.Css.Geometry.DomQuad.FromPoints(Point(q.P1), Point(q.P2), Point(q.P3), Point(q.P4))));
+        }
+
+        return NodeBindings.MakeArray(realm, items);
+
+        static Starling.Css.Geometry.DomPoint Point(GeometryPoint p) => new(p.X, p.Y, 0, 1);
+    }
+
     private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
     private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));
     private static partial JsValue GetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, false));
