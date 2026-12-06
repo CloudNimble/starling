@@ -5,6 +5,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.PropertiesValues;
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Spec;
@@ -101,7 +102,7 @@ public sealed class RetainedCascadeAgreementTests
         list.AppendChild(first);
         list.AppendChild(second);
         second.AppendChild(inner);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("li:has(+ li .b) { color: rgb(255, 0, 0) }"));
         var cache = new CascadeCache();
         document.TryDrainStyleChanges(out _);
@@ -165,7 +166,7 @@ public sealed class RetainedCascadeAgreementTests
             _shadowRoot.AppendChild(inner);
             _shadowRoot.AppendChild(Document.CreateElement("p"));
 
-            Engine = new StyleEngine();
+            Engine = new StyleEngine(new CustomPropertyRegistry());
             Engine.AddStyleSheet(_main);
             Engine.AddStyleSheet(_shadow, _shadowRoot);
             Engine.MediaContext = new MediaContext(ViewportWidthPx: 800);
@@ -320,7 +321,7 @@ public sealed class RetainedCascadeAgreementTests
 
         public void CheckAgainstScratch(string change)
         {
-            var scratch = new StyleEngine();
+            var scratch = new StyleEngine(new CustomPropertyRegistry());
             scratch.AddStyleSheet(_main);
             if (_extraAttached)
             {

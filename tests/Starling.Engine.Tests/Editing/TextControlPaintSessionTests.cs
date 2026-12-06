@@ -154,6 +154,29 @@ public sealed class TextControlPaintSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#password-state-(type=password)", "4.10.5.1.6")]
+    public async Task A_password_input_masks_a_surrogate_pair_with_one_character()
+    {
+        await using var session = await Open(Base + """
+            <style>.serif, #target.serif { font-family: serif }</style>
+            <input id=field type=password class=serif><input id=shown class=serif value="•••">
+            <span id=target class=serif>•••</span>
+            <script>document.addEventListener('keyup', function () { document.getElementById('out').textContent = width(3); });</script>
+            """);
+        await session.AdvanceAsync(1_000_000);
+        await session.ClickAsync("#field");
+        await session.TypeTextAsync("W\U0001F600W");
+        var caretX = await Out(session);
+
+        using var frame = await session.RenderAsync();
+
+        (await session.QueryAsync("#field")).Single().Value.Should().Be("W\U0001F600W");
+        Count(frame, caretX - 1, caretX + 1, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10, "the caret follows three masks");
+        Count(frame, 0, caretX - 2, 0, 30, IsDark).Should().Be(Count(frame, 0, caretX - 2, 30, 60, IsDark),
+            "the field draws three bullets");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#overflow-control", "3")]
     public async Task An_unfocused_input_clips_its_value_to_the_content_box_from_the_start()
     {

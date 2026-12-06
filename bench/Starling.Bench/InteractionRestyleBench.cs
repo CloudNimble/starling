@@ -6,6 +6,7 @@ using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Html;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -54,7 +55,7 @@ public class InteractionRestyleBench
         var items = _doc.GetElementsByTagName("li");
         _first = items[10]!;
         _second = items[Items / 2]!;
-        _engine = new StyleEngine();
+        _engine = new StyleEngine(new CustomPropertyRegistry());
         _engine.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         _engine.InteractionContext = new SelectorMatchContext { HoveredElement = _first };
         _cache = new CascadeCache();

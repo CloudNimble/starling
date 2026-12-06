@@ -6,6 +6,7 @@ using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssAnimations1;
 
@@ -29,7 +30,7 @@ public sealed class KeyframeVarSubstitutionTests
         second.SetAttribute("class", "second");
         html.AppendChild(first);
         html.AppendChild(second);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         engine.ComputeWithAnimations(first, 0);
         engine.ComputeWithAnimations(second, 0);

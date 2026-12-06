@@ -6,6 +6,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -112,7 +113,7 @@ public sealed class AnimationShorthandMultiLayerTests
 
     private static ComputedStyle ComputeStyle(string declarations)
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(new CssParser($"x {{ {declarations} }}")
             .ParseStyleSheet(StyleOrigin.Author));
         var doc = new Document();

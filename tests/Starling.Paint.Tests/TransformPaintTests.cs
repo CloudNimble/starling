@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -172,7 +173,7 @@ public sealed class TransformPaintTests
             "<div style=\"margin-left:50px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div>" +
             "<div style=\"height:200px\"></div></div></body>");
         var store = new ScrollStateStore();
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance) { ScrollState = store };
         var root = engine.LayoutDocument(document, new LayoutSize(View, View));
         store.Write(document.GetElementById("sc")!, 0, 50);
         var list = new DisplayListBuilder().Build(

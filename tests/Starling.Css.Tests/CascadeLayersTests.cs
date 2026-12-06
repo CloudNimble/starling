@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -19,7 +20,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer base { p { color: red; } }
             p { color: blue; }
@@ -34,7 +35,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer reset, components;
             @layer components { p { color: red; } }
@@ -51,7 +52,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer reset, components;
             @layer components { p { color: red !important; } }
@@ -75,7 +76,7 @@ public sealed class CascadeLayersTests
 
         foreach (var _ in Enumerable.Range(0, 2))
         {
-            var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+            var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
             engine.AddStyleSheet(sheet);
 
             // Among !important declarations a layered one beats an unlayered one.
@@ -90,7 +91,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer base { p { color: red !important; } }
             p { color: blue !important; }
@@ -105,7 +106,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer reset.tailwind { p { color: red; } }
             """));
@@ -120,7 +121,7 @@ public sealed class CascadeLayersTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer reset, base, components, utilities;
             """));

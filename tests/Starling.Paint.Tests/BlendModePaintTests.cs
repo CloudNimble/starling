@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using StyleEngine = Starling.Css.Cascade.StyleEngine;
@@ -32,7 +33,7 @@ public sealed class BlendModePaintTests
     private static RenderedBitmap Paint(string body, LayoutRect viewport, float scale)
     {
         var document = HtmlParser.Parse($"<body style='margin:0;background:#fff'>{body}</body>");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(document, new LayoutSize(200, 200));
         return new Painter().PaintCpuViewport(root, viewport, scale);
     }
@@ -40,7 +41,7 @@ public sealed class BlendModePaintTests
     private static DisplayList.DisplayList Build(string body)
     {
         var document = HtmlParser.Parse($"<body style='margin:0;background:#fff'>{body}</body>");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(document, new LayoutSize(200, 100));
         return new DisplayListBuilder().Build(root);
     }

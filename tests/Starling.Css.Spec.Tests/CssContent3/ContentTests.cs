@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssContent3;
 
@@ -38,7 +39,7 @@ public sealed class ContentTests
 
         p.AppendChild(doc.CreateTextNode("x"));
         doc.AppendChild(p);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
         return (engine, p);
     }

@@ -179,6 +179,36 @@ public sealed class FrameSchemeNavigationTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-a-document-for-inline-content", "7.4.6")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#cross-origin-objects", "7.2.3")]
+    public async Task An_error_document_is_cross_origin_to_its_parent_and_a_real_about_blank_is_not()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/child.html", "<p>child</p>");
+        var parent = origins.OnA("/parent.html", Messages + """
+            <iframe id="refused" src="/child.html"></iframe><iframe id="blank" src="about:blank"></iframe>
+            <script nonce="n1">
+            function probe(f) {
+              var r = [f.contentDocument === null ? 'null' : 'document'];
+              try { r.push(f.contentWindow.location.href); } catch (e) { r.push(e.name); }
+              try { r.push(f.contentWindow.document.body.localName); } catch (e) { r.push(e.name); }
+              return r.join(',');
+            }
+            addEventListener('load', function () {
+              note('refused=' + probe(document.getElementById('refused')));
+              note('blank=' + probe(document.getElementById('blank')));
+            });
+            </script>
+            """, "Content-Security-Policy: frame-src 'none'; script-src 'nonce-n1'\r\n");
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+
+        (await TitleAfterTasksAsync(session)).Should().Be(
+            "blank=document,about:blank,body refused=null,SecurityError,SecurityError");
+    }
+
+    [SpecFact]
     [Spec("url", "https://url.spec.whatwg.org/#concept-url-blob-entry", "4.4")]
     public async Task A_blob_frame_loads_its_entry_after_the_url_is_revoked()
     {

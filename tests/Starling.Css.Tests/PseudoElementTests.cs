@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -66,7 +67,7 @@ public sealed class PseudoElementTests
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p::before { color: red; }"));
         var elementStyle = engine.Compute(p);
 
@@ -85,7 +86,7 @@ public sealed class PseudoElementTests
         p.SetAttribute("style", "height: 50px; color: red");
         doc.AppendChild(p);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p::before { content: \"\"; }"));
         var elementStyle = engine.Compute(p);
         var before = engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, elementStyle)!;
@@ -110,7 +111,7 @@ public sealed class PseudoElementTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p:hover::before { content: 'hover'; width: 17px; }"));
         var style = engine.Compute(p);
         engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, style).Should().BeNull();

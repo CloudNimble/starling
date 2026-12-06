@@ -257,12 +257,18 @@ public static partial class IFrameBinding
         return null;
     }
 
-    private static void AssignDocument(BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags)
+    // opaqueOrigin is the document's origin when it is opaque whatever its URL.
+    private static void AssignDocument(BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
-        ctx.Context.Replace(doc, url, sandboxingFlags);
+        ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin);
+        if (opaqueOrigin is not null)
+        {
+            EnvironmentOrigins.Set(doc, opaqueOrigin);
+        }
+
         ctx.Runtime = null;
     }
 
@@ -555,20 +561,21 @@ public static partial class IFrameBinding
         }
     }
 
-    // HTML "display an error": an empty document with an opaque origin.
+    // HTML "display an error": an empty document with a new opaque origin, so it is
+    // cross-origin to its container although its URL is about:blank.
     private static void ShowErrorDocument(BrowsingContext context, SandboxingFlagSet sandboxingFlags)
     {
         var document = Html.HtmlParser.Parse("<!DOCTYPE html><html><head></head><body></body></html>", scriptingEnabled: false);
-        EnvironmentOrigins.Set(document, Url.Origin.NewOpaque());
         ErrorDocuments.AddOrUpdate(document, ErrorDocumentMark);
-        AssignDocument(context, document, "about:blank", sandboxingFlags);
+        AssignDocument(context, document, "about:blank", sandboxingFlags, Url.Origin.NewOpaque());
     }
 
     private static Net.Csp.RequestDestination FrameDestination(Element frame) =>
         frame.LocalName == "frame" ? Net.Csp.RequestDestination.Frame : Net.Csp.RequestDestination.IFrame;
 
     // creatorOrigin is the origin of the document whose javascript: URL result the
-    // frame shows, or null when the URL, or the container for about:, gives it.
+    // frame shows, or null when the URL, or the container for about:, gives it. Only
+    // an opaque one differs from those.
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, DocumentBody body, SandboxingFlagSet sandboxingFlags,
         Url.Origin? creatorOrigin, CancellationToken ct)
@@ -576,11 +583,7 @@ public static partial class IFrameBinding
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
         var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
-        AssignDocument(ctx, document, url, sandboxingFlags);
-        if (creatorOrigin is not null)
-        {
-            EnvironmentOrigins.Set(document, creatorOrigin);
-        }
+        AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null);
 
         // [HTML] A document at a local-scheme URL has a copy of its creator's policy
         // container. The container document creates the frame's documents.
@@ -1191,7 +1194,7 @@ public static partial class IFrameBinding
     {
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         var document = FrameDocumentParser.ParseIframeSrcdoc(srcdoc, sandboxingFlags);
-        AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags);
+        AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags, opaqueOrigin: null);
         EnvironmentPolicies.OpenInherited(document, "about:srcdoc");
         var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
         Js.Hosting.DocumentReferrers.Open(document, Js.Hosting.DocumentReferrers.PolicyOf(container), WindowBinding.ReferrerSource(parent.Realm, container)?.ToString());
