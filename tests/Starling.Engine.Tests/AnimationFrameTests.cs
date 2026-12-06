@@ -91,6 +91,10 @@ public sealed class AnimationFrameTests
     [DataRow("opacity beside a blended static page", "p { mix-blend-mode: multiply } @keyframes a { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }")]
     [DataRow("transform in a body with a drop shadow", "body { filter: drop-shadow(30px 24px 2px #000) } @keyframes a { to { transform: translate(40px, 20px) } }")]
     [DataRow("opacity and transform in a rotated clipping body", "html { overflow: hidden } body { overflow: hidden; height: 50px; transform: rotate(4deg) scale(0.9) } @keyframes a { 0% { opacity: 1; transform: none } 50% { opacity: 0.4; transform: translate(30px, 30px) } 100% { opacity: 1; transform: none } }")]
+    [DataRow("width", "@keyframes a { to { width: 70px } }")]
+    [DataRow("margin and top", "@keyframes a { to { margin-left: 20px; top: 40px } }")]
+    [DataRow("font-size", "@keyframes a { to { font-size: 30px } }")]
+    [DataRow("height a pseudo-element inherits", "#a::before { content: ''; display: block; width: 5px; height: inherit; background: #0000ff } @keyframes a { to { height: 40px } }")]
     public async Task Each_frame_of_one_animation_on_a_static_page_paints_as_a_render_from_scratch(string name, string css)
     {
         _ = name;
@@ -130,6 +134,8 @@ public sealed class AnimationFrameTests
         "document.querySelector('span').getAnimations()[0].cancel()")]
     [DataRow("transition read by script ends beside a transform", "@keyframes a { to { transform: rotate(360deg) } } span { animation: a 1s linear infinite } div { transition: width 100ms linear } div.go { width: 80px }",
         "for (const d of document.querySelectorAll('div')) d.className = 'go'; (function f() { document.querySelector('div').offsetWidth; requestAnimationFrame(f); })()")]
+    [DataRow("class change on an element animating width", "@keyframes w { from { width: 10px } to { width: 60px } } div { animation: w 1s linear infinite } div.red { background-color: #c00000; margin-left: 15px }",
+        "document.querySelector('div').className = 'red'")]
     public async Task A_change_between_frames_paints_as_a_render_from_scratch(string name, string css, string onClick)
     {
         _ = name;
