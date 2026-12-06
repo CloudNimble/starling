@@ -258,9 +258,21 @@ public static class NodeBindings
         IdlInterfaces.DefineClassString(xmlDocProto, "XMLDocument");
         realm.GlobalObject.DefineOwnProperty("XMLDocument",
             PropertyDescriptor.Data(JsValue.Object(xmlDocCtor), writable: true, enumerable: false, configurable: true));
-        // HTMLDocument is an alias for Document (HTML §3.1).
+        // HTML 3.1.1 makes HTMLDocument another name for Document. Browsers instead give
+        // HTML documents an HTMLDocument interface of their own that inherits from
+        // Document, and pages test for its class string, so Starling follows them.
+        var htmlDocProto = new JsObject(docProto);
+        realm.HtmlDocumentPrototype = htmlDocProto;
+        var htmlDocCtor = new JsNativeFunction(realm, "HTMLDocument", 0, (_, _) =>
+            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+        htmlDocCtor.SetPrototypeOf(docCtor);
+        htmlDocCtor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(htmlDocProto), writable: false, enumerable: false, configurable: false));
+        htmlDocProto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(htmlDocCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(htmlDocProto, "HTMLDocument");
         realm.GlobalObject.DefineOwnProperty("HTMLDocument",
-            PropertyDescriptor.Data(JsValue.Object(docCtor), writable: true, enumerable: false, configurable: true));
+            PropertyDescriptor.Data(JsValue.Object(htmlDocCtor), writable: true, enumerable: false, configurable: true));
     }
 
     // ---- helpers ---------------------------------------------------------
