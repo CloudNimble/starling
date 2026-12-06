@@ -37,7 +37,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 _entries = [];
                 foreach (var d in _original ?? [])
                 {
-                    SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Value), d.Important, d.Value);
+                    SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Name, d.Value), d.Important, d.Value);
                 }
             }
 
@@ -133,7 +133,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
         else
         {
-            var canonical = CssValueSerializer.Canonicalize(value);
+            var canonical = CssValueSerializer.CanonicalizeDeclaration(key, value);
             if (canonical is null)
             {
                 return; // invalid value — do nothing (spec step)
@@ -207,20 +207,20 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             var decls = new CssParser(value ?? string.Empty).ParseDeclarationList();
             foreach (var d in decls)
             {
-                SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Value), d.Important, d.Value);
+                SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Name, d.Value), d.Important, d.Value);
             }
 
             OnEdited();
         }
     }
 
-    private static string SerializeComponentValues(IReadOnlyList<CssComponentValue> values)
+    private static string SerializeComponentValues(string name, IReadOnlyList<CssComponentValue> values)
     {
         // Reuse the canonical value serializer by reconstructing raw text and
         // re-tokenizing; falls back to the raw concatenation if canonicalization
         // rejects the value (e.g. stylesheet declarations we still want to expose).
         var raw = ComponentValuesToText(values);
-        return CssValueSerializer.Canonicalize(raw) ?? raw.Trim();
+        return CssValueSerializer.CanonicalizeDeclaration(name, raw) ?? raw.Trim();
     }
 
     private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values)

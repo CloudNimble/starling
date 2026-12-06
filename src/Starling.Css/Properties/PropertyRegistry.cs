@@ -168,6 +168,15 @@ public static class PropertyRegistry
 
     public static bool Inherits(PropertyId id) => Inherited.Contains(id);
 
+    /// <summary>True for a longhand whose value is a single <c>&lt;color&gt;</c>
+    /// or a keyword alternative to one.</summary>
+    public static bool IsColorProperty(PropertyId id) => id is PropertyId.Color or PropertyId.BackgroundColor
+        or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor
+        or PropertyId.BorderInlineStartColor or PropertyId.BorderInlineEndColor
+        or PropertyId.BorderBlockStartColor or PropertyId.BorderBlockEndColor
+        or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
+        or PropertyId.TextDecorationColor or PropertyId.StopColor;
+
     /// <summary>
     /// True when a change to <paramref name="id"/> can alter box geometry and so
     /// requires a relayout. False for paint- and composite-only properties
