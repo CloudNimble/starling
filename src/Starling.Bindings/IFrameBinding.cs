@@ -718,7 +718,7 @@ public static partial class IFrameBinding
                 {
                     // An inline module registers under the document URL; the session checks its CSP.
                     var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    session.RunModuleScriptAsync(moduleUrl, source, sc, ct).GetAwaiter().GetResult();
+                    session.RunModuleScriptNow(moduleUrl, source, sc);
                 }
                 else
                 {

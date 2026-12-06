@@ -45,6 +45,35 @@ internal sealed class WindowEventLoop
         }
     }
 
+    /// <summary>Queues <paramref name="task"/> on the event loop of
+    /// <paramref name="realm"/> from any thread. A realm that no session pumps
+    /// runs it as a microtask instead.</summary>
+    public static void Post(JsRealm realm, Action task)
+    {
+        if (For(realm) is { } loop)
+        {
+            loop.Post(task);
+        }
+        else
+        {
+            realm.Microtasks.Enqueue(task);
+        }
+    }
+
+    /// <summary>Queues <paramref name="task"/> on the event loop of
+    /// <paramref name="realm"/> from any thread. Returns false, dropping the
+    /// task, when no session pumps the realm or any ancestor window.</summary>
+    public static bool TryPost(JsRealm realm, Action task)
+    {
+        if (For(realm) is not { } loop)
+        {
+            return false;
+        }
+
+        loop.Post(task);
+        return true;
+    }
+
     /// <summary>Queues <paramref name="task"/>. Safe to call from any thread:
     /// the task crosses through the loop window's thread-safe microtask queue.</summary>
     public void Post(Action task)

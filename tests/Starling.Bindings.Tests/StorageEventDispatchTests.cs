@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -20,9 +21,9 @@ public sealed class StorageEventDispatchTests
     {
         var storage = new WebStorage();
         var hub = new BroadcastChannelHub();
-        using var writer = new SharedHostWindow("https://a.test/w.html", hub, new LockRegistry(), storage);
-        using var reader = new SharedHostWindow("https://a.test/r.html", hub, new LockRegistry(), storage);
-        using var other = new SharedHostWindow("https://b.test/", hub, new LockRegistry(), storage);
+        using var writer = new SharedHostWindow("https://a.test/w.html", hub, new LockRegistry(), storage, new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var reader = new SharedHostWindow("https://a.test/r.html", hub, new LockRegistry(), storage, new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var other = new SharedHostWindow("https://b.test/", hub, new LockRegistry(), storage, new IndexedDbStorage(new InMemoryIndexedDbStore()));
         writer.Run(Listen);
         reader.Run(Listen);
         other.Run(Listen);
@@ -56,8 +57,8 @@ public sealed class StorageEventDispatchTests
     {
         var storage = new WebStorage();
         var hub = new BroadcastChannelHub();
-        using var first = new SharedHostWindow("about:blank", hub, new LockRegistry(), storage);
-        using var second = new SharedHostWindow("about:blank", hub, new LockRegistry(), storage);
+        using var first = new SharedHostWindow("about:blank", hub, new LockRegistry(), storage, new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var second = new SharedHostWindow("about:blank", hub, new LockRegistry(), storage, new IndexedDbStorage(new InMemoryIndexedDbStore()));
         first.Run(Listen);
         second.Run(Listen);
 

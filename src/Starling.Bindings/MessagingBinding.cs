@@ -227,14 +227,7 @@ internal static class MessagingBinding
         }
 
         void Deliver() => DeliverToWindow(target, state, message, sender, JsValue.Object(WindowProxies.For(target, caller)));
-        if (WindowEventLoop.For(target) is { } loop)
-        {
-            loop.Post(Deliver);
-        }
-        else
-        {
-            target.Microtasks.Enqueue(Deliver);
-        }
+        WindowEventLoop.Post(target, Deliver);
     }
 
     // "window post message steps" 1-6: read the options, serialize the message
@@ -332,9 +325,8 @@ internal static class MessagingBinding
     }
 
     /// <summary>Queue a task for <paramref name="target"/> from script running
-    /// in <paramref name="from"/>. The task queue belongs to the target's
-    /// thread, so a task from another realm crosses through the target's
-    /// thread-safe microtask queue first. Both queues are FIFO, so order holds.</summary>
+    /// in <paramref name="from"/>. A task from another realm may come from
+    /// another thread, so it goes through <see cref="WindowEventLoop.Post(JsRealm, Action)"/>.</summary>
     internal static void PostTask(JsRealm target, JsRealm? from, Action task)
     {
         if (ReferenceEquals(target, from))
@@ -343,7 +335,7 @@ internal static class MessagingBinding
             return;
         }
 
-        target.Microtasks.Enqueue(() => QueueTask(target, task));
+        WindowEventLoop.Post(target, task);
     }
 
     /// <summary>Fire a trusted <c>MessageEvent</c> that carries no ports at

@@ -22,9 +22,21 @@ public sealed class DynamicMarkupScriptHost
     /// parser continues, then fires <c>load</c> or <c>error</c> at it.</summary>
     public required Action<Element> RunBlockingExternalScript { get; init; }
 
-    /// <summary>Queues an <c>async</c> or <c>defer</c> external script to run
-    /// after the current task.</summary>
-    public required Action<Element> QueueExternalScript { get; init; }
+    /// <summary>Adds a parser-inserted script to the set of scripts that will
+    /// execute as soon as possible: an external classic script with
+    /// <c>async</c>, or a module script with <c>async</c>.</summary>
+    public required Action<Element> QueueAsyncScript { get; init; }
+
+    /// <summary>Adds a parser-inserted script to the list of scripts that will
+    /// execute when the document has finished parsing: an external classic
+    /// script with <c>defer</c> and no <c>async</c>, or a module script without
+    /// <c>async</c>. The second argument is the page parser script whose write
+    /// inserted it, which fixes its place among the scripts the page parser
+    /// found, or null for a script-created parser.</summary>
+    public required Action<Element, Element?> QueueDeferredScript { get; init; }
+
+    /// <summary>Prepares a parser-inserted import map.</summary>
+    public required Action<Element> PrepareImportMap { get; init; }
 
     /// <summary>HTML §8.4.1 steps 9 and 10: erases the event listeners and
     /// event handlers of each target, and of the document's global object.</summary>
@@ -374,23 +386,53 @@ public sealed class DynamicMarkupInsertion
                 return;
             }
 
-            if (!script.IsConnected || ScriptHost is null)
+            if (!script.IsConnected || ScriptHost is not { } host)
             {
                 continue;
             }
 
-            if (!script.HasAttribute("src"))
-            {
-                RunParserScript(parser, script, external: false);
-            }
-            else if (script.HasAttribute("async") || script.HasAttribute("defer"))
-            {
-                ScriptHost.QueueExternalScript(script);
-            }
-            else
-            {
-                _pendingParsingBlockingScript = script;
-            }
+            Prepare(parser, host, script);
+        }
+    }
+
+    // HTML §4.12.1.1 "prepare the script element" for a parser-inserted script.
+    private void Prepare(ActiveParser parser, DynamicMarkupScriptHost host, Element script)
+    {
+        var kind = ScriptElementType.KindOf(script);
+        if (kind == ScriptElementKind.None || ScriptElementType.StopsAfterStart(script, kind))
+        {
+            return;
+        }
+
+        var external = script.HasAttribute("src");
+        switch (kind)
+        {
+            case ScriptElementKind.ImportMap:
+                host.PrepareImportMap(script);
+                return;
+            case ScriptElementKind.Module when script.HasAttribute("async"):
+                host.QueueAsyncScript(script);
+                return;
+            case ScriptElementKind.Module:
+                host.QueueDeferredScript(script, _pageParserScript);
+                return;
+        }
+
+        if (!external)
+        {
+            RunParserScript(parser, script, external: false);
+        }
+        else if (script.HasAttribute("async"))
+        {
+            host.QueueAsyncScript(script);
+        }
+        else if (script.HasAttribute("defer"))
+        {
+            host.QueueDeferredScript(script, _pageParserScript);
+        }
+        else
+        {
+            _pendingParsingBlockingScript = script;
         }
     }
 
