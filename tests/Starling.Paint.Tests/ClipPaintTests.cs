@@ -185,7 +185,7 @@ public sealed class ClipPaintTests
             "</div></body>";
 
         var document = HtmlParser.Parse(html);
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
@@ -213,7 +213,7 @@ public sealed class ClipPaintTests
             "</div></body>";
 
         var document = HtmlParser.Parse(html);
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);

@@ -7,6 +7,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -31,7 +32,7 @@ public class TextareaTypingBench
     public void Setup()
     {
         (_doc, _textarea, _value) = Build();
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         new LayoutEngine(_style, _measurer).LayoutDocument(_doc, Viewport);
         RequireOneLineReshaped();
     }
