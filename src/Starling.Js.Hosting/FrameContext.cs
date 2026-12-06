@@ -35,6 +35,12 @@ public sealed class FrameContext
         get; private set;
     }
 
+    /// <summary>True until the frame shows a document other than its initial about:blank.</summary>
+    public bool ShowsInitialDocument
+    {
+        get; private set;
+    } = true;
+
     public static bool IsFrameElement(Element element) => element.LocalName.Equals("iframe", StringComparison.OrdinalIgnoreCase)
         || element.LocalName.Equals("frame", StringComparison.OrdinalIgnoreCase);
 
@@ -49,6 +55,7 @@ public sealed class FrameContext
         document.SetUrl(Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlank, Frame.OwnerDocument?.BaseUrl);
         Document = document;
         DocumentUrl = url;
+        ShowsInitialDocument = false;
         Containers.AddOrUpdate(document, this);
         HtmlFocus.SetContainer(document, Frame);
     }

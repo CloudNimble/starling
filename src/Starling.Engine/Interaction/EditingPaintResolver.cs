@@ -71,15 +71,66 @@ internal sealed class EditingPaintResolver
             }
         }
 
-        if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
-            && ControlTextLayout.Find(root, focused) is { } control)
+        if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused))
         {
-            resolver.MarkControl(focused, control, caretVisible, controlScrollX, text, ref caret, ref scroll);
+            if (TextControlGeometry.Find(root, focused, scroll: null) is { } textarea)
+            {
+                resolver.MarkTextarea(textarea, caretVisible, text, ref caret);
+            }
+            else if (ControlTextLayout.Find(root, focused) is { } control)
+            {
+                resolver.MarkControl(focused, control, caretVisible, controlScrollX, text, ref caret, ref scroll);
+            }
         }
 
         return text.Count == 0 && replaced.Count == 0 && caret is null && scroll is null
             ? null
             : new EditingPaint { Text = text, Replaced = replaced, Caret = caret, ControlScroll = scroll };
+    }
+
+    /// <summary>The selection and caret of a focused textarea, drawn on the lines layout gave its value.
+    /// The textarea scrolls as a box, so its text needs no scroll of its own.</summary>
+    private void MarkTextarea(TextControlGeometry control, bool caretVisible, Dictionary<TextBox, IReadOnlyList<TextMark>> marks,
+        ref CaretPaint? caret)
+    {
+        var element = control.Control;
+        var layout = control.Layout;
+        var lines = control.Lines;
+        var run = layout.Text;
+        var length = HtmlFormControls.EditText(element).Length;
+        var start = Math.Clamp(element.SelectionStart, 0, length);
+        var end = Math.Clamp(element.SelectionEnd, start, length);
+        if (start < end && !layout.ShowsPlaceholder)
+        {
+            var selected = new List<TextMark>();
+            var style = StyleFor(element);
+            for (var i = 0; i < run.Fragments.Count; i++)
+            {
+                var (fragmentStart, fragmentEnd) = layout.FragmentRange(i);
+                var from = Math.Max(start, fragmentStart);
+                var to = Math.Min(end, fragmentEnd);
+                if (from >= to)
+                {
+                    continue;
+                }
+
+                var fragment = run.Fragments[i];
+                var line = lines.Lines[lines.LineIndexAt(fragment.Y)];
+                var right = to == fragmentEnd ? fragment.Width : line.XOf(to) - fragment.X;
+                selected.Add(new TextMark.Selected(i, line.XOf(from) - fragment.X, right, style));
+            }
+
+            if (selected.Count > 0)
+            {
+                marks[run] = selected;
+            }
+        }
+        else if (start == end && caretVisible)
+        {
+            var rect = lines.CaretRect(start, HtmlFormControls.SelectionAffinity(element));
+            caret = new CaretPaint(run, new PaintRect(rect.X - run.Frame.X, rect.Y - run.Frame.Y, CaretWidth, rect.Height),
+                CaretColor(control.Box.Style));
+        }
     }
 
     /// <summary>The selection or caret of a focused text control. Its text scrolls so the

@@ -77,7 +77,7 @@ public sealed class SvgImageDecoderTests
     public void A_viewBox_alone_gives_a_natural_ratio_but_no_natural_size()
     {
         var image = SvgImage.ParseText(
-            "<svg viewBox='0 0 21 21.9'><circle cx='8.7' cy='8.7' r='8.1' fill='black'/></svg>");
+            "<svg viewBox='0 0 21 21.9'><circle cx='8.7' cy='8.7' r='8.1' fill='black'/></svg>", currentColor: null, budget: null);
         image.Natural.Width.Should().BeNull();
         image.Natural.Height.Should().BeNull();
         image.Natural.Ratio!.Value.Should().BeApproximately(21 / 21.9, 1e-6);
@@ -92,7 +92,7 @@ public sealed class SvgImageDecoderTests
     [SpecFact]
     public void Without_size_or_viewBox_the_image_fills_the_default_object_size()
     {
-        var image = SvgImage.ParseText("<svg><rect width='10' height='10' fill='red'/></svg>");
+        var image = SvgImage.ParseText("<svg><rect width='10' height='10' fill='red'/></svg>", currentColor: null, budget: null);
         image.Natural.Should().Be(NaturalSize.Partial(null, null, null));
 
         using var img = image.PixelsAtConcreteSize(300, 150);
@@ -373,7 +373,7 @@ public sealed class SvgImageDecoderTests
     {
         var path = Path.Combine(FixtureDir, file);
         File.Exists(path).Should().BeTrue($"fixture '{file}' should be copied to test output ({path})");
-        var image = SvgImage.Parse(File.ReadAllBytes(path));
+        var image = SvgImage.Parse(File.ReadAllBytes(path), currentColor: null, budget: null);
         image.Natural.Ratio!.Value.Should().BeApproximately(ratio, 1e-6);
         using var img = SvgImageDecoder.Decode(File.ReadAllBytes(path));
         AnyNonTransparent(img).Should().BeTrue($"'{file}' should rasterize to non-empty pixels");
