@@ -11,8 +11,9 @@ internal abstract record ModuleEntry
     {
     }
 
-    /// <summary>An inline module, whose imports resolve against the document base URL.</summary>
-    public sealed record Inline(string Source) : ModuleEntry;
+    /// <summary>An inline module, whose imports resolve against <paramref name="BaseUrl"/>,
+    /// the document base URL when the script was prepared.</summary>
+    public sealed record Inline(StarlingUrl BaseUrl, string Source) : ModuleEntry;
 
     /// <summary>An external module at <paramref name="Url"/>, whose fetch
     /// <paramref name="Source"/> may still be on the network. A null result
