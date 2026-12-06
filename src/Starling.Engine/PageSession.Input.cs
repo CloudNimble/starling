@@ -20,6 +20,7 @@ public sealed partial class PageSession
     // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
+    private (LaidOutPage Page, Element Element, bool Rendered)? _focusRendered;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
@@ -399,10 +400,9 @@ public sealed partial class PageSession
             Dispatch(target, mouseDown);
         }
 
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary
-            && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
-            Focus(target);
+            FocusFromPointer(document, target);
         }
 
         // The session follows the macOS and Linux order: contextmenu after the press.
@@ -589,30 +589,68 @@ public sealed partial class PageSession
 
     private void Focus(Element target)
     {
-        var doc = RequirePage().Document;
-        if (target.HasAttribute("disabled") || doc.FocusedElement == target || HtmlDialog.IsInert(target))
+        var document = RequirePage().Document;
+        var old = document.FocusedElement;
+        if (HtmlFocus.Focus(target) && !ReferenceEquals(old, target))
         {
-            return;
+            PlaceCaretAtEnd(target);
         }
-        var old = doc.FocusedElement;
-        doc.FocusedElement = target;
-        if (old is not null)
-        {
-            if (old.FormStateIfAny is { UserEditedValue: true })
-            {
-                HtmlFormControls.SetUserValidityOf(old, value: true);
-            }
+    }
 
-            Dispatch(old, new FocusEvent("blur") { RelatedTarget = target });
-            Dispatch(old, new FocusEvent("focusout", new EventInit(Bubbles: true)) { RelatedTarget = target });
+    // A press focuses the nearest focusable ancestor of the hit element, or the viewport.
+    private void FocusFromPointer(Document document, Element? hit)
+    {
+        var old = document.FocusedElement;
+        HtmlFocus.FocusFromPointer(document, hit);
+        if (document.FocusedElement is { } focused && !ReferenceEquals(old, focused))
+        {
+            PlaceCaretAtEnd(focused);
         }
+    }
+
+    private static void PlaceCaretAtEnd(Element target)
+    {
         if (HtmlFormControls.IsTextControl(target))
         {
             var end = HtmlFormControls.Value(target).Length;
             HtmlFormControls.SetSelectionRange(target, end, end, "none");
         }
-        Dispatch(target, new FocusEvent("focus") { RelatedTarget = old });
-        Dispatch(target, new FocusEvent("focusin", new EventInit(Bubbles: true)) { RelatedTarget = old });
+    }
+
+    // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
+    private void FixUpFocus()
+    {
+        var page = RequirePage();
+        if (page.Document.FocusedElement is not { } focused)
+        {
+            return;
+        }
+
+        // Only a relayout, which replaces the page, can change whether the element has a box.
+        if (_focusRendered is not { } known || !ReferenceEquals(known.Page, page) || !ReferenceEquals(known.Element, focused))
+        {
+            _focusRendered = known = (page, focused, HasBox(page.Root, focused));
+        }
+
+        HtmlFocus.FixUp(page.Document, known.Rendered);
+
+        static bool HasBox(Box box, Element element)
+        {
+            if (ReferenceEquals(box.Element, element))
+            {
+                return true;
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (HasBox(child, element))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     private void EditText(Element target, string text, string inputType)

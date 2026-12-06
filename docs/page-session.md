@@ -172,6 +172,8 @@ After a scroll, `AdvanceAsync` checks the last position supplied by `MoveAsync`.
 
 Entering or leaving a text-only inline link styled with `.menu a:hover { text-decoration: underline }` can repaint the underline using the existing layout. `NeedsRenderAsync` still marks the frame dirty. The session rebuilds layout if hover changes geometry, affects another element, or a handler changes layout inputs. More complex decoration rules can also trigger layout.
 
+A primary-button press that the page does not cancel at `mousedown` focuses the nearest focusable element at or above the hit element. A press with no focusable element there blurs the focused element. A click on a label focuses its control, which then gets a trusted `click`. Focus moves from input, `focus()`, `blur()`, dialogs, popovers and access keys fire `blur` and `focusout` at the element losing focus, then `focus` and `focusin` at the new one. `document.activeElement` is the body while `blur` and `focusout` run. `focus()` on an element that cannot take focus does nothing. Removing the focused element, or an ancestor of it, moves focus to the body without `blur`. `AdvanceAsync` blurs a focused element that has become disabled, inert or unrendered, and fires `blur` and `focusout` for it.
+
 Focus, mouse button and key input rebuild layout. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation and applies no focus styles. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
 
 ## Content Security Policy

@@ -322,9 +322,11 @@ internal sealed class PageDriver : IDisposable
 
         var down = MouseInput("mousedown", point, relatedTarget: null);
         var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!down.DefaultPrevented)
         {
-            domChanged |= Focus(page, target);
+            var before = page.Document.MutationVersion;
+            HtmlFocus.FocusFromPointer(page.Document, target);
+            domChanged |= page.Document.MutationVersion != before;
         }
 
         domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
@@ -556,20 +558,9 @@ internal sealed class PageDriver : IDisposable
 
     private static bool Focus(LaidOutPage page, Element element)
     {
-        var document = page.Document;
-        if (ReferenceEquals(document.FocusedElement, element))
-        {
-            return false;
-        }
-
-        var domChanged = false;
-        if (document.FocusedElement is { } previous)
-        {
-            domChanged |= Dispatch(page, previous, new FocusEvent("blur"));
-        }
-
-        document.FocusedElement = element;
-        return domChanged | Dispatch(page, element, new FocusEvent("focus"));
+        var before = page.Document.MutationVersion;
+        HtmlFocus.Focus(element);
+        return page.Document.MutationVersion != before;
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)

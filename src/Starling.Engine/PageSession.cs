@@ -115,6 +115,8 @@ public sealed partial class PageSession : IAsyncDisposable
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
             RelayoutIfNeeded();
+            FixUpFocus();
+            RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
             if (_lastPointerHit is { } hit && hit.ScrollVersion != scrollState.OffsetVersion
