@@ -117,6 +117,7 @@ public static class UaStyleSheet
         dd { margin-left: 40px; }
         dir, menu, ol, ul { padding-left: 40px; }
         ol { list-style-type: decimal; }
+        dir, menu, ol, ul { counter-reset: list-item; }
         dir, menu, ul { list-style-type: disc; }
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
@@ -171,6 +172,8 @@ public static class UaStyleSheet
         center { display: block; text-align: center; }
         font { display: inline; }
         nobr { white-space: nowrap; }
+        /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
+        [contenteditable="plaintext-only" i] { white-space: pre-wrap; }
         tt, code, kbd, samp { font-family: monospace; }
 
         /* Form controls. Real browsers render these as platform-native widgets;

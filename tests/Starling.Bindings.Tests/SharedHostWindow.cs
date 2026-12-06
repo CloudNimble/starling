@@ -8,8 +8,8 @@ using Starling.Url;
 
 namespace Starling.Bindings.Tests;
 
-/// <summary>A script session whose window shares the channel hub and lock
-/// registry of one host with other windows. <c>log(value)</c> appends to <see cref="Log"/>.</summary>
+/// <summary>A script session whose window shares the channel hub, lock
+/// registry, local storage and Indexed Database storage of one host with other windows. <c>log(value)</c> appends to <see cref="Log"/>.</summary>
 internal sealed class SharedHostWindow : IDisposable
 {
     private const string Logger = """
@@ -22,25 +22,24 @@ internal sealed class SharedHostWindow : IDisposable
     private readonly Element _html;
     private readonly StarlingHttpClient _http = new();
 
-    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks, WebStorage localStorage)
+    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks, WebStorage localStorage, Js.Hosting.IndexedDb.IndexedDbStorage indexedDb)
     {
         var document = new Document();
         _html = document.CreateElement("html");
         document.AppendChild(_html);
         _html.AppendChild(document.CreateElement("body"));
         var history = new SessionHistory();
-        history.Navigate(url);
+        history.Navigate(url, new DocumentRequest.Host());
         Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(url).Value,
-            Fetcher: static (_, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
+            Fetcher: static (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
             Http: _http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
-            WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history,
-                new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new SessionClipboard(),
+            WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history, indexedDb, new SessionClipboard(),
                 NavigationTiming.StartNow(NavigationTimingType.Navigate)),
             DevicePixelRatio = 1,
         });

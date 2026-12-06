@@ -231,17 +231,23 @@ public sealed class ContentEditableSessionTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#attr-contenteditable-plaintext-only", "6.8.1")]
-    public async Task Enter_in_a_plaintext_only_host_inserts_a_newline()
+    public async Task Enter_in_a_plaintext_only_host_inserts_a_newline_that_renders()
     {
-        var html = await Edit("<div id=host contenteditable=plaintext-only style='white-space: pre-wrap'>ab</div>", async session =>
-        {
-            await session.ClickAsync("#host");
-            await session.PressKeyAsync("End");
-            await session.PressKeyAsync("Enter");
-            await session.TypeTextAsync("c");
-        });
+        using var files = new Pages();
+        var url = files.Write("plain.html", "<div id=host contenteditable=plaintext-only style='font: 20px monospace'>ab</div>"
+            + "<p id=h></p><script>document.addEventListener('keyup', function () { document.getElementById('h').textContent += document.getElementById('host').getBoundingClientRect().height + ' '; });</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync("#host");
+        await session.PressKeyAsync("End");
 
-        html.Should().Be("<div id=\"host\" contenteditable=\"plaintext-only\" style=\"white-space: pre-wrap\">ab\nc</div>");
+        await session.PressKeyAsync("Enter");
+        await session.TypeTextAsync("c");
+
+        (await session.QueryAsync("#host")).Single().Html.Should().Be("<div id=\"host\" contenteditable=\"plaintext-only\" style=\"font: 20px monospace\">ab\nc</div>");
+        (await session.GetComputedStyleAsync("#host", Starling.Css.Properties.PropertyId.WhiteSpace)).Should().Be("pre-wrap");
+        var heights = (await session.QueryAsync("#h")).Single().Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(double.Parse).ToList();
+        heights[^1].Should().BeGreaterThan(1.5 * heights[0]);
     }
 
     [SpecFact]
@@ -272,6 +278,34 @@ public sealed class ContentEditableSessionTests
             });
 
         html.Should().Contain(">aaaa |bbbb cccc<");
+    }
+
+    [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-modify", "3")]
+    [DataRow("End,End", ">aaaa |bbbb cccc<")]
+    [DataRow("End,Home", ">|aaaa bbbb cccc<")]
+    [DataRow("End,ArrowUp,ArrowDown,End", ">aaaa bbbb |cccc<")]
+    public async Task A_line_end_at_a_soft_wrap_stays_on_its_line(string keys, string expected)
+    {
+        var html = await Edit(
+            "<div id=host contenteditable style='font: 20px monospace; width: 100px'>aaaa bbbb cccc</div>", async session =>
+            {
+                await session.ClickAsync("#host");
+                await session.PressKeyAsync("Home", ctrl: true);
+                if (keys.EndsWith("ArrowDown,End", StringComparison.Ordinal))
+                {
+                    await session.PressKeyAsync("ArrowDown");
+                }
+
+                foreach (var key in keys.Split(','))
+                {
+                    await session.PressKeyAsync(key);
+                }
+
+                await session.TypeTextAsync("|");
+            });
+
+        html.Should().Contain(expected);
     }
 
     [SpecFact]

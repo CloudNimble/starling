@@ -240,17 +240,16 @@ public sealed class ComprehensiveTests
     }
 
     [Spec("css-content-3", "https://www.w3.org/TR/css-content-3/#content-property", section: "2")]
-    [PendingFact(
-        "counter()/counters() are not yet evaluated to a rendered string at compute time",
-        trackingWp: "wp:spec-css-content-3")]
-    public void Content_counter_resolves_to_rendered_string_at_compute_time()
+    [SpecFact]
+    public void Content_counter_stays_a_function_at_compute_time()
     {
-        // When counters are implemented, content: counter(x) on a pseudo
-        // should resolve to a CssString with the rendered counter value.
+        // Box tree construction renders counters in document order
+        // (CounterLayoutTests); the computed value keeps counter().
         var (engine, p) = Styled("p::before { content: counter(x); }");
         var pStyle = engine.Compute(p);
         var before = engine.ComputePseudoElement(p, PseudoElement.Before, pStyle);
-        before!.Get(PropertyId.Content).Should().BeOfType<CssString>();
+        before!.Get(PropertyId.Content).Should().BeOfType<CssFunctionValue>()
+            .Which.Name.Should().Be("counter");
     }
 
     // ---- §2.5 quotes property -------------------------------------------

@@ -337,6 +337,7 @@ See the [snapshot notes](../../testdata/webref/README.md) to refresh the inputs.
 | `associatedDocumentConstructors` | Yes | Constructors that get the associated `Document` first |
 | `escapeHatches` | Yes | Members bound by a `partial` method |
 | `notImplemented` | Yes | Members the group omits |
+| `rawArguments` | No | Escape-hatch operations that get the raw `JsValue[]` even when every argument converts, such as `Document.execCommand`, whose `insertHTML` value is a Trusted Types sink |
 | `instanceMembers` | No | Own members on an existing object: `interface`, `implementation`, `members`, optional `getterOnly` |
 | `exotics` | No | Indexed and named property objects. See [exotic objects](#exotic-objects). |
 | `callbacks` | No | Callback types the group converts |
