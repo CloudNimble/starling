@@ -46,6 +46,30 @@ public sealed class RemovedNodeRetentionTests
         page.Dispose();
     }
 
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-remove", "4.2.3")]
+    public async Task Nodes_removed_from_a_page_session_that_draws_frames_can_be_collected()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        var url = origins.OnA("/page.html", """
+            <body><p>page</p>
+            <script>document.body.offsetHeight;</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(320, 240), 16f));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var held = new List<WeakReference<Element>>();
+
+        for (var round = 0; round < Rounds; round++)
+        {
+            ReplaceNodes((await session.PageAsync()).Document, held);
+            await session.AdvanceAsync((round + 1) * 16);
+        }
+
+        Collect();
+
+        held.Take(held.Count / 2).Count(static w => w.TryGetTarget(out _)).Should().Be(0);
+    }
+
     // Removes the section the last round added, which the last render laid out, and adds a new one.
     // The attribute writes add style changes without adding nodes.
     [MethodImpl(MethodImplOptions.NoInlining)]
