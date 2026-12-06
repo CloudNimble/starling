@@ -74,4 +74,15 @@ public sealed class MaskImagePrefetchTests
         fetcher.TryResolveUrl(uri, out _).Should().BeTrue(
             "a url() carried by a custom property (read via var() in mask-image) must be prefetched");
     }
+
+    [TestMethod]
+    public async Task Background_image_set_candidate_is_prefetched()
+    {
+        // CSS Images 4 §2.4: the url inside image-set() is the image paint uses.
+        var uri = SvgDataUri();
+        using var fetcher = NewFetcher();
+        await PrefetchAsync(fetcher, $".x {{ background-image: image-set(url(\"{uri}\") 1x); }}");
+
+        fetcher.TryResolveUrl(uri, out _).Should().BeTrue();
+    }
 }

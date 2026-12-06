@@ -488,6 +488,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             {
                 urls.Add(u.Value);
             }
+            else if (v is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
+            {
+                // Only the candidate that paint selects needs fetching.
+                foreach (var image in Starling.Css.Values.CssBackground.ParseImages(v))
+                {
+                    if (image is Starling.Css.Values.BackgroundImage.Url candidate)
+                    {
+                        urls.Add(candidate.Value);
+                    }
+                }
+            }
         }
     }
 
