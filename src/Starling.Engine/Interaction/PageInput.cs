@@ -154,6 +154,10 @@ public sealed partial class PageInput
         ExtendDrag(pointer.X, pointer.Y);
     }
 
+    /// <summary>Runs <see cref="Rehover"/> at the last pointer position. Returns false when the pointer has not
+    /// been on the page or the element under it is unchanged.</summary>
+    public bool RehoverAtPointer() => _pointerPosition is { } position && Rehover(position.X, position.Y);
+
     /// <summary>Hit tests a still pointer again, as after content moved under it, and fires the boundary events
     /// when the element under it changed. Returns true when it changed.</summary>
     public bool Rehover(double x, double y)
@@ -295,8 +299,8 @@ public sealed partial class PageInput
             var down = PointerOf(pointer, "pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement);
             Dispatch(target, down);
             _preventMouseEvents = down.DefaultPrevented;
-            HtmlPopover.LightDismiss(document, target, pointerDown: true);
-            HtmlDialog.LightDismiss(document, rawHit, pointerDown: true);
+            HtmlPopover.LightDismiss(document, target, pointerDown: true, Dispatch);
+            HtmlDialog.LightDismiss(document, DialogPressTarget(rawHit, pointer), pointerDown: true, Dispatch);
         }
         else
         {
@@ -351,8 +355,8 @@ public sealed partial class PageInput
             if (last)
             {
                 Dispatch(target, PointerOf(pointer, "pointerup", (short)pointer.Button, 0, BoundaryInit, null, 0, NoMovement));
-                HtmlPopover.LightDismiss(document, target, pointerDown: false);
-                HtmlDialog.LightDismiss(document, rawHit, pointerDown: false);
+                HtmlPopover.LightDismiss(document, target, pointerDown: false, Dispatch);
+                HtmlDialog.LightDismiss(document, DialogPressTarget(rawHit, pointer), pointerDown: false, Dispatch);
             }
             else
             {
@@ -459,6 +463,29 @@ public sealed partial class PageInput
 
     // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The
     // dialog's backdrop covers them, and its events target the dialog.
+    // [HTML] "nearest clicked dialog": a press on a modal dialog outside its border box is on its ::backdrop, which
+    // is outside the dialog for light dismiss.
+    private Element? DialogPressTarget(Element? hit, PointerInput pointer)
+    {
+        if (hit is null || !HtmlDialog.IsModal(hit))
+        {
+            return hit;
+        }
+
+        var page = _laidOut();
+        var scroll = page.ScrollState.Root;
+        if (BoxHitTester.Locate(page.Root, hit, scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup,
+                page.StickyShiftLookup, static box => box.Style) is not { } placement)
+        {
+            return null;
+        }
+
+        var box = placement.BorderBox;
+        var x = pointer.X + scroll.OffsetX;
+        var y = pointer.Y + scroll.OffsetY;
+        return x >= box.X && x < box.X + box.Width && y >= box.Y && y < box.Y + box.Height ? hit : null;
+    }
+
     private static Element? OutsideInert(Document document, Element? hit) =>
         hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 

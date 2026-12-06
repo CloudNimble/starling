@@ -27,6 +27,11 @@ internal sealed class BoxTreeBuilder
     // The counters of the build in progress, which visits elements in document order.
     private CounterScopes _counters = new();
 
+    // The top-layer elements of the document being built, which build under the root instead of in place, and
+    // the one whose boxes are being built there.
+    private HashSet<Element> _topLayer = [];
+    private Element? _buildingTopLayer;
+
     public BoxTreeBuilder(
         StyleEngine style,
         IImageResolver? images = null,
@@ -132,11 +137,57 @@ internal sealed class BoxTreeBuilder
 
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
         _counters = new CounterScopes();
+        _topLayer = [.. document.TopLayer];
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
         _counters.EnterChildren();
         BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
         WrapInlinesInAnonymousBlocks(rootBox);
+        foreach (var element in document.TopLayer)
+        {
+            BuildTopLayerElement(element, rootBox, cache);
+        }
+
         return rootBox;
+    }
+
+    // [CSS Position 4] A top-layer element renders as a child of the root, after everything else and its
+    // ::backdrop, whatever its ancestors' display.
+    private void BuildTopLayerElement(Element element, BlockBox rootBox, CascadeCache cache)
+    {
+        if (!element.IsConnected)
+        {
+            return;
+        }
+
+        var style = Compute(element, cache);
+        if (DisplayKeyword(style) == "none")
+        {
+            return;
+        }
+
+        if (_style.ComputePseudoElement(element, PseudoElement.Backdrop, style) is { } backdropStyle
+            && DisplayKeyword(backdropStyle) != "none")
+        {
+            var backdrop = new BlockBox(backdropStyle, element: null) { InTopLayer = true, BackdropOf = element };
+            backdrop.Hints = StackingContextResolver.Resolve(backdrop, backdropStyle);
+            rootBox.AppendChild(backdrop);
+        }
+
+        var first = rootBox.Children.Count;
+        _buildingTopLayer = element;
+        try
+        {
+            BuildElementInto(element, rootBox.Style, rootBox, blockifyChildren: false, cache);
+        }
+        finally
+        {
+            _buildingTopLayer = null;
+        }
+
+        for (var i = first; i < rootBox.Children.Count; i++)
+        {
+            rootBox.Children[i].InTopLayer = true;
+        }
     }
 
     /// <summary>
@@ -301,6 +352,11 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     private void BuildElementInto(Element element, ComputedStyle? parentStyle, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
     {
+        if (_topLayer.Contains(element) && !ReferenceEquals(element, _buildingTopLayer))
+        {
+            return;
+        }
+
         var elementStyle = Compute(element, cache);
         var display = DisplayKeyword(elementStyle);
         if (display == "none")

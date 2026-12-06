@@ -29,6 +29,11 @@ public enum LayoutChangeKind : byte
     /// <see cref="Document"/>. Any element can restyle, so this forces a full
     /// rebuild.</summary>
     StyleSheetsChanged,
+
+    /// <summary>An element entered or left the document's top layer. The
+    /// target is the <see cref="Document"/>. The element's box moves, so this
+    /// forces a full rebuild.</summary>
+    TopLayerChanged,
 }
 
 /// <summary>
