@@ -29,6 +29,35 @@ public readonly record struct PaintStep<TState>(PaintStepKind Kind, Box.Box Box,
 /// </summary>
 public static class StackingOrder
 {
+    private static readonly PropertyId[] s_contextProperties =
+    [
+        PropertyId.ZIndex, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
+        PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
+        PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
+        PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
+        PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
+    ];
+
+    /// <summary>
+    /// True when <paramref name="after"/> differs from <paramref name="before"/> in a property that
+    /// decides whether a box forms a stacking context, where the context sits in paint order, or how
+    /// it maps and clips what it paints, so the paint steps collected under the old style no longer hold.
+    /// </summary>
+    public static bool ChangesContexts(ComputedStyle before, ComputedStyle after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        foreach (var property in s_contextProperties)
+        {
+            if (!before.SameValue(property, after))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Appends to <paramref name="sink"/> the paint steps of the descendants of
     /// <paramref name="context"/>, which the caller paints first (its own

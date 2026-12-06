@@ -238,10 +238,10 @@ public sealed class PageSessionTransformAnimationTests
         }
 
         var hit = BoxHitTester.HitTest(page.Root, 50, 5, 0, 0,
-            page.ScrollOffsetLookup, page.StickyShiftLookup, page.FrameStyleLookup);
+            page.ScrollOffsetLookup, page.StickyShiftLookup, page.FrameStyleLookup, index: null);
         hit.Box?.Element?.Id.Should().Be("box", "the frame painted the box at 40..60");
         var left = BoxHitTester.HitTest(page.Root, 5, 5, 0, 0,
-            page.ScrollOffsetLookup, page.StickyShiftLookup, page.FrameStyleLookup);
+            page.ScrollOffsetLookup, page.StickyShiftLookup, page.FrameStyleLookup, index: null);
         left.Box?.Element?.Id.Should().NotBe("box", "the frame painted the body at the layout position");
     }
 

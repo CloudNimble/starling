@@ -406,6 +406,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         _animationTree = false;
         _displayList.Clear();
+        _hitIndex.Clear();
         _retainedFrame = null;
         _animatedInk.Clear();
         _nextAnimatedInk.Clear();

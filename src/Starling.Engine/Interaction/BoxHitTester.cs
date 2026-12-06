@@ -70,7 +70,7 @@ public static class BoxHitTester
     /// on a painted pixel lands on the box that painted that pixel.
     /// </summary>
     public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets)
-        => HitTest(root, x, y, viewportX, viewportY, scrollOffsets, stickyShifts: null, static b => b.Style);
+        => HitTest(root, x, y, viewportX, viewportY, scrollOffsets, stickyShifts: null, static b => b.Style, index: null);
 
     /// <summary>
     /// Hit-test overload that also mirrors the painter's <c>position: sticky</c>
@@ -82,12 +82,15 @@ public static class BoxHitTester
     /// the painter's style override reads, so animated transforms,
     /// <c>visibility</c> and <c>pointer-events</c> hit where they paint.
     /// </summary>
-    public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts, Func<Box, ComputedStyle?> styleOf)
+    /// <remarks><paramref name="index"/>, when given, keeps the paint steps this test collects and serves
+    /// them to later tests; its key must change whenever the tree, a box's geometry, a scroll offset or
+    /// a property <see cref="StackingOrder.ChangesContexts"/> names changes.</remarks>
+    public static HitResult HitTest(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts, Func<Box, ComputedStyle?> styleOf, HitIndex? index)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(styleOf);
 
-        var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null);
+        var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null) { Index = index };
         var hit = HitStackingContext(root, query, originX: 0, originY: 0, clips: null);
         return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
     }
@@ -116,7 +119,96 @@ public static class BoxHitTester
         double ViewportY,
         TransformInputs Frame,
         Func<DomElement, (double X, double Y)>? StickyShifts,
-        List<Box>? AllHits);
+        List<Box>? AllHits)
+    {
+        public HitIndex? Index { get; init; }
+    }
+
+    /// <summary>
+    /// The paint steps of each stacking context a hit test collected, with the
+    /// bounds a step's own content can be hit in, kept for later hit tests while
+    /// the key given to <see cref="KeyTo"/> holds.
+    /// </summary>
+    public sealed class HitIndex
+    {
+        private readonly Dictionary<Box, IndexedContext> _contexts = new(ReferenceEqualityComparer.Instance);
+        private object? _key;
+
+        /// <summary>Drops the kept steps unless <paramref name="key"/> equals the last key.</summary>
+        public void KeyTo(object key)
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            if (!Equals(_key, key))
+            {
+                _contexts.Clear();
+                _key = key;
+            }
+        }
+
+        /// <summary>Drops the kept steps and the key, releasing the boxes they hold.</summary>
+        public void Clear()
+        {
+            _contexts.Clear();
+            _key = null;
+        }
+
+        internal IndexedStep[] StepsOf(Box box, double frameX, double frameY, HitFrame? clips, TransformInputs frame)
+        {
+            if (_contexts.TryGetValue(box, out var kept) && kept.FrameX == frameX && kept.FrameY == frameY && Equals(kept.Clips, clips))
+            {
+                return kept.Steps;
+            }
+
+            var steps = CollectSteps(box, frameX, frameY, clips, frame, bounded: true);
+            _contexts[box] = new IndexedContext(frameX, frameY, clips, steps);
+            return steps;
+        }
+
+        private sealed record IndexedContext(double FrameX, double FrameY, HitFrame? Clips, IndexedStep[] Steps);
+    }
+
+    /// <summary>A paint step in the state it is hit in after its escapes. For own content,
+    /// <c>Bounds</c> holds every point that can hit it, or is null when not measured.</summary>
+    internal readonly record struct IndexedStep(PaintStepKind Kind, Box Box, HitState State, Rect? Bounds);
+
+    private static IndexedStep[] CollectSteps(Box box, double frameX, double frameY, HitFrame? clips, TransformInputs frame, bool bounded)
+    {
+        var steps = new List<PaintStep<HitState>>();
+        StackingOrder.Collect(
+            box,
+            ContentState(box, frameX, frameY, clips, frame),
+            frame.StyleOf,
+            (b, state) => EnterChildren(b, state, frame),
+            steps);
+        var indexed = new IndexedStep[steps.Count];
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var (kind, stepBox, received) = steps[i];
+            var state = Escape(stepBox, received);
+            indexed[i] = new IndexedStep(kind, stepBox, state,
+                bounded && kind is PaintStepKind.OwnContent ? OwnContentBounds(stepBox, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y) : null);
+        }
+
+        return indexed;
+    }
+
+    // The border box and text fragments FindOwnContentHit tests.
+    private static Rect OwnContentBounds(Box box, double frameX, double frameY)
+    {
+        var bounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        if (box is TextBox text)
+        {
+            foreach (var frag in text.Fragments)
+            {
+                if (frag.Width > 0)
+                {
+                    bounds = Union(bounds, new Rect(frameX + frag.X, frameY + frag.Y, frag.Width, frag.Height));
+                }
+            }
+        }
+
+        return bounds;
+    }
 
     /// <summary>
     /// Tests the paint steps of a stacking context from the topmost down
@@ -325,28 +417,24 @@ public static class BoxHitTester
     {
         if (box.Children.Count > 0)
         {
-            var steps = new List<PaintStep<HitState>>();
-            StackingOrder.Collect(
-                box,
-                ContentState(box, frameX, frameY, clips, query.Frame),
-                query.Frame.StyleOf,
-                (b, state) => EnterChildren(b, state, query.Frame),
-                steps);
-            for (var i = steps.Count - 1; i >= 0; i--)
+            var steps = query.Index is { } index
+                ? index.StepsOf(box, frameX, frameY, clips, query.Frame)
+                : CollectSteps(box, frameX, frameY, clips, query.Frame, bounded: false);
+            for (var i = steps.Length - 1; i >= 0; i--)
             {
-                var (kind, stepBox, received) = steps[i];
+                var (kind, stepBox, state, bounds) = steps[i];
                 if (planes is not null && kind is PaintStepKind.StackingContext && planes.Contains(stepBox))
                 {
                     continue;
                 }
 
-                var state = Escape(stepBox, received);
                 Box? hit;
                 if (kind is PaintStepKind.StackingContext)
                 {
                     hit = HitStackingContext(stepBox, query, state.OriginX, state.OriginY, state.Clips);
                 }
-                else if (state.Clips is { } clip && !ClipContains(clip, query.X, query.Y))
+                else if ((bounds is { } area && !Contains(area, query.X, query.Y))
+                    || (state.Clips is { } clip && !ClipContains(clip, query.X, query.Y)))
                 {
                     continue;
                 }
@@ -428,7 +516,7 @@ public static class BoxHitTester
     /// the overflow clips that apply to them. Both are in the coordinate space
     /// of the current stacking context.
     /// </summary>
-    private readonly record struct HitState(double OriginX, double OriginY, HitFrame? Clips);
+    internal readonly record struct HitState(double OriginX, double OriginY, HitFrame? Clips);
 
     /// <summary>
     /// The overflow clip of an ancestor, intersected with the clips that apply
@@ -436,7 +524,7 @@ public static class BoxHitTester
     /// <see cref="Parent"/> is the chain that applies to <see cref="Box"/>.
     /// </summary>
     /// <see cref="Border"/> rounded by <see cref="Radii"/> is the box's own clip.
-    private sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent);
+    internal sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent);
 
     /// <summary>True when the point is inside every clip of the chain,
     /// including their rounded corners (CSS Overflow 3 §2.4).</summary>
@@ -549,7 +637,7 @@ public static class BoxHitTester
     /// Locates the first box of <paramref name="element"/>, or returns null when the element has none. Scroll
     /// offsets, sticky shifts, fixed positioning, transforms and <paramref name="styleOf"/> apply as they do for
     /// <see cref="HitTest(BlockBox, double, double, double, double, Func{DomElement, ValueTuple{double, double}}?,
-    /// Func{DomElement, ValueTuple{double, double}}?, Func{Box, ComputedStyle?})"/>. Clips apply before transforms,
+    /// Func{DomElement, ValueTuple{double, double}}?, Func{Box, ComputedStyle?}, HitIndex?)"/>. Clips apply before transforms,
     /// as rectangles.
     /// </summary>
     public static Placement? Locate(BlockBox root, DomElement element, double viewportX, double viewportY,

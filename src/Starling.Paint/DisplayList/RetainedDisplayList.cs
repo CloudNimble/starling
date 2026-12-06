@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Layout.Tree;
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
@@ -46,35 +45,13 @@ public sealed class RetainedDisplayList
             return;
         }
 
-        if (box.Style is not { } after || ChangesStacking(before, after))
+        if (box.Style is not { } after || Starling.Layout.Compositor.StackingOrder.ChangesContexts(before, after))
         {
             PaintOrder.Clear();
             return;
         }
 
         PaintOrder.Restyled(box);
-    }
-
-    private static readonly PropertyId[] s_stacking =
-    [
-        PropertyId.ZIndex, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
-        PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
-        PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
-        PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
-        PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
-    ];
-
-    private static bool ChangesStacking(ComputedStyle before, ComputedStyle after)
-    {
-        foreach (var property in s_stacking)
-        {
-            if (!before.SameValue(property, after))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>
