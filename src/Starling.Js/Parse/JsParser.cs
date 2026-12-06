@@ -169,14 +169,40 @@ public ref partial struct JsParser
     public JsParser(JsLexer lex)
     {
         _lex = lex;
+        _names = new HashSet<string>(StringComparer.Ordinal);
+        _nameLookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
         _current = _lex.Next();
     }
 
-    private string SourceSlice(JsPosition start, JsPosition end)
+    // A source repeats a few thousand names across hundreds of thousands of
+    // references; the tree holds one string per name.
+    private readonly HashSet<string> _names;
+    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
+
+    /// <summary>The token's text as a string shared by every token with the same text in this parse.</summary>
+    private string Name(in JsToken token) => Intern(token.LexemeSpan);
+
+    /// <summary>The value of a string literal token, shared like <see cref="Name"/>.</summary>
+    private string StringValue(in JsToken token) => Intern(token.StringValueSpan);
+
+    private string Intern(ReadOnlySpan<char> text)
+    {
+        if (_nameLookup.TryGetValue(text, out var name))
+        {
+            return name;
+        }
+
+        name = text.ToString();
+        _names.Add(name);
+        return name;
+    }
+
+    // A slice, not a copy: nested functions would otherwise copy the same text once per level.
+    private ReadOnlyMemory<char> SourceSlice(JsPosition start, JsPosition end)
     {
         var startOffset = Math.Clamp(start.Offset, 0, _lex.Source.Length);
         var endOffset = Math.Clamp(end.Offset, startOffset, _lex.Source.Length);
-        return _lex.Source[startOffset..endOffset].ToString();
+        return _lex.SourceMemory[startOffset..endOffset];
     }
 
     /// <summary>A lexer error is an early <c>SyntaxError</c> per §12 — surface
@@ -322,7 +348,7 @@ public ref partial struct JsParser
                             "'await' may not be used as a binding identifier in an async context", paramTok.Start);
                     }
 
-                    var param = new Identifier(paramTok.Lexeme, paramTok.Start, paramTok.End);
+                    var param = new Identifier(Name(paramTok), paramTok.Start, paramTok.End);
                     Expect(JsTokenKind.Arrow, "expected '=>' in async arrow function");
                     return ParseArrowBody(new List<Expression> { param }, asyncTok.Start, async: true);
                 }
@@ -419,7 +445,7 @@ public ref partial struct JsParser
                     "'await' may not be used as a binding identifier in an async context", paramTok.Start);
             }
 
-            var param = new Identifier(paramTok.Lexeme, paramTok.Start, paramTok.End);
+            var param = new Identifier(Name(paramTok), paramTok.Start, paramTok.End);
             // §15.3 — no LineTerminator is permitted before the `=>` of an arrow
             // (the production has a [no LineTerminator here] restriction). With
             // one, ASI would have ended the statement (`x \n => {}` is an error).
@@ -652,7 +678,7 @@ public ref partial struct JsParser
         switch (expr)
         {
             case SequenceExpression seq:
-                foreach (var e in seq.Expressions)
+                foreach (var e in NodeLists.Each(seq.Expressions))
                 {
                     list.Add(ReinterpretBindingParameter(e));
                 }
@@ -1142,7 +1168,7 @@ public ref partial struct JsParser
             {
                 var prop = ExpectIdentifierName("expected property name after '.'");
                 node = new MemberExpression(node,
-                    new Identifier(prop.Lexeme, prop.Start, prop.End),
+                    new Identifier(Name(prop), prop.Start, prop.End),
                     Computed: false, Optional: false, node.Start, prop.End);
             }
             else if (Match(JsTokenKind.LBracket))
@@ -1185,7 +1211,7 @@ public ref partial struct JsParser
                 }
                 var prop = ExpectIdentifierName("expected property name after '.'");
                 node = new MemberExpression(node,
-                    new Identifier(prop.Lexeme, prop.Start, prop.End),
+                    new Identifier(Name(prop), prop.Start, prop.End),
                     Computed: false, Optional: false, node.Start, prop.End);
             }
             else if (Match(JsTokenKind.LBracket))
@@ -1227,7 +1253,7 @@ public ref partial struct JsParser
                 {
                     var prop = ExpectIdentifierName("expected property name after '?.'");
                     node = new MemberExpression(node,
-                        new Identifier(prop.Lexeme, prop.Start, prop.End),
+                        new Identifier(Name(prop), prop.Start, prop.End),
                         Computed: false, Optional: true, node.Start, prop.End);
                 }
             }
@@ -1417,7 +1443,7 @@ public ref partial struct JsParser
             case JsTokenKind.StringLiteral:
                 CheckLegacyOctalLiteral(t);
                 Advance();
-                return new StringLiteral((string)t.Value!, t.Start, t.End);
+                return new StringLiteral(StringValue(t), t.Start, t.End);
             case JsTokenKind.RegExpLiteral:
                 {
                     Advance();
@@ -1447,7 +1473,7 @@ public ref partial struct JsParser
                 // interface, package, private, protected, public, yield) may
                 // not be IdentifierReferences in strict code (`public = 42`,
                 // `for (let in o)`).
-                if (_strict && IsStrictReservedWord(t.Lexeme))
+                if (_strict && IsStrictReservedWord(t.LexemeSpan))
                 {
                     throw new JsParseException(
                         $"'{t.Lexeme}' is a reserved word and may not be used as an identifier reference in strict code", t.Start);
@@ -1475,7 +1501,7 @@ public ref partial struct JsParser
                 }
 
                 Advance();
-                return new Identifier(t.Lexeme, t.Start, t.End);
+                return new Identifier(Name(t), t.Start, t.End);
             case JsTokenKind.Yield:
                 // §12.7.1 — `yield` is a reserved word inside a generator body
                 // (it can only appear as the YieldExpression handled by
@@ -1496,7 +1522,7 @@ public ref partial struct JsParser
                 }
 
                 Advance();
-                return new Identifier(t.Lexeme, t.Start, t.End);
+                return new Identifier(Name(t), t.Start, t.End);
             case JsTokenKind.LParen:
                 Advance();
                 // §13.2 — a ParenthesizedExpression is Expression[+In], so a
@@ -1765,7 +1791,7 @@ public ref partial struct JsParser
         // §13.2.5.1 — a CoverInitializedName (`{ a = 1 }`) is only valid when the
         // object is later reinterpreted as a destructuring pattern. Record it so
         // an unreinterpreted (value) use is rejected at the end of the parse.
-        foreach (var p in props)
+        foreach (var p in NodeLists.Each(props))
         {
             if (p.Shorthand && p.Value is AssignmentExpression { Op: JsTokenKind.Eq })
             {
@@ -1929,7 +1955,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.StringLiteral)
         {
             var t = Advance();
-            return (new StringLiteral((string)t.Value!, t.Start, t.End), false);
+            return (new StringLiteral(StringValue(t), t.Start, t.End), false);
         }
         if (_current.Kind == JsTokenKind.NumericLiteral)
         {
@@ -1945,7 +1971,7 @@ public ref partial struct JsParser
             || IsReservedNameAllowedAsPropertyName(_current.Kind))
         {
             var t = Advance();
-            return (new Identifier(t.Lexeme, t.Start, t.End), false);
+            return (new Identifier(Name(t), t.Start, t.End), false);
         }
         throw new JsParseException(
             $"expected property name, got {_current.Kind}", _current.Start);
@@ -2114,7 +2140,7 @@ public ref partial struct JsParser
         // `({ let })` under "use strict").
         if (_strict
             && keyToken.Kind == JsTokenKind.Identifier
-            && IsStrictReservedWord(keyToken.Lexeme))
+            && IsStrictReservedWord(keyToken.LexemeSpan))
         {
             throw new JsParseException(
                 $"'{keyToken.Lexeme}' is a reserved word and cannot be used as a shorthand property in strict mode", keyToken.Start);

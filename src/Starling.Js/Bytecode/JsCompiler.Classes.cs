@@ -364,7 +364,7 @@ public sealed partial class JsCompiler
                 {
                     if (_chainExitJumps is not null)
                     {
-                        foreach (var jump in _chainExitJumps)
+                        foreach (var jump in NodeLists.Each(_chainExitJumps))
                         {
                             _b.PatchJump(jump);
                         }
@@ -398,7 +398,7 @@ public sealed partial class JsCompiler
         Dictionary<Expression, int> keySlots)
     {
         var accessorFields = new Dictionary<Expression, PropertyField>(ReferenceEqualityComparer.Instance);
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.AccessorKey is not null)
             {
@@ -465,12 +465,12 @@ public sealed partial class JsCompiler
             AddIfPrivate(body.Constructor.Key, classId, scope);
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             AddIfPrivate(m.Key, classId, scope);
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             AddIfPrivate(f.Key, classId, scope);
         }
@@ -576,7 +576,7 @@ public sealed partial class JsCompiler
             {
                 sub.MaybeBindLexicalThis();
             }
-            foreach (var s in bodyBlock.Body)
+            foreach (var s in NodeLists.Each(bodyBlock.Body))
             {
                 sub.EmitStatement(s);
             }
@@ -594,7 +594,7 @@ public sealed partial class JsCompiler
         var template = new JsFunction(ctorName, chunk, arity)
         {
             ConstructorKind = hasExtends ? ClassConstructorKind.Derived : ClassConstructorKind.Base,
-            SourceText = body.SourceText,
+            Source = body.SourceText,
         };
         upvalues = sub._upvalues;
         return template;
@@ -629,7 +629,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(md.Async, md.Generator);
         _currentIsAsyncGenerator = md.Async && md.Generator;
         _tailCallsAllowed = !md.Async && !md.Generator;
-        foreach (var s in md.Body.Body)
+        foreach (var s in NodeLists.Each(md.Body.Body))
         {
             EmitStatement(s);
         }
@@ -662,7 +662,7 @@ public sealed partial class JsCompiler
             // Suspend-based machinery as standalone functions; the runtime
             // wrapper is selected by JsFunction.Kind (copied in CreateInstance).
             Kind = ResolveFunctionKind(md.Async, md.Generator),
-            SourceText = md.SourceText,
+            Source = md.SourceText,
             IsMethodDefinition = md.Kind is not MethodKind.Constructor,
         };
         var kind = md.Kind switch
@@ -826,7 +826,7 @@ public sealed partial class JsCompiler
         sub.HoistFunctionDeclarations(block.Body);
         // §10.2.1.1 — box `this` (the constructor) for a nested arrow.
         sub.MaybeBindLexicalThis();
-        foreach (var s in block.Body)
+        foreach (var s in NodeLists.Each(block.Body))
         {
             sub.EmitStatement(s);
         }
@@ -842,7 +842,7 @@ public sealed partial class JsCompiler
 
     private void EmitUpvaluePushes(IReadOnlyList<UpvalueRef> upvalues)
     {
-        foreach (var u in upvalues)
+        foreach (var u in NodeLists.Each(upvalues))
         {
             if (u.IsLocalCapture)
             {
