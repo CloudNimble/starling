@@ -49,7 +49,6 @@ public enum PropertyId
     Color,
     BackgroundColor,
     BackgroundImage,
-    BackgroundPosition,
     BackgroundPositionX,
     BackgroundPositionY,
     BackgroundSize,

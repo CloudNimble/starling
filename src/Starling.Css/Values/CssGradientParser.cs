@@ -534,7 +534,8 @@ public static class CssGradientParser
                             case CssColor c when color is null:
                                 color = c;
                                 break;
-                            case CssLength or CssPercentage or CssAngle when TryStopPosition(item, out var p):
+                            // [Spec] CSS Values 4 §6.1: a unitless zero is a valid <length>.
+                            case CssLength or CssPercentage or CssAngle or CssNumber { Value: 0 } when TryStopPosition(item, out var p):
                                 if (firstPos is null)
                                 {
                                     firstPos = p;
@@ -608,6 +609,9 @@ public static class CssGradientParser
                 return true;
             case CssLength len when len.Unit.IsAbsolute():
                 position = new CssGradientStopPosition(len.Unit.AbsoluteToPx(len.Value), IsPercent: false);
+                return true;
+            case CssNumber { Value: 0 }:
+                position = new CssGradientStopPosition(0, IsPercent: false);
                 return true;
             case CssLength:
                 // Relative units need a resolution context we don't have here;

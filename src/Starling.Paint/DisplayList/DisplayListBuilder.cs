@@ -18,7 +18,7 @@ namespace Starling.Paint.DisplayList;
 /// Emits paint items for backgrounds, borders, images, text, shadows,
 /// transforms, and scroll clips.
 /// </remarks>
-public sealed class DisplayListBuilder
+public sealed partial class DisplayListBuilder
 {
     /// <summary>
     /// Overdraw margin (CSS px) added around the viewport before culling.
@@ -119,24 +119,32 @@ public sealed class DisplayListBuilder
         var list = new DisplayList();
         _canvasDonor = null;
         _lineInkEnds.Clear();
-        if (canvasRect is { Width: > 0, Height: > 0 } canvas)
-        {
-            // CSS 2.1 §14.2 — the root element's background paints the whole
-            // canvas; an <html> root with no background borrows the <body>'s,
-            // and the donor must not paint that background again on its own
-            // box. Color-only at this fidelity (background-image stays on the
-            // donor box).
-            var donor = FindCanvasBackgroundDonor(root, styleOverride);
-            if (donor is not null)
-            {
-                var canvasColor = EffectiveStyle(donor, styleOverride)!.GetColor(PropertyId.BackgroundColor);
-                list.Add(new FillRect(canvas, canvasColor, FillRectPixelAlignment.Preserve));
-                _canvasDonor = donor;
-            }
-        }
+        _fixedBackgroundArea = canvasRect ?? viewport ?? new Rect(0, 0, root.Frame.Width, root.Frame.Height);
         Rect? cull = viewport is { } v
             ? new Rect(v.X - OverdrawMargin, v.Y - OverdrawMargin, v.Width + 2 * OverdrawMargin, v.Height + 2 * OverdrawMargin)
             : null;
+        if (canvasRect is { Width: > 0, Height: > 0 } canvas)
+        {
+            // [Spec] CSS Backgrounds 3 §3.11.1–§3.11.2: the root element's
+            // background paints the whole canvas; an <html> root with no
+            // background borrows the <body>'s, and the donor does not paint
+            // that background again on its own box. The image layers position
+            // against the root element's box.
+            var donor = FindCanvasBackgroundDonor(root, styleOverride);
+            if (donor is not null)
+            {
+                var donorStyle = EffectiveStyle(donor, styleOverride)!;
+                var canvasColor = donorStyle.GetColor(PropertyId.BackgroundColor);
+                if (canvasColor.A > 0)
+                {
+                    list.Add(new FillRect(canvas, canvasColor, FillRectPixelAlignment.Preserve));
+                }
+
+                var rootBox = new Rect(root.Frame.X, root.Frame.Y, root.Frame.Width, root.Frame.Height);
+                EmitBackgroundLayers(root, donorStyle, BackgroundBoxes.Of(root, rootBox, CornerRadii.None), canvas, canvas, list, Matrix2D.Identity, cull, images);
+                _canvasDonor = donor;
+            }
+        }
         if (viewport is { } vp)
         {
             _viewportX = vp.X;
@@ -160,8 +168,7 @@ public sealed class DisplayListBuilder
     /// </summary>
     private static Box? FindCanvasBackgroundDonor(Box root, Func<Box, ComputedStyle?>? styleOverride)
     {
-        if (EffectiveStyle(root, styleOverride) is { } rootStyle
-            && rootStyle.GetColor(PropertyId.BackgroundColor).A > 0)
+        if (EffectiveStyle(root, styleOverride) is { } rootStyle && HasBackground(rootStyle))
         {
             return root;
         }
@@ -181,13 +188,15 @@ public sealed class DisplayListBuilder
             {
                 continue;
             }
-            return EffectiveStyle(child, styleOverride) is { } bodyStyle
-                && bodyStyle.GetColor(PropertyId.BackgroundColor).A > 0
-                    ? child
-                    : null;
+            return EffectiveStyle(child, styleOverride) is { } bodyStyle && HasBackground(bodyStyle)
+                ? child
+                : null;
         }
         return null;
     }
+
+    private static bool HasBackground(ComputedStyle style)
+        => style.GetColor(PropertyId.BackgroundColor).A > 0 || style.BackgroundLayers.Count > 0;
 
     private static ComputedStyle? EffectiveStyle(Box box, Func<Box, ComputedStyle?>? styleOverride)
         => styleOverride?.Invoke(box) ?? box.Style;
@@ -618,11 +627,10 @@ public sealed class DisplayListBuilder
                     }
                 }
 
-                // CSS Backgrounds 3 §3 — background-image paints inside the
-                // box's padding box (border-box is the default origin per spec,
-                // but at this layout fidelity the padding+border distinction
-                // is unobservable and using the frame is correct).
-                EmitBackgroundImage(box, frameX, frameY, activeList, current, cull, style, images, radii);
+                if (!ReferenceEquals(box, _canvasDonor))
+                {
+                    EmitBackgroundLayers(box, style, BackgroundBoxes.Of(box, bounds, radii), bounds, canvas: null, activeList, current, cull, images);
+                }
 
                 // CSS Backgrounds 3 §6 — inset box-shadow layers paint ABOVE
                 // the background (color + images) and BELOW the border stroke.
@@ -649,7 +657,7 @@ public sealed class DisplayListBuilder
             && EffectiveStyle(box, styleOverride) is { } inlineStyle
             && inlineStyle.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
         {
-            EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle);
+            EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle, images);
         }
     }
 
@@ -1100,186 +1108,6 @@ public sealed class DisplayListBuilder
         {
             CollectClipGlyphRuns(child, contentX, contentY, styleOverride, glyphs);
         }
-    }
-
-    /// <summary>
-    /// Resolve <c>background-image</c> via <paramref name="images"/> and emit
-    /// a sliced <see cref="DrawImage"/> using <c>background-position</c> +
-    /// <c>background-size</c> to compute the source rectangle. This is the
-    /// path that makes CSS sprite sheets render — the box's frame defines the
-    /// visible window, the sprite PNG is the source, and bg-position picks
-    /// which slice maps to the window.
-    /// </summary>
-    private static void EmitBackgroundImage(Box box, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, IImageResolver? images, CornerRadii radii = default)
-    {
-        var bgImage = style.Get(PropertyId.BackgroundImage);
-
-        // CSS Backgrounds 3 §2.6/§2.4 — per-layer positioning area (origin)
-        // and painting area (clip), indexed per layer like position/size.
-        var originList = style.Get(PropertyId.BackgroundOrigin);
-        var clipList = style.Get(PropertyId.BackgroundClip);
-
-        // CSS Backgrounds 3 §3.4 — `background-image` may be a comma-separated
-        // list of layers. The first layer is the topmost, so paint the list
-        // back-to-front (later layers sit behind earlier ones). Per-layer
-        // position/size are read from the matching index of those longhands.
-        if (bgImage is CssValueList layers && layers.Values.Count > 0)
-        {
-            var posList = style.Get(PropertyId.BackgroundPosition);
-            var sizeList = style.Get(PropertyId.BackgroundSize);
-            for (var i = layers.Values.Count - 1; i >= 0; i--)
-            {
-                EmitOneBackgroundLayer(box, frameX, frameY, list, current, cull, images, radii,
-                    layers.Values[i], LayerValueAt(sizeList, i), LayerValueAt(posList, i),
-                    LayerValueAt(originList, i), LayerValueAt(clipList, i));
-            }
-
-            return;
-        }
-
-        EmitOneBackgroundLayer(box, frameX, frameY, list, current, cull, images, radii,
-            bgImage, style.Get(PropertyId.BackgroundSize), style.Get(PropertyId.BackgroundPosition),
-            LayerValueAt(originList, 0), LayerValueAt(clipList, 0));
-    }
-
-    /// <summary>Index into a layered background longhand: returns the i-th
-    /// layer's value when <paramref name="value"/> is a list (clamping to the
-    /// last entry when short), or the value itself for a single, shared value.</summary>
-    private static CssValue? LayerValueAt(CssValue? value, int i)
-        => value is CssValueList l
-            ? (l.Values.Count == 0 ? null : l.Values[Math.Min(i, l.Values.Count - 1)])
-            : value;
-
-    private static void EmitOneBackgroundLayer(Box box, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images, CornerRadii radii, CssValue? layerImage, CssValue? layerSize, CssValue? layerPosition, CssValue? layerOrigin = null, CssValue? layerClip = null)
-    {
-        // CSS Images 3 §3 — `background-image: <gradient>`. Gradients paint
-        // directly from the typed value and don't need an image resolver; map
-        // the recognised gradient functions (linear, radial, conic, and their
-        // repeating- variants) to a FillGradient over the box. Anything that
-        // doesn't parse (malformed syntax) fails soft, matching the
-        // unresolved-image path below. Pass the box's corner radii so the
-        // backend clips the gradient fill to the rounded rectangle (CSS
-        // Backgrounds 3 §5 border-radius).
-        if (layerImage is not null
-            && CssGradientParser.TryParse(layerImage, out var gradient)
-            && gradient.IsPaintable
-            && box.Frame.Width > 0 && box.Frame.Height > 0)
-        {
-            // CSS Backgrounds 3 §2.4 — the gradient paints over this layer's
-            // background-clip box with that box's corrected inner radii. (The
-            // gradient's positioning area is approximated by the same box;
-            // origin-only differences are not observable without tiling.)
-            var gborder = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-            var (gbounds, gradRadii) = ResolveBackgroundPaintBox(box, gborder, radii, layerClip, "border-box");
-            if (gbounds.Width <= 0 || gbounds.Height <= 0)
-            {
-                return;
-            }
-
-            Emit(list, new FillGradient(gbounds, gradient, gradRadii), gbounds, current, cull);
-            return;
-        }
-
-        if (images is null)
-        {
-            return;
-        }
-
-        var url = layerImage switch
-        {
-            CssUrl u => u.Value,
-            _ => null,
-        };
-        if (url is null || !images.TryResolveUrl(url, out var decoded) || decoded is null)
-        {
-            return;
-        }
-
-        if (box.Frame.Width <= 0 || box.Frame.Height <= 0)
-        {
-            return;
-        }
-
-        if (decoded.Width <= 0 || decoded.Height <= 0)
-        {
-            return;
-        }
-
-        // CSS Backgrounds 3 §2.6 — background-origin picks the positioning
-        // area (border/padding/content box) that position and size resolve
-        // against. §2.4 — background-clip picks the painting area the
-        // rendered image is cropped to.
-        var bbounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-        var (originRect, _) = ResolveBackgroundPaintBox(box, bbounds, radii, layerOrigin, "padding-box");
-        var (clipRect, clipRadii) = ResolveBackgroundPaintBox(box, bbounds, radii, layerClip, "border-box");
-        if (originRect.Width <= 0 || originRect.Height <= 0)
-        {
-            return;
-        }
-
-        if (clipRect.Width <= 0 || clipRect.Height <= 0)
-        {
-            return;
-        }
-
-        var areaW = originRect.Width;
-        var areaH = originRect.Height;
-
-        // background-size — default `auto auto` keeps the image at native
-        // dimensions. A single length applies to width with height = auto.
-        // Native size is the *intrinsic* size in CSS px, which can exceed the
-        // pixel buffer when the decode was resolution-clamped.
-        var (renderW, renderH) = ResolveBackgroundSize(layerSize, areaW, areaH, decoded.IntrinsicWidth, decoded.IntrinsicHeight);
-        if (renderW <= 0 || renderH <= 0)
-        {
-            return;
-        }
-
-        // background-position — where the rendered image's top-left lands
-        // inside the positioning area. A single value is the X offset (Y
-        // defaults to centred per the spec, but the sprite use case keys on
-        // X only, so we default Y to 0 for the single-value case to match
-        // common sprite-sheet authoring).
-        var (offsetX, offsetY) = ResolveBackgroundPosition(layerPosition, areaW, areaH, renderW, renderH);
-
-        // The rendered image rectangle in document coordinates.
-        var imgX = originRect.X + offsetX;
-        var imgY = originRect.Y + offsetY;
-
-        // Clip the rendered image to the painting area — the visible part is
-        // the intersection. Anything outside is discarded.
-        var destX = Math.Max(clipRect.X, imgX);
-        var destY = Math.Max(clipRect.Y, imgY);
-        var destRight = Math.Min(clipRect.Right, imgX + renderW);
-        var destBottom = Math.Min(clipRect.Bottom, imgY + renderH);
-        var destW = destRight - destX;
-        var destH = destBottom - destY;
-        if (destW <= 0 || destH <= 0)
-        {
-            return;
-        }
-
-        // Map the clipped destination rect back to source pixel coords —
-        // pixel-buffer dims here, because SourceRect addresses the buffer.
-        var scaleX = decoded.Width / renderW;
-        var scaleY = decoded.Height / renderH;
-        var srcX = (destX - imgX) * scaleX;
-        var srcY = (destY - imgY) * scaleY;
-        var srcW = destW * scaleX;
-        var srcH = destH * scaleY;
-
-        var dest = new Rect(destX, destY, destW, destH);
-        if (clipRadii.IsZero)
-        {
-            Emit(list, new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest, current, cull);
-            return;
-        }
-
-        // Rounded painting area: crop the blit with a real clip bracket so
-        // the clip box's rounded corners stay transparent.
-        list.Add(new PushClip(clipRect, clipRadii));
-        Emit(list, new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest, current, cull);
-        list.Add(PopClip.Instance);
     }
 
     private static (double Width, double Height) ResolveBackgroundSize(CssValue? value, double boxW, double boxH, double nativeW, double nativeH)
@@ -2532,21 +2360,23 @@ public sealed class DisplayListBuilder
     private record struct InlineLineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
 
     /// <summary>
-    /// Paints the background color and border of a <c>display:inline</c> box,
-    /// which has no frame of its own. Each line fragment surrounds the box's
-    /// content area on that line (CSS 2.1 §10.6.1) with its block-axis padding
-    /// and border; under <c>box-decoration-break: slice</c> only the first
-    /// fragment has the start edge and only the last has the end edge (CSS
-    /// Break 3 §5.4).
+    /// Paints the background and border of a <c>display:inline</c> box, which
+    /// has no frame of its own. Each line fragment surrounds the box's content
+    /// area on that line (CSS 2.1 §10.6.1) with its block-axis padding and
+    /// border. [Spec] CSS Break 3 §5.4 <c>box-decoration-break: slice</c>:
+    /// only the first fragment has the start edge and only the last has the
+    /// end edge, and the background images paint as if the fragments were
+    /// laid end to end in one box.
     /// </summary>
-    private static void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    private void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, IImageResolver? images)
     {
         var padding = metrics.Padding;
         var border = metrics.Border;
         var bg = style.GetColor(PropertyId.BackgroundColor);
         var paintsBackground = bg.A > 0 && !IsTextClip(style);
+        var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
-        if (!paintsBackground && !hasBorder)
+        if (!paintsBackground && !hasLayers && !hasBorder)
         {
             return;
         }
@@ -2556,6 +2386,8 @@ public sealed class DisplayListBuilder
 
         var top = padding.Top + border.Top;
         var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
+        var fragments = new List<(Rect Rect, bool First, bool Last)>(lines.Count);
+        var sliceWidth = 0d;
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
@@ -2578,10 +2410,25 @@ public sealed class DisplayListBuilder
                 continue;
             }
 
+            fragments.Add((rect, first, last));
+            sliceWidth += rect.Width;
+        }
+
+        var offset = 0d;
+        foreach (var (rect, first, last) in fragments)
+        {
             if (paintsBackground)
             {
                 Emit(list, new FillRect(rect, bg, FillRectPixelAlignment.Preserve), rect, current, cull);
             }
+
+            if (hasLayers)
+            {
+                var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, height);
+                EmitBackgroundLayers(box, style, new BackgroundBoxes(slice, border, padding, CornerRadii.None), rect, canvas: null, list, current, cull, images);
+            }
+
+            offset += rect.Width;
 
             if (hasBorder)
             {
