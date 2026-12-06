@@ -158,6 +158,11 @@ internal sealed partial class SelectorDependencies
             return StyleChangeReach.Document;
         }
 
+        if (string.Equals(name, "id", StringComparison.Ordinal))
+        {
+            return IdChangeReach(element, oldValue);
+        }
+
         if (!string.Equals(name, "class", StringComparison.Ordinal))
         {
             return Reach(_hasAttributeNames.Contains(name), _siblingAttributeNames.Contains(name));
@@ -190,6 +195,31 @@ internal sealed partial class SelectorDependencies
 
         // A class token no selector names matches nothing.
         return named ? Reach(inHas, inSibling) : StyleChangeReach.None;
+    }
+
+    private StyleChangeReach IdChangeReach(Element element, string? oldValue)
+    {
+        // A form's id decides which controls name it in their form attribute.
+        if (_usesFormValidity && element is { LocalName: "form", Namespace: Element.HtmlNamespace })
+        {
+            return StyleChangeReach.Document;
+        }
+
+        var inHas = _hasAttributeNames.Contains("id");
+        var inSibling = _siblingAttributeNames.Contains("id");
+        var named = _attributeNames.Contains("id");
+        foreach (var id in (ReadOnlySpan<string?>)[oldValue, element.GetAttribute("id")])
+        {
+            if (!string.IsNullOrEmpty(id))
+            {
+                named |= _idKeys.ContainsKey(id);
+                inHas |= _hasIds.Contains(id);
+                inSibling |= _siblingIds.Contains(id);
+            }
+        }
+
+        // An id no selector names matches nothing.
+        return named || inHas || inSibling ? Reach(inHas, inSibling) : StyleChangeReach.None;
     }
 
     /// <summary>The elements whose style can change through <c>:has()</c>

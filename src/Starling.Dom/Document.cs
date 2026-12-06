@@ -209,7 +209,7 @@ public sealed class Document : Node
         var name = attribute.Name;
         NoteStyleChange(
             element,
-            attribute.Namespace is null && name != "id" ? new AttributeChange(element, name, oldValue) : null);
+            attribute.Namespace is null ? new AttributeChange(element, name, oldValue) : null);
     }
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));

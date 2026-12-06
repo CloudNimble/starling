@@ -26,7 +26,13 @@ public sealed class RetainedFrameRepaintTests
     [DataRow("li { font-size: 48px; line-height: 56px } ul { transform: rotate(7deg) } li:hover { color: rgb(200, 0, 0) }", 1.5)]
     [DataRow("li { font-size: 48px; line-height: 56px } ul { transform: rotate(-11deg) } li:hover { color: rgb(200, 0, 0) }", 2.0)]
     [DataRow("li:hover { outline: 3px dashed rgb(255, 0, 0); background-color: rgb(250, 250, 0) }", 1.5)]
-    public async Task A_frame_after_a_hover_move_matches_a_full_paint(string rule, double scale = 1)
+    [DataRow("@keyframes k { to { background-color: rgb(255, 255, 255) } } li:nth-child(5) { animation: k 1s linear infinite } li:hover { color: rgb(0, 0, 255) }")]
+    [DataRow("@keyframes k { to { background-color: rgb(255, 255, 255) } } li:nth-child(5) { animation: k 1s linear infinite } li:hover { color: rgb(0, 0, 255) }", 1.0, 16)]
+    [DataRow("li { transition: background-color 200ms linear } li:hover { background-color: rgb(250, 200, 0) }")]
+    [DataRow("li { transition: background-color 200ms linear } li:hover { background-color: rgb(250, 200, 0) }", 1.0, 50)]
+    [DataRow("@property --c { syntax: '<color>'; inherits: true; initial-value: rgb(0, 0, 0) } @keyframes c { to { --c: rgb(255, 0, 0) } } ul { animation: c 1s linear infinite } span { background-color: var(--c) } li:hover { color: rgb(0, 0, 255) }")]
+    [DataRow("@property --c { syntax: '<color>'; inherits: true; initial-value: rgb(0, 0, 0) } @keyframes c { to { --c: rgb(255, 0, 0) } } ul { animation: c 1s linear infinite } span { background-color: var(--c) } li:hover { color: rgb(0, 0, 255) }", 1.0, 16)]
+    public async Task A_frame_after_a_hover_move_matches_a_full_paint(string rule, double scale = 1, int advanceMs = 0)
     {
         var html = new StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif } ul { margin: 0; padding: 8px }")
             .Append(rule).Append("</style><ul>");
@@ -54,6 +60,11 @@ public sealed class RetainedFrameRepaintTests
         foreach (var y in new double[] { 30, 50, 70, 70, 150, 290, 30 })
         {
             await session.MoveAsync(20, y);
+            if (advanceMs > 0)
+            {
+                await session.AdvanceAsync(advanceMs);
+            }
+
             using var frame = await session.RenderAsync();
             await session.SetDeviceScaleAsync(scale);
             using var full = await session.RenderAsync();
