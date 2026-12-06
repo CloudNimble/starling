@@ -1352,11 +1352,9 @@ internal sealed class BoxTreeBuilder
         if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
         {
             // HTML §15.4.4: an image that may still load is a replaced element
-            // with no content, sized by its width and height attributes.
-            var width = ParseDimensionAttribute(img.GetAttribute("width"));
-            var height = ParseDimensionAttribute(img.GetAttribute("height"));
-            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
-            var loading = new ImageBox(style, img, width ?? 0, height ?? 0, source: null, natural);
+            // with no content. The cascade maps its width and height attributes
+            // (HTML §15.4.3).
+            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
             loading.Hints = StackingContextResolver.Resolve(loading, style);
             if (_elementMap is not null)
             {
@@ -1440,11 +1438,8 @@ internal sealed class BoxTreeBuilder
         }
         else
         {
-            var width = ParseDimensionAttribute(video.GetAttribute("width"));
-            var height = ParseDimensionAttribute(video.GetAttribute("height"));
-            // Both attributes also map to `aspect-ratio: auto w / h`.
-            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
-            box = new ImageBox(style, video, width ?? 300, height ?? 150, source: null, natural);
+            // The cascade maps the width and height attributes (HTML §15.4.3).
+            box = new ImageBox(style, video, DefaultObjectWidth, DefaultObjectHeight, source: null, NaturalDimensions.None);
         }
 
         box.Hints = StackingContextResolver.Resolve(box, style);
@@ -1549,12 +1544,18 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
-    /// HTML <c>width</c>/<c>height</c> attributes take precedence over the
-    /// intrinsic dimensions; missing axes scale to preserve aspect ratio.
-    /// CSS <c>width</c>/<c>height</c> support is deferred to a follow-up.
+    /// The natural size of a replaced box. The cascade maps an HTML element's
+    /// <c>width</c> and <c>height</c> attributes (HTML §15.4.3), so only an
+    /// <c>&lt;svg&gt;</c>'s attributes override its natural dimensions here,
+    /// with a missing axis following the ratio.
     /// </summary>
     private static (double Width, double Height, NaturalDimensions Natural) ResolveImageSize(Element img, ResolvedImage resolved)
     {
+        if (img.Namespace == Element.HtmlNamespace)
+        {
+            return NaturalBoxSize(resolved.Natural);
+        }
+
         var attrW = ParseDimensionAttribute(img.GetAttribute("width"));
         var attrH = ParseDimensionAttribute(img.GetAttribute("height"));
         var natural = resolved.Natural;

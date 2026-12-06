@@ -28,7 +28,6 @@ public sealed class SelectorParser
     ], StringComparer.Ordinal);
 
     private readonly IReadOnlyList<CssComponentValue> _values;
-    private readonly bool _strict;
     private readonly bool _relative;
     private readonly SelectorParseContext _context;
     private int _position;
@@ -36,28 +35,31 @@ public sealed class SelectorParser
     // Whether a nesting selector `&` was read, here or in a nested argument.
     private bool _sawNesting;
 
+    private bool _afterUnknownPseudoElement;
+
+    /// <summary>A parser for a selector list in a context that declares no
+    /// namespace prefix.</summary>
     public SelectorParser(IReadOnlyList<CssComponentValue> values)
-        : this(values, strict: false, relative: false, SelectorParseContext.Default)
+        : this(values, relative: false, SelectorParseContext.Default)
     {
     }
 
-    // Strict parsing throws FormatException wherever Selectors 4 makes the
-    // selector invalid; lenient parsing skips what it does not understand.
-    private SelectorParser(IReadOnlyList<CssComponentValue> values, bool strict, bool relative, SelectorParseContext context)
+    // The parser throws FormatException wherever Selectors 4 makes the
+    // selector invalid, which invalidates the whole list (Selectors 4 §3.9).
+    private SelectorParser(IReadOnlyList<CssComponentValue> values, bool relative, SelectorParseContext context)
     {
         ArgumentNullException.ThrowIfNull(values);
         _values = values;
-        _strict = strict;
         _relative = relative;
         _context = context;
     }
 
-    private SelectorParser Child(IReadOnlyList<CssComponentValue> values, bool strict, bool relative)
-        => new(values, strict, relative, _context);
+    private SelectorParser Child(IReadOnlyList<CssComponentValue> values, bool relative)
+        => new(values, relative, _context);
 
-    private SelectorList ParseChild(IReadOnlyList<CssComponentValue> values, bool strict, bool relative)
+    private SelectorList ParseChild(IReadOnlyList<CssComponentValue> values, bool relative)
     {
-        var child = Child(values, strict, relative);
+        var child = Child(values, relative);
         var list = child.ParseSelectorList();
         _sawNesting |= child._sawNesting;
         return list;
@@ -71,28 +73,26 @@ public sealed class SelectorParser
     {
         ArgumentNullException.ThrowIfNull(source);
         var values = new CssParser(source).ParseComponentValueList();
-        return new SelectorParser(values, strict: true, relative: false, SelectorParseContext.Default).ParseSelectorList();
+        return new SelectorParser(values, relative: false, SelectorParseContext.Default).ParseSelectorList();
     }
 
-    public static SelectorList ParseSelectorList(string source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        var sheet = CssParser.ParseStyleSheet($"{source} {{ }}");
-        var rule = sheet.Rules.OfType<StyleRule>().FirstOrDefault();
-        return rule is null ? SelectorList.Empty : ParseSelectorList(rule.Prelude);
-    }
+    /// <summary>Parses a selector list that declares no namespace prefix.</summary>
+    /// <exception cref="FormatException">The string is not a valid selector list.</exception>
+    public static SelectorList ParseSelectorList(string source) => ParseDomSelectorList(source);
 
+    /// <summary>Parses a selector list that declares no namespace prefix.</summary>
+    /// <exception cref="FormatException">The values are not a valid selector list.</exception>
     public static SelectorList ParseSelectorList(IReadOnlyList<CssComponentValue> values)
         => new SelectorParser(values).ParseSelectorList();
 
     /// <summary>Parses a style rule prelude with the namespace prefixes its
     /// sheet declares and, inside a nesting or scoping rule, what <c>&amp;</c>
     /// stands for.</summary>
-    /// <exception cref="FormatException">A namespace prefix is not declared.</exception>
+    /// <exception cref="FormatException">The values are not a valid selector list.</exception>
     public static SelectorList ParseSelectorList(IReadOnlyList<CssComponentValue> values, SelectorParseContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return new SelectorParser(values, strict: false, relative: false, context).ParseSelectorList();
+        return new SelectorParser(values, relative: false, context).ParseSelectorList();
     }
 
     /// <summary>CSS Nesting 1 §2 and CSS Cascade 6 §2.5.3: parses a relative
@@ -110,7 +110,7 @@ public sealed class SelectorParser
         var selectors = new List<ComplexSelector>();
         foreach (var piece in SplitTopLevelCommas(values))
         {
-            var parser = new SelectorParser(piece, strict: false, relative: true, context);
+            var parser = new SelectorParser(piece, relative: true, context);
             var list = parser.ParseSelectorList();
             foreach (var complex in list.Selectors)
             {
@@ -159,73 +159,9 @@ public sealed class SelectorParser
         return pieces;
     }
 
+    /// <summary>Parses the whole input as one selector list.</summary>
+    /// <exception cref="FormatException">The values are not a valid selector list.</exception>
     public SelectorList ParseSelectorList()
-    {
-        if (_strict)
-        {
-            return ParseStrictSelectorList();
-        }
-
-        var selectors = new List<ComplexSelector>();
-        while (!IsEnd)
-        {
-            SkipWhitespace();
-            if (ConsumeToken(CssTokenType.Comma))
-            {
-                continue;
-            }
-
-            if (IsEnd)
-            {
-                break;
-            }
-
-            var selector = ParseComplexSelector();
-            SkipWhitespace();
-            var complete = IsEnd || IsToken(CssTokenType.Comma);
-            if (_forgiving)
-            {
-                // Selectors 4 §18.1: a forgiving list drops each argument that
-                // does not parse, or that names a pseudo-element, and keeps the rest.
-                if (complete && selector.Parts.Count > 0 && selector.TargetPseudoElement is null)
-                {
-                    selectors.Add(selector);
-                }
-
-                while (!IsEnd && !ConsumeToken(CssTokenType.Comma))
-                {
-                    _position++;
-                }
-
-                continue;
-            }
-
-            if (selector.Parts.Count > 0)
-            {
-                selectors.Add(selector);
-            }
-
-            if (!ConsumeToken(CssTokenType.Comma) && !IsEnd)
-            {
-                break;
-            }
-        }
-
-        return new SelectorList(selectors);
-    }
-
-    private bool _forgiving;
-
-    private SelectorList ParseForgiving(IReadOnlyList<CssComponentValue> values)
-    {
-        var child = Child(values, strict: false, relative: false);
-        child._forgiving = true;
-        var list = child.ParseSelectorList();
-        _sawNesting |= child._sawNesting;
-        return list;
-    }
-
-    private SelectorList ParseStrictSelectorList()
     {
         var selectors = new List<ComplexSelector>();
         while (true)
@@ -251,6 +187,30 @@ public sealed class SelectorParser
         }
     }
 
+    // Selectors 4 §18.1: a forgiving list drops each argument that does not
+    // parse, or that names a pseudo-element, and keeps the rest.
+    private SelectorList ParseForgiving(IReadOnlyList<CssComponentValue> values)
+    {
+        var selectors = new List<ComplexSelector>();
+        foreach (var piece in SplitTopLevelCommas(values))
+        {
+            var child = Child(piece, relative: false);
+            try
+            {
+                if (child.ParseSelectorList().Selectors is [{ TargetPseudoElement: null } selector])
+                {
+                    selectors.Add(selector);
+                    _sawNesting |= child._sawNesting;
+                }
+            }
+            catch (FormatException)
+            {
+            }
+        }
+
+        return new SelectorList(selectors);
+    }
+
     private ComplexSelector ParseComplexSelector()
     {
         var parts = new List<ComplexSelectorPart>();
@@ -267,7 +227,7 @@ public sealed class SelectorParser
 
             if (TryConsumeCombinator(out var explicitCombinator))
             {
-                if (_strict && !CombinatorAllowedHere(parts.Count, pendingCombinator, sawExplicitLeadingCombinator))
+                if (!CombinatorAllowedHere(parts.Count, pendingCombinator, sawExplicitLeadingCombinator))
                 {
                     throw new FormatException("A combinator must sit between two compound selectors.");
                 }
@@ -298,7 +258,7 @@ public sealed class SelectorParser
             pendingCombinator = SelectorCombinator.None;
         }
 
-        if (_strict && pendingCombinator is not (SelectorCombinator.None or SelectorCombinator.Descendant))
+        if (pendingCombinator is not (SelectorCombinator.None or SelectorCombinator.Descendant))
         {
             throw new FormatException("A selector must not end with a combinator.");
         }
@@ -326,15 +286,9 @@ public sealed class SelectorParser
             if (Current is CssSimpleBlock { StartToken: CssTokenType.LeftSquare } block)
             {
                 _position++;
-                if (TryParseAttributeSelector(block, out var attribute))
-                {
-                    simples.Add(attribute);
-                }
-                else if (_strict)
-                {
-                    throw new FormatException("The attribute selector is invalid.");
-                }
-
+                simples.Add(TryParseAttributeSelector(block, out var attribute)
+                    ? attribute
+                    : throw new FormatException("The attribute selector is invalid."));
                 continue;
             }
 
@@ -350,6 +304,10 @@ public sealed class SelectorParser
                 continue;
             }
 
+            // A pseudo-class after an unknown ::-webkit- pseudo-element, as in
+            // ::-webkit-scrollbar-thumb:window-inactive, belongs to a selector
+            // that matches nothing, so any name keeps it valid.
+            _afterUnknownPseudoElement = simples.Any(static simple => simple is PseudoElementSelector { Kind: PseudoElement.Unknown });
             if (TryConsumePseudoSelector(out var pseudo))
             {
                 simples.Add(pseudo);
@@ -424,7 +382,7 @@ public sealed class SelectorParser
         // CSS Namespaces 3 §5: a selector without a prefix is in the default
         // namespace, when the sheet declares one.
         string? defaultNamespace = null;
-        _context.Namespaces?.TryGetValue(string.Empty, out defaultNamespace);
+        _context.Namespaces.TryGetValue(string.Empty, out defaultNamespace);
         if (TryConsumeIdent(out var name))
         {
             selector = new TypeSelector(name.ToLowerInvariant()) { NamespaceUri = defaultNamespace };
@@ -452,7 +410,7 @@ public sealed class SelectorParser
 
         if (IsToken(CssTokenType.Ident) && IsDelimiter('|', 1) && !IsDelimiter('=', 2) && !IsDelimiter('|', 2))
         {
-            if (_strict || (_context.Namespaces is { } declared && !declared.TryGetValue(TokenAt(0).Value, out uri)))
+            if (!_context.Namespaces.TryGetValue(TokenAt(0).Value, out uri))
             {
                 throw new FormatException($"The namespace prefix '{TokenAt(0).Value}' is not declared.");
             }
@@ -534,7 +492,7 @@ public sealed class SelectorParser
             }
             else
             {
-                if (_strict && !KnownFunctionalPseudoClasses.Contains(name))
+                if (!KnownFunctionalPseudoClasses.Contains(name))
                 {
                     throw new FormatException($"':{name}()' is not a supported pseudo-class.");
                 }
@@ -556,7 +514,7 @@ public sealed class SelectorParser
             }
             else
             {
-                if (_strict && !KnownPseudoClasses.Contains(name))
+                if (!KnownPseudoClasses.Contains(name) && !_afterUnknownPseudoElement)
                 {
                     throw new FormatException($"':{name}' is not a supported pseudo-class.");
                 }
@@ -566,12 +524,7 @@ public sealed class SelectorParser
             return true;
         }
 
-        if (_strict)
-        {
-            throw new FormatException("A pseudo-class or pseudo-element name must follow the colon.");
-        }
-
-        return false;
+        throw new FormatException("A pseudo-class or pseudo-element name must follow the colon.");
     }
 
     // CSS Shadow 1 §5.4: ::part( <ident>+ ).
@@ -598,23 +551,20 @@ public sealed class SelectorParser
     // CSS Shadow 1 §3.2.4: ::slotted( <compound-selector> ).
     private CompoundSelector SlottedArgument(IReadOnlyList<CssComponentValue> values)
     {
-        var list = ParseChild(values, _strict, relative: false);
+        var list = ParseChild(values, relative: false);
         return list.Selectors is [{ Parts: [{ CombinatorFromPrevious: SelectorCombinator.None } only] } complex]
             && complex.TargetPseudoElement is null
             ? only.Compound
             : throw new FormatException("'::slotted()' takes one compound selector.");
     }
 
-    private void RequireKnownPseudoElement(PseudoElementSelector selector, bool functional)
+    private static void RequireKnownPseudoElement(PseudoElementSelector selector, bool functional)
     {
-        if (!_strict)
-        {
-            return;
-        }
-
         var valid = selector.Kind switch
         {
-            PseudoElement.Unknown => false,
+            // Compatibility §4: an unknown ::-webkit- pseudo-element is valid
+            // and matches nothing.
+            PseudoElement.Unknown => !functional && selector.Name.StartsWith("-webkit-", StringComparison.Ordinal),
             PseudoElement.Part or PseudoElement.Slotted => functional,
             PseudoElement.Cue => true,
             _ => !functional,
@@ -630,42 +580,24 @@ public sealed class SelectorParser
 
     private object? ParsePseudoArgument(string name, IReadOnlyList<CssComponentValue> values)
     {
-        if (!_strict)
-        {
-            return name switch
-            {
-                "is" or "where" or "matches" => ParseForgiving(values),
-                "not" => ParseChild(values, strict: false, relative: false),
-                "has" => ParseChild(values, strict: false, relative: true),
-                "host" or "host-context" => ParseCompoundArgument(values) ?? SelectorList.Empty,
-                "lang" => FirstValueText(values)?.ToLowerInvariant(),
-                "dir" => FirstValueText(values)?.ToLowerInvariant(),
-                "nth-child" or "nth-last-child" => ParseNthArgument(values, strict: false),
-                "nth-of-type" or "nth-last-of-type" => ParseNthArgument(values, strict: false).Pattern,
-                "heading" => ParseHeadingArgument(values),
-                "state" => SingleIdent(values),
-                _ => ComponentValuesText(values),
-            };
-        }
-
         switch (name)
         {
             // :is() and :where() take a forgiving selector list.
             case "is" or "where" or "matches":
                 return ParseForgiving(values);
             case "not":
-                return ParseChild(values, strict: true, relative: false);
+                return ParseChild(values, relative: false);
             case "has":
-                return ParseChild(values, strict: true, relative: true);
+                return ParseChild(values, relative: true);
             case "host" or "host-context":
                 return ParseCompoundArgument(values) ?? throw new FormatException($"':{name}()' takes one compound selector.");
             case "lang" or "dir":
                 return FirstValueText(values)?.ToLowerInvariant()
                     ?? throw new FormatException($"':{name}()' needs an argument.");
             case "nth-child" or "nth-last-child":
-                return RequireValidNth(name, ParseNthArgument(values, strict: true), allowOf: true);
+                return RequireValidNth(name, ParseNthArgument(values), allowOf: true);
             case "nth-of-type" or "nth-last-of-type":
-                return RequireValidNth(name, ParseNthArgument(values, strict: true), allowOf: false).Pattern;
+                return RequireValidNth(name, ParseNthArgument(values), allowOf: false).Pattern;
             case "heading":
                 return ParseHeadingArgument(values) is { IsValid: true } heading
                     ? heading
@@ -684,7 +616,7 @@ public sealed class SelectorParser
         SelectorList list;
         try
         {
-            list = ParseChild(values, _strict, relative: false);
+            list = ParseChild(values, relative: false);
         }
         catch (FormatException)
         {
@@ -776,7 +708,7 @@ public sealed class SelectorParser
     }
 
     /// <summary>Parses An+B with optional `of S` tail (Selectors 4 §15.3).</summary>
-    private NthArgument ParseNthArgument(IReadOnlyList<CssComponentValue> values, bool strict)
+    private NthArgument ParseNthArgument(IReadOnlyList<CssComponentValue> values)
     {
         // Split values at the standalone "of" ident.
         int? ofIndex = null;
@@ -799,7 +731,7 @@ public sealed class SelectorParser
         var nthValues = values.Take(ofIndex.Value).ToList();
         var ofValues = values.Skip(ofIndex.Value + 1).ToList();
         var pat = ParseNthPattern(nthValues, out var ofValid);
-        var ofSelector = ParseChild(ofValues, strict, relative: false);
+        var ofSelector = ParseChild(ofValues, relative: false);
         return new NthArgument(pat, ofSelector, ofValid);
     }
 
@@ -876,7 +808,7 @@ public sealed class SelectorParser
                     tokens.Add(token);
                 }
             }
-            else if (_strict)
+            else
             {
                 return false;
             }
@@ -931,12 +863,12 @@ public sealed class SelectorParser
                 '*' => AttributeOperator.Substring,
                 _ => null,
             };
-            if (parsed is null && _strict)
+            if (parsed is not { } known)
             {
                 return false;
             }
 
-            op = parsed ?? AttributeOperator.Equals;
+            op = known;
             index++;
         }
 
@@ -965,7 +897,7 @@ public sealed class SelectorParser
             {
                 valueCase = AttributeValueCase.Sensitive;
             }
-            else if (_strict)
+            else
             {
                 return false;
             }
@@ -973,7 +905,7 @@ public sealed class SelectorParser
             index++;
         }
 
-        if (_strict && index != tokens.Count)
+        if (index != tokens.Count)
         {
             return false;
         }
@@ -1036,7 +968,7 @@ public sealed class SelectorParser
     private bool TryConsumeHash(out string value)
     {
         value = string.Empty;
-        if (!IsToken(CssTokenType.Hash) || (_strict && !TokenAt(0).HashIsId))
+        if (!IsToken(CssTokenType.Hash) || !TokenAt(0).HashIsId)
         {
             return false;
         }

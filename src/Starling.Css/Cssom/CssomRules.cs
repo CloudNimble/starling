@@ -55,14 +55,14 @@ public abstract class CssomRule
     /// <summary>CSSOM §6.3 "parse a CSS rule": exactly one rule that Starling
     /// exposes. Inside a style rule, declarations alone parse as nested
     /// declarations (CSS Nesting 1 §5). Throws SyntaxError.</summary>
-    internal static CssomRule Parse(string text, CssomRuleContext context)
+    internal static CssomRule Parse(string text, CssomRuleContext context, SelectorParseContext selectors)
     {
         text ??= string.Empty;
-        var rule = context == CssomRuleContext.StyleRule ? ParseNested(text) : ParseTopLevel(text, context);
+        var rule = context == CssomRuleContext.StyleRule ? ParseNested(text, selectors) : ParseTopLevel(text, context, selectors);
         return rule is { IsExposed: true } ? rule : throw DomException.Create("SyntaxError", $"'{text}' is not a valid rule.");
     }
 
-    private static CssomRule? ParseTopLevel(string text, CssomRuleContext context)
+    private static CssomRule? ParseTopLevel(string text, CssomRuleContext context, SelectorParseContext selectors)
     {
         if (CssParser.ParseStyleSheet(text).Rules is not [var single]
             || (single is StyleRule && !Tokens(text).Any(t => t.Type == CssTokenType.LeftBrace)))
@@ -70,10 +70,10 @@ public abstract class CssomRule
             return null;
         }
 
-        return Create(single, context);
+        return Create(single, context, selectors);
     }
 
-    private static CssomRule? ParseNested(string text)
+    private static CssomRule? ParseNested(string text, SelectorParseContext selectors)
     {
         // An unmatched `}` would close the wrapper block early.
         var depth = 0;
@@ -98,7 +98,7 @@ public abstract class CssomRule
 
         if (parent.Declarations.Count == 0 && parent.NestedRulesOrEmpty is [var single and not StyleRule { IsNestedDeclarations: true }])
         {
-            return Create(single, CssomRuleContext.StyleRule);
+            return Create(single, CssomRuleContext.StyleRule, selectors);
         }
 
         return parent.NestedRulesOrEmpty.Count == 0 && parent.Declarations.Count > 0
@@ -108,32 +108,33 @@ public abstract class CssomRule
 
     private static IReadOnlyList<CssToken> Tokens(string text) => CssTokenizer.Tokenize(text);
 
-    /// <summary>The CSSOM view of a parsed rule in a list at <paramref name="context"/>.</summary>
-    internal static CssomRule Create(CssRule source, CssomRuleContext context)
+    /// <summary>The CSSOM view of a parsed rule in a list at <paramref name="context"/>,
+    /// whose selectors parse in <paramref name="selectors"/>.</summary>
+    internal static CssomRule Create(CssRule source, CssomRuleContext context, SelectorParseContext selectors)
     {
         var children = context == CssomRuleContext.StyleRule ? CssomRuleContext.StyleRule : CssomRuleContext.GroupingRule;
         return source switch
         {
             StyleRule { IsNestedDeclarations: true } declarations => new CssomNestedDeclarations(declarations.Declarations),
-            StyleRule style when CssomStyleRule.SelectorsAreValid(style.Prelude, context == CssomRuleContext.StyleRule) =>
-                new CssomStyleRule(style, context == CssomRuleContext.StyleRule),
-            AtRule at => CreateAtRule(at, context, children) ?? new CssomUnexposedRule(at),
+            StyleRule style when CssomStyleRule.SelectorsAreValid(style.Prelude, context == CssomRuleContext.StyleRule, selectors) =>
+                new CssomStyleRule(style, context == CssomRuleContext.StyleRule, selectors),
+            AtRule at => CreateAtRule(at, context, children, selectors) ?? new CssomUnexposedRule(at),
             _ => new CssomUnexposedRule(source),
         };
     }
 
-    private static CssomRule? CreateAtRule(AtRule at, CssomRuleContext context, CssomRuleContext children)
+    private static CssomRule? CreateAtRule(AtRule at, CssomRuleContext context, CssomRuleContext children, SelectorParseContext selectors)
     {
         var name = at.Name.ToLowerInvariant();
         if (at.HasBlock)
         {
             return name switch
             {
-                "media" => new CssomMediaRule(at, children),
-                "supports" when at.Prelude.Count > 0 => new CssomSupportsRule(at, children),
-                "container" when at.Prelude.Count > 0 => new CssomContainerRule(at, children),
-                "layer" when CssomLayerNames.Parse(at.Prelude) is { Count: <= 1 } names => new CssomLayerBlockRule(at, names, children),
-                "starting-style" when at.Prelude.Count == 0 => new CssomStartingStyleRule(at, children),
+                "media" => new CssomMediaRule(at, children, selectors),
+                "supports" when at.Prelude.Count > 0 => new CssomSupportsRule(at, children, selectors),
+                "container" when at.Prelude.Count > 0 => new CssomContainerRule(at, children, selectors),
+                "layer" when CssomLayerNames.Parse(at.Prelude) is { Count: <= 1 } names => new CssomLayerBlockRule(at, names, children, selectors),
+                "starting-style" when at.Prelude.Count == 0 => new CssomStartingStyleRule(at, children, selectors),
                 "keyframes" or "-webkit-keyframes" when context != CssomRuleContext.StyleRule
                     && CssomKeyframesRule.NameOf(at.Prelude) is { } keyframesName => new CssomKeyframesRule(at, keyframesName),
                 "font-face" when context != CssomRuleContext.StyleRule && at.Prelude.Count == 0 => new CssomFontFaceRule(at),
@@ -162,10 +163,10 @@ public abstract class CssomGroupingRule : CssomRule
     private readonly CssomRuleContext _childContext;
     private CssRule? _cascade;
 
-    private protected CssomGroupingRule(IEnumerable<CssRule> children, CssomRuleContext childContext)
+    private protected CssomGroupingRule(IEnumerable<CssRule> children, CssomRuleContext childContext, SelectorParseContext selectors)
     {
         _childContext = childContext;
-        CssRules = new CssomRuleList(this, Invalidate);
+        CssRules = new CssomRuleList(this, Invalidate, selectors);
         foreach (var child in children)
         {
             CssRules.Add(child, childContext);
@@ -201,8 +202,8 @@ public abstract class CssomGroupingRule : CssomRule
 /// <summary>A conditional group rule (CSS Conditional 3 §7.1 CSSConditionRule).</summary>
 public abstract class CssomConditionRule : CssomGroupingRule
 {
-    private protected CssomConditionRule(IEnumerable<CssRule> children, CssomRuleContext childContext)
-        : base(children, childContext)
+    private protected CssomConditionRule(IEnumerable<CssRule> children, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(children, childContext, selectors)
     {
     }
 
@@ -214,8 +215,8 @@ public sealed class CssomMediaRule : CssomConditionRule
 {
     private readonly AtRule _source;
 
-    internal CssomMediaRule(AtRule source, CssomRuleContext childContext)
-        : base(source.Rules, childContext)
+    internal CssomMediaRule(AtRule source, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(source.Rules, childContext, selectors)
     {
         _source = source;
         Media = new CssomMediaList(source.Prelude, Invalidate);
@@ -238,8 +239,8 @@ public sealed class CssomSupportsRule : CssomConditionRule
 {
     private readonly AtRule _source;
 
-    internal CssomSupportsRule(AtRule source, CssomRuleContext childContext)
-        : base(source.Rules, childContext)
+    internal CssomSupportsRule(AtRule source, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(source.Rules, childContext, selectors)
     {
         _source = source;
     }
@@ -261,8 +262,8 @@ public sealed class CssomContainerRule : CssomConditionRule
 {
     private readonly AtRule _source;
 
-    internal CssomContainerRule(AtRule source, CssomRuleContext childContext)
-        : base(source.Rules, childContext)
+    internal CssomContainerRule(AtRule source, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(source.Rules, childContext, selectors)
     {
         _source = source;
     }
@@ -290,8 +291,8 @@ public sealed class CssomLayerBlockRule : CssomGroupingRule
 {
     private readonly AtRule _source;
 
-    internal CssomLayerBlockRule(AtRule source, IReadOnlyList<string> names, CssomRuleContext childContext)
-        : base(source.Rules, childContext)
+    internal CssomLayerBlockRule(AtRule source, IReadOnlyList<string> names, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(source.Rules, childContext, selectors)
     {
         _source = source;
         Name = names is [var name] ? name : string.Empty;
@@ -332,8 +333,8 @@ public sealed class CssomStartingStyleRule : CssomGroupingRule
 {
     private readonly AtRule _source;
 
-    internal CssomStartingStyleRule(AtRule source, CssomRuleContext childContext)
-        : base(source.Rules, childContext)
+    internal CssomStartingStyleRule(AtRule source, CssomRuleContext childContext, SelectorParseContext selectors)
+        : base(source.Rules, childContext, selectors)
     {
         _source = source;
     }
@@ -505,7 +506,7 @@ public sealed class CssomKeyframesRule : CssomRule
     {
         _source = source;
         _name = name;
-        CssRules = new CssomRuleList(this, Invalidate);
+        CssRules = new CssomRuleList(this, Invalidate, SelectorParseContext.Default);
         foreach (var child in source.Rules)
         {
             if (child is StyleRule style && CssomKeyframeRule.KeyTextOf(style.Prelude) is { } keyText)

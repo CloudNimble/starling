@@ -1758,6 +1758,24 @@ internal sealed partial class InlineLayout
         // block's definite height and is auto without one.
         var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
+        // §10.4 min/max constraints. When the constrained axis was derived
+        // from the other axis (auto), keep aspect ratio while clamping; when
+        // it was authored explicitly, clamp only that axis.
+        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+        if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
+        {
+            maxW = null;
+        }
+
+        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
+
+        // Percentage min/max-height resolve against the containing block's
+        // height; when it is auto they behave as their initial values.
+        var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
+            ? null
+            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
+
         double w, h;
         if (specW.HasValue && specH.HasValue)
         {
@@ -1766,12 +1784,14 @@ internal sealed partial class InlineLayout
         }
         else if (specW.HasValue)
         {
-            w = specW.Value;
+            // CSS 2.1 §10.4: the auto axis follows the specified axis after
+            // that axis meets its own min and max.
+            w = Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, specW.Value));
             h = hasRatio ? w / ratio : ih;
         }
         else if (specH.HasValue)
         {
-            h = specH.Value;
+            h = Math.Max(minH, Math.Min(maxH ?? double.PositiveInfinity, specH.Value));
             w = hasRatio ? h * ratio : iw;
         }
         else if (image.Natural == NaturalDimensions.RatioOnly)
@@ -1790,24 +1810,6 @@ internal sealed partial class InlineLayout
             w = iw;
             h = cssRatioOverrides ? w / ratio : ih;
         }
-
-        // §10.4 min/max constraints. When the constrained axis was derived
-        // from the other axis (auto), keep aspect ratio while clamping; when
-        // it was authored explicitly, clamp only that axis.
-        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
-        if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
-        {
-            maxW = null;
-        }
-
-        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
-
-        // Percentage min/max-height resolve against the containing block's
-        // height; when it is auto they behave as their initial values.
-        var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
-            ? null
-            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
-        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
 
         if (!specW.HasValue && !specH.HasValue && hasRatio && w > 0 && h > 0)
         {

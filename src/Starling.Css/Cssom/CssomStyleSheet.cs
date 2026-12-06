@@ -196,7 +196,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     public int InsertRule(string rule, int index)
     {
         ThrowUnlessOriginClean();
-        var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet);
+        var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet, Rules.Selectors);
         if (parsed is CssomImportRule && ConstructorDocument is not null)
         {
             throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");
