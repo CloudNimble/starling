@@ -59,6 +59,14 @@ public sealed class DecodedImage : IDisposable
     public int IntrinsicHeight { get; }
 
     /// <summary>
+    /// The vector document these pixels were drawn from, or null for a bitmap.
+    /// Paint can redraw it at the size it shows. When set, its natural sizes
+    /// replace <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/>
+    /// for CSS sizing.
+    /// </summary>
+    public VectorImageSource? Vector { get; private set; }
+
+    /// <summary>
     /// Tightly-packed, top-down, straight-alpha RGBA8888 pixels:
     /// <c>Width * Height * 4</c> bytes, row stride <c>Width * 4</c>.
     /// </summary>
@@ -132,6 +140,17 @@ public sealed class DecodedImage : IDisposable
         }
 
         return new DecodedImage(width, height, width, height, buffer, length, pooled: false);
+    }
+
+    /// <summary>
+    /// Like <see cref="FromBuffer"/>, for pixels drawn from <paramref name="vector"/>.
+    /// </summary>
+    public static DecodedImage FromVector(int width, int height, byte[] buffer, VectorImageSource vector)
+    {
+        ArgumentNullException.ThrowIfNull(vector);
+        var image = FromBuffer(width, height, buffer);
+        image.Vector = vector;
+        return image;
     }
 
     private static int CheckedLength(int width, int height)

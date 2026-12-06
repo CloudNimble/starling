@@ -250,6 +250,18 @@ internal sealed class BackgroundTileCache
             }
         }
 
+        // A vector image draws afresh at the tile's device size.
+        if (image.Vector is { } vector && (width != image.Width || height != image.Height))
+        {
+            using var drawn = vector.Rasterize(width, height);
+            return Remember(_rasters, key, Resample(drawn, width, height, resampler));
+        }
+
+        return Remember(_rasters, key, Resample(image, width, height, resampler));
+    }
+
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
+    {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
         if (width == image.Width && height == image.Height)
@@ -269,7 +281,7 @@ internal sealed class BackgroundTileCache
             decoded.CopyPixelDataTo(pixels);
         }
 
-        return Remember(_rasters, key, TileSource.FromPixels(pixels, width, height));
+        return TileSource.FromPixels(pixels, width, height);
     }
 
     public TileSource GetGradient(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)

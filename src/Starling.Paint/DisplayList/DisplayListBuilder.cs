@@ -1441,7 +1441,7 @@ public sealed partial class DisplayListBuilder
             CssGradient gradient => new BackgroundImage.Gradient(gradient),
             _ => CssBackground.ParseImages(maskValue) is [var first] ? first : null,
         };
-        if (source is null || ResolveTileImage(source, images) is not var (image, intrinsic))
+        if (source is null || ResolveTileImage(source, images) is not var (image, natural))
         {
             return null;
         }
@@ -1457,7 +1457,7 @@ public sealed partial class DisplayListBuilder
             Origin = BackgroundOrigin.BorderBox,
             Clip = BackgroundClip.BorderBox,
         };
-        if (BackgroundGeometry.Tile(layer, bounds, intrinsic) is not { } tiling)
+        if (BackgroundGeometry.Tile(layer, bounds, natural) is not { } tiling)
         {
             return null;
         }
