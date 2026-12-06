@@ -38,7 +38,7 @@ The compiler emits a script or module without compiling most nested function bod
 Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
 
 - **Key:** the source text, found by its hash and confirmed by comparing the text, and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
-- **Scope:** `JsRuntime.SourceCache`, which is `ParsedSourceCache.Shared` unless the host sets another. An engine gives its windows, frames and workers one cache. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
+- **Scope:** one cache per process, `ParsedSourceCache.Shared`. Every engine, window, frame and worker parses through it. A host sets its size with `ParsedSourceCache.Shared.BudgetBytes`. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
 - **Budget:** a number of bytes, 256 MiB by default. An entry counts the bytes its parse allocated plus the source text, about 55 bytes per source character for a bundle. When the entries pass the budget, the trees unused for longest leave first. A source shorter than 1,024 characters, or whose entry alone passes the budget, is parsed on every load.
 - **One parse at a time:** a thread that asks for a source another thread is parsing waits for that parse.
 - **Not cached:** bytecode, direct and indirect `eval` code, `Function` constructor bodies, and sources that fail to parse.

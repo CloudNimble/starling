@@ -215,6 +215,21 @@ public class ParsedSourceCacheTests
         cache.ParseScript(Source(1)).Should().BeSameAs(kept);
     }
 
+    [TestMethod]
+    public void Lowering_the_budget_drops_the_trees_unused_for_longest()
+    {
+        var cache = new ParsedSourceCache(BudgetForAbout(3));
+        string Source(int i) => Padding + $"var w{i} = {i};";
+        var oldest = cache.ParseScript(Source(0));
+        var newest = cache.ParseScript(Source(1));
+
+        cache.BudgetBytes = BudgetForAbout(1);
+
+        cache.HeldBytes.Should().BeLessThanOrEqualTo(cache.BudgetBytes);
+        cache.ParseScript(Source(1)).Should().BeSameAs(newest);
+        cache.ParseScript(Source(0)).Should().NotBeSameAs(oldest);
+    }
+
     // The bytes that hold about n entries of the padded sources: each entry
     // counts what its parse allocated and its text.
     private static long BudgetForAbout(int n)

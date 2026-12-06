@@ -128,13 +128,10 @@ public sealed partial class StarlingEngine
     /// <param name="loggerFactory">Receives engine and page console logs.</param>
     /// <param name="painter">Lays out and paints pages.</param>
     /// <param name="httpFactory">Creates the HTTP clients that pages fetch with.</param>
-    /// <param name="scriptCache">The syntax trees of scripts this engine loaded, shared by its pages, frames and
-    /// workers. Null gives the engine a cache of its own with a budget of
-    /// <see cref="ParsedSourceCache.DefaultBudgetBytes"/>. Pass one cache to several engines to share it.</param>
     public StarlingEngine(ILoggerFactory? loggerFactory = null, Painter? painter = null,
-        Func<StarlingHttpClient>? httpFactory = null, ParsedSourceCache? scriptCache = null)
+        Func<StarlingHttpClient>? httpFactory = null)
     {
-        _scripting = new StarlingScriptEngineFactory(scriptCache ?? new ParsedSourceCache(ParsedSourceCache.DefaultBudgetBytes));
+        _scripting = new StarlingScriptEngineFactory(ParsedSourceCache.Shared);
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingEngine>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
