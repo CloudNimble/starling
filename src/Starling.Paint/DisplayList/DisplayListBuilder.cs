@@ -95,6 +95,11 @@ public sealed partial class DisplayListBuilder
     // isolate so those groups blend only with its own content.
     private int _unisolatedBlendGroups;
 
+    // The 3D rendering context whose planes are being painted, if any. A
+    // box that takes part in it is queued as its own plane, not painted into
+    // its parent's.
+    private ThreeDContext? _threeD;
+
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
     private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
@@ -301,6 +306,19 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
+        if (_threeD is { } context && BoxTransform.ThreeDContextParent(box, transformInputs) is { } contextParent
+            && context.Members.TryGetValue(contextParent, out var parentMatrix))
+        {
+            context.Pending.Add(new PendingPlane(box, frameX, frameY, parentMatrix));
+            return;
+        }
+
+        if (BoxTransform.EstablishesThreeDContext(box, transformInputs))
+        {
+            PaintThreeDContext(box, list, frameX, frameY, styleOverride, images);
+            return;
+        }
+
         Matrix2D? transformMatrix = null;
         TransformMatrix? planeMatrix = null;
         if (BoxTransform.TryGetMatrix(box, transformInputs, frameX, frameY) is { } effective)
@@ -473,6 +491,115 @@ public sealed partial class DisplayListBuilder
 
         _unisolatedBlendGroups = blendsBefore;
     }
+
+    /// <summary>
+    /// CSS Transforms 2 §6: paints a 3D rendering context rooted at
+    /// <paramref name="root"/>. The root and each box that takes part paint
+    /// flat into their own plane, whose matrix accumulates from the root.
+    /// The planes then paint back to front by depth, split where they cross.
+    /// </summary>
+    private void PaintThreeDContext(Box root, DisplayList list, double frameX, double frameY, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var inputs = _transformInputs;
+        var context = new ThreeDContext();
+        var planes = new List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)>();
+        var outer = _threeD;
+        _threeD = context;
+        try
+        {
+            var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
+            context.Members[root] = rootMatrix;
+            PaintPlane(root, frameX, frameY, rootMatrix, planes, styleOverride, images);
+
+            // Queued in paint order, so coplanar planes keep it.
+            for (var i = 0; i < context.Pending.Count; i++)
+            {
+                var (box, x, y, parentMatrix) = context.Pending[i];
+                var matrix = BoxTransform.TryGetMatrix(box, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+                if (inputs.StyleOf(box) is { } style && BoxTransform.UsesPreserveThreeD(style))
+                {
+                    context.Members[box] = matrix;
+                }
+
+                PaintPlane(box, x, y, matrix, planes, styleOverride, images);
+            }
+        }
+        finally
+        {
+            _threeD = outer;
+        }
+
+        var depthPlanes = new DepthPlane[planes.Count];
+        for (var i = 0; i < planes.Count; i++)
+        {
+            var (matrix, borderBox, items) = planes[i];
+            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
+        }
+
+        foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
+        {
+            var (matrix, borderBox, items) = planes[index];
+            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            foreach (var item in items)
+            {
+                list.Add(item);
+            }
+
+            list.Add(PopPlane.Instance);
+        }
+    }
+
+    /// <summary>
+    /// Paints <paramref name="box"/> and the descendants flattened into it as
+    /// one plane of a 3D rendering context. A box that takes part in the
+    /// context but uses flat keeps its own filter and opacity group.
+    /// </summary>
+    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix,
+        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var opacity = EffectiveOpacity(box, styleOverride);
+        if (opacity <= 0)
+        {
+            return;
+        }
+
+        var filterFns = TryGetFilterFunctions(box, styleOverride);
+        if (opacity < 1)
+        {
+            var opacityFn = new FilterFunction(FilterFunctionKind.Opacity, opacity);
+            filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
+        }
+
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        var plane = new DisplayList();
+        if (filterFns is not null)
+        {
+            plane.Add(new PushFilter(borderBox, filterFns));
+        }
+
+        var blendsBefore = _unisolatedBlendGroups;
+        PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
+        _unisolatedBlendGroups = blendsBefore;
+        if (filterFns is not null)
+        {
+            plane.Add(PopFilter.Instance);
+        }
+
+        if (plane.Items.Count > 0)
+        {
+            planes.Add((matrix, borderBox, plane.Items));
+        }
+    }
+
+    private sealed class ThreeDContext
+    {
+        /// <summary>The boxes that use preserve-3d, so their children join the context, with their accumulated matrices.</summary>
+        public Dictionary<Box, TransformMatrix> Members { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public List<PendingPlane> Pending { get; } = [];
+    }
+
+    private readonly record struct PendingPlane(Box Box, double FrameX, double FrameY, TransformMatrix ParentMatrix);
 
     /// <summary>
     /// Paints the descendants of the stacking context <paramref name="box"/>

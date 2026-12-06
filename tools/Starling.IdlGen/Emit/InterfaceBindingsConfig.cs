@@ -90,6 +90,12 @@ public sealed record InterfaceBindingsGroup
     /// needs the realm or script values.</summary>
     public required IReadOnlyList<string> EscapeHatches { get; init; }
 
+    /// <summary>Escape-hatch operations that receive the raw script arguments
+    /// although every argument converts, because the hatch must see a value
+    /// before the IDL conversion, such as a Trusted Types value that another
+    /// specification adds to a <c>DOMString</c> argument.</summary>
+    public IReadOnlyList<string>? RawArguments { get; init; }
+
     /// <summary>Members this group omits. Another installer can supply them.</summary>
     public required IReadOnlyList<string> NotImplemented { get; init; }
 }
