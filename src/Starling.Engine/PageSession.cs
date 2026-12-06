@@ -317,13 +317,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     outgoing?.Scripting?.Dispose();
                     return pending;
                 },
-                NavigationRequested = request =>
-                {
-                    if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
-                    {
-                        _scriptNavigation = request;
-                    }
-                },
+                NavigationRequested = NavigationRequestsOf(document),
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
@@ -347,9 +341,8 @@ public sealed partial class PageSession : IAsyncDisposable
             loaded = ((DocumentLoad.Page)result.Value).Laid;
             ct.ThrowIfCancellationRequested();
             var old = _page;
+            ForgetShownDocument();
             _page = loaded;
-            _animationTree = false;
-            _displayList.Clear();
             loaded = null;
             _history = pending;
             _activeDocument = document;
@@ -357,7 +350,6 @@ public sealed partial class PageSession : IAsyncDisposable
             _clock.Restart();
             _frameTimeMs = 0;
             StartScriptlessNavigation();
-            ResetPointer();
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
@@ -397,6 +389,34 @@ public sealed partial class PageSession : IAsyncDisposable
             }
         }
     }
+
+    // HTML "destroy a document": nothing the session keeps between calls may refer to the outgoing document, its
+    // nodes or its layout, or the session would keep them for as long as it lives. Every navigation that replaces
+    // the document comes through here.
+    private void ForgetShownDocument()
+    {
+        _animationTree = false;
+        _displayList.Clear();
+        _retainedFrame = null;
+        _renderedInputs = null;
+        _styledInputs = null;
+        _repaintControls.Clear();
+        _caretBlink = null;
+        _controlScroll = null;
+        _focusRendered = null;
+        _composition = null;
+        ResetPointer();
+    }
+
+    // The new document's window keeps this for its life, so it captures only the document's token, never the
+    // load and its outgoing page.
+    private Action<DocumentNavigationRequest> NavigationRequestsOf(object document) => request =>
+    {
+        if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
+        {
+            _scriptNavigation = request;
+        }
+    };
 
     private PageState State()
     {
@@ -621,8 +641,8 @@ public sealed partial class PageSession : IAsyncDisposable
             }
             finally
             {
+                ForgetShownDocument();
                 _page = null;
-                _displayList.Clear();
                 _http.Dispose();
                 _diagnostics.Dispose();
             }
