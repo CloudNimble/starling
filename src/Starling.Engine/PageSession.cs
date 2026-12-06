@@ -416,6 +416,17 @@ public sealed partial class PageSession : IAsyncDisposable
             _styledInputs = current;
             return;
         }
+
+        // A write to a text control's value changes only the control's inner text.
+        if (_styledInputs is { } laidOut && current == (laidOut with { DomVersion = current.DomVersion })
+            && page.Document.LayoutVersionOutsideControlValues == _layoutVersionOutsideControlValues
+            && _engine.TryRelayoutControlValues(page, page.Root))
+        {
+            page.Document.ClearControlValueWrites();
+            _styledInputs = current;
+            return;
+        }
+
         Relayout();
     }
 
@@ -440,12 +451,15 @@ public sealed partial class PageSession : IAsyncDisposable
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
         _hoverStyleTarget = _page.Style.HoverStyleTarget(_page.Style.InteractionContext?.HoveredElement);
         _styledInputs = CurrentLayoutInputs(_page);
+        _layoutVersionOutsideControlValues = _page.Document.LayoutVersionOutsideControlValues;
+        _page.Document.ClearControlValueWrites();
     }
 
     private void AdoptScriptLayout()
     {
         var page = RequirePage();
         _hoverPaintStyles.Clear();
+        page.Document.TrackControlValueWrites();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
         _engine.AdoptScriptLayout(page, () => _frameTimeMs);
@@ -464,6 +478,14 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private Element First(string selector)
         => Query(selector).FirstOrDefault() ?? throw new InvalidOperationException($"No element matches '{selector}'.");
+
+    /// <summary>The page as the next frame paints it, laid out again first if an input changed.</summary>
+    internal Task<LaidOutPage> LaidOutPageAsync(CancellationToken ct = default)
+        => ReadAsync(() =>
+        {
+            RelayoutIfNeeded();
+            return RequirePage();
+        }, ct);
 
     /// <summary>The cascade work of the page's style engine so far.</summary>
     internal Task<Starling.Css.Cascade.StyleWorkCounts> StyleWorkCountsAsync(CancellationToken ct = default)

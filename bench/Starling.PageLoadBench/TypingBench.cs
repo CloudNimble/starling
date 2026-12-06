@@ -61,17 +61,21 @@ internal static class TypingBench
 
         await session.FocusAsync(selector).ConfigureAwait(false);
         (await session.RenderAsync().ConfigureAwait(false)).Dispose();
-        await TimeAsync(session, name, "type", () => session.TypeTextAsync("x")).ConfigureAwait(false);
-        await TimeAsync(session, name, "caret", () => session.PressKeyAsync("ArrowLeft")).ConfigureAwait(false);
-        await TimeAsync(session, name, "frame only", () => Task.CompletedTask).ConfigureAwait(false);
+        await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: true).ConfigureAwait(false);
+        await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: false).ConfigureAwait(false);
+        await TimeAsync(session, name, "caret", () => session.PressKeyAsync("ArrowLeft"), render: true).ConfigureAwait(false);
+        await TimeAsync(session, name, "frame only", () => Task.CompletedTask, render: true).ConfigureAwait(false);
     }
 
-    private static async Task TimeAsync(PageSession session, string name, string action, Func<Task> key)
+    private static async Task TimeAsync(PageSession session, string name, string action, Func<Task> key, bool render)
     {
         for (var i = 0; i < Warmup; i++)
         {
             await key().ConfigureAwait(false);
-            (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            if (render)
+            {
+                (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            }
         }
 
         GC.Collect();
@@ -80,11 +84,14 @@ internal static class TypingBench
         for (var i = 0; i < Keys; i++)
         {
             await key().ConfigureAwait(false);
-            (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            if (render)
+            {
+                (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            }
         }
 
         var ms = sw.Elapsed.TotalMilliseconds / Keys;
         var bytes = (GC.GetTotalAllocatedBytes(precise: true) - allocated) / Keys;
-        Console.WriteLine($"{name} {action}: {ms:F2} ms and {bytes / 1024d / 1024d:F2} MB per key, with a frame");
+        Console.WriteLine($"{name} {action}: {ms:F2} ms and {bytes / 1024d / 1024d:F2} MB per key, {(render ? "with" : "without")} a frame");
     }
 }

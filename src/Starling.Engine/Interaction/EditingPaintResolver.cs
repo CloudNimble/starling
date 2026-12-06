@@ -6,6 +6,7 @@ using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Dom.Editing;
 using Starling.Layout.Box;
+using Starling.Layout.Scroll;
 using Starling.Paint.DisplayList;
 using PaintRect = Starling.Layout.Rect;
 
@@ -34,14 +35,16 @@ internal sealed class EditingPaintResolver
     }
 
     /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.
-    /// <paramref name="controlScrollX"/> is the focused text control's scroll from the last frame.</summary>
-    public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, bool caretVisible, double controlScrollX)
+    /// <paramref name="controlScrollX"/> is how far the text of the focused text control was scrolled in
+    /// the last frame, when the control does not scroll as a box.</summary>
+    public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, ScrollStateStore scroll, bool caretVisible,
+        double controlScrollX)
     {
         var resolver = new EditingPaintResolver(style, HtmlFocus.HasFocus(document) ? DefaultSelection : InactiveSelection);
         var text = new Dictionary<TextBox, IReadOnlyList<TextMark>>(ReferenceEqualityComparer.Instance);
         var replaced = new Dictionary<Box, SelectionStyle>(ReferenceEqualityComparer.Instance);
         CaretPaint? caret = null;
-        ControlTextScroll? scroll = null;
+        ControlTextScroll? textScroll = null;
 
         var selection = document.Selection;
         var range = selection.RangeCount == 0 ? null : selection.GetRangeAt(0);
@@ -73,25 +76,22 @@ internal sealed class EditingPaintResolver
 
         if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused))
         {
-            if (TextControlGeometry.Find(root, focused, scroll: null) is { } textarea)
+            if (TextControlGeometry.Find(root, focused, scroll, controlScrollX) is { } control)
             {
-                resolver.MarkTextarea(textarea, caretVisible, text, ref caret);
-            }
-            else if (ControlTextLayout.Find(root, focused) is { } control)
-            {
-                resolver.MarkControl(focused, control, caretVisible, controlScrollX, text, ref caret, ref scroll);
+                resolver.MarkTextControl(control, caretVisible, text, ref caret, ref textScroll);
             }
         }
 
-        return text.Count == 0 && replaced.Count == 0 && caret is null && scroll is null
+        return text.Count == 0 && replaced.Count == 0 && caret is null && textScroll is null
             ? null
-            : new EditingPaint { Text = text, Replaced = replaced, Caret = caret, ControlScroll = scroll };
+            : new EditingPaint { Text = text, Replaced = replaced, Caret = caret, ControlScroll = textScroll };
     }
 
-    /// <summary>The selection and caret of a focused textarea, drawn on the lines layout gave its value.
-    /// The textarea scrolls as a box, so its text needs no scroll of its own.</summary>
-    private void MarkTextarea(TextControlGeometry control, bool caretVisible, Dictionary<TextBox, IReadOnlyList<TextMark>> marks,
-        ref CaretPaint? caret)
+    /// <summary>The selection and caret of a focused text control, drawn on the lines layout gave its
+    /// value. A control that does not scroll as a box scrolls its text to keep the selection's focus
+    /// inside its content box, as in Chrome and Firefox.</summary>
+    private void MarkTextControl(TextControlGeometry control, bool caretVisible, Dictionary<TextBox, IReadOnlyList<TextMark>> marks,
+        ref CaretPaint? caret, ref ControlTextScroll? textScroll)
     {
         var element = control.Control;
         var layout = control.Layout;
@@ -131,60 +131,13 @@ internal sealed class EditingPaintResolver
             caret = new CaretPaint(run, new PaintRect(rect.X - run.Frame.X, rect.Y - run.Frame.Y, CaretWidth, rect.Height),
                 CaretColor(control.Box.Style));
         }
-    }
 
-    /// <summary>The selection or caret of a focused text control. Its text scrolls so the
-    /// selection's focus stays inside the content box, as in Chrome and Firefox.</summary>
-    private void MarkControl(Element element, ControlTextLayout control, bool caretVisible, double previousScrollX,
-        Dictionary<TextBox, IReadOnlyList<TextMark>> marks, ref CaretPaint? caret, ref ControlTextScroll? scroll)
-    {
-        var start = element.SelectionStart;
-        var end = element.SelectionEnd;
-        if (control.Lines.Count == 0)
+        if (!control.ScrollsAsBox)
         {
-            if (caretVisible && start == end)
-            {
-                var left = control.Control.Border.Left + control.Control.Padding.Left;
-                var top = control.Control.Border.Top + control.Control.Padding.Top;
-                caret = new CaretPaint(control.Control, new PaintRect(left, top, CaretWidth, control.ContentHeight), CaretColor(control.Control.Style));
-            }
-
-            return;
-        }
-
-        var focusOffset = string.Equals(element.SelectionDirection, "backward", StringComparison.Ordinal) ? start : end;
-        var focus = control.CaretRect(focusOffset, 0);
-        var focusX = focus.X - control.ContentLeft;
-        var width = control.ContentWidth;
-        var scrollX = previousScrollX;
-        if (focusX - scrollX < 0)
-        {
-            scrollX = focusX;
-        }
-        else if (focusX + CaretWidth - scrollX > width)
-        {
-            scrollX = focusX + CaretWidth - width;
-        }
-
-        var run = control.Lines[0].Run;
-        scrollX = Math.Clamp(scrollX, 0, Math.Max(0, control.Lines[0].Placed.X - control.ContentLeft + control.ContentExtent + CaretWidth - width));
-        scroll = new ControlTextScroll(run.Box, scrollX);
-
-        if (start < end)
-        {
-            var style = StyleFor(element);
-            foreach (var (line, left, right) in control.Spans(start, end))
-            {
-                if (right > left)
-                {
-                    Add(marks, line.Run, new TextMark.Selected(line.Run.Index, left, right, style));
-                }
-            }
-        }
-        else if (caretVisible)
-        {
-            caret = new CaretPaint(run.Box, new PaintRect(focus.X - run.OriginX, focus.Y - run.OriginY, CaretWidth, focus.Height),
-                CaretColor(run.Box.Style));
+            var backward = string.Equals(element.SelectionDirection, "backward", StringComparison.Ordinal);
+            var focus = backward ? start : end;
+            var affinity = start == end ? HtmlFormControls.SelectionAffinity(element) : CaretAffinity.Downstream;
+            textScroll = new ControlTextScroll(run, control.ScrollToShow(focus, affinity, CaretWidth).X);
         }
     }
 
