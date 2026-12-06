@@ -2643,34 +2643,6 @@ public sealed class StyleEngine
                 continue;
             }
 
-            // `all: <wide-keyword>` — expand to every property.
-            if (declaration.Name.Equals("all", StringComparison.OrdinalIgnoreCase) &&
-                TryParseWideKeyword(declaration.Value, out var allKeyword))
-            {
-                foreach (var p in PropertyRegistry.All)
-                {
-                    var candidate = new CascadedValue(
-                        new CssKeyword(allKeyword),
-                        declaration.Important,
-                        origin,
-                        inline,
-                        specificity,
-                        currentOrder,
-                        layerIndex,
-                        layerPath)
-                    {
-                        ContextRank = contextRank,
-                    };
-                    if (!candidates.TryGetValue(p, out var list))
-                    {
-                        candidates[p] = list = new List<CascadedValue>();
-                    }
-
-                    list.Add(candidate);
-                }
-                continue;
-            }
-
             // A sheet's declarations outlive this compute and parse the same way
             // for every element they match. An inline style is parsed per call.
             var parsedDeclarations = inline
@@ -2704,22 +2676,6 @@ public sealed class StyleEngine
 
     private static PropertyDeclaration[] ParseDeclaration(CssDeclaration declaration)
         => [.. PropertyRegistry.Parse(declaration)];
-
-    private static bool TryParseWideKeyword(IReadOnlyList<CssComponentValue> values, out string keyword)
-    {
-        keyword = string.Empty;
-        var first = values.FirstOrDefault(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace });
-        if (first is CssTokenValue { Token.Type: CssTokenType.Ident } tok)
-        {
-            var name = tok.Token.Value.ToLowerInvariant();
-            if (name is "initial" or "inherit" or "unset" or "revert" or "revert-layer")
-            {
-                keyword = name;
-                return true;
-            }
-        }
-        return false;
-    }
 
     private static CssValue ResolveSpecialKeywords(
         CascadedValue cascaded,

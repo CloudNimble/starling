@@ -588,6 +588,70 @@ public sealed class CascadeAlgorithmTests
         engine.Compute(child).GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0), "all:unset on inherited color inherits from parent");
     }
 
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_leaves_direction_unicode_bidi_and_custom_properties_alone()
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            p { direction: rtl; unicode-bidi: isolate; --x: kept; color: red; }
+            p { all: initial; }
+            """));
+
+        var style = engine.Compute(el);
+        style.GetPropertyValue("direction").Should().Be("rtl");
+        style.GetPropertyValue("unicode-bidi").Should().Be("isolate");
+        style.GetPropertyValue("--x").Should().Be("kept");
+        style.GetColor(PropertyId.Color).Should().Be(Starling.Css.Values.CssColor.Black);
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#variables-in-shorthands", section: "3.2")]
+    [SpecFact]
+    public void All_takes_a_css_wide_keyword_through_var()
+    {
+        var (_, parent, child) = MakeParentChild();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            div { color: green; background-color: blue; }
+            p { color: red; background-color: red; all: var(--missing, inherit); }
+            """));
+
+        var style = engine.Compute(child);
+        style.GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0));
+        style.GetColor(PropertyId.BackgroundColor).Should().Be(new Starling.Css.Values.CssColor(0, 0, 255));
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_with_a_value_other_than_one_css_wide_keyword_is_dropped()
+    {
+        var (_, el) = MakeElement();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            p { color: red; all: initial red; }
+            """));
+
+        engine.Compute(el).GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(255, 0, 0));
+    }
+
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#all-shorthand", section: "2.2")]
+    [SpecFact]
+    public void All_through_var_with_a_non_keyword_is_invalid_at_computed_value_time()
+    {
+        var (_, parent, child) = MakeParentChild();
+        var engine = NoUa();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            div { color: green; }
+            p { color: red; background-color: red; --v: red; all: var(--v); }
+            """));
+
+        var style = engine.Compute(child);
+        style.GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0));
+        style.GetColor(PropertyId.BackgroundColor).Should().Be(Starling.Css.Values.CssColor.Transparent);
+    }
+
     // ------------------------------------------------------------------
     // Inheritance §3 + §4
     // ------------------------------------------------------------------

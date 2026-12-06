@@ -583,6 +583,17 @@ public static class PropertyRegistry
     {
         switch (name)
         {
+            // CSS Cascade 5 §3.2: all = initial | inherit | unset | revert | revert-layer.
+            case "all":
+                if (values is [var keyword] && IsCssWideKeyword(keyword))
+                {
+                    foreach (var longhand in AllLonghands)
+                    {
+                        yield return new PropertyDeclaration(longhand, keyword, important);
+                    }
+                }
+
+                break;
             case "margin":
                 foreach (var item in Box(PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft, values, important))
                 {
@@ -2389,8 +2400,14 @@ public static class PropertyRegistry
         PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
     ];
 
+    // CSS Cascade 5 §3.2: `all` resets every property except direction,
+    // unicode-bidi and custom properties.
+    private static readonly PropertyId[] AllLonghands =
+        [.. Enum.GetValues<PropertyId>().Where(static id => id is not PropertyId.Direction and not PropertyId.UnicodeBidi)];
+
     private static readonly Dictionary<string, PropertyId[]> ShorthandLonghands = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["all"] = AllLonghands,
         ["margin"] = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft],
         ["padding"] = [PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft],
         ["border-width"] = [PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth],
