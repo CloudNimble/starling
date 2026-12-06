@@ -84,6 +84,13 @@ public sealed class AnimationFrameTests
     [DataRow("transform", "@keyframes a { to { transform: translateX(60px) rotate(90deg) } }")]
     [DataRow("opacity", "@keyframes a { 0% { opacity: 1 } 50% { opacity: 0.2 } 100% { opacity: 1 } }")]
     [DataRow("transform with outline and text", "@keyframes a { to { transform: translate(40px, 30px) scale(1.5) } } #a { outline: 3px solid #800080 }")]
+    [DataRow("blur", "@keyframes a { 0% { filter: blur(0) } 50% { filter: blur(10px) } 100% { filter: blur(0) } }")]
+    [DataRow("brightness and drop shadow", "@keyframes a { 0% { filter: brightness(1) drop-shadow(0 0 0 #000) } 50% { filter: brightness(1.8) drop-shadow(30px 20px 2px #000) } 100% { filter: brightness(1) drop-shadow(0 0 0 #000) } }")]
+    [DataRow("clip-path", "@keyframes a { 0% { clip-path: inset(0) } 50% { clip-path: inset(5px 2px round 3px) } 100% { clip-path: inset(0) } }")]
+    [DataRow("mask-position", "#a { mask-image: linear-gradient(90deg, #000, transparent); mask-size: 10px 100% } @keyframes a { to { mask-position: 10px 0 } }")]
+    [DataRow("opacity beside a blended static page", "p { mix-blend-mode: multiply } @keyframes a { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }")]
+    [DataRow("transform in a body with a drop shadow", "body { filter: drop-shadow(30px 24px 2px #000) } @keyframes a { to { transform: translate(40px, 20px) } }")]
+    [DataRow("opacity and transform in a rotated clipping body", "html { overflow: hidden } body { overflow: hidden; height: 50px; transform: rotate(4deg) scale(0.9) } @keyframes a { 0% { opacity: 1; transform: none } 50% { opacity: 0.4; transform: translate(30px, 30px) } 100% { opacity: 1; transform: none } }")]
     public async Task Each_frame_of_one_animation_on_a_static_page_paints_as_a_render_from_scratch(string name, string css)
     {
         _ = name;
