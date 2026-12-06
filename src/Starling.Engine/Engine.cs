@@ -990,6 +990,15 @@ public sealed partial class StarlingEngine
                             var sheetsAtPaint = stylesheets.LoadedCount;
                             onFirstPaint(page1);
 
+                            // Parsing finishes after first paint: deferred and module
+                            // scripts, DOMContentLoaded (which starts parser frame
+                            // loads) and async scripts. DOMContentLoaded does not wait
+                            // for images; load does.
+                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            {
+                                await FinishParsingAsync(session, ct).ConfigureAwait(false);
+                            }
+
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
                             await images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
                             await images
@@ -997,11 +1006,8 @@ public sealed partial class StarlingEngine
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
-                            // Parsing finishes after first paint: deferred and module
-                            // scripts, DOMContentLoaded, async scripts, then load.
-                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
                             {
-                                await FinishParsingAsync(session, ct).ConfigureAwait(false);
                                 await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
