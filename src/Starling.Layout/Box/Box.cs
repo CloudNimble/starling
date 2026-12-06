@@ -49,6 +49,9 @@ public abstract class Box
     /// </summary>
     public bool IsInlineSplitPiece { get; internal set; }
 
+    /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
+    internal Css.Selectors.PseudoElement? GeneratedFor { get; set; }
+
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
     /// viewport, so paint and hit testing move it with the scroll position.

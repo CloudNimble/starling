@@ -5,6 +5,9 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Layout.Incremental;
+using Starling.Layout.Text;
+using Starling.Layout.Verification;
 using Starling.Spec;
 
 namespace Starling.Layout.Tests;
@@ -137,6 +140,91 @@ public sealed class CounterLayoutTests
                 Walk(child);
             }
         }
+    }
+
+    [TestMethod]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#list-item-counter", section: "4.6")]
+    public void Appending_an_item_to_a_long_list_numbers_it_and_keeps_the_other_items()
+    {
+        var items = string.Concat(Enumerable.Range(1, 50).Select(i => $"<li>item {i}</li>"));
+        var document = HtmlParser.Parse($"<body><ol id=list>{items}</ol></body>");
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(new StyleEngine());
+        var first = FindElementBox(Relayout(session, document), "li");
+
+        var list = document.GetElementById("list")!;
+        var item = document.CreateElement("li");
+        item.TextContent = "item 51";
+        list.AppendChild(item);
+        var root = RelayoutAndVerify(session, document);
+
+        MarkerTexts(root).Should().HaveCount(51).And.EndWith("51. ");
+        FindElementBox(root, "li").Should().BeSameAs(first, "the items before the new one are not rebuilt");
+    }
+
+    [TestMethod]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#list-item-counter", section: "4.6")]
+    public void Removing_the_first_item_renumbers_the_rest()
+    {
+        var document = HtmlParser.Parse("<body><ol id=list><li>a</li><li>b</li><li>c</li></ol></body>");
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(new StyleEngine());
+        Relayout(session, document);
+
+        var list = document.GetElementById("list")!;
+        list.RemoveChild(list.FirstElementChild!);
+
+        MarkerTexts(RelayoutAndVerify(session, document)).Should().Equal("1. ", "2. ");
+    }
+
+    [TestMethod]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#counter-functions", section: "4.3")]
+    public void Removing_an_element_updates_the_counters_after_it()
+    {
+        var style = new StyleEngine();
+        style.AddStyleSheet(CssParser.ParseStyleSheet(
+            """body { counter-reset: c } p { counter-increment: c } p::before { content: counter(c) ". " }""", StyleOrigin.Author));
+        var document = HtmlParser.Parse("<body><div id=a><p>x</p></div><div id=b><p>y</p><p>z</p></div></body>");
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(style);
+        Relayout(session, document);
+
+        var first = document.GetElementById("a")!;
+        first.RemoveChild(first.FirstElementChild!);
+        var root = Relayout(session, document);
+
+        GeneratedTexts(root).Should().Equal("1. ", "2. ");
+        LayoutVerifier.FindFirstDivergence(root, new LayoutEngine(style).LayoutDocument(document, Viewport)).Should().BeNull();
+    }
+
+    private static readonly Size Viewport = new(800, 600);
+
+    private static BlockBox Relayout(LayoutSession session, Starling.Dom.Document document)
+        => session.Layout(document, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+    private static BlockBox RelayoutAndVerify(LayoutSession session, Starling.Dom.Document document)
+    {
+        var retained = Relayout(session, document);
+        LayoutVerifier.FindFirstDivergence(retained, new LayoutEngine(new StyleEngine()).LayoutDocument(document, Viewport)).Should().BeNull();
+        return retained;
+    }
+
+    private static Box.Box? FindElementBox(Box.Box box, string localName)
+    {
+        if (box.Element?.LocalName == localName)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (FindElementBox(child, localName) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static List<string> MarkerTexts(Box.Box box)

@@ -44,6 +44,11 @@ public sealed class LayoutSession
 
     // Persistent across frames: the retained tree and its lookup maps.
     private readonly Dictionary<Element, Box.Box> _elementMap = new();
+
+    // Whether the retained tree's generated text reads a counter, and whether
+    // a rebuild since the last recount may have moved a counter.
+    private bool _countersInUse;
+    private bool _needsRecount;
     private readonly Dictionary<Starling.Dom.Text, TextBox> _textMap = new();
     private BlockBox? _root;
     private Size _viewport;
@@ -249,7 +254,9 @@ public sealed class LayoutSession
                 && built is not null
                 && viewport == _viewport
                 && built.Holds(_style, measurer, _images)
-                && RestyleChanged(changes, ruleChangeRoots, built.Styles))
+                && ResetRecount()
+                && RestyleChanged(changes, ruleChangeRoots, built.Styles)
+                && RecountIfNeeded(nowMs: null))
             {
                 var scoped = scroll is not null && cachesWereCoherent;
                 RunLayout(measurer, viewport, abort, incremental: true, scrollSink: scoped ? _relaidScrollers : null);
@@ -725,6 +732,7 @@ public sealed class LayoutSession
             _textMap.Clear();
             var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
             _root = builder.Build(document, cache);
+            _countersInUse = builder.CountersRead;
             _builtStyles = cache;
             RunLayout(measurer, viewport, abort, incremental: true);
             return _root;
@@ -757,6 +765,7 @@ public sealed class LayoutSession
             return false;
         }
 
+        ResetRecount();
         foreach (var m in batch)
         {
             switch (m.Kind)
@@ -839,6 +848,41 @@ public sealed class LayoutSession
             }
         }
 
+        return RecountIfNeeded(nowMs);
+    }
+
+    private bool ResetRecount()
+    {
+        _needsRecount = false;
+        return true;
+    }
+
+    /// <summary>
+    /// A rebuilt subtree is built without the counters of the elements before
+    /// it, and an inserted or removed element moves the counters after it.
+    /// Recomputes the counters over the retained tree and lays out again only
+    /// the generated text whose value changed. Returns false when the change
+    /// needs a full rebuild.
+    /// </summary>
+    private bool RecountIfNeeded(double? nowMs)
+    {
+        if (!_needsRecount || !_countersInUse || _root is null)
+        {
+            return true;
+        }
+
+        var changed = new List<Box.Box>();
+        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+        if (!builder.RecountCounters(_root, changed))
+        {
+            return false;
+        }
+
+        foreach (var box in changed)
+        {
+            MarkDirtyPath(box);
+        }
+
         return true;
     }
 
@@ -854,6 +898,9 @@ public sealed class LayoutSession
         {
             return false;
         }
+
+        _countersInUse |= builder.CountersRead;
+        _needsRecount = true;
 
         MarkDirtyPath(parentBox);
         return true;
@@ -904,6 +951,9 @@ public sealed class LayoutSession
         {
             return false;
         }
+
+        _countersInUse |= builder.CountersRead;
+        _needsRecount = true;
 
         if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
         {
