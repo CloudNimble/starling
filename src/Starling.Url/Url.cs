@@ -108,6 +108,12 @@ public sealed record Url(
             path = path[1..];
         }
 
+        // A Windows file URL path is "/C:/dir/file". The disk path has no leading slash.
+        if (OperatingSystem.IsWindows() && path.Length >= 3 && path[0] == '/' && char.IsAsciiLetter(path[1]) && path[2] == ':')
+        {
+            path = path[1..];
+        }
+
         return path;
     }
 }
