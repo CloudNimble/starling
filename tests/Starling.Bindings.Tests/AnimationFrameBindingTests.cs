@@ -105,6 +105,21 @@ public sealed class AnimationFrameBindingTests
         runtime.GetGlobal("__after").AsBool.Should().BeTrue();
     }
 
+    [TestMethod]
+    public void A_canceled_host_stops_the_callback_without_reporting_an_error()
+    {
+        var (runtime, loop, errors) = NewHost();
+        using var abort = new CancellationTokenSource();
+        Eval(runtime, "requestAnimationFrame(() => { while (true) {} });");
+        runtime.AbortToken = abort.Token;
+        abort.Cancel();
+
+        var frame = () => loop.RunFrame(16);
+
+        frame.Should().Throw<OperationCanceledException>();
+        errors.Should().BeEmpty();
+    }
+
     private static (JsRuntime Runtime, WebEventLoop Loop, List<string> Errors) NewHost()
     {
         var runtime = new JsRuntime();

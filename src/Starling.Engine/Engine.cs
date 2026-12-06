@@ -255,7 +255,7 @@ public sealed partial class StarlingEngine
             // The engine runs page JavaScript, so HTML parsing uses the
             // scripting flag ENABLED (WHATWG HTML §13.2). This makes
             // <noscript> contents inert raw text instead of parsed elements.
-            doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
         }
 
@@ -758,7 +758,7 @@ public sealed partial class StarlingEngine
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
-            var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            var doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
