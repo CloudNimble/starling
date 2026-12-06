@@ -57,6 +57,10 @@ public sealed record NetworkRequest
     /// <summary>The CSP list of the request's policy container. Every hop,
     /// redirects included, is checked against it before it reaches the network.</summary>
     public required CspList Csp { get; init; }
+
+    /// <summary>The local file guard of the request's client. A request for a
+    /// <c>file:</c> URL reads through it.</summary>
+    public required LocalFileGuard LocalFiles { get; init; }
 }
 
 /// <summary>Why a fetch returned a network error.</summary>
@@ -68,6 +72,11 @@ public enum FetchFailureKind
     /// <summary>A fetch rule refused the request or response: mode, CORS,
     /// redirect or integrity. Trying again gives the same result.</summary>
     Blocked,
+
+    /// <summary>A <c>file:</c> URL could not be read. The local file guard has
+    /// already logged a refusal, and the reason is not repeated, because a
+    /// read error names the file's real path. Trying again gives the same result.</summary>
+    LocalFile,
 }
 
 /// <summary>A network error and the reason a user agent would log for it.</summary>

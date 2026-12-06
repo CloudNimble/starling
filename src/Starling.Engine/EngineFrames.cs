@@ -26,12 +26,6 @@ public sealed partial class StarlingEngine
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth, pixels);
 
-    private static StarlingUrl? OwnerUrl(Element frame) =>
-        frame.OwnerDocument is { } owner && Js.Hosting.DocumentAddress.For(owner) is { } address
-            && UrlParser.Parse(address.CurrentUrl) is { IsOk: true } parsed
-            ? parsed.Value
-            : null;
-
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 
     /// <summary>
@@ -186,7 +180,9 @@ public sealed partial class StarlingEngine
             var url = UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : null;
 
             // Painting only, never script access: a file: frame paints inside a file: page.
-            if (url is { IsFile: true } && !(OwnerUrl(element) is { } ownerUrl && GuardedFetch.MayRead(ownerUrl, url)))
+            // The frame's load already logged a refusal, and this runs on every paint.
+            if (url is { IsFile: true }
+                && (element.OwnerDocument is not { } owner || Js.Hosting.DocumentLocalFiles.For(owner) is not { Reads: not LocalFileReads.None }))
             {
                 return null;
             }
@@ -292,7 +288,8 @@ public sealed partial class StarlingEngine
                 var engine = owner._engine;
                 // The frame document's own fetches are made by its origin.
                 var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
-                var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, baseUrl));
+                var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, baseUrl),
+                    Js.Hosting.DocumentLocalFiles.For(document) ?? new LocalFileGuard(LocalFileReads.None.Instance, engine.ReportConsoleError));
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);

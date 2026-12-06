@@ -34,6 +34,10 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
 
     /// <summary>The policies of the document that creates the worker.</summary>
     public required CspList CreatorPolicies { get; init; }
+
+    /// <summary>The local file guard of the document that creates the worker.</summary>
+    public required LocalFileGuard CreatorLocalFiles { get; init; }
+
     /// <summary>[HTML] Whether the worker is a secure context: a dedicated
     /// worker is one exactly when its creator is.</summary>
     public required bool IsSecureContext { get; init; }
@@ -73,7 +77,8 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies);
+        DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
         _modules = new ModuleLoader(_runtime, _moduleHost);
         // Violation events fire only in windows.
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
@@ -83,6 +88,8 @@ internal sealed class DedicatedWorkerScope
 
     // Boot sets the worker's own list before any of its scripts run.
     private CspList Policies => DocumentCsp.For(_clientDocument) ?? _start.CreatorPolicies;
+
+    private LocalFileGuard LocalFiles => DocumentLocalFiles.For(_clientDocument) ?? throw new InvalidOperationException("The worker has no local file guard.");
 
     /// <summary>Runs first on the worker thread: create the realm and return
     /// the steps of the worker's event loop.</summary>
@@ -108,11 +115,18 @@ internal sealed class DedicatedWorkerScope
     public void Boot()
     {
         var kind = _start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, _start.CreatorPolicies, kind, _thread.Termination)
+        var fetched = WorkerScriptFetch.FetchAsync(
+                _owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, _start.CreatorPolicies, _start.CreatorLocalFiles,
+                kind, _thread.Termination)
             .GetAwaiter().GetResult();
         if (fetched.IsErr)
         {
-            _owner.Console(ConsoleLevel.Error, $"Worker script failed to load: {fetched.Error}");
+            // The local file guard has already logged its own refusal.
+            if (!_start.ScriptUrl.IsFile)
+            {
+                _owner.Console(ConsoleLevel.Error, $"Worker script failed to load: {fetched.Error}");
+            }
+
             _owner.FireFetchError();
             _thread.Close();
             return;
@@ -331,7 +345,7 @@ internal sealed class DedicatedWorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, WorkerScriptKind.ImportedScript, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, WorkerScriptKind.ImportedScript, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
@@ -406,7 +420,7 @@ internal sealed class DedicatedWorkerScope
     private async Task<string?> FetchModule(StarlingUrl url, CancellationToken ct)
     {
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

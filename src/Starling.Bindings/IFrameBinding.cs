@@ -391,7 +391,7 @@ public static partial class IFrameBinding
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
-        if (!MayRead(parentEnv.DocumentUrl, resolved))
+        if (!MayEmbed(parentRealm, frame, resolved))
         {
             // HTML "display an error": the error document completes like any other, so
             // the frame fires load whether or not the path exists.
@@ -598,7 +598,7 @@ public static partial class IFrameBinding
             if (!string.IsNullOrEmpty(src))
             {
                 var resolved = FrameResources.ResolveUrl(frameUrl, src);
-                if (!MayRead(frameUrl, resolved))
+                if (!MayEmbed(ctx.Runtime.Realm, sc, resolved))
                 {
                     IFrameBindingLog.SubframeRefused(parent.Log, resolved);
                     continue;
@@ -688,7 +688,7 @@ public static partial class IFrameBinding
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
-        if (!MayRead(parentEnv.DocumentUrl, resolved))
+        if (!MayEmbed(parentRealm, frame, resolved))
         {
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame), sandboxingFlags);

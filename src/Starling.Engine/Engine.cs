@@ -69,16 +69,23 @@ public sealed partial class StarlingEngine
     }
 
     // CSP §2.2.2 and HTML's Content Security Policy pragma: the response's
-    // policies, then each meta policy of the parsed head.
-    private static FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState,
-        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies)
+    // policies, then each meta policy of the parsed head. The top-level
+    // document's local file reads follow the host's choice.
+    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState,
+        System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> policies, LocalFileAccess localFiles)
     {
         var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), policies);
         DocumentCsp.Set(doc, csp);
         DocumentCsp.ApplyParsedMetaPolicies(doc);
         InlineCsp.Enforce(doc);
-        return new FetchClient(url, windowState.Origin, csp);
+        var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
+        DocumentLocalFiles.Set(doc, guard);
+        return new FetchClient(url, windowState.Origin, csp, guard);
     }
+
+    // Logs to the page console from any thread, as console.error does.
+    private void ReportConsoleError(string message) =>
+        _jsConsoleLog.Log(LogLevel.Error, "[{Level}] {Message}", ConsoleLevel.Error, message);
 
     // Navigation Timing "navigation type": the Navigation API type of the activation, in the older vocabulary.
     private static NavigationTimingType TimingType(SessionActivation? activation) => activation?.NavigationType switch
@@ -252,7 +259,7 @@ public sealed partial class StarlingEngine
             doc.CharacterSet = html.EncodingName;
         }
 
-        var client = OpenPolicyContainer(doc, u, windowState, policies);
+        var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
         if (roz.Checkpoint("post_parse_html") is { } parseErr)
         {
             return Fail(parseErr);
@@ -752,7 +759,7 @@ public sealed partial class StarlingEngine
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
             var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
-            var client = OpenPolicyContainer(doc, u, windowState, policies);
+            var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
             // Page resources outlive this method — the caller's LaidOutPage owns
@@ -1514,7 +1521,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp), inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles), inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -2447,6 +2454,13 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// re-cascade when the user flips the theme.
     /// </summary>
     public Starling.Css.Media.ColorScheme PreferredColorScheme { get; init; } = Starling.Css.Media.ColorScheme.Light;
+
+    /// <summary>
+    /// What a top-level <c>file:</c> page may read from script and through CORS
+    /// requests. <see cref="LocalFileAccess.PageDirectory"/> lets a saved page
+    /// read the files beside it, and so lets a hostile one send them out.
+    /// </summary>
+    public LocalFileAccess LocalFiles { get; init; } = LocalFileAccess.Strict;
 
     /// <summary>
     /// Roz safety budgets for render-time, memory, and DOM growth limits.

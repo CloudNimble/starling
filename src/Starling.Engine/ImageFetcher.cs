@@ -597,15 +597,19 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         if (url.IsFile)
         {
-            var file = await GuardedFetch.ReadFileAsync(url, _client.Url, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
+            // A file: document has an opaque origin, so its images taint a canvas
+            // unless a directory grant lets a CORS request read the file.
+            var corsRead = cors != ImageCorsMode.NoCors;
+            var file = corsRead
+                ? await _client.LocalFiles.ReadAsync(url, _limits.MaxResponseBytes, ct).ConfigureAwait(false)
+                : await _client.LocalFiles.EmbedAsync(url, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
             if (file.IsErr)
             {
                 ImageFetcherLog.MissingLocalImage(_log, file.Error);
                 return null;
             }
 
-            // A file: document has an opaque origin, so its images taint a canvas.
-            return (file.Value, false, url);
+            return (file.Value, corsRead, url);
         }
 
         if (url.IsData)
@@ -649,6 +653,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             UnsafeRequest = false,
             Metadata = ImageRequest,
             Csp = _client.Csp,
+            LocalFiles = _client.LocalFiles,
         };
         var response = await _sharedHttp.FetchSubresourceAsync(request, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)

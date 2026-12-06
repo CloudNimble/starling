@@ -190,7 +190,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                 new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
                 EnvironmentPolicies.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
             options.Http,
-            () => EnvironmentPolicies.Of(_runtime.Realm, _document));
+            () => EnvironmentPolicies.Of(_runtime.Realm, _document),
+            () => EnvironmentLocalFiles.Of(_runtime.Realm, _document));
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();

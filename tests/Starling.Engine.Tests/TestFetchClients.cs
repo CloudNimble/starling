@@ -9,5 +9,6 @@ namespace Starling.Engine.Tests;
 /// <summary>Fetch clients for a document without a Content Security Policy.</summary>
 internal static class TestFetchClients
 {
-    public static FetchClient Create(StarlingUrl url, Origin origin) => new(url, origin, new CspList(CspSelfOrigin.Of(origin, url), []));
+    public static FetchClient Create(StarlingUrl url, Origin origin) =>
+        new(url, origin, new CspList(CspSelfOrigin.Of(origin, url), []), new LocalFileGuard(LocalFileAccess.Strict.ForTopLevel(url), static _ => { }));
 }

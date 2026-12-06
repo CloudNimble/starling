@@ -111,6 +111,7 @@ internal static class FontFaceBinding
             : WebSocketBinding.BaseUrl(realm, page.Document);
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
+        var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -134,7 +135,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, origin, csp).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin, csp, localFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -157,7 +158,8 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Net.Csp.CspList csp)
+    private static async Task<byte[]?> FetchAsync(
+        Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Net.Csp.CspList csp, LocalFileGuard localFiles)
     {
         var url = request.Url;
         var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
@@ -174,7 +176,7 @@ internal static class FontFaceBinding
                 return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
             }
 
-            if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)
+            if ((url.IsHttp || url.IsHttps || url.IsBlob || url.IsFile) && http is not null)
             {
                 // CSS Fonts 4 §4.8.2: a font request is a CORS request with same-origin credentials.
                 var response = await http.FetchSubresourceAsync(
@@ -196,6 +198,7 @@ internal static class FontFaceBinding
                         UnsafeRequest = false,
                         Metadata = metadata,
                         Csp = csp,
+                        LocalFiles = localFiles,
                     },
                     MaxFontBytes,
                     CancellationToken.None).ConfigureAwait(false);

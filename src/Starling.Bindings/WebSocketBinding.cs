@@ -275,7 +275,8 @@ internal static partial class ServerSentEventsBindings
             }
 
             var source = created.Value;
-            source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document), ev => Dispatch(realm, source, ev));
+            source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
+                EnvironmentLocalFiles.Of(realm, page.Document), ev => Dispatch(realm, source, ev));
             return source;
         };
     }
