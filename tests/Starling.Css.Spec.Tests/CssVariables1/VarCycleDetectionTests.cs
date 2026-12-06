@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssVariables1;
 
@@ -29,7 +30,7 @@ public sealed class VarCycleDetectionTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "section { color: green; } div { " + childCss + " }"));
         return engine.Compute(child);
@@ -74,7 +75,7 @@ public sealed class VarCycleDetectionTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "section { " + parentCss + " } div { " + childCss + " }"));
         return (engine.Compute(parent), engine.Compute(child));
@@ -169,7 +170,7 @@ public sealed class VarCycleDetectionTests
             parent = element;
         }
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css.ToString()));
 
         var aboveBottom = engine.Compute(levels[depth - 2]);

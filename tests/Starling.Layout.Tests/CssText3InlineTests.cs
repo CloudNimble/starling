@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -18,7 +19,7 @@ namespace Starling.Layout.Tests;
 public sealed class CssText3InlineTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     private static List<TextFragment> Fragments(Box.Box root)
     {

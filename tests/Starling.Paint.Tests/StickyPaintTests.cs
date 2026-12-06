@@ -8,6 +8,7 @@ using Starling.Layout.Scroll;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -36,7 +37,7 @@ public sealed class StickyPaintTests
     private static RenderedBitmap Render(string html, double scrollY, ScrollStateStore store)
     {
         var document = HtmlParser.Parse(html);
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance) { ScrollState = store };
         var root = engine.LayoutDocument(document, new LayoutSize(200, 150));
         if (scrollY != 0)
         {

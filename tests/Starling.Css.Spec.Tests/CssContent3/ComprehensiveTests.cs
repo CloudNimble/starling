@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssContent3;
 
@@ -48,7 +49,7 @@ public sealed class ComprehensiveTests
 
         p.AppendChild(doc.CreateTextNode("x"));
         doc.AppendChild(p);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
         return (engine, p);
     }
@@ -315,7 +316,7 @@ public sealed class ComprehensiveTests
         parent.AppendChild(child);
         child.AppendChild(doc.CreateTextNode("x"));
         doc.AppendChild(parent);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             @"div { quotes: ""“"" ""”""; }",
             StyleOrigin.Author));
@@ -342,7 +343,7 @@ public sealed class ComprehensiveTests
         parent.AppendChild(child);
         child.AppendChild(doc.CreateTextNode("x"));
         doc.AppendChild(parent);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             @"div { content: ""parent text""; }",
             StyleOrigin.Author));

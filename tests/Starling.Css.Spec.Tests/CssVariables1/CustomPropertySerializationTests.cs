@@ -22,7 +22,7 @@ public sealed class CustomPropertySerializationTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine.Compute(el);
     }

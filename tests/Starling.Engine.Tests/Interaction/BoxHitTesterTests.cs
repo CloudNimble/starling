@@ -4,6 +4,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutBox = Starling.Layout.Box.Box;
 
 namespace Starling.Engine.Tests;
@@ -18,7 +19,7 @@ namespace Starling.Engine.Tests;
 public sealed class BoxHitTesterTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     /// <summary>
     /// The inline formatter emits a fragment for the space between two

@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.Compat;
 
@@ -49,7 +50,7 @@ public sealed class LegacyWebkitAliasTests
         var doc = new Document();
         var el = doc.CreateElement("p");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"p {{ {declarations} }}"));
         return engine.Compute(el).GetPropertyValue(property);
     }

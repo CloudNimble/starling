@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -25,7 +26,7 @@ public class StyleBench
     [Benchmark]
     public int PrecomputeTree_NginxOrg()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(_nginxSheet);
         var cache = new CascadeCache();
         engine.PrecomputeTree(_nginxDoc.DocumentElement!, cache);
@@ -35,7 +36,7 @@ public class StyleBench
     [Benchmark]
     public int Compute_SingleElement_NginxBody()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(_nginxSheet);
         var body = FirstByTag(_nginxDoc, "body")!;
         return engine.Compute(body).GetType().GetHashCode();

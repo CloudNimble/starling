@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssFonts4;
 
@@ -142,7 +143,7 @@ public sealed class FontWeightTests
         parent.AppendChild(child);
         parent.SetAttribute("style", $"font-weight: {parentWeight}");
         child.SetAttribute("style", $"font-weight: {childWeight}");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.Compute(parent);
         return engine.Compute(child).Get(PropertyId.FontWeight);
     }

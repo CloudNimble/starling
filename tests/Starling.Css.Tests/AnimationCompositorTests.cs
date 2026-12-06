@@ -6,6 +6,7 @@ using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -16,7 +17,7 @@ public sealed class AnimationCompositorTests
 {
     private static StyleEngine MakeEngine(string css)
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = new CssParser(css).ParseStyleSheet(StyleOrigin.Author);
         engine.AddStyleSheet(sheet);
         return engine;

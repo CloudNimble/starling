@@ -4,6 +4,7 @@ using Starling.Dom;
 using Starling.Engine.Accessibility;
 using Starling.Html;
 using Starling.Layout;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Engine.Tests;
 
@@ -19,7 +20,7 @@ public sealed class AccessibilityTreeTests
     private static (AccessibilityNode Tree, Document Doc) Build(string html)
     {
         var doc = HtmlParser.Parse(html);
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(doc, new Size(800, 600));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, new Size(800, 600));
         return (AccessibilityTreeBuilder.Build(root, doc), doc);
     }
 
@@ -145,7 +146,7 @@ public sealed class AccessibilityTreeTests
     public void Focused_element_is_marked()
     {
         var doc = HtmlParser.Parse("<body><input id=\"q\" type=\"text\"></body>");
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(doc, new Size(800, 600));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, new Size(800, 600));
         doc.GetElementById("q")!.Focus(default);
 
         var tree = AccessibilityTreeBuilder.Build(root, doc);

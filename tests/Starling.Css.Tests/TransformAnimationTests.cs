@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -18,7 +19,7 @@ public sealed class TransformAnimationTests
 {
     private static StyleEngine MakeEngine(string css)
     {
-        var e = new StyleEngine(includeUserAgentStyleSheet: false);
+        var e = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         e.AddStyleSheet(new CssParser(css).ParseStyleSheet(StyleOrigin.Author));
         return e;
     }

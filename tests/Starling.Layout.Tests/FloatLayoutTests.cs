@@ -6,6 +6,7 @@ using Starling.Dom;
 using Starling.Layout.Box;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -18,7 +19,7 @@ namespace Starling.Layout.Tests;
 [TestClass]
 public sealed class FloatLayoutTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static LayoutEngine NewEngine() => new(new StyleEngine(new CustomPropertyRegistry()));
 
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);
@@ -283,7 +284,7 @@ public sealed class FloatLayoutTests
     [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
     public void A_floated_image_does_not_raise_its_line()
     {
-        var engine = new LayoutEngine(new StyleEngine(), images: new ImageOfSize(40, 30));
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: new ImageOfSize(40, 30));
         var root = engine.LayoutDocument(HtmlParser.Parse($"""
             <body style="margin:0;{Text}"><div id="d" style="width:200px"><img id="f" style="display:block;float:right" src="x.png">beside</div></body>
             """), new Size(800, 600));

@@ -4,6 +4,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.StackingContexts;
 
@@ -18,7 +19,7 @@ public sealed class StackingHintTreeTests
     private readonly record struct Candidate(Box.Box Box, LayerHint Hints);
 
     private static BlockBox Layout(string html)
-        => new LayoutEngine(new StyleEngine())
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()))
             .LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
     private static List<Candidate> Candidates(string html)

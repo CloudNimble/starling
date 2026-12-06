@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -45,7 +46,7 @@ public sealed class FontFamilyValueParserTests
 
     private static ComputedStyle ResolveBody(string css)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
         var doc = new Document();
         var html = doc.CreateElement("html");

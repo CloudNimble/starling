@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Engine.Tests;
 
@@ -33,7 +34,7 @@ public sealed class StickyHitTestTests
     {
         var doc = HtmlParser.Parse(Page);
         var store = new ScrollStateStore();
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store }
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance) { ScrollState = store }
             .LayoutDocument(doc, new Size(800, 600));
         return (root, doc, store);
     }

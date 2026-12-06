@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Paint;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -57,7 +58,7 @@ public class RasterBench
     private static DisplayList BuildList(string html, string? css)
     {
         var doc = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         if (css is not null)
         {
             style.AddStyleSheet(CssParser.ParseStyleSheet(css));
