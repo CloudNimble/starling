@@ -188,6 +188,31 @@ public sealed class EditingBindingTests
 
     [SpecFact]
     [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-modify", "3")]
+    [Spec("uax29", "https://www.unicode.org/reports/tr29/#Word_Boundaries", "4")]
+    public void Modify_moves_by_word_at_UAX_29_word_boundaries()
+    {
+        Results("""
+            document.body.innerHTML = '<div id=host contenteditable><p>can\'t 3.14 x</p><p>next one</p></div>';
+            var text = document.querySelector('#host p').firstChild;
+            var s = getSelection();
+            s.collapse(text, 0);
+            s.modify('move', 'forward', 'word');
+            out(s.focusOffset);
+            s.modify('move', 'forward', 'word');
+            out(s.focusOffset);
+            s.modify('move', 'backward', 'word');
+            out(s.focusOffset);
+            s.collapse(text, 12);
+            s.modify('move', 'forward', 'word');
+            out(s.focusNode.data + ',' + s.focusOffset);
+            s.modify('move', 'backward', 'word');
+            s.modify('move', 'backward', 'word');
+            out(s.focusNode.data + ',' + s.focusOffset);
+            """).Should().Equal("5", "10", "6", "next one,4", "can't 3.14 x,11");
+    }
+
+    [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-modify", "3")]
     [Spec("uax29", "https://www.unicode.org/reports/tr29/#Sentence_Boundaries", "5")]
     public void Modify_moves_by_sentence_and_to_sentence_boundaries()
     {
