@@ -135,6 +135,23 @@ public sealed class InlineSvgFetcherTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-attribute-specificity")]
+    [DataRow(".r { transform: none }", 3, 3, 13, 13)]
+    [DataRow(".r { fill: red }", 13, 13, 3, 3)]
+    public void Inline_svg_transform_attribute_yields_to_any_style_sheet_transform(string css, int paintedX, int paintedY, int emptyX, int emptyY)
+    {
+        var svg = FirstSvg(
+            """<body><svg width="20" height="20" viewBox="0 0 20 20"><rect class="r" width="6" height="6" fill="red" transform="translate(10, 10)"></rect></svg></body>""");
+        var styles = StylesOf(css);
+
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+        fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
+
+        Pixel(image, paintedX, paintedY).R.Should().Be(255);
+        Pixel(image, emptyX, emptyY).A.Should().Be(0);
+    }
+
+    [TestMethod]
     [Spec("svg2", "https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes", section: "6.6")]
     public void Inline_svg_resolves_var_in_presentation_attributes()
     {
