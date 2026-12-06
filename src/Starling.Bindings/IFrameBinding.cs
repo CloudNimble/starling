@@ -290,7 +290,7 @@ public static partial class IFrameBinding
             return;
         }
 
-        var state = parent.State.ForFrame(ctx.Context);
+        var state = parent.State.ForFrame(ctx.Context, NavigatorFor(ctx));
         JsRuntime runtime;
         if (WindowFactories.TryGetValue(parent.Realm, out var create))
         {
@@ -390,6 +390,21 @@ public static partial class IFrameBinding
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
+        if (TryNavigateWithoutFetch(parentRealm, frame, parentEnv, resolved))
+        {
+            return;
+        }
+
+        // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
+        var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, () => RetryLoad(parentRealm, frame, src));
+    }
+
+    // HTML "navigate" for a frame's fetched document. retry runs the navigation again
+    // when it waited for one of the page's frame slots.
+    private static void NavigateFrame(JsRealm parentRealm, Element frame, ParentEnv parentEnv, string resolved, BlobUrlEntry? blob, Action retry)
+    {
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
         {
@@ -415,7 +430,7 @@ public static partial class IFrameBinding
             return;
         }
 
-        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
+        if (session?.TryBeginFrameLoad(retry) == false)
         {
             return;
         }
@@ -436,7 +451,7 @@ public static partial class IFrameBinding
             var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, frame, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, frame, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -514,8 +529,8 @@ public static partial class IFrameBinding
         if (fetched.IsErr)
         {
             IFrameBindingLog.SubframeNotLoaded(parent.Log, requested, fetched.Error);
-            // about:, data: and javascript: frames are not fetched, so they keep the document they show.
-            if (ParseUrl(requested) is not { IsHttp: false, IsHttps: false, IsBlob: false, IsFile: false })
+            // An about: URL other than about:blank is not fetched, so the frame keeps the document it shows.
+            if (ParseUrl(requested) is not { IsHttp: false, IsHttps: false, IsBlob: false, IsFile: false, IsData: false })
             {
                 ShowErrorDocument(ctx, sandboxingFlags);
             }
@@ -535,7 +550,7 @@ public static partial class IFrameBinding
             return;
         }
 
-        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, lifetime, loaded);
+        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
     }
 
     // A frame load that waited for a slot runs if the frame still wants it.
@@ -571,15 +586,32 @@ public static partial class IFrameBinding
     private static Net.Csp.RequestDestination FrameDestination(Element frame) =>
         frame.LocalName == "frame" ? Net.Csp.RequestDestination.Frame : Net.Csp.RequestDestination.IFrame;
 
+    // creatorOrigin is the origin of the document whose javascript: URL result the
+    // frame shows, or null when the URL, or the container for about:, gives it.
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, DocumentBody body, SandboxingFlagSet sandboxingFlags,
-        CancellationToken lifetime, Action loaded)
+        Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
         var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
-        EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
+        if (creatorOrigin is not null)
+        {
+            EnvironmentOrigins.Set(document, creatorOrigin);
+        }
+
+        // [HTML] A document at a local-scheme URL has a copy of its creator's policy
+        // container. The container document creates the frame's documents.
+        if (ParseUrl(url) is { Scheme: "about" } or { IsBlob: true } or { IsData: true } && ctx.Frame.OwnerDocument is { } container)
+        {
+            EnvironmentPolicies.OpenInherited(document, EnvironmentPolicies.Of(parent.Realm, container));
+        }
+        else
+        {
+            EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
+        }
+
         RunFrameDocument(ctx, parent, url, lifetime, loaded);
     }
 
@@ -940,12 +972,17 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
+        var resolved = ResolveAgainstDocument(frame, src);
+        if (TryNavigateWithoutFetch(parentRealm, frame, parentEnv, resolved))
+        {
+            return;
+        }
+
         if (parentEnv.Http is null)
         {
             return; // no HTTP client → nothing to fetch through
         }
 
-        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
@@ -994,7 +1031,8 @@ public static partial class IFrameBinding
             try
             {
                 using var deadline = BlockingDeadline(fetch.Token);
-                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, frame, deadline.Token).GetAwaiter().GetResult();
+                var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
+                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, blob, frame, deadline.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException ex)
             {
@@ -1035,6 +1073,180 @@ public static partial class IFrameBinding
 
     private static bool HasSrcdoc(Element frame) => frame.LocalName == "iframe" && frame.HasAttribute("srcdoc");
 
+    private static readonly Url.Url AboutBlank = Url.UrlParser.Parse("about:blank").Value;
+
+    // HTML "navigate": about:blank and javascript: URLs load without a fetch, so
+    // frame-src does not apply to them.
+    private static bool TryNavigateWithoutFetch(JsRealm parentRealm, Element frame, ParentEnv parent, string url)
+    {
+        if (ParseUrl(url) is not { } parsed)
+        {
+            return false;
+        }
+
+        if (MatchesAboutBlank(parsed))
+        {
+            ShowAboutBlank(parentRealm, frame, parent);
+            return true;
+        }
+
+        if (parsed.Scheme == "javascript")
+        {
+            NavigateToJavaScriptUrl(parentRealm, frame, url);
+            return true;
+        }
+
+        return false;
+    }
+
+    // HTML "matches about:blank": the about scheme, the path blank and no authority.
+    private static bool MatchesAboutBlank(Url.Url url) =>
+        url.Scheme == "about" && url.Path == "blank" && url.Host is null
+        && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password);
+
+    // HTML "process the iframe attributes": a frame on its initial about:blank keeps
+    // it for an about:blank src. Any other frame shows a new about:blank document,
+    // which takes its container's origin, base URL and policies.
+    private static void ShowAboutBlank(JsRealm parentRealm, Element frame, ParentEnv parent)
+    {
+        var ctx = EnsureContext(frame);
+        if (!ctx.Context.ShowsInitialDocument)
+        {
+            var body = new DocumentBody([], "text/html", [], AboutBlank, []);
+            LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
+                loaded => LoadIntoFrame(ctx, parent, "about:blank", body, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
+                    LifetimeOf(parentRealm), loaded));
+            return;
+        }
+
+        FireLoad(parentRealm, frame);
+    }
+
+    private static CancellationToken LifetimeOf(JsRealm parentRealm) =>
+        Backend.StarlingScriptSession.ForRealm(parentRealm)?.Lifetime ?? default;
+
+    // Runs a frame document load and fires the frame element's load once, when the
+    // document has fired its own, which can be from a later task, or when the load fails.
+    private static void LoadThenFireLoad(JsRealm parentRealm, Element frame, ParentEnv parent, string url, Action<Action> load)
+    {
+        var settled = false;
+        void Loaded()
+        {
+            if (!settled)
+            {
+                settled = true;
+                FireLoad(parentRealm, frame);
+            }
+        }
+
+        try
+        {
+            load(Loaded);
+        }
+        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
+        {
+            IFrameBindingLog.SubframeLoadFailed(parent.Log, ex, url);
+            Loaded();
+        }
+    }
+
+    // HTML "navigate to a javascript: URL" with the container document as the
+    // source. The script runs in the frame's current document, which must be same
+    // origin with the container, and a string result replaces that document.
+    private static void NavigateToJavaScriptUrl(JsRealm parentRealm, Element frame, string url)
+    {
+        var ctx = EnsureContext(frame);
+        EnsureContentWindow(parentRealm, ctx);
+        if (NavigationBindings.For(ctx.Document) is not { } navigation || frame.OwnerDocument is not { } container)
+        {
+            return;
+        }
+
+        var initiator = NavigationContext.InitiatorOf(
+            WindowProxies.OriginOf(parentRealm), container, WindowBinding.UrlFor(parentRealm, container), null, UserInvolvement.None);
+        navigation.Run(() => navigation.Navigate(url, initiator, NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
+    }
+
+    /// <summary>The host that loads the documents <paramref name="ctx"/>'s own page
+    /// navigates to.</summary>
+    internal static Action<Js.Hosting.DocumentNavigationRequest> NavigatorFor(BrowsingContext ctx) =>
+        request => OnFrameNavigationRequested(ctx, request);
+
+    private static void OnFrameNavigationRequested(BrowsingContext ctx, Js.Hosting.DocumentNavigationRequest request)
+    {
+        var frame = ctx.Frame;
+        if (ContainerRealm(ctx) is not { } parentRealm || !Parents.TryGetValue(parentRealm, out var parent))
+        {
+            return;
+        }
+
+        switch (request)
+        {
+            // Frame loads are GET only, so a form that posts to the frame does not load.
+            case Js.Hosting.DocumentNavigationRequest.Load { Post: null } load:
+                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, load.Url, load.Blob));
+                break;
+            case Js.Hosting.DocumentNavigationRequest.Reload when ParseUrl(ctx.DocumentUrl) is { IsHttp: true } or { IsHttps: true } or { IsFile: true }:
+                var reloaded = ctx.DocumentUrl;
+                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, reloaded, null));
+                break;
+            case Js.Hosting.DocumentNavigationRequest.JavaScriptResult result:
+                var shown = ctx.Document;
+                var url = ctx.DocumentUrl;
+                PostToContainer(parentRealm, () =>
+                {
+                    // A later navigation of the frame replaced the document the script ran in.
+                    if (!ReferenceEquals(ctx.Document, shown) || TryGetContext(frame) != ctx)
+                    {
+                        return;
+                    }
+
+                    var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(result.Html), "text/html; charset=utf-8", [],
+                        ParseUrl(url) ?? AboutBlank, []);
+                    LoadThenFireLoad(parentRealm, frame, parent, url,
+                        loaded => LoadIntoFrame(ctx, parent, url, body, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
+                            LifetimeOf(parentRealm), loaded));
+                });
+                break;
+        }
+    }
+
+    // A navigation the frame's own page, or script with access to it, starts. It
+    // ends any load in flight, as a new src does.
+    private static void NavigateFrameFromScript(JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, string url, BlobUrlEntry? blob)
+    {
+        var frame = ctx.Frame;
+        if (!frame.IsConnected || TryGetContext(frame) != ctx)
+        {
+            return;
+        }
+
+        AbortFrameFetch(frame);
+        if (TryNavigateWithoutFetch(parentRealm, frame, parent, url))
+        {
+            return;
+        }
+
+        NavigateFrame(parentRealm, frame, parent, url, blob, () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob));
+    }
+
+    // A task on the event loop of the frame's container.
+    private static void PostToContainer(JsRealm parentRealm, Action task)
+    {
+        if (WindowEventLoop.For(parentRealm) is { } loop)
+        {
+            loop.Post(task);
+        }
+        else if (WindowBinding.RuntimeForRealm(parentRealm) is { } runtime)
+        {
+            parentRealm.Microtasks.Enqueue(() => runtime.WithActiveVm(task));
+        }
+        else
+        {
+            parentRealm.Microtasks.Enqueue(task);
+        }
+    }
+
     // HTML "process the iframe attributes": an iframe with a srcdoc attribute
     // shows about:srcdoc, whose body is the attribute's value, whatever its src.
     // The load ends any src load in flight.
@@ -1047,28 +1259,8 @@ public static partial class IFrameBinding
 
         AbortFrameFetch(frame);
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        var settled = false;
-        // The frame's module scripts can finish its load from a later task.
-        void Loaded()
-        {
-            if (!settled)
-            {
-                settled = true;
-                FireLoad(parentRealm, frame);
-            }
-        }
-
-        try
-        {
-            LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, session?.Lifetime ?? default, Loaded);
-        }
-        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
-        {
-            IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
-            Loaded();
-        }
-
+        LoadThenFireLoad(parentRealm, frame, parentEnv, "about:srcdoc",
+            loaded => LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, LifetimeOf(parentRealm), loaded));
         return true;
     }
 

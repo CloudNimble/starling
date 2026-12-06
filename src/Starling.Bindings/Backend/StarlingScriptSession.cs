@@ -235,7 +235,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = null,
-            WindowState = _options.WindowState.ForFrame(context.Context),
+            WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context)),
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
