@@ -250,7 +250,7 @@ public sealed partial class StarlingEngine
         // RenderAsync rasters the page at one device pixel per CSS pixel.
         var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
         using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
-        if (fetched.Source is DocumentSource.Image imageDocument)
+        if (fetched.Source is NavigationContent.Image imageDocument)
         {
             images.UseDocumentResponse(u, imageDocument.Body);
         }
@@ -819,7 +819,7 @@ public sealed partial class StarlingEngine
             // displayed page owns these resources — the catch must not free them.
             var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
             var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
-            if (fetched.Source is DocumentSource.Image imageDocument)
+            if (fetched.Source is NavigationContent.Image imageDocument)
             {
                 images.UseDocumentResponse(u, imageDocument.Body);
             }

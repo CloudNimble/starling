@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Codecs;
-
-namespace Starling.Engine;
+namespace Starling.Codecs;
 
 /// <summary>
 /// The image types this engine renders: the raster formats
@@ -10,7 +8,7 @@ namespace Starling.Engine;
 /// selection and image documents all ask here, so the engine never
 /// advertises a format it cannot decode or rejects one it can.
 /// </summary>
-internal static class ImageTypes
+public static class ImageTypes
 {
     private const string Svg = "image/svg+xml";
 
@@ -33,7 +31,7 @@ internal static class ImageTypes
     /// Chrome and Firefox, because servers send them only when named. A
     /// format the host cannot decode is never named.
     /// </summary>
-    internal static string BuildAccept(IReadOnlyList<string> rasterTypes)
+    public static string BuildAccept(IReadOnlyList<string> rasterTypes)
     {
         var named = new List<string>(5);
         foreach (var type in (ReadOnlySpan<string>)["image/avif", "image/webp", "image/png"])

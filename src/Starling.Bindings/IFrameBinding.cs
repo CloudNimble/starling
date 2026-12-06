@@ -1,7 +1,10 @@
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Codecs;
 using Starling.Common;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -9,6 +12,7 @@ using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Csp;
 using FrameContext = Starling.Js.Hosting.FrameContext;
 
 namespace Starling.Bindings;
@@ -513,7 +517,7 @@ public static partial class IFrameBinding
                 session?.EndFrameLoad();
                 var settled = false;
                 // The frame's module scripts can finish its load from a later task.
-                void Loaded()
+                void Finish(bool fireLoad)
                 {
                     if (settled)
                     {
@@ -521,7 +525,7 @@ public static partial class IFrameBinding
                     }
 
                     settled = true;
-                    if (!token.IsCancellationRequested)
+                    if (fireLoad && !token.IsCancellationRequested)
                     {
                         FireLoad(parentRealm, frame);
                     }
@@ -529,6 +533,8 @@ public static partial class IFrameBinding
                     EndFrameFetch(frame, fetch);
                     session?.StartWaitingFrameLoads();
                 }
+
+                void Loaded() => Finish(fireLoad: true);
 
                 if (token.IsCancellationRequested)
                 {
@@ -538,7 +544,7 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, token, Loaded);
+                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, token, Loaded, () => Finish(fireLoad: false));
                 }
                 catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
                 {
@@ -569,7 +575,7 @@ public static partial class IFrameBinding
     // Calls loaded once the frame document has fired load, which can be from a later task.
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
-        Result<DocumentBody, string> fetched, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded)
+        Result<DocumentBody, string> fetched, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
     {
         if (fetched.IsErr)
         {
@@ -595,7 +601,21 @@ public static partial class IFrameBinding
             return;
         }
 
-        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
+        switch (NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence)))
+        {
+            case NavigationResponseOutcome.Document document:
+                LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
+                break;
+
+            case var other:
+                // HTML "attempt to populate the history entry's document": no content and downloads end the
+                // navigation, so the frame keeps its document and fires no load. Starling saves no file.
+                IFrameBindingLog.SubframeNotLoaded(parent.Log, url, other is NavigationResponseOutcome.NoContent noContent
+                    ? $"HTTP {noContent.Status} has no content to display."
+                    : $"{((NavigationResponseOutcome.Download)other).MimeType} is a download, not a document.");
+                kept();
+                break;
+        }
     }
 
     // A frame load that waited for a slot runs if the frame still wants it.
@@ -635,12 +655,13 @@ public static partial class IFrameBinding
     // frame shows, or null when the URL, or the container for about:, gives it. Only
     // an opaque one differs from those.
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, DocumentBody body, SandboxingFlagSet sandboxingFlags,
-        Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
+        BrowsingContext ctx, ParentEnv parent, string url, NavigationContent content, ImmutableArray<ContentSecurityPolicy> policies,
+        SandboxingFlagSet sandboxingFlags, Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
-        sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
-        var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
+        sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
+        var document = NavigatedDocuments.Create(content, url, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        document.ApplySandboxingFlags(sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null);
 
         // [HTML] A document at a local-scheme URL has a copy of its creator's policy
@@ -651,7 +672,7 @@ public static partial class IFrameBinding
         }
         else
         {
-            EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
+            EnvironmentPolicies.OpenForResponse(document, url, policies);
         }
 
         RunFrameDocument(ctx, parent, url, lifetime, loaded);
@@ -1147,9 +1168,9 @@ public static partial class IFrameBinding
         var ctx = EnsureContext(frame);
         if (!initialInsertion || !ctx.Context.ShowsInitialDocument)
         {
-            var body = new DocumentBody([], "text/html", [], AboutBlank, []);
+            var content = new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8));
             LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
-                loaded => LoadIntoFrame(ctx, parent, "about:blank", body, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
+                loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
                     LifetimeOf(parentRealm), loaded));
             return;
         }
@@ -1236,10 +1257,9 @@ public static partial class IFrameBinding
                         return;
                     }
 
-                    var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(result.Html), "text/html; charset=utf-8", [],
-                        ParseUrl(url) ?? AboutBlank, []);
+                    var content = new NavigationContent.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8));
                     LoadThenFireLoad(parentRealm, frame, parent, url,
-                        loaded => LoadIntoFrame(ctx, parent, url, body, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
+                        loaded => LoadIntoFrame(ctx, parent, url, content, [], DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
                             LifetimeOf(parentRealm), loaded));
                 });
                 break;

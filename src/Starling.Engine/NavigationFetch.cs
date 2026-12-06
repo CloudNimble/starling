@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Codecs;
 using System.Collections.Immutable;
 using Starling.Common;
 using Starling.Common.Encoding;
@@ -77,7 +78,7 @@ public sealed partial class StarlingEngine
         }
 
         return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
-            new FetchedDocument(new DocumentSource.Html(HtmlEncodingSniffer.Decode(contentType: null, file.Value)), url)
+            new FetchedDocument(new NavigationContent.Html(HtmlEncodingSniffer.Decode(contentType: null, file.Value)), url)
             {
                 Status = null,
                 Security = null,
@@ -99,7 +100,7 @@ public sealed partial class StarlingEngine
     /// <summary>HTML "create navigation params from a srcdoc resource" for about:blank: an empty HTML document. A
     /// page's navigation gives it the initiator's origin and base URL; the host's gives it an opaque origin.</summary>
     private static FetchedDocument AboutBlankDocument(StarlingUrl url, DocumentRequest request) =>
-        new(new DocumentSource.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8)), url)
+        new(new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8)), url)
         {
             Status = null,
             Security = null,
@@ -114,7 +115,7 @@ public sealed partial class StarlingEngine
     /// <summary>HTML "evaluate a javascript: URL": the result string as a UTF-8 HTML response at the document's
     /// own URL, in its creator's origin, sending no referrer.</summary>
     private static FetchedDocument JavaScriptResultDocument(StarlingUrl url, DocumentContent.JavaScriptResult result, DocumentRequest request) =>
-        new(new DocumentSource.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8)), url)
+        new(new NavigationContent.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8)), url)
         {
             Status = null,
             Security = null,
@@ -191,126 +192,35 @@ public sealed partial class StarlingEngine
         return Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value, sent));
     }
 
-    /// <summary>HTML "attempt to populate the history entry's document" and "loading a document":
-    /// an attachment downloads, 204 and 205 keep the current document, and the computed MIME type
-    /// picks how the response becomes a document.</summary>
+    /// <summary>Sorts a navigation response with the classification frames share.</summary>
     private static NavigationResponse Classify(DocumentResponse response, DocumentRequest request)
     {
         var headers = response.Headers;
-        var contentType = headers.GetAll("Content-Type") is { Count: > 0 } values ? values[^1] : null;
-        var noSniff = FetchHeaderRules.ExtractListValues(headers, "X-Content-Type-Options") is [var first, ..]
-            && first.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
-        var type = MimeSniffing.ComputedType(contentType, noSniff, response.Body);
-        if (response.Status is 204 or 205)
+        var isHttp = response.Url.IsHttp || response.Url.IsHttps;
+        return NavigationResponses.Classify(isHttp ? response.Status : null, headers, response.Body, static essence => ImageTypes.IsSupported(essence)) switch
         {
-            return new NavigationResponse.NoContent(response.Status);
-        }
-
-        if (ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition")))
-        {
-            return Download(response, type);
-        }
-
-        DocumentSource? source = type switch
-        {
-            _ when MimeSniffing.IsHtml(type) => new DocumentSource.Html(HtmlEncodingSniffer.Decode(contentType, response.Body)),
-            _ when MimeSniffing.IsXml(type) => new DocumentSource.Xml(HtmlEncodingSniffer.DecodeXml(contentType, response.Body), type.Essence),
-            _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
-                => new DocumentSource.Text(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
-            _ when IsSupportedImage(type) => new DocumentSource.Image(response.Body, type.Essence),
-            _ when MimeSniffing.IsSupportedMedia(type) => type.Type == "audio" ? new DocumentSource.Audio(type.Essence) : new DocumentSource.Video(type.Essence),
-            _ => null,
+            NavigationResponseOutcome.NoContent noContent => new NavigationResponse.NoContent(noContent.Status),
+            NavigationResponseOutcome.Download download => new NavigationResponse.Download(new DownloadResponse(response.Url.ToString(), download.MimeType,
+                ContentDisposition.Filename(headers.GetFirst("Content-Disposition"), response.Url), response.Body)),
+            NavigationResponseOutcome.Document document => new NavigationResponse.Document(new FetchedDocument(document.Content, response.Url)
+            {
+                Status = isHttp ? response.Status : null,
+                Security = response.Security,
+                Timing = response.Timing,
+                Policies = CspList.PoliciesOf(headers),
+                ReferrerPolicy = Referrers.ParseHeader(headers),
+                Referrer = response.Referrer,
+                Request = request,
+                Creator = null,
+            }),
+            var other => throw new InvalidOperationException($"Unknown navigation outcome {other}."),
         };
-        if (source is null)
-        {
-            return Download(response, type);
-        }
-
-        return new NavigationResponse.Document(new FetchedDocument(source, response.Url)
-        {
-            Status = response.Url.IsHttp || response.Url.IsHttps ? response.Status : null,
-            Security = response.Security,
-            Timing = response.Timing,
-            Policies = CspList.PoliciesOf(headers),
-            ReferrerPolicy = Referrers.ParseHeader(headers),
-            Referrer = response.Referrer,
-            Request = request,
-            Creator = null,
-        });
     }
 
-    // SVG is an XML MIME type, so it loads as an XML document before this check.
-    private static bool IsSupportedImage(MimeTypeRecord type) => ImageTypes.IsSupported(type.Essence);
-
-    private static NavigationResponse.Download Download(DocumentResponse response, MimeTypeRecord type) =>
-        new(new DownloadResponse(response.Url.ToString(), type.Essence,
-            ContentDisposition.Filename(response.Headers.GetFirst("Content-Disposition"), response.Url), response.Body));
-
-    /// <summary>HTML "loading a document": the document a response's body becomes.</summary>
-    private static Document CreateDocument(DocumentSource source, StarlingUrl url)
-    {
-        switch (source)
-        {
-            case DocumentSource.Html html:
-                {
-                    // The engine runs page JavaScript, so HTML parsing uses the scripting
-                    // flag (HTML §13.2): <noscript> contents parse as inert raw text.
-                    var document = Html.HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled: true);
-                    document.CharacterSet = html.Body.EncodingName;
-                    return document;
-                }
-
-            case DocumentSource.Xml xml:
-                {
-                    var document = Html.FrameDocumentParser.ParseXml(xml.Body.Text);
-                    document.ContentType = xml.ContentType;
-                    document.CharacterSet = xml.Body.EncodingName;
-                    return document;
-                }
-
-            case DocumentSource.Text text:
-                {
-                    // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
-                    var document = Html.HtmlParser.Parse("<pre>", scriptingEnabled: true);
-                    document.ContentType = text.ContentType;
-                    document.CharacterSet = text.Body.EncodingName;
-                    var pre = document.Body!.FirstElementChild!;
-                    pre.AppendChild(document.CreateTextNode(text.Body.Text));
-                    return document;
-                }
-
-            case DocumentSource.Image image:
-                return MediaDocument(image.ContentType, "img", url);
-
-            case DocumentSource.Video video:
-                return MediaDocument(video.ContentType, "video", url);
-
-            case DocumentSource.Audio audio:
-                return MediaDocument(audio.ContentType, "audio", url);
-
-            default:
-                throw new InvalidOperationException($"Unknown document source {source}.");
-        }
-    }
-
-    /// <summary>HTML §7.5.4 "load a media document": a no-quirks document whose body holds one element
-    /// with the document's URL as its src. Like browsers, a video or audio element gets controls and autoplays.</summary>
-    private static Document MediaDocument(string contentType, string localName, StarlingUrl url)
-    {
-        var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
-        document.Mode = QuirksMode.NoQuirks;
-        document.ContentType = contentType;
-        var host = document.CreateElement(localName);
-        host.SetAttribute("src", url.ToString());
-        if (localName != "img")
-        {
-            host.SetAttribute("controls", "");
-            host.SetAttribute("autoplay", "");
-        }
-
-        document.Body!.AppendChild(host);
-        return document;
-    }
+    /// <summary>HTML "loading a document": the document a response's body becomes. Page JavaScript
+    /// runs, so HTML parses with the scripting flag (HTML §13.2).</summary>
+    private static Document CreateDocument(NavigationContent content, StarlingUrl url) =>
+        Html.NavigatedDocuments.Create(content, url.ToString(), scriptingEnabled: true);
 }
 
 /// <summary>What a top-level load produced.</summary>
@@ -347,32 +257,10 @@ internal abstract record NavigationResponse
     public sealed record Download(DownloadResponse Response) : NavigationResponse;
 }
 
-/// <summary>The body of a response and the kind of document it becomes.</summary>
-internal abstract record DocumentSource
-{
-    private DocumentSource()
-    {
-    }
-
-    public sealed record Html(DecodedHtml Body) : DocumentSource;
-
-    public sealed record Xml(DecodedHtml Body, string ContentType) : DocumentSource;
-
-    public sealed record Text(DecodedHtml Body, string ContentType) : DocumentSource;
-
-    public sealed record Image(byte[] Body, string ContentType) : DocumentSource;
-
-    /// <summary>An audio response. The media document's element does not read the body.</summary>
-    public sealed record Audio(string ContentType) : DocumentSource;
-
-    /// <summary>A video response. The media document's element does not read the body.</summary>
-    public sealed record Video(string ContentType) : DocumentSource;
-}
-
 /// <summary>A fetched document response.</summary>
 /// <param name="Source">The body and the kind of document it becomes.</param>
 /// <param name="FinalUrl">The URL after redirects. Relative URLs in the document resolve against it.</param>
-internal sealed record FetchedDocument(DocumentSource Source, StarlingUrl FinalUrl)
+internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl FinalUrl)
 {
     /// <summary>The HTTP status, or null for a document that did not come over HTTP, such as a file.</summary>
     public required int? Status { get; init; }
@@ -415,91 +303,4 @@ internal abstract record DocumentContent
 
     /// <summary>The string a javascript: URL evaluated to, which replaces the document at its URL.</summary>
     public sealed record JavaScriptResult(string Html, CreatorEnvironment Creator) : DocumentContent;
-}
-
-/// <summary>RFC 6266 <c>Content-Disposition</c> for a navigation response.</summary>
-internal static class ContentDisposition
-{
-    public static bool IsAttachment(string? value)
-    {
-        if (value is null)
-        {
-            return false;
-        }
-
-        var semicolon = value.IndexOf(';', StringComparison.Ordinal);
-        var type = (semicolon < 0 ? value : value[..semicolon]).Trim();
-        return type.Equals("attachment", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>The <c>filename*</c> or <c>filename</c> parameter, else the last segment of
-    /// <paramref name="url"/>'s path, else <c>download</c>. Path separators never survive.</summary>
-    public static string Filename(string? value, StarlingUrl url)
-    {
-        string? plain = null;
-        string? extended = null;
-        foreach (var part in (value ?? "").Split(';').Skip(1))
-        {
-            var equals = part.IndexOf('=', StringComparison.Ordinal);
-            if (equals < 0)
-            {
-                continue;
-            }
-
-            var name = part[..equals].Trim();
-            var raw = part[(equals + 1)..].Trim();
-            if (name.Equals("filename*", StringComparison.OrdinalIgnoreCase))
-            {
-                extended = DecodeExtended(raw);
-            }
-            else if (name.Equals("filename", StringComparison.OrdinalIgnoreCase))
-            {
-                plain = raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"' ? raw[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal) : raw;
-            }
-        }
-
-        var segment = url.Path.Split('/').LastOrDefault(static s => s.Length > 0);
-        var chosen = extended ?? plain ?? (segment is null ? null : Uri.UnescapeDataString(segment));
-        var safe = chosen is null ? "" : Path.GetFileName(chosen.Replace('\\', '/')).Trim();
-        return safe.Length == 0 ? "download" : safe;
-    }
-
-    // RFC 8187: charset'language'percent-encoded bytes. Only UTF-8 and ISO-8859-1 are required.
-    private static string? DecodeExtended(string raw)
-    {
-        var parts = raw.Split('\'', 3);
-        if (parts.Length != 3)
-        {
-            return null;
-        }
-
-        System.Text.Encoding? encoding = parts[0].ToUpperInvariant() switch
-        {
-            "UTF-8" => System.Text.Encoding.UTF8,
-            "ISO-8859-1" => System.Text.Encoding.Latin1,
-            _ => null,
-        };
-        if (encoding is null)
-        {
-            return null;
-        }
-
-        var bytes = new List<byte>(parts[2].Length);
-        for (var i = 0; i < parts[2].Length; i++)
-        {
-            var c = parts[2][i];
-            if (c == '%' && i + 2 < parts[2].Length
-                && byte.TryParse(parts[2].AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var b))
-            {
-                bytes.Add(b);
-                i += 2;
-            }
-            else
-            {
-                bytes.Add((byte)c);
-            }
-        }
-
-        return encoding.GetString([.. bytes]);
-    }
 }
