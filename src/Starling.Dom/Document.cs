@@ -691,6 +691,10 @@ public sealed class Document : Node
     /// and fragment parsing.</summary>
     public bool AllowDeclarativeShadowRoots { get; init; }
 
+    /// <summary>HTML "an iframe srcdoc document": the parser never puts it in quirks
+    /// or limited-quirks mode, whatever its doctype.</summary>
+    public bool IsIframeSrcdocDocument { get; init; }
+
     private static readonly Url.Url AboutBlankUrl = new("about", null, null, "blank", null, null);
 
     private Func<Url.Url>? _urlSource;

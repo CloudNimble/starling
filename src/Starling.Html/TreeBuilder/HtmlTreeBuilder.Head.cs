@@ -27,12 +27,12 @@ public sealed partial class HtmlTreeBuilder
             case DoctypeToken doctype:
                 _document.AppendChild(_document.CreateDocumentType(
                     doctype.Name ?? "", doctype.PublicId ?? "", doctype.SystemId ?? ""));
-                _document.Mode = DetermineQuirksMode(doctype);
+                _document.Mode = _document.IsIframeSrcdocDocument ? QuirksMode.NoQuirks : DetermineQuirksMode(doctype);
                 _mode = InsertionMode.BeforeHtml;
                 return;
         }
 
-        _document.Mode = QuirksMode.Quirks;
+        _document.Mode = _document.IsIframeSrcdocDocument ? QuirksMode.NoQuirks : QuirksMode.Quirks;
         _mode = InsertionMode.BeforeHtml;
         HandleBeforeHtml(token);
     }

@@ -32,7 +32,11 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
     public StarlingDom.Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled)
         => ParseDocument(html, allowDeclarativeShadowRoots: true);
 
-    private static StarlingDom.Document ParseDocument(string html, bool allowDeclarativeShadowRoots)
+    /// <inheritdoc/>
+    public StarlingDom.Document ParseIframeSrcdoc(string html, bool scriptingEnabled)
+        => ParseDocument(html, allowDeclarativeShadowRoots: true, iframeSrcdoc: true);
+
+    private static StarlingDom.Document ParseDocument(string html, bool allowDeclarativeShadowRoots, bool iframeSrcdoc = false)
     {
         // scriptingEnabled is intentionally ignored for tree shape: AngleSharp does
         // not run scripts by default, so the parsed tree shape is the same either
@@ -41,7 +45,7 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         ArgumentNullException.ThrowIfNull(html);
 
         var source = new AsHtmlParser().ParseDocument(html);
-        var doc = new StarlingDom.Document { IsHtml = true, AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
+        var doc = new StarlingDom.Document { IsHtml = true, AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots, IsIframeSrcdocDocument = iframeSrcdoc };
 
         // Locked decision 1: do NOT set Document.Mode/quirks. The copied document
         // stays at its default; nothing in CSS or layout reads compatMode here.
