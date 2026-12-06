@@ -171,7 +171,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
         _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
-            (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as string ?? "", token),
+            (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
                 EnvironmentPolicies.Of(_runtime.Realm, _document).Snapshot(), EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -189,7 +189,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime,
-            (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
+            (url, cors, metadata, csp, referrerPolicy, localFiles, token) => _fetcher(url, cors, metadata, csp, referrerPolicy, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
             StartModuleScript,
@@ -241,6 +241,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
         }, _runtime.SourceCache, this);
         _frames.Add(frame);
+        context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
         return frame._runtime;
     }
 
@@ -690,7 +691,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         var isInline = entry is ModuleEntry.Inline;
         ModuleScriptGraph? graph = null;
-        _runtime.WithActiveVm(() => graph = _moduleLoader.FetchScriptGraph(key, Dom.ReflectedAttributes.GetNonce(element)));
+        _runtime.WithActiveVm(() => graph = _moduleLoader.FetchScriptGraph(key, new ModuleFetchOptions(Dom.ReflectedAttributes.GetNonce(element), DocumentReferrers.ForElement(element))));
         return new PendingModuleScript(graph!, loaded => RunModuleGraph(element, loaded, isInline));
     }
 
@@ -751,10 +752,15 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     // A module that a module script imports, fetched with that script's nonce.
-    private async Task<string?> FetchModuleText(StarlingUrl url, string nonce, CancellationToken token) =>
+    // HTML §8.1.5.2: descendants use the nonce and referrer policy of the element whose graph is fetched.
+    private async Task<string?> FetchModuleText(StarlingUrl url, ModuleFetchOptions? options, CancellationToken token) =>
         (await _fetcher(url, CorsSettings.Anonymous,
-            new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, nonce, Net.Csp.ParserMetadata.NotParserInserted),
-            EnvironmentPolicies.Of(_runtime.Realm, _document), EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text;
+            new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, options?.Nonce ?? "", Net.Csp.ParserMetadata.NotParserInserted),
+            EnvironmentPolicies.Of(_runtime.Realm, _document), options?.ReferrerPolicy ?? DocumentReferrers.PolicyOf(_document),
+            EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text;
+
+    /// <summary>The fetch options a module script element gives its graph.</summary>
+    private sealed record ModuleFetchOptions(string Nonce, Net.Fetch.ReferrerPolicy ReferrerPolicy);
 
     public Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct)
     {
