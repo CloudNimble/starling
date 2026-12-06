@@ -154,7 +154,7 @@ public sealed partial class StarlingEngine
         DocumentSource? source = type switch
         {
             _ when MimeSniffing.IsHtml(type) => new DocumentSource.Html(HtmlEncodingSniffer.Decode(contentType, response.Body)),
-            _ when MimeSniffing.IsXml(type) => new DocumentSource.Xml(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
+            _ when MimeSniffing.IsXml(type) => new DocumentSource.Xml(HtmlEncodingSniffer.DecodeXml(contentType, response.Body), type.Essence),
             _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
                 => new DocumentSource.Text(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
             _ when IsSupportedImage(type) => new DocumentSource.Image(response.Body, type.Essence),

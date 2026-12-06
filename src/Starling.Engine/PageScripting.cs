@@ -204,6 +204,15 @@ public sealed class PageScripting : IDisposable
 
     private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 
+    /// <summary>HTML "update the visibility state" for the page and its frames.</summary>
+    internal void UpdateVisibility(DocumentVisibilityState state)
+    {
+        if (!_disposed)
+        {
+            _session.UpdateVisibility(state);
+        }
+    }
+
     /// <summary>Fire <c>beforeunload</c> once, when a navigation to another document begins.</summary>
     internal void FireBeforeUnload()
     {

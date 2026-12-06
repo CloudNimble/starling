@@ -62,9 +62,14 @@ public static class HtmlKeyboard
                 return;
         }
 
-        if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey)
+        if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey && KeyboardKeys.IsCharacter(key))
         {
             HtmlAccessKeys.Trigger(document, key);
+            return;
+        }
+
+        if (element is not null && !command && HtmlControlKeys.Run(element, key))
+        {
             return;
         }
 
@@ -121,12 +126,36 @@ public static class HtmlKeyboard
     }
 
     // Editing and caret keys of a focused text control. Returns true when the key needs no further default.
+    // The engine has no platform, so word keys follow the modifier: Control moves and deletes as on Windows
+    // and Linux, and Alt as on macOS.
     private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Action<EventTarget, Event> dispatch)
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
-            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.Value(control).Length, "none");
+            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.EditText(control).Length, "none");
             return true;
+        }
+
+        var extend = keydown.ShiftKey;
+        var ctrl = keydown.CtrlKey && !keydown.AltKey && !keydown.MetaKey;
+        var alt = keydown.AltKey && !keydown.CtrlKey && !keydown.MetaKey;
+        if (ctrl || alt)
+        {
+            switch (keydown.Key)
+            {
+                case "ArrowLeft":
+                    HtmlTextEditing.MoveCaret(control, CaretMove.WordStartBackward, extend);
+                    return true;
+                case "ArrowRight":
+                    HtmlTextEditing.MoveCaret(control, ctrl ? CaretMove.WordStartForward : CaretMove.WordEndForward, extend);
+                    return true;
+                case "Backspace":
+                    HtmlTextEditing.Edit(control, TextEdit.DeleteWordBackward, string.Empty, dispatch);
+                    return true;
+                case "Delete":
+                    HtmlTextEditing.Edit(control, ctrl ? TextEdit.DeleteWordForward : TextEdit.DeleteWordForwardToEnd, string.Empty, dispatch);
+                    return true;
+            }
         }
 
         if (command)
@@ -134,9 +163,12 @@ public static class HtmlKeyboard
             return false;
         }
 
-        var extend = keydown.ShiftKey;
         switch (keydown.Key)
         {
+            case "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown":
+                HtmlTextEditing.MoveCaretVertically(control, forward: keydown.Key is "ArrowDown" or "PageDown",
+                    page: keydown.Key is "PageUp" or "PageDown", extend);
+                return true;
             case "Backspace":
                 HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, dispatch);
                 return true;

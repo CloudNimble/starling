@@ -348,8 +348,7 @@ internal sealed class BoxTreeBuilder
         var scratch = new BlockBox(parentStyle, element: null);
         BuildElementInto(element, parentStyle, scratch, blockifyParent, cache);
 
-        // This build starts without the counters of the preceding elements.
-        if (_counters.WasRead || scratch.Children.Count != 1)
+        if (scratch.Children.Count != 1)
         {
             return null; // none / contents / multi
         }
@@ -604,11 +603,6 @@ internal sealed class BoxTreeBuilder
             }
         }
 
-        if (_counters.WasRead)
-        {
-            return false;
-        }
-
         // Prune the maps of removed subtrees so a later re-insert rebuilds fresh
         // (a detached node may have been mutated without a recorded batch entry).
         foreach (var old in oldElementBoxes)
@@ -630,6 +624,12 @@ internal sealed class BoxTreeBuilder
             }
         }
 
+        // The marker is generated, not built from a DOM child, so it carries over.
+        if (ExistingMarker(parentBox) is { } marker)
+        {
+            newChildren.Insert(0, marker);
+        }
+
         parentBox.Children.Clear();
         foreach (var c in newChildren)
         {
@@ -639,6 +639,15 @@ internal sealed class BoxTreeBuilder
         WrapDirectChildrenForReconcile(parentBox);
         return true;
     }
+
+    /// <summary>The marker among <paramref name="box"/>'s children: its first
+    /// child, or the first child of its first anonymous block.</summary>
+    private static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
+    {
+        [MarkerBox marker, ..] => marker,
+        [{ Kind: BoxKind.AnonymousBlock, Children: [MarkerBox marker, ..] }, ..] => marker,
+        _ => null,
+    };
 
     /// <summary>Build the box(es) one element child contributes, each with its
     /// subtree wrapped: 0 = <c>display:none</c>, 1 = a normal element box,
@@ -1381,7 +1390,7 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var value = input.InputValue ?? input.GetAttribute("value");
+        var value = HtmlFormControls.IsTextControl(input) ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
             box.AppendChild(new TextBox(value, style));
@@ -1487,23 +1496,7 @@ internal sealed class BoxTreeBuilder
         PseudoElement pseudo,
         CascadeCache cache)
     {
-        var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
-        if (pseudoStyle is null)
-        {
-            return;
-        }
-
-        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
-
-        // `display: none` on the pseudo suppresses it entirely.
-        if (DisplayKeyword(pseudoStyle) == "none")
-        {
-            return;
-        }
-
-        ApplyCounters(element: null, pseudoStyle, DisplayKeyword(pseudoStyle));
-        var text = ContentText(pseudoStyle.Get(PropertyId.Content));
-        if (text is null)
+        if (ResolvePseudoElement(element, elementStyle, pseudo) is not (var pseudoStyle, { } text))
         {
             return;
         }
@@ -1518,8 +1511,31 @@ internal sealed class BoxTreeBuilder
             : new BlockBox(pseudoStyle, element: null);
         // Pseudo boxes establish stacking contexts like element boxes.
         generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
+        generated.GeneratedFor = pseudo;
         generated.AppendChild(new TextBox(text, pseudoStyle));
         box.AppendChild(generated);
+    }
+
+    /// <summary>The style and generated text of <paramref name="element"/>'s
+    /// <c>::before</c> or <c>::after</c>, after applying its counters. Null
+    /// when it does not exist; the text is null when it generates no box.</summary>
+    private (ComputedStyle Style, string? Text)? ResolvePseudoElement(Element element, ComputedStyle elementStyle, PseudoElement pseudo)
+    {
+        var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
+        if (pseudoStyle is null)
+        {
+            return null;
+        }
+
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
+        var display = DisplayKeyword(pseudoStyle);
+        if (display == "none")
+        {
+            return null;
+        }
+
+        ApplyCounters(element: null, pseudoStyle, display);
+        return (pseudoStyle, ContentText(pseudoStyle.Get(PropertyId.Content)));
     }
 
     /// <summary>
@@ -1701,6 +1717,26 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     private void AppendListMarker(Element element, ComputedStyle style, Box.Box box)
     {
+        if (ResolveMarker(element, style) is not var (markerStyle, content))
+        {
+            return;
+        }
+
+        var position = style.Get(PropertyId.ListStylePosition) is CssKeyword { Name: "inside" }
+            ? MarkerPosition.Inside
+            : MarkerPosition.Outside;
+        // A shape or image inside marker is an atomic inline.
+        if (position == MarkerPosition.Inside && content is not MarkerContent.Text)
+        {
+            markerStyle = markerStyle.WithOverrides(new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword("inline-block") });
+        }
+
+        box.AppendChild(new MarkerBox(markerStyle, position, content));
+    }
+
+    /// <summary>The <c>::marker</c> style and content of list item <paramref name="element"/>, or null when it has no marker.</summary>
+    private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style)
+    {
         var markerStyle = _style.ComputeMarkerPseudoElement(element, style);
         markerStyle = StyleEngine.LimitToMarkerProperties(_style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle), style);
         var content = markerStyle.Get(PropertyId.Content) switch
@@ -1710,21 +1746,15 @@ internal sealed class BoxTreeBuilder
             var value => ContentText(value) is { } text ? new MarkerContent.Text(text) : null,
         };
 
-        if (content is null)
-        {
-            return;
-        }
-
-        var position = style.Get(PropertyId.ListStylePosition) is CssKeyword { Name: "inside" }
-            ? MarkerPosition.Inside
-            : MarkerPosition.Outside;
-        box.Marker = new MarkerBox(markerStyle, position, content);
+        return content is null ? null : (markerStyle, content);
     }
 
     private MarkerContent? TypeMarker(ComputedStyle style) => style.Get(PropertyId.ListStyleType) switch
     {
         CssString symbol => new MarkerContent.Text(symbol.Value),
         CssKeyword { Name: var name } when name.Equals("none", StringComparison.OrdinalIgnoreCase) => null,
+        // A bullet does not read the counter, so a page of bullet lists needs no recount.
+        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStyles),
         CssKeyword keyword => ListMarker.Render(keyword.Name, _counters.Value(ListItemCounter), _style.CounterStyles),
         _ => new MarkerContent.Symbol(MarkerSymbol.Disc),
     };
@@ -1768,5 +1798,178 @@ internal sealed class BoxTreeBuilder
             System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 0
             ? value
             : null;
+    }
+
+    /// <summary>True once this builder read a counter value.</summary>
+    public bool CountersRead => _counters.WasRead;
+
+    /// <summary>
+    /// Recomputes every counter over the retained tree under
+    /// <paramref name="rootBox"/> in document order, as a build would, and
+    /// updates in place each marker and <c>::before</c>/<c>::after</c> text
+    /// whose value changed, adding it to <paramref name="changed"/>. Builds no
+    /// boxes. Returns false when a counter change needs a box created or
+    /// removed, or the retained tree does not map an element.
+    /// </summary>
+    public bool RecountCounters(Box.Box rootBox, List<Box.Box> changed)
+    {
+        if (rootBox.Element is not { } root || rootBox.Style is not { } rootStyle)
+        {
+            return false;
+        }
+
+        var live = new HashSet<Box.Box>(ReferenceEqualityComparer.Instance);
+        CollectBoxes(rootBox, live);
+        var cache = new CascadeCache();
+        _counters = new CounterScopes();
+        ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
+        _counters.EnterChildren();
+        return RecountChildren(root, live, cache, changed);
+    }
+
+    private static void CollectBoxes(Box.Box box, HashSet<Box.Box> live)
+    {
+        live.Add(box);
+        foreach (var child in box.Children)
+        {
+            CollectBoxes(child, live);
+        }
+    }
+
+    private bool RecountChildren(Node parent, HashSet<Box.Box> live, CascadeCache cache, List<Box.Box> changed)
+    {
+        foreach (var child in FlatTree.Children(parent))
+        {
+            if (child is Element element && !RecountElement(element, live, cache, changed))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Mirrors the counter order of BuildElementInto and BuildElementBoxes.
+    private bool RecountElement(Element element, HashSet<Box.Box> live, CascadeCache cache, List<Box.Box> changed)
+    {
+        var box = _elementMap is not null && _elementMap.TryGetValue(element, out var mapped) && live.Contains(mapped) ? mapped : null;
+        var style = box?.Style ?? Compute(element, cache);
+        var display = DisplayKeyword(style);
+        if (display == "none")
+        {
+            return true;
+        }
+
+        ApplyCounters(element, style, display);
+        _counters.EnterChildren();
+        try
+        {
+            if (display == "contents")
+            {
+                return RecountChildren(element, live, cache, changed);
+            }
+
+            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "canvas")
+            {
+                return true;
+            }
+
+            if (box is null)
+            {
+                return false;
+            }
+
+            if (display == "list-item" && !RecountMarker(element, style, box, changed))
+            {
+                return false;
+            }
+
+            if (!RecountPseudoElement(element, style, box, PseudoElement.Before, changed))
+            {
+                return false;
+            }
+
+            if (element.LocalName is not ("select" or "textarea") && !RecountChildren(element, live, cache, changed))
+            {
+                return false;
+            }
+
+            return RecountPseudoElement(element, style, box, PseudoElement.After, changed);
+        }
+        finally
+        {
+            _counters.ExitChildren();
+        }
+    }
+
+    private bool RecountMarker(Element element, ComputedStyle style, Box.Box box, List<Box.Box> changed)
+    {
+        var resolved = ResolveMarker(element, style);
+        var marker = box.IsInlineSplitPiece ? null : ExistingMarker(box);
+        switch (resolved, marker)
+        {
+            case (null, null):
+                return true;
+            case ({ Content: MarkerContent.Text text }, { Content: MarkerContent.Text }):
+                if (marker.UpdateText(text.Value))
+                {
+                    changed.Add(marker);
+                }
+
+                return true;
+            case ({ } now, { } old):
+                return now.Content == old.Content;
+            default:
+                return false;
+        }
+    }
+
+    private bool RecountPseudoElement(Element element, ComputedStyle style, Box.Box box, PseudoElement pseudo, List<Box.Box> changed)
+    {
+        var text = ResolvePseudoElement(element, style, pseudo)?.Text;
+        var generated = box.IsInlineSplitPiece ? null : FindGenerated(box, pseudo);
+        if (text is null)
+        {
+            return generated is null;
+        }
+
+        if (generated is not { Children: [TextBox label] })
+        {
+            return false;
+        }
+
+        if (label.Text != text)
+        {
+            label.Text = text;
+            label.Fragments.Clear();
+            changed.Add(label);
+        }
+
+        return true;
+    }
+
+    // A generated box is a child of its element's box or of one of its anonymous blocks.
+    private static Box.Box? FindGenerated(Box.Box box, PseudoElement pseudo)
+    {
+        foreach (var child in box.Children)
+        {
+            if (child.GeneratedFor == pseudo)
+            {
+                return child;
+            }
+
+            if (child.Kind == BoxKind.AnonymousBlock)
+            {
+                foreach (var grandchild in child.Children)
+                {
+                    if (grandchild.GeneratedFor == pseudo)
+                    {
+                        return grandchild;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 }

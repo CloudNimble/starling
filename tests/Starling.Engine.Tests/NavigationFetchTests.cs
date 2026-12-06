@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Concurrent;
 using System.Text;
 using AwesomeAssertions;
 using Starling.Spec;
@@ -16,7 +15,7 @@ public sealed class NavigationFetchTests
     [Spec("upgrade-insecure-requests", "https://w3c.github.io/webappsec-upgrade-insecure-requests/#preference", "3.2.1")]
     public async Task A_host_navigation_sends_document_request_headers_without_a_referrer()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/start", "<title>Start</title>");
         await using var session = new PageSession();
 
@@ -39,7 +38,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-referrer", "3.1.3")]
     public async Task A_link_click_sends_the_document_as_referrer_and_document_referrer_reports_it()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title><a href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title></title><script>document.title = 'ref=' + document.referrer</script>");
         await using var session = new PageSession();
@@ -61,7 +60,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm", "4.10.21.3")]
     public async Task A_form_post_sends_origin_and_referrer()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
         site.Html("/submit", "<title>Done</title>");
         await using var session = new PageSession();
@@ -80,7 +79,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#location-object-navigate", "7.2.4")]
     public async Task A_location_assignment_sends_the_document_as_referrer_without_user_activation()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title><script>location.href = '/b'</script>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
@@ -101,7 +100,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
     public async Task A_host_reload_sends_the_entry_s_original_referrer_and_initiator()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", "<title></title>" + ShowReferrer);
         await using var session = new PageSession();
@@ -122,7 +121,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-location-reload", "7.2.4")]
     public async Task A_location_reload_sends_the_original_referrer_without_user_activation()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", "<title></title>" + ShowReferrer + "<script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
         await using var session = new PageSession();
@@ -143,7 +142,7 @@ public sealed class NavigationFetchTests
     [Spec("fetch-metadata", "https://w3c.github.io/webappsec-fetch-metadata/#sec-fetch-site-header", "2.4")]
     public async Task A_script_reload_of_a_host_loaded_page_keeps_sec_fetch_site_none()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
         await using var session = new PageSession();
 
@@ -160,7 +159,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step", "7.4.6.3")]
     public async Task Host_back_and_forward_send_each_entry_s_original_referrer()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
         site.Html("/c", "<title></title>" + ShowReferrer);
@@ -186,7 +185,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-back", "7.2.2")]
     public async Task History_back_from_script_sends_the_target_entry_s_referrer()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
         site.Html("/c", "<title>C</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; history.back() }</script>");
@@ -207,7 +206,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-resource", "7.4.1.2")]
     public async Task Reloading_or_returning_to_a_post_result_posts_the_same_body_again()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
         site.Html("/submit", $"<title>Done</title><a href=/next {LinkStyle}>next</a>");
         site.Html("/next", "<title>Next</title>");
@@ -237,7 +236,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
     public async Task Reloading_the_target_of_a_post_redirected_with_303_uses_get()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
         site.Respond("/submit", "303 See Other", null, "", "Location: /done\r\n");
         site.Html("/done", "<title>Done</title>");
@@ -259,7 +258,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
     public async Task An_error_status_renders_its_body()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/missing", "404 Not Found", "text/html", "<title>Not here</title><p id=why>gone</p>");
         await using var session = new PageSession();
 
@@ -277,7 +276,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
     public async Task A_no_content_response_keeps_the_current_document()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
         site.Respond("/empty", "204 No Content", null, "");
         await using var session = new PageSession();
@@ -297,7 +296,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-text", "7.5.3")]
     public async Task A_plain_text_response_shows_as_text()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/notes.txt", "200 OK", "text/plain; charset=utf-8", "<b>bold?</b> café");
         await using var session = new PageSession();
 
@@ -311,7 +310,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-text", "7.5.3")]
     public async Task A_json_response_shows_as_text()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/data", "200 OK", "application/json", "{\"a\":\"<i>x</i>\"}");
         await using var session = new PageSession();
 
@@ -325,7 +324,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-text", "7.5.3")]
     public async Task A_text_response_decodes_with_its_charset()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/latin.txt", "200 OK", "text/plain; charset=windows-1252", [0x63, 0x61, 0x66, 0xE9]);
         await using var session = new PageSession();
 
@@ -338,7 +337,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document", "7.4.6")]
     public async Task A_binary_response_is_a_download_and_keeps_the_current_document()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
         site.Respond("/file.bin", "200 OK", "application/octet-stream", [0x00, 0x01, 0x02, 0xFF]);
         await using var session = new PageSession();
@@ -360,7 +359,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document", "7.4.6")]
     public async Task An_attachment_is_a_download_even_when_it_is_html()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
         site.Respond("/report", "200 OK", "text/html", "<title>Report</title>", "Content-Disposition: attachment; filename=\"report.html\"\r\n");
         await using var session = new PageSession();
@@ -382,7 +381,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-media", "7.5.4")]
     public async Task An_image_response_shows_an_image_document()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/dot.png", "200 OK", "image/png", Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
         await using var session = new PageSession();
@@ -399,7 +398,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-xml", "7.5.2")]
     public async Task An_xhtml_response_parses_as_xml()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/page.xhtml", "200 OK", "application/xhtml+xml",
             "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>X</title></head><body><p id='p'>x<![CDATA[<b>]]>y</p></body></html>");
         await using var session = new PageSession();
@@ -414,7 +413,7 @@ public sealed class NavigationFetchTests
     [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#rules-for-identifying-an-unknown-mime-type", "7.1")]
     public async Task A_response_without_a_type_is_sniffed()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/page", "200 OK", null, "  <HTML><title>Sniffed</title></HTML>");
         await using var session = new PageSession();
 
@@ -425,7 +424,7 @@ public sealed class NavigationFetchTests
     [Spec("referrer-policy", "https://w3c.github.io/webappsec-referrer-policy/#referrer-policy-header", "4.1")]
     public async Task A_referrer_policy_header_governs_navigations_from_the_document()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/a", "200 OK", "text/html", "<title>A</title><script>location.href = '/b'</script>", "Referrer-Policy: no-referrer\r\n");
         site.Html("/b", "<title></title><script>document.title = 'ref=' + document.referrer</script>");
         await using var session = new PageSession();
@@ -439,7 +438,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#meta-referrer", "4.2.5.2")]
     public async Task A_meta_referrer_governs_navigations_from_the_document()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/dir/a", "<meta name=referrer content=origin><title>A</title><script>location.href = '/b'</script>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
@@ -459,7 +458,7 @@ public sealed class NavigationFetchTests
     [DataRow("var h = document.createElement('div'); h.attachShadow({mode: 'open'}).innerHTML = '<meta name=referrer content=no-referrer>'; document.body.append(h);", "url")]
     public async Task A_meta_referrer_changed_after_insertion_updates_the_policy(string script, string expected)
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         var meta = script.Contains("querySelector", StringComparison.Ordinal) ? "<meta name=referrer content=origin>" : "";
         site.Html("/dir/a", $"{meta}<title>A</title><body><script>{script} location.href = '/b'</script>");
         site.Html("/b", "<title>B</title>");
@@ -479,7 +478,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-noreferrer", "4.6.6.12")]
     public async Task A_noreferrer_link_sends_no_referrer()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title><a rel=noreferrer href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
@@ -494,7 +493,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes", "2.5.5")]
     public async Task A_link_referrerpolicy_attribute_overrides_the_document_policy()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/dir/a", "<title>A</title><a referrerpolicy=origin href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
@@ -509,7 +508,7 @@ public sealed class NavigationFetchTests
     [Spec("referrer-policy", "https://w3c.github.io/webappsec-referrer-policy/#integration-with-fetch", "5")]
     public async Task A_document_referrer_policy_governs_its_image_requests()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/dir/a", "200 OK", "text/html", "<title>A</title><img src=/dot.png>", "Referrer-Policy: origin\r\n");
         site.Respond("/dot.png", "200 OK", "image/png", Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
@@ -524,7 +523,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attributes", "2.5.6")]
     public async Task Referrerpolicy_attributes_govern_image_and_script_requests()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/dir/a", "<title>A</title><img src=/none.png referrerpolicy=no-referrer><img src=/doc.png><script src=/s.js referrerpolicy=origin></script>");
         var png = Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
@@ -545,7 +544,7 @@ public sealed class NavigationFetchTests
     [Spec("fetch", "https://fetch.spec.whatwg.org/#dom-request", "5.4")]
     public async Task Script_inserted_requests_use_their_own_referrer_policy_before_the_document_policy()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         const string Insert = """
             function add(tag, attrs) { var e = document.createElement(tag); for (var k in attrs) e.setAttribute(k, attrs[k]); document.body.append(e); return e; }
             add('img', { src: '/i.png', referrerpolicy: 'no-referrer' });
@@ -600,7 +599,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2", "4.6.4")]
     public async Task A_script_inserted_anchor_uses_its_referrerpolicy_when_clicked()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/dir/a", "<title>A</title><body><script>var a = document.createElement('a'); a.href = '/b'; a.referrerPolicy = 'origin'; document.body.append(a); a.click()</script>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
@@ -614,7 +613,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-languages", "8.10.1.4")]
     public async Task Embedder_languages_set_accept_language_and_navigator_languages()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/", "<title></title><script>document.title = navigator.language + '|' + navigator.languages.join(',')</script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16) { Languages = ["fr-CA", "fr", "en"] });
 
@@ -632,7 +631,7 @@ public sealed class NavigationFetchTests
     [DataRow("308 Permanent Redirect", "POST")]
     public async Task A_redirected_form_post_keeps_or_drops_the_method(string status, string method)
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
         site.Respond("/submit", status, null, "", "Location: /done\r\n");
         site.Html("/done", "<title>Done</title>");
@@ -651,7 +650,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
     public async Task A_page_stays_live_after_its_link_leads_to_no_content_or_a_download()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title><script>var n = 0; document.addEventListener('click', () => { document.title = 'A' + ++n })</script>"
             + "<a id=empty href=/empty style='display:block;height:30px'>e</a><a id=file href=/file.bin style='display:block;height:30px'>f</a>"
             + "<a id=next href=/b style='display:block;height:30px'>b</a>");
@@ -679,7 +678,7 @@ public sealed class NavigationFetchTests
     [DataRow("image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><title>Pic</title><rect id='r' width='5' height='5'/></svg>", "#r", "")]
     public async Task An_xml_document_without_html_elements_loads_and_renders(string type, string body, string selector, string text)
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/doc", "200 OK", type, body);
         await using var session = new PageSession();
 
@@ -696,7 +695,7 @@ public sealed class NavigationFetchTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-xml", "7.5.2")]
     public async Task A_malformed_xml_document_still_loads()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         site.Respond("/bad", "200 OK", "application/xml", "<root><open></root>");
         await using var session = new PageSession();
 
@@ -711,7 +710,7 @@ public sealed class NavigationFetchTests
     [Spec("referrer-policy", "https://w3c.github.io/webappsec-referrer-policy/#referrer-policy-strict-origin-when-cross-origin", "3.8")]
     public async Task The_default_policy_sends_only_the_origin_across_origins()
     {
-        using var site = await Site.StartAsync();
+        using var site = await RecordingSite.StartAsync();
         var port = site.Origin[(site.Origin.LastIndexOf(':') + 1)..];
         site.Html("/dir/a", $"<title>A</title><img src=http://localhost:{port}/dot.png>");
         site.Respond("/dot.png", "200 OK", "image/png", Convert.FromBase64String(
@@ -721,75 +720,5 @@ public sealed class NavigationFetchTests
         await session.NavigateAsync(site.Url("/dir/a"));
 
         site.Request("/dot.png").Header("Referer").Should().Be(site.Origin + "/");
-    }
-
-    /// <summary>A loopback server with fixed responses per path that records the last request for each path.</summary>
-    private sealed class Site : IDisposable
-    {
-        private readonly ConcurrentDictionary<string, byte[]> _responses = new(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, ReceivedRequest> _requests = new(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, int> _counts = new(StringComparer.Ordinal);
-        private StubHttpServer? _server;
-
-        public string Origin => $"http://127.0.0.1:{_server!.Port}";
-
-        public static async Task<Site> StartAsync()
-        {
-            var site = new Site();
-            site._server = await StubHttpServer.StartAsync(site.Handle);
-            return site;
-        }
-
-        public string Url(string path) => Origin + path;
-
-        public void Html(string path, string html) => Respond(path, "200 OK", "text/html; charset=utf-8", "<!doctype html>" + html);
-
-        public void Respond(string path, string status, string? contentType, string body, string extraHeaders = "") =>
-            Respond(path, status, contentType, Encoding.UTF8.GetBytes(body), extraHeaders);
-
-        public void Respond(string path, string status, string? contentType, byte[] body, string extraHeaders = "")
-        {
-            var type = contentType is null ? "" : $"Content-Type: {contentType}\r\n";
-            _responses[path] = [.. Encoding.ASCII.GetBytes(
-                $"HTTP/1.1 {status}\r\n{type}{extraHeaders}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n"), .. body];
-        }
-
-        public ReceivedRequest Request(string path) =>
-            _requests.TryGetValue(path, out var request) ? request : throw new AssertFailedException($"No request for {path}.");
-
-        public int RequestCount(string path) => _counts.GetValueOrDefault(path);
-
-        public void Dispose() => _server?.Dispose();
-
-        private byte[] Handle(string raw)
-        {
-            var request = ReceivedRequest.Parse(raw);
-            _requests[request.Path] = request;
-            _counts.AddOrUpdate(request.Path, 1, static (_, count) => count + 1);
-            return _responses.TryGetValue(request.Path, out var response)
-                ? response
-                : Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        }
-    }
-
-    private sealed record ReceivedRequest(string Method, string Path, IReadOnlyList<(string Name, string Value)> Headers, string Body)
-    {
-        public static ReceivedRequest Parse(string raw)
-        {
-            var end = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-            var lines = raw[..end].Split("\r\n");
-            var requestLine = lines[0].Split(' ');
-            var headers = new List<(string, string)>();
-            foreach (var line in lines.Skip(1))
-            {
-                var colon = line.IndexOf(':', StringComparison.Ordinal);
-                headers.Add((line[..colon].Trim(), line[(colon + 1)..].Trim()));
-            }
-
-            return new ReceivedRequest(requestLine[0], requestLine[1].Split('?')[0], headers, raw[(end + 4)..]);
-        }
-
-        public string? Header(string name) =>
-            Headers.Where(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).SingleOrDefault();
     }
 }
