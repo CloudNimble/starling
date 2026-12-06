@@ -149,7 +149,6 @@ public sealed partial class PageSession
     {
         HoveredElement = hovered,
         ActiveElement = _activeElement,
-        FocusedElement = document.FocusedElement,
     };
 
     // [Pointer Events] boundary events: each pointer event comes before the
@@ -485,6 +484,7 @@ public sealed partial class PageSession
         }
 
         _pressTargets[pointer.Button] = target;
+        HtmlFocus.NotePointerInput(document);
         if (pointer.Button == MouseButton.Primary)
         {
             _activeElement = target;

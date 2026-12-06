@@ -218,13 +218,13 @@ public sealed partial class DisplayListBuilder
 
     private void EmitBackgroundLayer(Box box, ComputedStyle style, BackgroundLayer layer, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
-        if (ResolveTileImage(layer.Image, images) is not var (image, intrinsic))
+        if (ResolveTileImage(layer.Image, images) is not var (image, natural))
         {
             return;
         }
 
         var area = PositioningArea(box, style, layer, boxes, current);
-        var tiling = BackgroundGeometry.Tile(layer, area, intrinsic);
+        var tiling = BackgroundGeometry.Tile(layer, area, natural);
         if (tiling is not { } tiles)
         {
             return;
@@ -253,20 +253,44 @@ public sealed partial class DisplayListBuilder
         Emit(list, new DrawBackgroundLayer(paint, radii, image, tiles), paint, current, cull);
     }
 
+    /// <summary>
+    /// Emits the border image of <paramref name="box"/>, whose border box is
+    /// <paramref name="borderBox"/>. Returns false when the box has no border
+    /// image or its image is not available, so the normal border paints
+    /// instead (CSS Backgrounds 3 §6.2).
+    /// </summary>
+    private static bool TryEmitBorderImage(Box box, ComputedStyle style, Rect borderBox, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
+    {
+        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images) is not var (image, natural))
+        {
+            return false;
+        }
+
+        var (area, imageWidth, imageHeight, regions) = BorderImageGeometry.Layout(borderImage, borderBox, box.Border, natural);
+        if (regions.Count > 0)
+        {
+            Emit(list, new DrawBorderImage(area, image, imageWidth, imageHeight, regions), area, current, cull);
+        }
+
+        return true;
+    }
+
     // The tile image and its natural size in CSS px, if it has one; null
     // when the layer has nothing to paint.
-    private static (BackgroundTileImage Image, (double Width, double Height)? Intrinsic)? ResolveTileImage(BackgroundImage source, IImageResolver? images)
+    private static (BackgroundTileImage Image, NaturalSize Natural)? ResolveTileImage(BackgroundImage source, IImageResolver? images)
     {
         switch (source)
         {
             case BackgroundImage.Gradient { Value.IsPaintable: true } gradient:
-                return (new BackgroundTileImage.Gradient(gradient.Value), null);
+                return (new BackgroundTileImage.Gradient(gradient.Value), default);
             case BackgroundImage.Url url when images is not null
                 && images.TryResolveUrl(url.Value, out DecodedImage decoded)
                 && decoded is { Width: > 0, Height: > 0 }:
                 // [Spec] CSS Images 4 §2.2: an image-set() candidate's
                 // resolution divides its natural size.
-                return (new BackgroundTileImage.Raster(decoded), (decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                return (new BackgroundTileImage.Raster(decoded), decoded.Vector is { } vector
+                    ? new NaturalSize(vector.NaturalWidth / url.Resolution, vector.NaturalHeight / url.Resolution, vector.NaturalRatio)
+                    : NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
             case BackgroundImage.ImageSet set:
                 var chosen = images is null
                     ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)

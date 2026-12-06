@@ -32,7 +32,7 @@ internal sealed class SelectorDependencies
     // Pseudo-classes that match only through a SelectorMatchContext.
     private static readonly HashSet<string> s_statePseudoClasses =
     [
-        "hover", "active", "focus", "focus-visible", "focus-within", "target", "target-within",
+        "hover", "active", "target", "target-within",
     ];
 
     // Attributes that SelectorMatcher reads for pseudo-classes.
@@ -63,6 +63,7 @@ internal sealed class SelectorDependencies
     private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
     private bool _usesFormValidity;
+    private bool _usesFocusWithin;
     private readonly List<ComplexSelector> _hoverPrefixes = [];
     private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
@@ -107,6 +108,7 @@ internal sealed class SelectorDependencies
         _nestedHas |= other._nestedHas;
         UsesEmpty |= other.UsesEmpty;
         _usesFormValidity |= other._usesFormValidity;
+        _usesFocusWithin |= other._usesFocusWithin;
     }
 
     public Element? HoverStyleTarget(Element target)
@@ -335,6 +337,23 @@ internal sealed class SelectorDependencies
         return reach;
     }
 
+    /// <summary>The elements whose style can change when an element gains or
+    /// loses focus. <c>:focus-within</c> reaches its ancestors, so any use of it
+    /// can restyle any element.</summary>
+    public StyleChangeReach FocusChangeReach()
+    {
+        if (_usesFocusWithin)
+        {
+            return StyleChangeReach.Document;
+        }
+
+        var focus = PseudoClassChangeReach("focus");
+        var visible = PseudoClassChangeReach("focus-visible");
+        return focus == StyleChangeReach.Document || visible == StyleChangeReach.Document ? StyleChangeReach.Document
+            : focus == StyleChangeReach.ParentSubtree || visible == StyleChangeReach.ParentSubtree ? StyleChangeReach.ParentSubtree
+            : StyleChangeReach.Subtree;
+    }
+
     private static bool HoldsSubmittable(Element root)
     {
         if (HtmlFormControls.IsSubmittable(root))
@@ -537,6 +556,7 @@ internal sealed class SelectorDependencies
                 case PseudoClassSelector pseudo:
                     UsesEmpty |= pseudo.Name == "empty";
                     _usesFormValidity |= pseudo.Name is "valid" or "invalid" or "user-valid" or "user-invalid";
+                    _usesFocusWithin |= pseudo.Name == "focus-within";
                     if (pseudo.Name == "hover")
                     {
                         var prefix = HoverPrefix(complex, partIndex);

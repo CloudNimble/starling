@@ -1443,16 +1443,17 @@ public sealed class Selectors4Tests
     }
 
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-visible-pseudo", section: "6.4")]
-    [PendingFact(":focus-visible requires heuristic keyboard-focus detection not yet modeled beyond focus equality", trackingWp: "wp:spec-selectors-4")]
-    public void Focus_visible_matches_keyboard_focused_element()
+    [SpecFact]
+    public void Focus_visible_matches_only_focus_the_heuristic_marks_visible()
     {
-        // Selectors 4 §6.4: :focus-visible must use heuristics (keyboard vs pointer)
-        // The current implementation simply equates :focus-visible with :focus.
         var doc = new Document();
         var btn = doc.CreateElement("button");
         doc.AppendChild(btn);
         var pointerCtx = new SelectorMatchContext { FocusedElement = btn };
-        // A pointer-focused element should NOT match :focus-visible per spec, but current impl returns true.
+        var keyboardCtx = new SelectorMatchContext { FocusedElement = btn, FocusVisible = true };
+
+        Matches(":focus", btn, pointerCtx).Should().BeTrue();
         Matches(":focus-visible", btn, pointerCtx).Should().BeFalse();
+        Matches(":focus-visible", btn, keyboardCtx).Should().BeTrue();
     }
 }

@@ -12,7 +12,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            Focus(First(selector));
+            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
             Relayout();
             return State();
         }, ct);
@@ -88,8 +88,6 @@ public sealed partial class PageSession
         _ when HtmlFormControls.IsTextControl(focused) => null,
         _ => new NoTextControlFocusedException("The focused element is not a text control."),
     };
-
-    private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
 
     // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
     private void FixUpFocus()

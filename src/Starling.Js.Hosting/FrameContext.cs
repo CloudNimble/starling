@@ -17,6 +17,7 @@ public sealed class FrameContext
         Document.ApplySandboxingFlags(sandboxingFlags);
         DocumentUrl = "about:blank";
         Containers.AddOrUpdate(Document, this);
+        HtmlFocus.SetContainer(Document, frame);
     }
 
     public Element Frame
@@ -45,6 +46,7 @@ public sealed class FrameContext
         Document = document;
         DocumentUrl = url;
         Containers.AddOrUpdate(document, this);
+        HtmlFocus.SetContainer(document, Frame);
     }
 
     /// <summary>The frame element whose nested document is <paramref name="document"/>; null for a top-level document.</summary>
