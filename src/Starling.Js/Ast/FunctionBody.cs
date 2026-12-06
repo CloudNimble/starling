@@ -26,14 +26,17 @@ public sealed record ParsedFunctionBody(BlockStatement Block) : FunctionBody(Blo
 /// </remarks>
 public sealed record PreParsedFunctionBody : FunctionBody
 {
+    private readonly ParsedBlock _parsed = new();
+
     internal PreParsedFunctionBody(JsPosition start, JsPosition end, ReadOnlyMemory<char> source, BodyContext context,
-        BodyOutcome outcome, PreParsedFunctionBody[] inner)
+        BodyOutcome outcome, PreParsedFunctionBody[] inner, ParsedSourceCache.BodyBudget? budget)
         : base(start, end)
     {
         Source = source;
         Context = context;
         Outcome = outcome;
         Inner = inner;
+        Budget = budget;
     }
 
     /// <summary>The whole source text the function was parsed from.</summary>
@@ -47,6 +50,26 @@ public sealed record PreParsedFunctionBody : FunctionBody
     /// <summary>The pre-parsed bodies that parsing this body builds again,
     /// in source order: those nested in it but not in another of them.</summary>
     internal PreParsedFunctionBody[] Inner { get; }
+
+    /// <summary>Charges the bodies kept in this tree to the cache entry that
+    /// holds the tree; null when no cache holds it, and then no body is kept.</summary>
+    internal ParsedSourceCache.BodyBudget? Budget { get; }
+
+    /// <summary>The statements parsed again and kept in the tree; null until
+    /// a first call publishes them.</summary>
+    internal BlockStatement? Published => Volatile.Read(ref _parsed.Block);
+
+    /// <summary>Keep <paramref name="block"/> unless another thread kept its
+    /// own first. Returns the block that is kept.</summary>
+    internal BlockStatement Publish(BlockStatement block) =>
+        Interlocked.CompareExchange(ref _parsed.Block, block, null) ?? block;
+
+    /// <summary>Holds the published block outside the record's fields, so
+    /// publishing does not change the record's equality or hash code.</summary>
+    private sealed class ParsedBlock
+    {
+        public BlockStatement? Block;
+    }
 }
 
 /// <summary>What the pre-parse of a body found.</summary>

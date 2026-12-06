@@ -191,10 +191,10 @@ public static partial class SvgImageDecoder
                 return null;
         }
 
-        return GetShapePath(el, ctx) is { } path && HitsShape(path, transform, point, style) ? el : null;
+        return GetShapePath(el, ctx) is { } path && HitsShape(path, transform, point, style, IsNonScalingStroke(el)) ? el : null;
     }
 
-    private static bool HitsShape(IPath path, Matrix3x2 transform, Vector2 point, SvgHitStyle style)
+    private static bool HitsShape(IPath path, Matrix3x2 transform, Vector2 point, SvgHitStyle style, bool nonScalingStroke)
     {
         if (!Matrix3x2.Invert(transform, out var inverse))
         {
@@ -230,8 +230,11 @@ public static partial class SvgImageDecoder
             return true;
         }
 
+        // A non-scaling stroke's width is in the viewport's units, where the point is.
         return stroke && style.StrokeWidth > 0
-            && Region(path.GenerateOutline(style.StrokeWidth), evenOdd: false, transform).Contains(point.X, point.Y);
+            && (nonScalingStroke
+                ? Region(path.Transform(new Matrix4x4(transform)).GenerateOutline(style.StrokeWidth), evenOdd: false, Matrix3x2.Identity)
+                : Region(path.GenerateOutline(style.StrokeWidth), evenOdd: false, transform)).Contains(point.X, point.Y);
     }
 
     /// <summary>True when <paramref name="point"/>, in the path's space, is in its fill area.</summary>
@@ -326,6 +329,7 @@ public static partial class SvgImageDecoder
         {
             DeviceWidth = regionWidth,
             DeviceHeight = regionHeight,
+            HostScale = scale,
             Cull = new RectangleF(0, 0, regionWidth, regionHeight),
         };
         var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };

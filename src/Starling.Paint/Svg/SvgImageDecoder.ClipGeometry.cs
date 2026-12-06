@@ -81,8 +81,8 @@ public static partial class SvgImageDecoder
     /// <summary>
     /// The region one child of a <c>&lt;clipPath&gt;</c> adds to the clip,
     /// mapped from the clip's user space by <paramref name="transform"/>, or
-    /// null when it adds none: it is not a shape or a <c>&lt;use&gt;</c> of
-    /// one, or it is not displayed or visible (CSS Masking 1 §14.3.5).
+    /// null when it adds none: it is not a shape, text or a <c>&lt;use&gt;</c>
+    /// of a shape, or it is not displayed or visible (CSS Masking 1 §14.3.5).
     /// </summary>
     private static ClipShape? ClipChildRegion(
         XElement child, Func<string, XElement?> byId, Vector2 viewport, Matrix3x2 transform, bool inheritedEvenOdd, int depth)
@@ -111,6 +111,12 @@ public static partial class SvgImageDecoder
             var x = ParseLengthPct(Attr(child, "x"), viewport.X) ?? 0;
             var y = ParseLengthPct(Attr(child, "y"), viewport.Y) ?? 0;
             return ClipChildRegion(target, byId, viewport, Matrix3x2.CreateTranslation(x, y) * local, evenOdd, depth + 1);
+        }
+
+        // Glyph outlines are drawn to fill by the nonzero rule.
+        if (child.Name.LocalName.Equals("text", StringComparison.OrdinalIgnoreCase))
+        {
+            return TextOutline(child, viewport) is { } glyphs ? Region(glyphs, evenOdd: false, local) : null;
         }
 
         return GetShapePath(child, ctx) is { } path ? Region(path, evenOdd, local) : null;
