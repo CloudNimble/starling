@@ -129,6 +129,36 @@ public sealed class Document : Node
         RecordLayoutMutation(this, LayoutChangeKind.StyleSheetsChanged);
     }
 
+    private readonly List<Element> _topLayer = [];
+
+    /// <summary>[CSS Position 4] The top layer: the modal dialogs and open popovers, which render above the rest
+    /// of the document, in the order they entered it.</summary>
+    public IReadOnlyList<Element> TopLayer => _topLayer;
+
+    /// <summary>Adds <paramref name="element"/> to the end of the top layer, moving it there if it is already in
+    /// it.</summary>
+    internal void AddToTopLayer(Element element)
+    {
+        _topLayer.Remove(element);
+        _topLayer.Add(element);
+        TopLayerChanged();
+    }
+
+    internal void RemoveFromTopLayer(Element element)
+    {
+        if (_topLayer.Remove(element))
+        {
+            TopLayerChanged();
+        }
+    }
+
+    private void TopLayerChanged()
+    {
+        BumpMutationVersion();
+        BumpLayoutInvalidationVersion();
+        RecordLayoutMutation(this, LayoutChangeKind.TopLayerChanged);
+    }
+
     // ---- Per-frame layout-mutation batch (incremental layout) ----------------
     //
     // When RecordLayoutMutations is on, every layout-relevant DOM change appends
@@ -723,10 +753,10 @@ public sealed class Document : Node
             BumpLayoutInvalidationVersion();
             if (enable)
             {
-                // The document element's focusable area is the viewport, which leaves no
-                // element focused.
+                // The focusing steps for the document element: its focusable area is the viewport,
+                // so the focused element gets blur and focusout.
                 Selection.Collapse(this, 0);
-                FocusedElement = null;
+                HtmlFocus.FocusViewport(this, EventDispatch.Direct);
             }
         }
     }

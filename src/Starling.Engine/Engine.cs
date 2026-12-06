@@ -55,7 +55,7 @@ public sealed partial class StarlingEngine
     // session opens, so local pages run on a deterministic timeline.
     private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, FetchedDocument fetched)
     {
-        var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
+        var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory(SessionHistory.DefaultMaxEntries);
         if (history.Current is null)
         {
             history.Navigate(documentUrl, fetched.Request);
@@ -1064,7 +1064,7 @@ public sealed partial class StarlingEngine
 
                             using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
                             {
-                                await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), ct).ConfigureAwait(false);
+                                await SettleAndFireLoadAsync(session, SettleMode.LivePage, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -1626,7 +1626,7 @@ public sealed partial class StarlingEngine
         {
             await RunParserBlockingScriptsAsync(session, ct).ConfigureAwait(false);
             await FinishParsingAsync(session, ct).ConfigureAwait(false);
-            await SettleAndFireLoadAsync(session, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
+            await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1981,12 +1981,12 @@ public sealed partial class StarlingEngine
     /// The settle phase after parsing: the async-work pump (fetch/XHR completions, microtasks, simulated
     /// timers/rAF, and src-triggered dynamic scripts), the <c>load</c> event, and a final pump. This is where
     /// analytics/beacon work and lazily-injected scripts settle. Sheets that load handlers add are awaited only
-    /// when <paramref name="awaitLateSheets"/> holds, as a one-shot render needs. A live page loads them in the
+    /// for a <see cref="SettleMode.Snapshot"/>, as a one-shot render needs. A live page loads them in the
     /// background instead.
     /// </summary>
     private async Task SettleAndFireLoadAsync(
         ScriptSession s,
-        bool awaitLateSheets,
+        SettleMode mode,
         UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
@@ -1995,12 +1995,15 @@ public sealed partial class StarlingEngine
         // Pump in-flight async work AND src-triggered dynamic script fetches,
         // re-pumping after each settles. Sequential bundle loaders chain off
         // `load`, so this loop is what lets bundle #2..N run after #1.
-        var clock = new SettleClock(s.Session.ClockMilliseconds);
+        var clock = new SettleClock(s.Session.ClockMilliseconds, mode);
+        var awaitLateSheets = mode == SettleMode.Snapshot;
         await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
 
         // Parser-inserted frames load on the event loop during the pump, so their
         // documents' style sheets, fonts and images load here, before load.
-        await s.Images.WhenFetchesSettle().WaitAsync(ct).ConfigureAwait(false);
+        var images = s.Images.WhenFetchesSettle();
+        await Task.WhenAny(images, Task.Delay(clock.Remaining, ct)).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
         var tPump1 = sw.ElapsedMilliseconds;
 
@@ -2008,6 +2011,7 @@ public sealed partial class StarlingEngine
         // for listeners that schedule further work.
         s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
         s.Session.FireLoad();
+        clock.LoadFired();
         var tFireLoad = sw.ElapsedMilliseconds;
         await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
 
@@ -2015,7 +2019,7 @@ public sealed partial class StarlingEngine
         // them; each load lets script settle its promises and may reveal text
         // in further families. The rounds are bounded because each loads only
         // faces that were still unloaded.
-        for (var round = 0; round < MaxFontLoadRounds && await fonts.LoadAsync(ct).ConfigureAwait(false); round++)
+        for (var round = 0; round < MaxFontLoadRounds && !clock.PastDeadline && await fonts.LoadAsync(ct).ConfigureAwait(false); round++)
         {
             await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
         }
@@ -2193,27 +2197,18 @@ public sealed partial class StarlingEngine
     /// timers/rAF, and src-triggered dynamic scripts — by repeatedly calling
     /// <see cref="IScriptSession.PumpOnce"/>. Pending host requests keep the
     /// pump alive until their completion jobs have been queued and drained.
-    /// With no pending work, settle without a fixed idle delay. A generous
-    /// wall-clock cap accommodates sequential network bundle chains without
-    /// hanging a stuck page.
+    /// With no pending work, settle without a fixed idle delay. The deadline
+    /// of <paramref name="clock"/>, shared by every pass of the load, lets
+    /// sequential network bundle chains finish without hanging a stuck page.
     /// Repeating timers, timer chains and self-rescheduling rAF loops never
     /// report idle. <paramref name="clock"/> bounds how far they move the
     /// simulated clock before the page is handed to the live phase.
     /// </summary>
     private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct)
     {
-        // Hard wall-clock cap for each settle pass. Overridable via
-        // STARLING_PUMP_MAX_MS for content-heavy SPAs whose data XHRs need longer than the default.
-        var MaxMs = 8000;
-        if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_PUMP_MAX_MS"), out var capOverride) && capOverride > 0)
-        {
-            MaxMs = capOverride;
-        }
+        var iters = 0;
 
-        var wall = System.Diagnostics.Stopwatch.StartNew();
-        var iters = 0;   // DIAG (open-time investigation)
-
-        while (wall.ElapsedMilliseconds < MaxMs)
+        while (!clock.PastDeadline)
         {
             ct.ThrowIfCancellationRequested();
             iters++;
@@ -2235,11 +2230,11 @@ public sealed partial class StarlingEngine
 
             if (s.Session.OnlyClockWorkPending)
             {
-                if (!s.Session.HasPendingHostAsyncWork && !s.Images.HasPendingWork)
+                if (!clock.WaitsFor(s.Session) && !s.Images.HasPendingWork)
                 {
                     if (clock.FreeRunMs >= clock.BudgetMs)
                     {
-                        StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs, "clockBudget");
+                        StarlingEngineLog.PumpSettled(_log, clock.ElapsedMs, iters, clock.FreeRunMs, "clockBudget");
                         return;
                     }
 
@@ -2263,7 +2258,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            if (s.Session.HasPendingHostAsyncWork || s.Images.HasPendingWork)
+            if (clock.WaitsFor(s.Session) || s.Images.HasPendingWork)
             {
                 // An inserted script's fetch wakes the loop as soon as it lands.
                 var scripts = s.Session.WhenInsertedScriptsSettle();
@@ -2281,27 +2276,53 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs, "quiescent");
+            StarlingEngineLog.PumpSettled(_log, clock.ElapsedMs, iters, clock.FreeRunMs, "quiescent");
             return;
         }
 
-        StarlingEngineLog.PumpCapExceeded(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs);
+        StarlingEngineLog.PumpCapExceeded(_log, clock.ElapsedMs, iters, clock.FreeRunMs);
+    }
+
+    /// <summary>What a load's settle waits for besides the work that delays <c>load</c>.</summary>
+    private enum SettleMode
+    {
+        Unset = 0,
+
+        /// <summary>A page that stays live. As in HTML, <c>load</c> does not wait for <c>fetch</c>,
+        /// XMLHttpRequest, sockets, event streams or workers. After <c>load</c> the settle waits for them for at
+        /// most <see cref="SettleClock.BackgroundWaitMs"/>, so data a page fetches as it opens is usually there
+        /// when the navigation returns. A connection that stays open past that delivers later, as the host pumps
+        /// the page.</summary>
+        LivePage,
+
+        /// <summary>A one-shot render, which has no later pump: the settle also waits for <c>fetch</c>,
+        /// XMLHttpRequest and worker work, and for style sheets that <c>load</c> handlers add, until the
+        /// deadline.</summary>
+        Snapshot,
     }
 
     /// <summary>
-    /// Simulated-clock budget shared by every settle pass of one load. Work that
-    /// only moves the clock (timers, rAF) may advance it by <see cref="BudgetMs"/>.
-    /// While host work is pending the clock follows real time instead, so it
-    /// never leads real time by more than the budget.
+    /// The clock budget and wall-clock deadline that every settle pass of one load shares, from one start time.
+    /// Work that only moves the clock (timers, rAF) may advance it by <see cref="BudgetMs"/>. While host work is
+    /// pending the clock follows real time instead, so it never leads real time by more than the budget. The
+    /// whole settle, before and after <c>load</c>, ends at the deadline however many passes it takes.
     /// </summary>
     private sealed class SettleClock
     {
         private readonly System.Diagnostics.Stopwatch _wall = System.Diagnostics.Stopwatch.StartNew();
         private readonly long _startClockMs;
+        private readonly long _deadlineMs;
 
-        public SettleClock(long startClockMs)
+        private readonly SettleMode _mode;
+        private long? _loadFiredMs;
+
+        /// <summary>How long a live page's settle waits after <c>load</c> for work that does not delay it.</summary>
+        public const long BackgroundWaitMs = 2000;
+
+        public SettleClock(long startClockMs, SettleMode mode)
         {
             _startClockMs = startClockMs;
+            _mode = mode;
             // The budget lets static/headless snapshots capture entrance
             // timers and animations of ~1–2 s in their final state.
             BudgetMs = 2000;
@@ -2309,11 +2330,36 @@ public sealed partial class StarlingEngine
             {
                 BudgetMs = budgetOverride;
             }
+
+            // STARLING_PUMP_MAX_MS lengthens it for content-heavy SPAs whose data requests need longer.
+            _deadlineMs = 8000;
+            if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_PUMP_MAX_MS"), out var capOverride) && capOverride > 0)
+            {
+                _deadlineMs = capOverride;
+            }
         }
 
         public long BudgetMs { get; }
 
         public long FreeRunMs { get; set; }
+
+        public long ElapsedMs => _wall.ElapsedMilliseconds;
+
+        public void LoadFired() => _loadFiredMs = _wall.ElapsedMilliseconds;
+
+        /// <summary>True while <paramref name="session"/> has host work this settle waits for.</summary>
+        public bool WaitsFor(IScriptSession session) => _mode switch
+        {
+            SettleMode.LivePage => session.HasPendingLoadDelayingWork
+                || (_loadFiredMs is { } loaded && _wall.ElapsedMilliseconds - loaded < BackgroundWaitMs && session.HasPendingHostAsyncWork),
+            SettleMode.Snapshot => session.HasPendingHostAsyncWork,
+            _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
+        };
+
+        public bool PastDeadline => _wall.ElapsedMilliseconds >= _deadlineMs;
+
+        /// <summary>The wall-clock time left before the deadline, at least zero.</summary>
+        public TimeSpan Remaining => TimeSpan.FromMilliseconds(Math.Max(0, _deadlineMs - _wall.ElapsedMilliseconds));
 
         /// <summary>How far advances made during host waits lead real time.</summary>
         public long WaitAdvanceMs(long clockMs) => clockMs - _startClockMs - FreeRunMs - _wall.ElapsedMilliseconds;

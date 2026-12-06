@@ -1108,6 +1108,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
         || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
 
+    public bool HasPendingLoadDelayingWork =>
+        FetchBinding.HasPendingLoadWork(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
+        || _frames.Exists(static frame => frame.HasPendingLoadDelayingWork);
+
     /// <summary>One load-time pump step of a frame window at the page's clock time
     /// <paramref name="now"/>. Returns false when the frame and its own frames had nothing to run.</summary>
     private bool PumpFrameWindow(long now)

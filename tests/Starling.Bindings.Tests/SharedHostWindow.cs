@@ -28,7 +28,7 @@ internal sealed class SharedHostWindow : IDisposable
         _html = document.CreateElement("html");
         document.AppendChild(_html);
         _html.AppendChild(document.CreateElement("body"));
-        var history = new SessionHistory();
+        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
         Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,

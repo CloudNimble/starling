@@ -592,6 +592,36 @@ public sealed class PageDriverTests
             r.Name == "pointerover@h mouseover@h pointermove@h mousemove@h");
     }
 
+    [TestMethod]
+    public async Task Removing_the_hovered_element_hovers_what_lies_beneath_the_still_pointer()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Beneath</title>
+            <style>
+              body { margin: 0 }
+              #b, #h, #g { position: absolute; left: 0; width: 200px; height: 40px; margin: 0; padding: 0; border: 0 }
+              #b { top: 0 } #h, #g { top: 200px }
+            </style>
+            <button id="b" onclick="document.getElementById('h').remove()">Remove</button>
+            <div id="g">Beneath</div><div id="h">Hover me</div>
+            <p id="log"></p>
+            <script>
+              ['mouseover', 'mouseout'].forEach(function (type) {
+                document.addEventListener(type, function (e) {
+                  if (e.target.id) { document.getElementById('log').textContent += ' ' + type + '@' + e.target.id; }
+                }, true);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        await driver.HoverAsync(new ViewportPoint(20, 210), CancellationToken.None);
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(outline, AccessibilityRole.Button, "Remove"), CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "mouseover@h mouseover@g");
+    }
+
     private const string WidthPage = """
         <!doctype html><title>Width</title>
         <p id="w">unset</p>

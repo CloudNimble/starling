@@ -23,6 +23,10 @@ namespace Starling.Bindings;
 public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
+
+    // The subset of PendingFetches that delays the document's load event: frame document loads and font loads.
+    // Fetch, XMLHttpRequest, sockets, event streams and workers do not, as in HTML.
+    private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingLoadWork = new();
     private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
     private static readonly ConditionalWeakTable<JsRealm, KeepaliveGroup> KeepaliveGroups = new();
 
@@ -75,6 +79,14 @@ public static class FetchBinding
     {
         ArgumentNullException.ThrowIfNull(runtime);
         return PendingFetches.TryGetValue(runtime, out var counter) && counter.Count > 0;
+    }
+
+    /// <summary>True while a frame document load or a font load of this runtime, which delay the document's
+    /// <c>load</c> event, can still enqueue a completion. <see cref="HasPendingFetches"/> counts these too.</summary>
+    public static bool HasPendingLoadWork(JsRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        return PendingLoadWork.TryGetValue(runtime, out var counter) && counter.Count > 0;
     }
 
     private static void InstallFetch(JsRuntime runtime, StarlingHttpClient client, Document document)
@@ -347,6 +359,16 @@ public static class FetchBinding
         return new PendingFetchScope(counter);
     }
 
+    /// <summary>Like <see cref="TrackFetch"/>, for work that also delays the document's <c>load</c> event.</summary>
+    internal static IDisposable TrackLoadWork(JsRuntime runtime)
+    {
+        var all = PendingFetches.GetValue(runtime, static _ => new PendingFetchCounter());
+        var load = PendingLoadWork.GetValue(runtime, static _ => new PendingFetchCounter());
+        all.Increment();
+        load.Increment();
+        return new PendingLoadScope(all, load);
+    }
+
     private sealed class PendingFetchCounter
     {
         private readonly Lock _lock = new();
@@ -385,6 +407,20 @@ public static class FetchBinding
                 return _count == 0
                     ? Task.CompletedTask
                     : (_idle ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            }
+        }
+    }
+
+    private sealed class PendingLoadScope(PendingFetchCounter all, PendingFetchCounter load) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                load.Decrement();
+                all.Decrement();
             }
         }
     }

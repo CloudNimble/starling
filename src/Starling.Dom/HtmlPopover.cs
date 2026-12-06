@@ -15,8 +15,8 @@ public enum PopoverState
 
 /// <summary>HTML §6.12 the popover attribute: showing and hiding popovers,
 /// the document's auto and hint popover stacks, toggle events, popover target
-/// buttons and light dismiss. The engine has no top layer, so an open popover
-/// paints in tree order.</summary>
+/// buttons and light dismiss. An open popover is in the document's top
+/// layer.</summary>
 public static class HtmlPopover
 {
     private static readonly ConditionalWeakTable<Element, PopoverData> Popovers = [];
@@ -66,7 +66,7 @@ public static class HtmlPopover
     {
         ArgumentNullException.ThrowIfNull(element);
         using var reactions = new CustomElementReactionScope(element);
-        Hide(element, fireEvents: true, throwExceptions: true, ignoreDomState: false, focusPrevious: true);
+        Hide(element, dispatch: EventDispatch.Direct, throwExceptions: true, ignoreDomState: false, focusPrevious: true);
     }
 
     /// <summary><c>togglePopover(options)</c>. Returns whether the popover is
@@ -77,7 +77,7 @@ public static class HtmlPopover
         using var reactions = new CustomElementReactionScope(element);
         if (IsOpen(element) && force != true)
         {
-            Hide(element, fireEvents: true, throwExceptions: true, ignoreDomState: false, focusPrevious: true);
+            Hide(element, dispatch: EventDispatch.Direct, throwExceptions: true, ignoreDomState: false, focusPrevious: true);
         }
         else if (!IsOpen(element) && force != false)
         {
@@ -92,26 +92,30 @@ public static class HtmlPopover
     }
 
     /// <summary>A close request, such as the Escape key: hides the topmost
-    /// auto or hint popover. Returns true when one was open.</summary>
-    public static bool CloseRequest(Document document)
+    /// auto or hint popover. Returns true when one was open.
+    /// <paramref name="dispatch"/> fires its events and the focus moves.</summary>
+    public static bool CloseRequest(Document document, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (!Documents.TryGetValue(document, out var popovers) || popovers.Topmost() is not { } topmost)
         {
             return false;
         }
 
         using var reactions = new CustomElementReactionScope(document);
-        Hide(topmost, fireEvents: true, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
+        Hide(topmost, dispatch, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
         return true;
     }
 
     /// <summary>HTML §6.12.4 light dismiss for a pointer press or release at
     /// <paramref name="target"/>. Press and release in the same popover keep
-    /// it, and the popovers below it, open.</summary>
-    public static void LightDismiss(Document document, Node? target, bool pointerDown)
+    /// it, and the popovers below it, open. <paramref name="dispatch"/> fires the events of the popovers it
+    /// hides.</summary>
+    public static void LightDismiss(Document document, Node? target, bool pointerDown, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (!Documents.TryGetValue(document, out var popovers) || popovers.Topmost() is null)
         {
             return;
@@ -129,7 +133,7 @@ public static class HtmlPopover
         if (same)
         {
             using var reactions = new CustomElementReactionScope(document);
-            HideAllUntil(clicked is null ? document : clicked, fireEvents: true, focusPrevious: false);
+            HideAllUntil(clicked is null ? document : clicked, dispatch, focusPrevious: false);
         }
     }
 
@@ -139,7 +143,7 @@ public static class HtmlPopover
         var open = IsOpen(popover);
         if (open && command is "hide-popover" or "toggle-popover")
         {
-            Hide(popover, fireEvents: true, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
+            Hide(popover, dispatch: EventDispatch.Direct, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
         }
         else if (!open && command is "show-popover" or "toggle-popover"
             && CheckValidity(popover, expectedToBeShowing: false, throwExceptions: false))
@@ -154,7 +158,7 @@ public static class HtmlPopover
     {
         var document = element.OwnerDocument!;
         var popovers = Documents.GetOrCreateValue(document);
-        HideAllUntil(TopmostPopoverAncestor(element, popovers, invoker: null) is { } ancestor ? ancestor : document, fireEvents: true, focusPrevious: false);
+        HideAllUntil(TopmostPopoverAncestor(element, popovers, invoker: null) is { } ancestor ? ancestor : document, dispatch: EventDispatch.Direct, focusPrevious: false);
     }
 
     /// <summary>Queues an element task on the document's task queue. Returns false, and drops the task, when the
@@ -176,7 +180,7 @@ public static class HtmlPopover
     {
         if (IsOpen(element) && StateOf(oldValue) != StateOf(newValue))
         {
-            Hide(element, fireEvents: false, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
+            Hide(element, dispatch: null, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
         }
     }
 
@@ -193,7 +197,7 @@ public static class HtmlPopover
         {
             if (IsShadowIncludingInclusiveAncestor(removed, popover))
             {
-                Hide(popover, fireEvents: false, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
+                Hide(popover, dispatch: null, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
             }
         }
     }
@@ -222,7 +226,7 @@ public static class HtmlPopover
 
         if (open)
         {
-            Hide(popover, fireEvents: true, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
+            Hide(popover, dispatch: EventDispatch.Direct, throwExceptions: false, ignoreDomState: false, focusPrevious: true);
         }
         else if (CheckValidity(popover, expectedToBeShowing: false, throwExceptions: false))
         {
@@ -244,6 +248,25 @@ public static class HtmlPopover
         return ReflectedAttributes.GetElement(invoker, "popovertarget") is { } popover && State(popover) != PopoverState.None
             ? popover
             : null;
+    }
+
+    // HTML "get the target popover": the popover a command button's popover command acts on, else the
+    // popover target element.
+    private static Element? TargetPopover(Element invoker)
+    {
+        if (invoker.LocalName == "button" && invoker.Namespace == Element.HtmlNamespace
+            && ReflectedAttributes.GetElement(invoker, "commandfor") is { } target)
+        {
+            return HtmlCommands.Command(invoker) is "toggle-popover" or "show-popover" or "hide-popover"
+                && HtmlFormControls.InputType(invoker) != "reset"
+                && !HtmlFormControls.IsActuallyDisabled(invoker)
+                && !(HtmlFormControls.FormOwner(invoker) is not null && HtmlFormControls.IsSubmitButton(invoker))
+                && State(target) != PopoverState.None
+                ? target
+                : null;
+        }
+
+        return TargetElement(invoker);
     }
 
     // HTML "check popover validity". ignoreDomState lets a popover whose
@@ -285,7 +308,7 @@ public static class HtmlPopover
         data.ShowingOrHiding = true;
         try
         {
-            if (!nested && !FireBeforeToggle(element, "closed", "open", invoker, cancelable: true))
+            if (!nested && !FireBeforeToggle(element, "closed", "open", invoker, cancelable: true, EventDispatch.Direct))
             {
                 return;
             }
@@ -309,10 +332,10 @@ public static class HtmlPopover
                     effectiveState = PopoverState.Hint;
                 }
 
-                HideStackUntil(popovers.HintStack, ancestor, fireEvents: true, focusPrevious: false);
+                HideStackUntil(popovers.HintStack, ancestor, dispatch: EventDispatch.Direct, focusPrevious: false);
                 if (effectiveState == PopoverState.Auto)
                 {
-                    HideStackUntil(popovers.AutoStack, ancestor, fireEvents: true, focusPrevious: false);
+                    HideStackUntil(popovers.AutoStack, ancestor, dispatch: EventDispatch.Direct, focusPrevious: false);
                 }
 
                 if (State(element) != originalState)
@@ -359,7 +382,8 @@ public static class HtmlPopover
     }
 
     // HTML "hide popover algorithm".
-    private static void Hide(Element element, bool fireEvents, bool throwExceptions, bool ignoreDomState, bool focusPrevious)
+    // A null dispatch hides without events.
+    private static void Hide(Element element, Action<EventTarget, Event>? dispatch, bool throwExceptions, bool ignoreDomState, bool focusPrevious)
     {
         if (!CheckValidity(element, expectedToBeShowing: true, throwExceptions, ignoreDomState: ignoreDomState))
         {
@@ -371,7 +395,12 @@ public static class HtmlPopover
         var data = Popovers.GetOrCreateValue(element);
         var nested = data.ShowingOrHiding;
         data.ShowingOrHiding = true;
-        fireEvents &= !nested;
+        var focusDispatch = dispatch ?? EventDispatch.Direct;
+        if (nested)
+        {
+            dispatch = null;
+        }
+
         try
         {
             if (data.OpenedAs is PopoverState.Auto or PopoverState.Hint)
@@ -379,17 +408,17 @@ public static class HtmlPopover
                 var inAuto = popovers.AutoStack.Contains(element);
                 if (popovers.HintStack.Contains(element))
                 {
-                    HideStackUntil(popovers.HintStack, element, fireEvents, focusPrevious);
+                    HideStackUntil(popovers.HintStack, element, dispatch, focusPrevious);
                 }
 
                 if (ReferenceEquals(element, popovers.HintStackParent))
                 {
-                    HideStackUntil(popovers.HintStack, endpoint: null, fireEvents, focusPrevious);
+                    HideStackUntil(popovers.HintStack, endpoint: null, dispatch, focusPrevious);
                 }
 
                 if (inAuto)
                 {
-                    HideStackUntil(popovers.AutoStack, element, fireEvents, focusPrevious);
+                    HideStackUntil(popovers.AutoStack, element, dispatch, focusPrevious);
                 }
 
                 if (!CheckValidity(element, expectedToBeShowing: true, throwExceptions, ignoreDomState: ignoreDomState))
@@ -398,9 +427,9 @@ public static class HtmlPopover
                 }
             }
 
-            if (fireEvents)
+            if (dispatch is not null)
             {
-                FireBeforeToggle(element, "open", "closed", source: null, cancelable: false);
+                FireBeforeToggle(element, "open", "closed", source: null, cancelable: false, dispatch);
                 if (!CheckValidity(element, expectedToBeShowing: true, throwExceptions, ignoreDomState: ignoreDomState))
                 {
                     return;
@@ -422,7 +451,7 @@ public static class HtmlPopover
                 data.PreviouslyFocused = null;
                 if (focusPrevious && HtmlFocus.HoldsFocus(element))
                 {
-                    HtmlFocus.Focus(previous);
+                    HtmlFocus.Focus(previous, dispatch: focusDispatch);
                 }
             }
         }
@@ -453,7 +482,7 @@ public static class HtmlPopover
 
     // HTML "hide popovers until": the hint stack above the endpoint, then the
     // auto stack above it, or above the hint stack parent for a hint endpoint.
-    private static void HideAllUntil(Node endpoint, bool fireEvents, bool focusPrevious)
+    private static void HideAllUntil(Node endpoint, Action<EventTarget, Event>? dispatch, bool focusPrevious)
     {
         if (endpoint is Element element && !IsOpen(element))
         {
@@ -464,21 +493,21 @@ public static class HtmlPopover
         var popovers = Documents.GetOrCreateValue(document);
         var target = endpoint as Element;
         var endpointIsHint = target is not null && popovers.HintStack.Contains(target);
-        HideStackUntil(popovers.HintStack, target, fireEvents, focusPrevious);
-        HideStackUntil(popovers.AutoStack, endpointIsHint ? popovers.HintStackParent : target, fireEvents, focusPrevious);
+        HideStackUntil(popovers.HintStack, target, dispatch, focusPrevious);
+        HideStackUntil(popovers.AutoStack, endpointIsHint ? popovers.HintStackParent : target, dispatch, focusPrevious);
     }
 
     // HTML "hide popover stack until": hides the popovers above the endpoint,
     // or all of them, then without events any that opened meanwhile. Two
     // bounded passes, so script cannot keep it going.
-    private static void HideStackUntil(List<Element> stack, Element? endpoint, bool fireEvents, bool focusPrevious)
+    private static void HideStackUntil(List<Element> stack, Element? endpoint, Action<EventTarget, Event>? dispatch, bool focusPrevious)
     {
         var index = endpoint is null ? -1 : stack.IndexOf(endpoint);
         var lastHideIndex = index < 0 ? 0 : index + 1;
         var toRemain = stack.Take(lastHideIndex).ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var popover in Enumerable.Reverse(stack.Skip(lastHideIndex).ToArray()))
         {
-            Hide(popover, fireEvents, throwExceptions: false, ignoreDomState: false, focusPrevious);
+            Hide(popover, dispatch, throwExceptions: false, ignoreDomState: false, focusPrevious);
         }
 
         foreach (var popover in Enumerable.Reverse(stack.ToArray()))
@@ -488,11 +517,11 @@ public static class HtmlPopover
                 continue;
             }
 
-            Hide(popover, fireEvents: false, throwExceptions: false, ignoreDomState: false, focusPrevious);
+            Hide(popover, dispatch: null, throwExceptions: false, ignoreDomState: false, focusPrevious);
             if (stack.Contains(popover))
             {
                 // A popover that could not be hidden normally still leaves the stack.
-                Hide(popover, fireEvents: false, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
+                Hide(popover, dispatch: null, throwExceptions: false, ignoreDomState: true, focusPrevious: false);
             }
         }
     }
@@ -517,7 +546,7 @@ public static class HtmlPopover
         Element? invoked = null;
         for (var node = target; node is not null; node = FlatParent(node))
         {
-            if (node is Element element && TargetElement(element) is { } popover
+            if (node is Element element && TargetPopover(element) is { } popover
                 && State(popover) is PopoverState.Auto or PopoverState.Hint && IsOpen(popover))
             {
                 invoked = popover;
@@ -572,7 +601,8 @@ public static class HtmlPopover
         return false;
     }
 
-    private static bool FireBeforeToggle(Element element, string oldState, string newState, Element? source, bool cancelable)
+    private static bool FireBeforeToggle(Element element, string oldState, string newState, Element? source, bool cancelable,
+        Action<EventTarget, Event> dispatch)
     {
         var @event = new ToggleEvent("beforetoggle", new EventInit(Cancelable: cancelable))
         {
@@ -581,7 +611,8 @@ public static class HtmlPopover
             Source = source,
             IsTrusted = true,
         };
-        return element.DispatchEvent(@event);
+        dispatch(element, @event);
+        return !@event.DefaultPrevented;
     }
 
     // HTML "queue a popover toggle event task": a pending toggle event keeps
@@ -626,10 +657,12 @@ public static class HtmlPopover
         if (state == PopoverState.None)
         {
             popovers.Showing.Remove(element);
+            element.OwnerDocument?.RemoveFromTopLayer(element);
         }
         else
         {
             popovers.Showing.Add(element);
+            element.OwnerDocument?.AddToTopLayer(element);
         }
 
         element.NoteStatePseudoClassChange(ElementStatePseudoClass.PopoverOpen);

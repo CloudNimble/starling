@@ -55,7 +55,7 @@ public static class HtmlKeyboard
         switch (key)
         {
             case "Escape":
-                _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
+                _ = HtmlPopover.CloseRequest(document, dispatch) || HtmlDialog.CloseRequest(document, dispatch);
                 return;
             case "Tab" when !command:
                 HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey, dispatch);

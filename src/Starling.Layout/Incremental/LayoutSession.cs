@@ -197,6 +197,9 @@ public sealed class LayoutSession
     /// </summary>
     public Scroll.ScrollStateStore? ScrollState { get; set; }
 
+    // True while the document laid out has elements in its top layer.
+    private bool _topLayerShown;
+
     /// <summary>
     /// Lay <paramref name="document"/> out at <paramref name="viewport"/>,
     /// reusing the retained tree where the mutation batch lets us. The first
@@ -211,6 +214,7 @@ public sealed class LayoutSession
 
         var batch = document.DrainLayoutMutations();
         _paintDamage = null;
+        _topLayerShown = document.TopLayer.Count > 0;
 
         var scroll = ScrollState;
         var laidOutWith = _laidOutWith;
@@ -513,7 +517,9 @@ public sealed class LayoutSession
     private bool RestyleFrame(Document document, IReadOnlyList<StyleChange> changes, IReadOnlyList<LayoutMutation> mutations,
         CascadeCache styles, double? nowMs)
     {
-        if (document.DocumentElement is not { } documentElement)
+        // A top-layer box sits under the root, away from its element's parent, which the in-place rebuilds do
+        // not track.
+        if (document.DocumentElement is not { } documentElement || document.TopLayer.Count > 0)
         {
             return false;
         }
@@ -545,7 +551,7 @@ public sealed class LayoutSession
         // element state reach the boxes without a restyle.
         foreach (var mutation in mutations)
         {
-            if (mutation.Kind == LayoutChangeKind.StyleSheetsChanged)
+            if (mutation.Kind is LayoutChangeKind.StyleSheetsChanged or LayoutChangeKind.TopLayerChanged)
             {
                 return false;
             }
@@ -1533,7 +1539,8 @@ public sealed class LayoutSession
     {
         // A mutation can resize a query container and restyle descendants
         // outside the dirty path; only the full build re-measures containers.
-        if (_style.ContainerSizeLookup is not null)
+        // A top-layer box sits under the root, which the splices do not track.
+        if (_style.ContainerSizeLookup is not null || _topLayerShown)
         {
             return false;
         }
@@ -1619,7 +1626,7 @@ public sealed class LayoutSession
                 case LayoutChangeKind.ChildRemoved:
                     break;
 
-                case LayoutChangeKind.StyleSheetsChanged:
+                case LayoutChangeKind.StyleSheetsChanged or LayoutChangeKind.TopLayerChanged:
                     return false;
             }
         }
