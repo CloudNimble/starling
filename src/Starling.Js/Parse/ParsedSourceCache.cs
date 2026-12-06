@@ -295,7 +295,9 @@ public sealed class ParsedSourceCache
     /// bodies it did not keep.</summary>
     private static (Program Program, long DiscardedBytes) ParseNow(Goal goal, string source, BodyBudget? budget)
     {
-        var parser = new JsParser(source) { PreParseFunctions = true, BodyBudget = budget };
+        // A short source is parsed again at every load, so a pre-parse would
+        // make each load parse its called functions twice.
+        var parser = new JsParser(source) { PreParseFunctions = source.Length >= MinCachedLength, BodyBudget = budget };
         var program = goal switch
         {
             Goal.Script => parser.ParseProgram(),
