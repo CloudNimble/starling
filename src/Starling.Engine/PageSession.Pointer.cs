@@ -5,7 +5,9 @@ using Starling.Css.Cascade;
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Paint.Svg;
 
 namespace Starling.Engine;
 
@@ -238,7 +240,7 @@ public sealed partial class PageSession
                 : $"The point to click in the element matching '{selector}' is not in the viewport."));
         }
 
-        var hit = Target(Hit(point.X, point.Y).Box);
+        var hit = HitTarget(point.X, point.Y);
         var result = await ClickAtAsync(NewPointer(point.X, point.Y, MouseButton.Primary, EventModifiers.None))
             .ConfigureAwait(false);
         if (result.IsErr || (hit is not null && IsInclusiveAncestor(element, hit)))
@@ -326,7 +328,32 @@ public sealed partial class PageSession
     {
         var scroll = page.ScrollState.Root;
         return BoxHitTester.Locate(page.Root, element, scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup,
-            page.StickyShiftLookup, PaintStyle);
+            page.StickyShiftLookup, PaintStyle) ?? LocateInSvg(page, element);
+    }
+
+    // An element inside an inline svg has no box: it is placed by its
+    // bounding box in the svg's content box.
+    private BoxHitTester.Placement? LocateInSvg(LaidOutPage page, Element element)
+    {
+        if (InlineSvgScene.OutermostSvg(element) is not { } svg || ReferenceEquals(svg, element)
+            || svg.OwnerDocument is not { } document || Locate(page, svg) is not { } outer)
+        {
+            return null;
+        }
+
+        var x = outer.BorderBox.X + outer.Border.Left + outer.Padding.Left;
+        var y = outer.BorderBox.Y + outer.Border.Top + outer.Padding.Top;
+        var width = outer.BorderBox.Width - outer.Border.Left - outer.Border.Right - outer.Padding.Left - outer.Padding.Right;
+        var height = outer.BorderBox.Height - outer.Border.Top - outer.Border.Bottom - outer.Padding.Top - outer.Padding.Bottom;
+        if (InlineSvgScene.For(document).Geometry(element, width, height) is not { } geometry)
+        {
+            return null;
+        }
+
+        var bounds = geometry.Bounds;
+        var box = new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height);
+        return new BoxHitTester.Placement(box, BoxHitTester.Intersect(box, outer.Visible), Edges.Zero, Edges.Zero, outer.ScrollContainers,
+            outer.FixedToViewport);
     }
 
     private static bool IsInclusiveAncestor(Element ancestor, Node node)
@@ -368,17 +395,8 @@ public sealed partial class PageSession
             scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup, PaintStyle);
     }
 
-    private static Element? Target(Box? box)
-    {
-        for (; box is not null; box = box.Parent)
-        {
-            if (box.Element is { } element)
-            {
-                return element;
-            }
-        }
-        return null;
-    }
+    private Element? HitTarget(double x, double y)
+        => InlineSvgHitTest.Target(Hit(x, y).Box, x, y, PaintStyle, RequirePage().ScrollState);
 }
 
 /// <summary>A mouse button, numbered as the DOM <c>MouseEvent.button</c> value.</summary>

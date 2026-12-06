@@ -102,6 +102,22 @@ public sealed class InlineSvgComputedStyleTests
     }
 
     [SpecFact]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-property", "6")]
+    [DataRow("""style="transform:translateX(30px)" """)]
+    [DataRow("""transform="translate(30 0)" """)]
+    public async Task The_outer_svg_transform_moves_the_drawing_once(string svgAttributes)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $"""
+            <svg {svgAttributes}width="60" height="100"><rect width="30" height="100" fill="#ff0000"/></svg>
+            """);
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(45, 50).Should().Be(Red);
+        frame.GetPixel(75, 50).Should().Be(White);
+    }
+
+    [SpecFact]
     [Spec("svg2", "https://www.w3.org/TR/SVG2/linking.html#URLReference", "16.1.6")]
     [DataRow("""<clipPath id="x"><rect width="50" height="100"/></clipPath>""", """<rect width="100" height="100" fill="#ff0000" clip-path="url(#x)"/>""")]
     [DataRow("""<linearGradient id="x"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#ff0000"/></linearGradient>""", """<rect width="50" height="100" fill="url(#x)"/>""")]

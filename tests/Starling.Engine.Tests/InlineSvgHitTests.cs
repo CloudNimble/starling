@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// Hit testing and geometry reach the elements inside an inline
+/// <c>&lt;svg&gt;</c>, which has one box for the whole drawing.
+/// </summary>
+[TestClass]
+[Spec("svg2", "https://www.w3.org/TR/SVG2/interact.html#PointerEventsProp", "15.6")]
+public sealed class InlineSvgHitTests
+{
+    private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
+    private static readonly (byte, byte, byte, byte) Blue = (0, 0, 255, 255);
+
+    private static async Task<PageSession> OpenAsync(Pages files, string body)
+    {
+        var url = files.Write("svg.html",
+            "<style>body{margin:0;background:#fff}svg{display:block}#out{position:absolute;top:0;left:110px}</style><p id=out></p>" + body);
+        var session = new PageSession(new RenderOptions(new ViewportSize(200, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        return session;
+    }
+
+    private static async Task<string> OutAsync(PageSession session) => (await session.QueryAsync("#out")).Single().Text;
+
+    [SpecFact]
+    [DataRow("""<rect id="r" x="10" y="10" width="50" height="50"/>""", 20, 20, "r")]
+    [DataRow("""<rect id="r" x="10" y="10" width="50" height="50"/>""", 80, 80, "s")]
+    [DataRow("""<circle id="c" cx="50" cy="50" r="40"/>""", 50, 50, "c")]
+    [DataRow("""<circle id="c" cx="50" cy="50" r="40"/>""", 14, 14, "s")]
+    [DataRow("""<circle id="c" cx="50" cy="50" r="40" pointer-events="bounding-box"/>""", 14, 14, "c")]
+    [DataRow("""<rect id="r" width="20" height="20" transform="translate(60 60)"/>""", 70, 70, "r")]
+    [DataRow("""<rect id="r" width="20" height="20" transform="translate(60 60)"/>""", 10, 10, "s")]
+    [DataRow("""<rect id="r" x="20" y="20" width="60" height="60" fill="none" stroke="#000" stroke-width="10"/>""", 50, 50, "s")]
+    [DataRow("""<rect id="r" x="20" y="20" width="60" height="60" fill="none" stroke="#000" stroke-width="10"/>""", 17, 50, "r")]
+    [DataRow("""<rect id="r" x="20" y="20" width="60" height="60" fill="none" stroke="#000" pointer-events="fill"/>""", 50, 50, "r")]
+    [DataRow("""<rect id="r" x="20" y="20" width="60" height="60" fill="none" stroke="#000" pointer-events="stroke"/>""", 50, 50, "s")]
+    [DataRow("""<rect id="r" width="100" height="100" pointer-events="none"/>""", 50, 50, "s")]
+    [DataRow("""<rect id="r" width="100" height="100" visibility="hidden"/>""", 50, 50, "s")]
+    [DataRow("""<rect id="r" width="100" height="100" visibility="hidden" pointer-events="all"/>""", 50, 50, "r")]
+    [DataRow("""<path id="p" d="M10 10H90V90H10Z M30 30H70V70H30Z" fill-rule="evenodd"/>""", 50, 50, "s")]
+    [DataRow("""<path id="p" d="M10 10H90V90H10Z M30 30H70V70H30Z" fill-rule="evenodd"/>""", 20, 20, "p")]
+    [DataRow("""<path id="p" d="M10 10H90V90H10Z M30 30H70V70H30Z"/>""", 50, 50, "p")]
+    [DataRow("""<clipPath id="k"><circle cx="50" cy="50" r="20"/></clipPath><rect id="r" width="100" height="100" clip-path="url(#k)"/>""", 50, 50, "r")]
+    [DataRow("""<clipPath id="k"><circle cx="50" cy="50" r="20"/></clipPath><rect id="r" width="100" height="100" clip-path="url(#k)"/>""", 10, 10, "s")]
+    [DataRow("""<rect id="a" width="60" height="60"/><rect id="b" x="40" y="40" width="60" height="60"/>""", 50, 50, "b")]
+    [DataRow("""<defs><rect id="t" width="50" height="50"/></defs><use id="u" href="#t" x="50" y="50"/>""", 75, 75, "u")]
+    [DataRow("""<g id="g" transform="scale(2)"><rect id="r" width="20" height="20"/></g>""", 30, 30, "r")]
+    public async Task Element_from_point_reaches_the_shape_under_the_point(string content, int x, int y, string expected)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <svg id="s" width="100" height="100">{{content}}</svg>
+            <script>
+              var hit = document.elementFromPoint({{x}}, {{y}});
+              document.getElementById('out').textContent = hit ? hit.id : 'null';
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be(expected);
+    }
+
+    [SpecFact]
+    public async Task A_view_box_scales_the_hit_area()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <svg id="s" width="100" height="100" viewBox="0 0 50 50"><rect id="r" width="25" height="25"/></svg>
+            <script>
+              document.getElementById('out').textContent =
+                document.elementFromPoint(40, 40).id + ',' + document.elementFromPoint(60, 60).id;
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("r,s");
+    }
+
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.2")]
+    public async Task Hovering_a_shape_matches_hover_on_that_shape_alone()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <style>rect{fill:#ff0000}rect:hover{fill:#0000ff}</style>
+            <svg width="100" height="100"><rect width="50" height="100"/><rect x="50" width="50" height="100"/></svg>
+            """);
+
+        await session.MoveAsync(25, 50);
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(25, 50).Should().Be(Blue);
+        frame.GetPixel(75, 50).Should().Be(Red);
+    }
+
+    [SpecFact]
+    [Spec("uievents", "https://www.w3.org/TR/uievents/#event-type-click", "3.4.3.1")]
+    public async Task A_click_targets_the_shape_under_the_point()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <svg width="100" height="100"><rect id="a" width="50" height="100"/><rect id="b" x="50" width="50" height="100"/></svg>
+            <script>
+              document.addEventListener('click', function (e) { document.getElementById('out').textContent += e.target.id; });
+            </script>
+            """);
+
+        await session.ClickAsync(75, 50);
+        await session.ClickAsync(25, 50);
+
+        (await OutAsync(session)).Should().Be("ba");
+    }
+
+    [SpecFact]
+    [Spec("uievents", "https://www.w3.org/TR/uievents/#event-type-click", "3.4.3.1")]
+    public async Task A_selector_click_scrolls_to_and_clicks_a_shape()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <div style="height:400px"></div>
+            <svg width="100" height="100"><rect id="a" width="50" height="50"/><rect id="b" x="50" y="50" width="50" height="50"/></svg>
+            <div style="height:400px"></div>
+            <script>
+              document.addEventListener('click', function (e) { document.getElementById('out').textContent = e.target.id; });
+            </script>
+            """);
+
+        (await session.ClickAsync("#b")).IsOk.Should().BeTrue();
+
+        (await OutAsync(session)).Should().Be("b");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view-1", "https://www.w3.org/TR/cssom-view-1/#dom-element-getboundingclientrect", "6")]
+    [DataRow("", """<rect id="r" x="10" y="20" width="30" height="40"/>""", "15,25,30,40")]
+    [DataRow("""viewBox="0 0 50 50" """, """<rect id="r" x="10" y="20" width="10" height="5"/>""", "25,45,20,10")]
+    [DataRow("", """<g transform="translate(5 5)"><rect id="r" width="10" height="10" transform="rotate(90 5 5)"/></g>""", "10,10,10,10")]
+    [DataRow("""style="transform:translateX(30px)" """, """<rect id="r" width="10" height="10"/>""", "35,5,10,10")]
+    public async Task A_shape_reports_its_client_rect(string svgAttributes, string content, string expected)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <div style="padding:5px"><svg {{svgAttributes}}width="100" height="100">{{content}}</svg></div>
+            <script>
+              var b = document.getElementById('r').getBoundingClientRect();
+              document.getElementById('out').textContent = [b.x, b.y, b.width, b.height].map(Math.round).join(',');
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be(expected);
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-svg-hit-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><head></head><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}
