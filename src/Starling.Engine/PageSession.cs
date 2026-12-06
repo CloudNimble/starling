@@ -175,6 +175,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _frameTimeMs = time;
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
+            RunDueRefresh();
             var scrollState = page.ScrollState;
             page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
@@ -247,7 +248,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
         // document, even from browser UI, and fires navigate there.
-        if (_page?.Scripting is { } scripting && scripting.TryNavigateToFragment(url))
+        if (_page?.Scripting is { } scripting ? scripting.TryNavigateToFragment(url) : TryNavigateToFragmentWithoutScript(url))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -323,7 +324,6 @@ public sealed partial class PageSession : IAsyncDisposable
                         _scriptNavigation = request;
                     }
                 },
-                ScriptSessionOnEveryDocument = true,
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
@@ -354,6 +354,7 @@ public sealed partial class PageSession : IAsyncDisposable
             outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
+            StartScriptlessNavigation();
             ResetPointer();
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
