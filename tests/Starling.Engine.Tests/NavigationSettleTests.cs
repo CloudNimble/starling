@@ -18,6 +18,8 @@ public sealed class NavigationSettleTests
     [DataRow("var xhr = new XMLHttpRequest(); xhr.open('GET', '/held'); xhr.send();", DisplayName = "a long-poll XMLHttpRequest")]
     [DataRow("new WebSocket(STREAMS.replace('http:', 'ws:') + '/socket').onmessage = function () {};", DisplayName = "an open WebSocket")]
     [DataRow("new EventSource(STREAMS + '/events').onmessage = function () {};", DisplayName = "an open EventSource")]
+    [DataRow("new WebSocket('ws://' + location.host + '/held').onmessage = function () {};", DisplayName = "a WebSocket whose handshake never completes")]
+    [DataRow("new EventSource('/held').onmessage = function () {};", DisplayName = "an EventSource whose headers never come")]
     [DataRow("fetch(STREAMS + '/events').then(function (r) { var reader = r.body.getReader(); (function next() { reader.read().then(function (c) { if (!c.done) { next(); } }); })(); });", DisplayName = "a streaming fetch read to its end")]
     [DataRow("var worker = new Worker('/busy.js'); worker.onmessage = function (e) { worker.postMessage(e.data); }; worker.postMessage('ping');", DisplayName = "a worker that never idles")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]

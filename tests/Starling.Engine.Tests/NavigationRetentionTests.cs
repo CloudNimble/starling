@@ -6,6 +6,7 @@ using Starling.Bindings;
 using Starling.Common;
 using Starling.Css.FontLoading;
 using Starling.Dom;
+using Starling.Js.Runtime;
 using Starling.Paint;
 using Starling.Spec;
 
@@ -31,7 +32,7 @@ public sealed class NavigationRetentionTests
     [DataRow("/worker.html", ScriptParts, DisplayName = "worker")]
     [DataRow("/network.html", ScriptParts, DisplayName = "fetch, WebSocket and EventSource")]
     [DataRow("/animated.html", ScriptParts + ",<svg>", DisplayName = "animations, SVG, channels, locks and IndexedDB")]
-    [DataRow("/realm.html", ScriptParts, DisplayName = "a script the next page shares")]
+    [DataRow("/realm.html", ScriptParts + ",top window,page function,realm,page closure", DisplayName = "script realm and a script the next page shares")]
     [Spec("html", DestroyDocument, "7.5.10")]
     public async Task A_page_session_keeps_nothing_of_a_document_it_navigated_away_from(string path, string parts)
     {
@@ -140,7 +141,7 @@ public sealed class NavigationRetentionTests
     [DataRow("/worker.html", DisplayName = "worker")]
     [DataRow("/network.html", DisplayName = "fetch, WebSocket and EventSource")]
     [DataRow("/animated.html", DisplayName = "animations, SVG, channels, locks and IndexedDB")]
-    [DataRow("/realm.html", DisplayName = "a script the next page shares")]
+    [DataRow("/realm.html", DisplayName = "script realm and a script the next page shares")]
     [Spec("html", DestroyDocument, "7.5.10")]
     public async Task A_browser_session_keeps_nothing_of_a_page_it_navigated_away_from(string path)
     {
@@ -324,6 +325,21 @@ public sealed class NavigationRetentionTests
                 Add("frame document", frame.Document);
                 Add("frame runtime", frame.Runtime);
                 Add("frame window", frame.WindowObject);
+                if (frame.WindowObject?.Get("probeTop") is { IsObject: true } top)
+                {
+                    Add("top window", top.AsObject);
+                }
+
+                if (frame.WindowObject?.Get("probeFn") is { IsObject: true } function && function.AsObject is JsFunction probe)
+                {
+                    Add("page function", probe);
+                    Add("realm", probe.Realm);
+                }
+
+                if (frame.WindowObject?.Get("probeClosure") is { IsObject: true } closure)
+                {
+                    Add("page closure", closure.AsObject);
+                }
             }
         }
 
@@ -426,6 +442,12 @@ public sealed class NavigationRetentionTests
                 var probeClosure = makeCounter();
                 for (var i = 0; i < 50; i++) { probeFn(); probeClosure(); }
                 document.getElementById('out').textContent = String(probeFn());
+                // The host reads a frame's own globals, so the frame carries the probes.
+                addEventListener('load', function () {
+                  frames[0].probeTop = window;
+                  frames[0].probeFn = probeFn;
+                  frames[0].probeClosure = probeClosure;
+                });
                 </script>
                 """);
             server.Page("/shared.html", """
