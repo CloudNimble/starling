@@ -144,6 +144,10 @@ internal sealed class InlineLayout
         UnbreakableWords? openWords = null;
         var endEdges = new List<(InlineBox Box, int FragmentCount)>();
 
+        // The inline boxes open at the cursor, with the content placed before
+        // each began, so a box that closes with nothing new gets an anchor.
+        var openBoxes = new Stack<(int Fragments, int Images, int Atomics)>();
+
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
@@ -213,9 +217,18 @@ internal sealed class InlineLayout
                     var start = metrics.Padding.Left + metrics.Border.Left;
                     cursorX += start;
                     pendingStartEdge += start;
+                    edge.Box.EmptyAnchor = null;
+                    openBoxes.Push((fragments.Count, placedImages.Count, placedAtomics.Count));
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
+                    if (openBoxes.TryPop(out var before)
+                        && before == (fragments.Count, placedImages.Count, placedAtomics.Count)
+                        && outOfFlowDepth == 0)
+                    {
+                        PlaceEmptyAnchor(edge.Box, fragments, cursorX, cursorY, currentLineHeight);
+                    }
+
                     cursorX += metrics.Padding.Right + metrics.Border.Right;
                     edge.Box.EndEdgeX = cursorX;
                     endEdges.Add((edge.Box, fragments.Count));
@@ -1848,6 +1861,26 @@ internal sealed class InlineLayout
         }
 
         return flat ? (Math.Min(minH * w / h, maxW), minH) : (w, h);
+    }
+
+    /// <summary>
+    /// Marks the position of an inline box that holds no rendered content
+    /// with a zero-width fragment at <paramref name="x"/>, on the baseline its
+    /// own font would set there. Line alignment moves it like text.
+    /// </summary>
+    private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double y, double lineHeight)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var ascent = _measurer.Baseline(fontSize, spec);
+        var baseline = ascent + HalfLeading(ResolveLineHeight(box.Style, fontSize, spec), fontSize, spec);
+        var anchor = new TextBox(string.Empty, box.Style)
+        {
+            ContentAreaAscent = ascent,
+            ContentAreaHeight = _measurer.NormalLineHeight(fontSize, spec),
+        };
+        box.EmptyAnchor = anchor;
+        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, 0, lineHeight, baseline));
     }
 
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)

@@ -298,6 +298,11 @@ public sealed class InlineBox : Box
     /// border, in its inline formatting context's coordinates before line
     /// alignment.</summary>
     internal double EndEdgeX { get; set; }
+
+    /// <summary>A zero-width text run, outside the box tree, that marks where
+    /// a <c>display:inline</c> box with no rendered content sits on its line,
+    /// so the box still has a line fragment. Null while the box has content.</summary>
+    internal TextBox? EmptyAnchor { get; set; }
 }
 
 /// <summary>

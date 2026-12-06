@@ -338,6 +338,27 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Empty_inline_element_has_a_zero_width_rect_where_it_sits_on_its_line()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{width:200px;font-size:20px}</style>
+            <div><span id=a>ab</span><span id=e></span><span id=c>cd</span></div>
+            <div style="text-align:center"><span id=lone></span></div>
+            <script>
+            var a = $('a').getBoundingClientRect(), e = $('e').getBoundingClientRect(), lone = $('lone').getBoundingClientRect();
+            var line2 = $('lone').parentNode.getBoundingClientRect();
+            document.title = 'rects=' + $('e').getClientRects().length + ' w=' + e.width + ' left=' + (e.left === a.right)
+                + ' top=' + (e.top === a.top) + ' h=' + (e.height === a.height)
+                + ' lone=' + f(lone.left) + ',' + f(lone.width) + ',' + (lone.height === a.height) + ',' + (lone.top >= line2.top);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("rects=1 w=0 left=true top=true h=true lone=100,0,true,true");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {
