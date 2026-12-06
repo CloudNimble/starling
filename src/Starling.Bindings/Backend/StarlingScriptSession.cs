@@ -20,7 +20,7 @@ namespace Starling.Bindings.Backend;
 /// The default JS backend: a thin <see cref="IScriptSession"/> wrapper over the
 /// from-scratch <c>Starling.Js</c> engine. It encapsulates exactly the wiring
 /// that previously lived inline in <c>StarlingEngine.BeginScripts</c> /
-/// <c>ExecuteScript</c> / <c>RunModuleScripts</c> / <c>Fire*</c> / the pump
+/// <c>ExecuteScript</c> / <c>RunModuleScriptAsync</c> / <c>Fire*</c> / the pump
 /// methods: it owns the <see cref="JsRuntime"/> and the simulated
 /// <see cref="WebEventLoop"/>, installs the Window/Timers/AnimationFrame
 /// bindings, owns the dynamic <c>&lt;script src&gt;</c> runner + the

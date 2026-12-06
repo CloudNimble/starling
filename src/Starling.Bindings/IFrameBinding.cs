@@ -637,7 +637,8 @@ public static partial class IFrameBinding
             }
 
             sc.ScriptAlreadyStarted = true;
-            if (ScriptElementType.StopsAfterStart(sc, kind))
+            // Without a session modules cannot run, so a nomodule fallback still does.
+            if (ScriptElementType.StopsAfterStart(sc, kind) && (session is not null || !sc.HasAttribute("nomodule")))
             {
                 continue;
             }
