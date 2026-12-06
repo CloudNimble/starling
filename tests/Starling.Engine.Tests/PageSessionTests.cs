@@ -805,12 +805,27 @@ public sealed class PageSessionTests
 
         var whileHeld = await TicksOverAsync(session, Base, 10);
         server.Release("/data");
-        await session.WaitForResourceFetchesAsync();
+        var data = await ReadBodyAsync(session, Base + 1000);
         var afterResponse = await TicksOverAsync(session, Base + 1000, 10);
 
         whileHeld.Should().Be(10);
+        data.Should().Be("loaded");
         afterResponse.Should().Be(10);
-        (await session.QueryAsync("#data")).Single().Text.Should().Be("loaded");
+    }
+
+    // Each read of the response body starts when the page takes up the previous one, so each round waits for the reads
+    // in flight and then runs a frame at nowMs, which does not move the clock. The rounds end when the text is in.
+    private static async Task<string> ReadBodyAsync(PageSession session, long nowMs)
+    {
+        var text = "";
+        for (var round = 0; round < 10 && text != "loaded"; round++)
+        {
+            await session.WaitForResourceFetchesAsync();
+            await session.AdvanceAsync(nowMs);
+            text = (await session.QueryAsync("#data")).Single().Text;
+        }
+
+        return text;
     }
 
     // The interval ticks over steps 100 ms advances of the session clock from fromMs.
