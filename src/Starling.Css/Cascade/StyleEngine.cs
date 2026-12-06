@@ -3035,7 +3035,7 @@ public sealed class StyleEngine
         "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
         "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
         "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
-        "font-style", "font-weight", "transform",
+        "font-style", "font-weight", "transform", "pointer-events",
     ];
 
     private static void AddDeclarations(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml.Linq;
@@ -124,6 +125,101 @@ public sealed class InlineSvgScene
     /// sync has reached it.</summary>
     public ComputedStyle? LastStyle(Element element)
         => _nodes.TryGetValue(element, out var node) ? node.Style : null;
+
+    /// <summary>
+    /// The element of the inline <paramref name="svg"/> under the point
+    /// <paramref name="x"/>, <paramref name="y"/> of its content box, which is
+    /// <paramref name="width"/> x <paramref name="height"/> CSS px, by each
+    /// shape's <c>pointer-events</c>, fill rule, stroke, transforms and clips.
+    /// A hit inside a <c>&lt;use&gt;</c> instance is the <c>use</c> element.
+    /// Null when no shape is hit or no sync has reached the svg.
+    /// </summary>
+    public Element? HitTest(Element svg, double x, double y, double width, double height)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
+        if (!_images.TryGetValue(svg, out var image) || !(width > 0) || !(height > 0))
+        {
+            return null;
+        }
+
+        var node = SvgImageDecoder.HitTest(image, (float)width, (float)height, new Vector2((float)x, (float)y), HitStyle);
+        return node is null ? null : ElementOf(node);
+    }
+
+    /// <summary>
+    /// The geometry of <paramref name="element"/>, a descendant of an inline
+    /// svg whose content box is <paramref name="width"/> x
+    /// <paramref name="height"/> CSS px. Null when no sync has reached it.
+    /// </summary>
+    public SvgElementGeometry? Geometry(Element element, double width, double height)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (OutermostSvg(element) is not { } svg
+            || !_images.TryGetValue(svg, out var image)
+            || !_nodes.TryGetValue(element, out var node)
+            || SvgImageDecoder.UserToViewport(image, node.Xml, (float)width, (float)height) is not { } toViewport)
+        {
+            return null;
+        }
+
+        var box = SvgImageDecoder.BoundingBox(image, node.Xml, (float)width, (float)height) ?? default;
+        var path = SvgImageDecoder.ShapePath(image, node.Xml, (float)width, (float)height);
+        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport, path);
+    }
+
+    /// <summary>The outermost svg element at or above <paramref name="element"/>, or null outside svg.</summary>
+    public static Element? OutermostSvg(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        Element? svg = null;
+        for (Element? current = element; current is { Namespace: Dom.Svg.SvgElement.SvgNamespace }; current = current.ParentElement)
+        {
+            if (current.LocalName == "svg")
+            {
+                svg = current;
+            }
+        }
+
+        return svg;
+    }
+
+    private SvgHitStyle? HitStyle(XElement node)
+    {
+        if (ElementOf(node) is not { } element || !_nodes.TryGetValue(element, out var known))
+        {
+            return null;
+        }
+
+        var style = known.Style;
+        var pointerEvents = style.Get(PropertyId.PointerEvents) is CssKeyword { Name: var keyword }
+            ? keyword.ToLowerInvariant() switch
+            {
+                "visiblefill" => SvgPointerEvents.VisibleFill,
+                "visiblestroke" => SvgPointerEvents.VisibleStroke,
+                "visible" => SvgPointerEvents.Visible,
+                "painted" => SvgPointerEvents.Painted,
+                "fill" => SvgPointerEvents.Fill,
+                "stroke" => SvgPointerEvents.Stroke,
+                "all" => SvgPointerEvents.All,
+                "bounding-box" => SvgPointerEvents.BoundingBox,
+                "none" => SvgPointerEvents.None,
+                _ => SvgPointerEvents.VisiblePainted,
+            }
+            : SvgPointerEvents.VisiblePainted;
+        return new SvgHitStyle(
+            Displayed: !IsKeyword(style.Get(PropertyId.Display), "none"),
+            Visible: IsKeyword(style.Get(PropertyId.Visibility), "visible"),
+            PointerEvents: pointerEvents,
+            HasFill: !IsKeyword(style.Get(PropertyId.Fill), "none"),
+            HasStroke: !IsKeyword(style.Get(PropertyId.Stroke), "none"),
+            StrokeWidth: style.Get(PropertyId.StrokeWidth) switch
+            {
+                CssLength { Unit: CssLengthUnit.Px } length => (float)length.Value,
+                CssNumber number => (float)number.Value,
+                _ => 1f,
+            },
+            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"));
+    }
 
     /// <summary>The tree node of <paramref name="element"/>, or null when no sync has reached it.</summary>
     internal XElement? NodeOf(Element element)
@@ -403,5 +499,40 @@ public sealed class InlineSvgScene
         public IEnumerator<KeyValuePair<string, XElement>> GetEnumerator() => Enumerable.Empty<KeyValuePair<string, XElement>>().GetEnumerator();
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+/// <summary>
+/// The geometry of an element inside an inline svg. <see cref="BoundingBox"/>
+/// is in the element's user space (SVG 2 §8.10); <see cref="UserToSvg"/> maps
+/// that space to the content box of <see cref="Svg"/>, in CSS px.
+/// <see cref="Path"/> is null for an element that is not a shape.
+/// </summary>
+public sealed record SvgElementGeometry(Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, SixLabors.ImageSharp.Drawing.IPath? Path)
+{
+    /// <summary>The bounding box mapped into the svg's content box, as axis-aligned bounds.</summary>
+    public Layout.Rect Bounds
+    {
+        get
+        {
+            var b = BoundingBox;
+            Span<Vector2> corners =
+            [
+                Vector2.Transform(new Vector2((float)b.X, (float)b.Y), UserToSvg),
+                Vector2.Transform(new Vector2((float)(b.X + b.Width), (float)b.Y), UserToSvg),
+                Vector2.Transform(new Vector2((float)b.X, (float)(b.Y + b.Height)), UserToSvg),
+                Vector2.Transform(new Vector2((float)(b.X + b.Width), (float)(b.Y + b.Height)), UserToSvg),
+            ];
+            float left = float.MaxValue, top = float.MaxValue, right = float.MinValue, bottom = float.MinValue;
+            foreach (var c in corners)
+            {
+                left = Math.Min(left, c.X);
+                top = Math.Min(top, c.Y);
+                right = Math.Max(right, c.X);
+                bottom = Math.Max(bottom, c.Y);
+            }
+
+            return new Layout.Rect(left, top, right - left, bottom - top);
+        }
     }
 }

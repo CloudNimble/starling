@@ -78,7 +78,7 @@ public sealed partial class PageSession
         }
 
         var root = host ?? document.Body ?? document.DocumentElement;
-        if (root is null || Target(Hit(x, y).Box) is not { } under || !root.Contains(under)
+        if (root is null || HitTarget(x, y) is not { } under || !root.Contains(under)
             || (host is not null && !ReferenceEquals(EditingHost.Of(under), host)))
         {
             return;
