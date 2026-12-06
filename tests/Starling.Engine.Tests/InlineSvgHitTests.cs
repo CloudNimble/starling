@@ -66,6 +66,28 @@ public sealed class InlineSvgHitTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview", "7")]
+    [DataRow("")]
+    [DataRow("#box{height:100px;overflow:auto}")]
+    public async Task Scroll_into_view_brings_an_svg_child_to_the_top(string scroller)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <style>{{scroller}}</style>
+            <div id="box"><div style="height:300px"></div>
+            <svg id="s" width="100" height="400"><rect id="r" y="200" width="50" height="50"/></svg>
+            <div style="height:600px"></div></div>
+            <script>
+              var r = document.getElementById('r');
+              r.scrollIntoView();
+              document.getElementById('out').textContent = Math.round(r.getBoundingClientRect().top);
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("0");
+    }
+
+    [SpecFact]
     public async Task A_view_box_scales_the_hit_area()
     {
         using var files = new Pages();
