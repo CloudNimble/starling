@@ -408,6 +408,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                 CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
             }
         },
+        ParsingBlockingScriptReady = (script, resume) =>
+            _scriptingDisabled || !IsClassicJavascriptType(script) || _dynamicRunner.ParsingBlockingReady(script, resume),
         QueueAsyncScript = script =>
         {
             if (!_scriptingDisabled)
@@ -639,17 +641,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         pending.Run();
     }
 
-    /// <summary>Runs a module script before returning, waiting on this thread
-    /// for its graph. For a host that cannot return to the event loop first.</summary>
-    internal void RunModuleScriptNow(StarlingUrl url, string source, Element element)
+    /// <summary>Runs a module script, then <paramref name="then"/>. A graph
+    /// that loads at once runs before this returns. Otherwise the event loop
+    /// runs the script and <paramref name="then"/> once the graph has loaded.</summary>
+    internal void RunModuleScriptThen(StarlingUrl url, string source, Element element, Action then)
     {
         if (StartModuleScript(element, EntryOf(url, source)) is not { } pending)
         {
+            then();
             return;
         }
 
-        _runtime.WithActiveVm(() => _moduleLoader.DriveScriptGraph(pending.Graph));
-        pending.Run();
+        _runtime.WithActiveVm(() => _moduleLoader.RunCompletedFetches());
+        if (!pending.Ready.IsCompleted)
+        {
+            _dynamicRunner.RunModuleThen(element, pending, then);
+            return;
+        }
+
+        _dynamicRunner.RunModuleNow(element, pending);
+        then();
     }
 
     // An inline module comes with the document base URL as its URL.
@@ -786,15 +797,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _dynamicRunner.RunWrittenDeferredAsync(writer, ct);
     }
 
-    public bool PreloadModule(StarlingUrl url)
+    public bool PreloadModule(StarlingUrl url, string source)
     {
         ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(source);
         if (_disposed)
         {
             return false;
         }
 
-        // Waiting for the fetch takes up other finished fetches, which can run a graph.
+        // A primed source loads at once, so the preload never waits.
+        _moduleHost.PrimeSource(url.ToString(), source);
         var preloaded = false;
         _runtime.WithActiveVm(() => preloaded = _moduleLoader.Preload(url.ToString()));
         return preloaded;
@@ -933,12 +946,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // executes, and every chunk load "times out").
         if (_dynamicRunner.HasPending)
         {
-            // This thread waits for the network and then runs the script
-            // itself. A script can prepare more scripts or queue microtasks,
-            // which the next iteration picks up.
-            _dynamicRunner.WaitUntilReady(_abortToken);
-            _dynamicRunner.RunReady();
-            return true;
+            // A script whose fetch has finished runs here. While one is still
+            // on the network, posted tasks run but the clock stands still, and
+            // the host waits for the fetch through WhenInsertedScriptsSettle.
+            return RunReadyScriptsOrTasks();
         }
 
         // Posted message tasks (MessageChannel, postMessage, rejection
@@ -996,6 +1007,25 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public bool OnlyClockWorkPending => !HasOtherWork && HasClockWork;
 
+    // One load-time step while inserted scripts are pending. Returns false when
+    // nothing could run, which leaves the clock where it is.
+    private bool RunReadyScriptsOrTasks()
+    {
+        if (_dynamicRunner.RunReady())
+        {
+            return true;
+        }
+
+        if (TaskFrontOpen)
+        {
+            _taskBatches++;
+            MessagingBinding.RunPendingTasks(_runtime);
+            return true;
+        }
+
+        return false;
+    }
+
     private bool HasOtherWork =>
         _runtime.Realm.Microtasks.PendingCount > 0
         || _dynamicRunner.HasPending
@@ -1012,7 +1042,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
     public bool HasPendingHostAsyncWork =>
-        FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight
+        FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
         || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
 
     /// <summary>One load-time pump step of a frame window at the page's clock time
@@ -1038,9 +1068,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         if (_dynamicRunner.HasPending)
         {
-            _dynamicRunner.WaitUntilReady(_abortToken);
-            _dynamicRunner.RunReady();
-            return true;
+            return RunReadyScriptsOrTasks();
         }
 
         if (TaskFrontOpen)

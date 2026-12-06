@@ -163,11 +163,10 @@ public interface IScriptSession : IDisposable
     /// runs once its fetch finishes and fires <c>load</c> or <c>error</c>.</summary>
     Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct);
 
-    /// <summary>Add the JavaScript module at <paramref name="url"/> to the
-    /// module map without linking or evaluating it, fetching it through the
-    /// session's <see cref="ScriptFetcherDelegate"/>. Returns false when the
-    /// fetch or the parse fails.</summary>
-    bool PreloadModule(StarlingUrl url);
+    /// <summary>Add the JavaScript module at <paramref name="url"/>, whose
+    /// fetched text is <paramref name="source"/>, to the module map without
+    /// linking or evaluating it. Returns false when the parse fails.</summary>
+    bool PreloadModule(StarlingUrl url, string source);
 
     /// <summary>Fire <c>DOMContentLoaded</c> on the document/window.</summary>
     void FireDomContentLoaded();

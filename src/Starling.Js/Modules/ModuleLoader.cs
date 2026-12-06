@@ -364,16 +364,27 @@ public sealed partial class ModuleLoader
     /// link or evaluate it, so a later import reuses the record (HTML
     /// §8.1.4.2 "fetch a modulepreload module script graph"). The URL bypasses
     /// the import map. Returns false when the fetch or the parse fails; a
-    /// failed parse is not registered. This thread waits for the fetch, so a
-    /// host that runs an event loop serves the module at once, such as from a
-    /// source it primed.</summary>
+    /// failed parse is not registered. The host should serve the module at
+    /// once, such as from a source it primed. Otherwise this returns false
+    /// without waiting, and the module registers when
+    /// <see cref="RunCompletedFetches"/> takes up its fetch.</summary>
     public bool Preload(string url)
     {
         var loaded = false;
         var load = StartLoad(new ModuleKey(url, ModuleType.JavaScript), withDependencies: false, hostDefined: null, _ => loaded = true);
+        if (!loaded)
+        {
+            // A fetch that finished at once waits to be taken up.
+            RunCompletedFetches();
+        }
+
+        if (!loaded)
+        {
+            return false;
+        }
+
         try
         {
-            DriveUntil(() => loaded);
             LoadFromGraph(load, load.Root);
             return true;
         }

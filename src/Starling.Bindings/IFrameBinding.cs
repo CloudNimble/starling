@@ -451,24 +451,40 @@ public static partial class IFrameBinding
             void Settle()
             {
                 session?.EndFrameLoad();
-                if (!token.IsCancellationRequested)
+                var settled = false;
+                // The frame's module scripts can finish its load from a later task.
+                void Loaded()
                 {
-                    try
+                    if (settled)
                     {
-                        using var deadline = BlockingDeadline(token);
-                        Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, deadline.Token);
-                    }
-                    catch (Exception ex)
-                    {
-                        IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
+                        return;
                     }
 
-                    FireLoad(parentRealm, frame);
+                    settled = true;
+                    if (!token.IsCancellationRequested)
+                    {
+                        FireLoad(parentRealm, frame);
+                    }
+
+                    EndFrameFetch(frame, fetch);
+                    session?.StartWaitingFrameLoads();
                 }
 
-                EndFrameFetch(frame, fetch);
+                if (token.IsCancellationRequested)
+                {
+                    Loaded();
+                    return;
+                }
 
-                session?.StartWaitingFrameLoads();
+                try
+                {
+                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, token, Loaded);
+                }
+                catch (Exception ex)
+                {
+                    IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
+                    Loaded();
+                }
             }
 
             if (loop is not null)
@@ -490,9 +506,10 @@ public static partial class IFrameBinding
     // HTML "display an error" covers every failed fetch the same way: a refused
     // redirect, an oversized body and an unreachable server look alike. The
     // response's URL, after redirects, is the document's URL and origin.
+    // Calls loaded once the frame document has fired load, which can be from a later task.
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
-        Result<DocumentBody, string> fetched, SandboxingFlagSet sandboxingFlags, CancellationToken ct)
+        Result<DocumentBody, string> fetched, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded)
     {
         if (fetched.IsErr)
         {
@@ -503,6 +520,7 @@ public static partial class IFrameBinding
                 ShowErrorDocument(ctx, sandboxingFlags);
             }
 
+            loaded();
             return;
         }
 
@@ -513,10 +531,11 @@ public static partial class IFrameBinding
         {
             IFrameBindingLog.SubframeRefused(parent.Log, url);
             ShowErrorDocument(ctx, sandboxingFlags);
+            loaded();
             return;
         }
 
-        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, ct);
+        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, lifetime, loaded);
     }
 
     // A frame load that waited for a slot runs if the frame still wants it.
@@ -554,7 +573,7 @@ public static partial class IFrameBinding
 
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, DocumentBody body, SandboxingFlagSet sandboxingFlags,
-        CancellationToken ct)
+        CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
@@ -566,28 +585,56 @@ public static partial class IFrameBinding
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
         var afterParsing = new List<Element>();
         var asSoonAsPossible = new List<Element>();
-        ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, ct);
+        using (var deadline = BlockingDeadline(lifetime))
+        {
+            ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, deadline.Token);
+        }
+
         if (session is null)
         {
+            loaded();
             return;
         }
 
-        // HTML §13.2.7 "the end". The fetches are synchronous, so every async
-        // script is ready once DOMContentLoaded has fired, and runs in document order.
+        // HTML §13.2.7 "the end". Classic fetches are synchronous, so every
+        // async script is ready once DOMContentLoaded has fired, and runs in
+        // document order. A module script whose graph is still loading holds
+        // the scripts after it, and the load, until the event loop runs it.
         session.SetDocumentReadiness(DocumentReadyState.Interactive);
-        foreach (var script in afterParsing)
+        RunFrameScriptsInOrder(ctx, parent, url, session, afterParsing, 0, lifetime, () =>
         {
-            RunFrameScript(ctx, parent, url, session, script, ct);
+            session.FireDomContentLoaded();
+            RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, () =>
+            {
+                session.SetDocumentReadiness(DocumentReadyState.Complete);
+                session.FireLoad();
+                loaded();
+            });
+        });
+    }
+
+    private static void RunFrameScriptsInOrder(
+        BrowsingContext ctx, ParentEnv parent, string url, Backend.StarlingScriptSession session,
+        List<Element> scripts, int index, CancellationToken lifetime, Action then)
+    {
+        for (; index < scripts.Count; index++)
+        {
+            FrameModule? module;
+            using (var deadline = BlockingDeadline(lifetime))
+            {
+                module = RunFrameScript(ctx, parent, url, session, scripts[index], deadline.Token);
+            }
+
+            if (module is { } waiting)
+            {
+                var next = index + 1;
+                session.RunModuleScriptThen(waiting.Url, waiting.Source, scripts[index],
+                    () => RunFrameScriptsInOrder(ctx, parent, url, session, scripts, next, lifetime, then));
+                return;
+            }
         }
 
-        session.FireDomContentLoaded();
-        foreach (var script in asSoonAsPossible)
-        {
-            RunFrameScript(ctx, parent, url, session, script, ct);
-        }
-
-        session.SetDocumentReadiness(DocumentReadyState.Complete);
-        session.FireLoad();
+        then();
     }
 
     /// <summary>HTML §4.12.1.1 "prepare the script element" for each parser-inserted script of a frame document,
@@ -663,12 +710,17 @@ public static partial class IFrameBinding
             }
             else
             {
-                RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
+                // Parser-blocking scripts are classic, so none waits for a module graph.
+                _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
             }
         }
     }
 
-    private static void RunFrameScript(
+    // A frame module script whose source is in hand, for the session to run once its graph loads.
+    private sealed record FrameModule(global::Starling.Url.Url Url, string Source);
+
+    // Runs a classic script, or returns the module script for the caller to run on the session.
+    private static FrameModule? RunFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
         CancellationToken ct)
     {
@@ -684,7 +736,7 @@ public static partial class IFrameBinding
             {
                 IFrameBindingLog.SubframeRefused(parent.Log, resolved);
                 session?.DispatchEvent(sc, new Event("error"));
-                return;
+                return null;
             }
 
             try
@@ -697,7 +749,7 @@ public static partial class IFrameBinding
                 IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved ?? "");
                 // HTML "execute the script element": a script whose fetch failed fires error.
                 session?.DispatchEvent(sc, new Event("error"));
-                return;
+                return null;
             }
         }
         else
@@ -706,7 +758,7 @@ public static partial class IFrameBinding
             label = "<inline:" + frameUrl + ">";
             if (!isModule && !InlineCsp.AllowsScript(sc, source))
             {
-                return;
+                return null;
             }
         }
 
@@ -718,7 +770,7 @@ public static partial class IFrameBinding
                 {
                     // An inline module registers under the document URL; the session checks its CSP.
                     var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    session.RunModuleScriptNow(moduleUrl, source, sc);
+                    return new FrameModule(moduleUrl, source);
                 }
                 else
                 {
@@ -742,7 +794,7 @@ public static partial class IFrameBinding
                 IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
             }
 
-            return;
+            return null;
         }
 
         try
@@ -759,6 +811,8 @@ public static partial class IFrameBinding
         {
             IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
         }
+
+        return null;
     }
 
     /// <summary>HTML §iframe — synchronously load a parser-inserted iframe's
@@ -813,13 +867,31 @@ public static partial class IFrameBinding
 
         var ctx = EnsureContext(frame);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
-        using var deadline = BlockingDeadline(fetch.Token);
         var aborted = false;
+        var settled = false;
+        // The frame's module scripts can finish its load from a later task.
+        void Loaded()
+        {
+            if (settled)
+            {
+                return;
+            }
+
+            settled = true;
+            EndFrameFetch(frame, fetch);
+            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
+            if (!aborted)
+            {
+                FireLoad(parentRealm, frame);
+            }
+        }
+
         try
         {
             Result<DocumentBody, string> fetched;
             try
             {
+                using var deadline = BlockingDeadline(fetch.Token);
                 fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, frame, deadline.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException ex)
@@ -830,25 +902,20 @@ public static partial class IFrameBinding
 
             session?.EndFrameLoad();
             session = null;
-            if (!aborted)
+            if (aborted)
             {
-                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, deadline.Token);
+                Loaded();
+            }
+            else
+            {
+                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, fetch.Token, Loaded);
             }
         }
         catch (Exception ex)
         {
             IFrameBindingLog.SubframeSyncLoadFailed(parentEnv.Log, ex, resolved);
-        }
-        finally
-        {
             session?.EndFrameLoad();
-            EndFrameFetch(frame, fetch);
-            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
-        }
-
-        if (!aborted)
-        {
-            FireLoad(parentRealm, frame);
+            Loaded();
         }
     }
 

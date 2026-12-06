@@ -2023,7 +2023,10 @@ public sealed partial class StarlingEngine
 
             if (s.Session.HasPendingHostAsyncWork || s.Images.HasPendingWork)
             {
-                await Task.Delay(20, ct).ConfigureAwait(false);
+                // An inserted script's fetch wakes the loop as soon as it lands.
+                var scripts = s.Session.WhenInsertedScriptsSettle();
+                await (scripts.IsCompleted ? Task.Delay(20, ct) : Task.WhenAny(scripts, Task.Delay(20, ct))).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 continue;
             }
 

@@ -10,6 +10,8 @@ internal sealed class FrameOrigins : IDisposable
 {
     private readonly ConcurrentDictionary<string, (string Headers, string Body)> _first = new();
     private readonly ConcurrentDictionary<string, (string Headers, string Body)> _second = new();
+    private readonly ConcurrentDictionary<string, Task> _holds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _releases = new(StringComparer.Ordinal);
 
     private FrameOrigins(StubHttpServer first, StubHttpServer second)
     {
@@ -49,6 +51,11 @@ internal sealed class FrameOrigins : IDisposable
     /// <summary>Serves <paramref name="html"/> at <paramref name="path"/> on the second origin.</summary>
     public string OnB(string path, string html, string headers = "") => Add(_second, B, path, html, headers);
 
+    /// <summary>Holds the response for <paramref name="path"/> until either
+    /// origin is asked for <paramref name="releasedBy"/>.</summary>
+    public void HoldUntil(string path, string releasedBy) =>
+        _holds[path] = _releases.GetOrAdd(releasedBy, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
     private static string Add(ConcurrentDictionary<string, (string, string)> pages, string origin, string path, string html, string headers)
     {
         pages[path] = (headers, html);
@@ -62,6 +69,11 @@ internal sealed class FrameOrigins : IDisposable
         OriginHeaders[path] = HeaderValue(request, "Origin");
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var key = query < 0 ? path : path[..query];
+        _releases.GetOrAdd(key, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        if (_holds.TryGetValue(key, out var hold) && !hold.Wait(TimeSpan.FromSeconds(30)))
+        {
+            return Encoding.ASCII.GetBytes("HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
         if (!pages.TryGetValue(key, out var page))
         {
             return Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

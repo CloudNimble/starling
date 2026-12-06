@@ -55,6 +55,16 @@ internal sealed class StarlingDynamicScriptRunner
     // A script-created parser has finished: the steps that follow its deferred scripts.
     private Action? _afterParsingDone;
 
+    // The parsing-blocking scripts that parsers wait for, prepared once each.
+    // A null entry is a script that does not run.
+    private readonly Dictionary<Element, PreparedScript?> _parsingBlocking = [];
+
+    // A parser paused until its parsing-blocking script arrives, and the step that resumes it.
+    private (PreparedScript Script, Action Resume)? _blockedParser;
+
+    // Module scripts whose document load waits for them, each with the step that continues the load.
+    private readonly List<(PreparedScript.Module Script, Action Then)> _loadWaits = [];
+
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
         ScriptFetcherDelegate fetch,
@@ -82,7 +92,8 @@ internal sealed class StarlingDynamicScriptRunner
     /// parser's writes deferred wait for <see cref="RunWrittenDeferredAsync"/>
     /// instead and do not count.</summary>
     public bool HasPending =>
-        _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null;
+        _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null
+        || _blockedParser is not null || _loadWaits.Count > 0;
 
     /// <summary>Queue a script-inserted external classic script or module
     /// script that the session has marked started. Its async state, read when
@@ -134,13 +145,46 @@ internal sealed class StarlingDynamicScriptRunner
         }
     }
 
-    /// <summary>Fetch and run a parser-blocking script before returning, then
-    /// fire load or error at it (HTML §13.2.6.4.8). The fetch finishes on
-    /// another thread while this one waits; the script runs on this one.</summary>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled while the fetch was in flight.</exception>
+    /// <summary>HTML §13.2.6.4.8 for a parser's pending parsing-blocking
+    /// script: prepares and fetches it once, and returns true when it is ready
+    /// to run. Otherwise <paramref name="resume"/> runs from
+    /// <see cref="RunReady"/> once the fetch finishes.</summary>
+    public bool ParsingBlockingReady(Element script, Action resume)
+    {
+        if (!_parsingBlocking.TryGetValue(script, out var prepared))
+        {
+            prepared = Prepare(script);
+            _parsingBlocking[script] = prepared;
+        }
+
+        if (prepared is null || prepared.IsReady)
+        {
+            return true;
+        }
+
+        _blockedParser = (prepared, resume);
+        return false;
+    }
+
+    /// <summary>Run the module script of <paramref name="pending"/> once its
+    /// graph has loaded, then <paramref name="then"/>, from
+    /// <see cref="RunReady"/>.</summary>
+    public void RunModuleThen(Element script, PendingModuleScript pending, Action then) =>
+        _loadWaits.Add((new PreparedScript.Module(script, pending), then));
+
+    /// <summary>Run the module script of <paramref name="pending"/>, whose
+    /// graph has loaded, and log an uncaught error.</summary>
+    public void RunModuleNow(Element script, PendingModuleScript pending) =>
+        RunModule(new PreparedScript.Module(script, pending));
+
+    /// <summary>Run a parsing-blocking script: one that
+    /// <see cref="ParsingBlockingReady"/> reported ready, or one that the page
+    /// parser's writes inserted, which this thread fetches and waits for.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
     public void RunBlocking(Element script, CancellationToken ct)
     {
-        if (Prepare(script) is not { } prepared)
+        var prepared = _parsingBlocking.Remove(script, out var reported) ? reported : Prepare(script);
+        if (prepared is null)
         {
             return;
         }
@@ -162,6 +206,22 @@ internal sealed class StarlingDynamicScriptRunner
     {
         PrepareStarted();
         var ran = RunModuleFetches();
+        if (_blockedParser is { Script.IsReady: true } blocked)
+        {
+            _blockedParser = null;
+            blocked.Resume();
+            ran = true;
+        }
+
+        while (_loadWaits.FindIndex(static wait => wait.Script.IsReady) is var waitIndex and >= 0)
+        {
+            var (module, then) = _loadWaits[waitIndex];
+            _loadWaits.RemoveAt(waitIndex);
+            RunModule(module);
+            then();
+            ran = true;
+        }
+
         while (TakeReady() is { } next)
         {
             Execute(next);
@@ -197,43 +257,6 @@ internal sealed class StarlingDynamicScriptRunner
         return true;
     }
 
-    /// <summary>Block until a prepared script can run, so a load-time pump does
-    /// not advance the clock past a script that is still on the network.</summary>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
-    public void WaitUntilReady(CancellationToken ct)
-    {
-        PrepareStarted();
-        if (!HasPending || HasReady)
-        {
-            return;
-        }
-
-        var waits = new List<Task>(_asSoonAsPossible.Count + 2);
-        if (_inOrder.TryPeek(out var head))
-        {
-            waits.Add(head.Fetch);
-        }
-
-        if (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is { Script: { } deferred })
-        {
-            waits.Add(deferred.Fetch);
-        }
-
-        foreach (var script in _asSoonAsPossible)
-        {
-            waits.Add(script.Fetch);
-        }
-
-        if (waits.Count > 0)
-        {
-            // A module graph becomes ready only when this thread takes up its
-            // fetches, so a finished module fetch ends the wait too.
-            waits.Add(_modules.WhenFetchCompletes());
-            Task.WaitAny([.. waits], ct);
-            ct.ThrowIfCancellationRequested();
-        }
-    }
-
     /// <summary>Completes when the fetches in flight now have finished. Their
     /// scripts then wait for the next pump.</summary>
     public Task WhenFetchesSettle()
@@ -260,6 +283,11 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, script);
         }
 
+        if (_blockedParser is { } blocked)
+        {
+            AddInFlight(ref fetches, blocked.Script);
+        }
+
         if (_modules.HasFetchesInFlight)
         {
             (fetches ??= []).Add(_modules.WhenFetchesSettle());
@@ -279,6 +307,15 @@ internal sealed class StarlingDynamicScriptRunner
             }
         }
     }
+
+    /// <summary>True while a prepared script waits for the network, or a
+    /// module fetch waits to be taken up.</summary>
+    public bool HasFetchesInFlight =>
+        _modules.HasFetchesInFlight || _modules.HasCompletedFetches
+        || _inOrder.Any(static script => !script.IsReady) || _asSoonAsPossible.Exists(static script => !script.IsReady)
+        || _afterParsing.Exists(static entry => !entry.Script.IsReady)
+        || _blockedParser is { Script.IsReady: false }
+        || _loadWaits.Exists(static wait => !wait.Script.IsReady);
 
     private bool HasReady =>
         (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady)
