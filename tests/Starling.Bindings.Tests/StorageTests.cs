@@ -295,7 +295,7 @@ public sealed class StorageTests
         html.AppendChild(body);
         var runtime = new JsRuntime();
         var history = new Js.Hosting.SessionHistory();
-        history.Navigate(url);
+        history.Navigate(url, new Starling.Js.Hosting.DocumentRequest.Host());
         WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), new(), new(), history,
             new(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new(), Js.Hosting.NavigationTiming.StartNow(Js.Hosting.NavigationTimingType.Navigate)));
         return runtime;
