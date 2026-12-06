@@ -197,15 +197,37 @@ public sealed class StyleEngine
     public CounterStyleResolver CounterStyles => _counterStyles ??= BuildCounterStyles();
 
     /// <summary>Custom properties registered via <c>@property</c> across the
-    /// attached stylesheets (CSS Properties and Values API 1 §2), keyed by name
-    /// (including the leading <c>--</c>). Later registrations of the same name
-    /// win, matching the cascade's last-wins order. The cascade applies each
-    /// registration's syntax, inheritance and initial value.</summary>
+    /// attached stylesheets (CSS Properties and Values API 1 §2) and by
+    /// <see cref="ScriptRegistry"/>, keyed by name (including the leading
+    /// <c>--</c>). Later <c>@property</c> rules of the same name win, matching
+    /// the cascade's last-wins order, and a script registration wins over
+    /// every rule. The cascade applies each registration's syntax, inheritance
+    /// and initial value.</summary>
     public IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> RegisteredProperties
-        => (_registeredProperties ??= BuildRegisteredProperties()).Rules;
+        => Registrations.Rules;
+
+    /// <summary>The document's script registrations
+    /// (<c>CSS.registerProperty</c>).</summary>
+    public PropertiesValues.CustomPropertyRegistry ScriptRegistry
+    {
+        get => _scriptRegistry;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _scriptRegistry = value;
+            _registeredProperties = null;
+        }
+    }
+
+    private PropertiesValues.CustomPropertyRegistry _scriptRegistry = new();
 
     private IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> CustomPropertyRegistrations
-        => (_registeredProperties ??= BuildRegisteredProperties()).Cascade;
+        => Registrations.Cascade;
+
+    private PropertyRegistrations Registrations
+        => _registeredProperties is { } built && built.ScriptVersion == _scriptRegistry.Version
+            ? built
+            : _registeredProperties = BuildRegisteredProperties();
 
     // Built on first use after a sheet change: adding each sheet of a page
     // would otherwise parse every earlier sheet again. Concurrent cascades
@@ -215,7 +237,8 @@ public sealed class StyleEngine
 
     private sealed record PropertyRegistrations(
         IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> Rules,
-        IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Cascade);
+        IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Cascade,
+        int ScriptVersion);
 
     private readonly AnimationTimeline _timeline;
 
@@ -692,14 +715,21 @@ public sealed class StyleEngine
             }
         }
 
+        // §3.1: a script registration hides any @property rule of its name.
+        var script = _scriptRegistry;
+        foreach (var (name, registered) in script.Registered)
+        {
+            map[name] = registered;
+        }
+
         var cascade = new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(map.Count, StringComparer.Ordinal);
         foreach (var (name, registered) in map)
         {
-            // The parser keeps only rules that form a valid registration.
+            // The parser and the script registry keep only valid registrations.
             cascade[name] = PropertiesValues.CustomPropertyRegistration.TryCreate(registered)!;
         }
 
-        return new PropertyRegistrations(map, cascade);
+        return new PropertyRegistrations(map, cascade, script.Version);
     }
 
     private void RegisterKeyframesFromSheet(StyleSheet sheet)

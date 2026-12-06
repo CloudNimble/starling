@@ -629,6 +629,7 @@ public sealed class Painter
         // screen regardless of the actual window size. Evaluated on every
         // Compute call.
         style.MediaContext = CreateMediaContext(viewport, colorScheme, resolution);
+        style.ScriptRegistry = Css.PropertiesValues.CustomPropertyRegistry.For(document);
 
         if (defaultFontSize is > 0)
         {

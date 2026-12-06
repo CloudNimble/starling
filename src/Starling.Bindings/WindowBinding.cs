@@ -321,7 +321,7 @@ public static class WindowBinding
 
         // 13) CSS-V1 JS-OM: window.CSS namespace (Typed OM numeric factories,
         //     CSS.escape, CSS.registerProperty) + CSSStyleValue.parse.
-        CssBinding.Install(realm);
+        CssBinding.Install(realm, document);
         WebAnimationsBinding.Install(runtime, document);
 
         // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor.
