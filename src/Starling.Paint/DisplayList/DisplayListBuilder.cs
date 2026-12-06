@@ -2271,10 +2271,11 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>
-    /// Paints the background and border of a <c>display:inline</c> box around
-    /// each of its line fragments. [Spec] CSS Break 3 §5.4
-    /// <c>box-decoration-break: slice</c>: the background images paint as if
-    /// the fragments were laid end to end in one box.
+    /// Paints the shadows, background and border of a <c>display:inline</c>
+    /// box around each of its line fragments. [Spec] CSS Break 3 §5.4: with
+    /// <c>box-decoration-break: slice</c> the background images paint as if
+    /// the fragments were laid end to end in one box; with <c>clone</c> each
+    /// fragment paints as a whole box with its own radii and shadows.
     /// </summary>
     private void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, IImageResolver? images)
     {
@@ -2282,7 +2283,9 @@ public sealed partial class DisplayListBuilder
         var paintsBackground = style.GetColor(PropertyId.BackgroundColor).A > 0;
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
-        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null)
+        var clone = InlineBoxFragments.Clones((InlineBox)box);
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null
+            && !(clone && style.Get(PropertyId.BoxShadow) is not CssKeyword { Name: "none" }))
         {
             return;
         }
@@ -2306,13 +2309,23 @@ public sealed partial class DisplayListBuilder
             }
 
             var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
-            var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
-            EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
+            // A cloned fragment is its own box; a sliced one is a window onto the joined box.
+            var slice = clone ? rect : new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
+            if (clone)
+            {
+                var radii = ReadCornerRadii(style, rect.Width, rect.Height);
+                EmitBoxShadows(box, rect, radii, list, current, cull, style);
+                EmitBackground(box, style, new BackgroundBoxes(rect, border, metrics.Padding, radii), rect, list, current, cull, images, text);
+                EmitInsetBoxShadows(box, rect, radii, list, current, cull, style);
+            }
+            else
+            {
+                EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
+            }
 
             offset += local.Width;
 
-            // box-decoration-break: slice. The border image lays out over the
-            // fragments joined into one box, and each fragment shows its part.
+            // The border image lays out over the slice box, and each fragment shows its part.
             if (TryLayoutBorderImage(style, slice, border, images) is { } borderImage)
             {
                 var area = borderImage.Bounds;
@@ -2332,7 +2345,7 @@ public sealed partial class DisplayListBuilder
             if (hasBorder)
             {
                 Emit(list, new DrawBorderSides(
-                    rect, default,
+                    rect, clone ? ReadCornerRadii(style, rect.Width, rect.Height) : default,
                     border.Top,
                     fragment.HasEndEdge ? border.Right : 0,
                     border.Bottom,
