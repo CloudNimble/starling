@@ -44,6 +44,44 @@ public sealed class PageSessionFrameScriptTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
+    public async Task A_frame_document_runs_its_scripts_in_parser_order()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/defer.js", "note('defer');");
+        origins.OnA("/blocking.js", "note('blocking');");
+        origins.OnA("/async.js", "window.asyncRan = document.readyState !== 'complete';");
+        origins.OnA("/module.js", "note('ext-module');");
+        origins.OnA("/legacy.js", "note('legacy');");
+        origins.OnA("/child.html", """
+            <script>
+            function note(tag) { parent.note(tag + ':' + document.readyState); }
+            document.addEventListener('DOMContentLoaded', function () { note('dcl'); });
+            addEventListener('load', function () { note('load' + (window.asyncRan ? '+async' : '')); });
+            </script>
+            <script defer src="/defer.js"></script>
+            <script type="module">note('module');</script>
+            <script src="/missing.js" onerror="note('missing-error')"></script>
+            <script src="/blocking.js" onload="note('blocking-load')"></script>
+            <script async src="/async.js"></script>
+            <script nomodule src="/legacy.js"></script>
+            <script nomodule>note('nomodule');</script>
+            <script type="module" src="/module.js"></script>
+            <script>note('inline');</script>
+            """);
+        var parent = origins.OnA("/parent.html", ParentLog + """<iframe src="/child.html"></iframe>""");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(parent);
+
+        loaded.Value.Title.Should().Be(
+            "missing-error:loading blocking:loading blocking-load:loading inline:loading "
+            + "defer:interactive module:interactive ext-module:interactive dcl:interactive load+async:complete");
+        origins.Requests.Should().NotContain("/legacy.js");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
     public async Task A_promise_job_of_a_frame_realm_runs_at_the_checkpoint_of_the_parent_script()
     {
