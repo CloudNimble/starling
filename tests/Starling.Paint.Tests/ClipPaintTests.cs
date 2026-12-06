@@ -164,6 +164,36 @@ public sealed class ClipPaintTests
             "pixels past the right edge of the overflow:clip box must stay white");
     }
 
+    // A 100x100 box at (50, 50) with overflow:clip; a red child overflows it
+    // on every side. Each row names a point the clip keeps and one it cuts.
+    [SpecFact]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    [DataRow("border:10px solid #000", 155, 100, 165, 100)]
+    [DataRow("overflow-clip-margin:20px", 165, 100, 175, 100)]
+    [DataRow("border:10px solid #000;overflow-clip-margin:border-box 5px", 172, 100, 178, 100)]
+    [DataRow("padding:10px;width:80px;height:80px;overflow-clip-margin:content-box", 135, 100, 145, 100)]
+    [DataRow("overflow:visible;overflow-x:clip", 100, 180, 160, 100)]
+    [DataRow("overflow:visible;overflow-y:clip", 180, 100, 100, 160)]
+    [DataRow("border-radius:20px;overflow-clip-margin:20px", 45, 45, 40, 40)]
+    public void Overflow_clip_clips_at_its_clip_edge(string style, int keptX, int keptY, int cutX, int cutY)
+    {
+        var html =
+            "<body style='margin:0'>" +
+            $"<div style='position:absolute;left:50px;top:50px;width:100px;height:100px;overflow:clip;{style}'>" +
+            "<div style='margin:-60px;width:220px;height:220px;background:#ff0000'></div>" +
+            "</div></body>";
+
+        var document = HtmlParser.Parse(html);
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
+        var dl = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(dl, new LayoutSize(400, 300));
+
+        bmp.GetPixel(keptX, keptY).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the clip keeps this point");
+        bmp.GetPixel(cutX, cutY).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the clip cuts this point");
+    }
+
     [TestMethod]
     public void Rounded_overflow_hidden_clips_to_corner()
     {

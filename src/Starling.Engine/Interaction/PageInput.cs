@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Dom.Editing;
 using Starling.Dom.Events;
 
 namespace Starling.Engine;
@@ -11,7 +10,7 @@ namespace Starling.Engine;
 /// checkpoint after each listener. The mouse is pointer 1 of type <c>mouse</c>. Coordinates are viewport-relative,
 /// and screen coordinates equal client coordinates because there is no window chrome.
 /// </summary>
-public sealed class PageInput
+public sealed partial class PageInput
 {
     // Like the default double-click settings of Windows and GNOME: a press within this many milliseconds of page
     // time and this many CSS pixels on each axis of the last press of the same button extends its click run.
@@ -102,6 +101,7 @@ public sealed class PageInput
         _clickRun = null;
         ActiveElement = null;
         Hovered = null;
+        _drag = null;
     }
 
     /// <summary>Moves focus to <paramref name="target"/> as the user's keyboard or pointer would.</summary>
@@ -138,6 +138,8 @@ public sealed class PageInput
             var movement = previous is { } from ? (pointer.X - from.X, pointer.Y - from.Y) : (0d, 0d);
             DispatchPointerMove(target, pointer, button: -1, movement, mouse: true);
         }
+
+        ExtendDrag(pointer.X, pointer.Y);
     }
 
     /// <summary>Hit tests a still pointer again, as after the page scrolled under it, and fires the boundary events
@@ -233,8 +235,8 @@ public sealed class PageInput
 
     /// <summary>Presses a button, moving the pointer there first when it is elsewhere: <c>pointerdown</c> and
     /// <c>mousedown</c>, or <c>pointermove</c> and <c>mousedown</c> when another button is already held.
-    /// <c>detail</c> counts the presses of a click run. An uncancelled primary press moves focus and places the
-    /// caret, and a secondary press fires <c>contextmenu</c>.</summary>
+    /// <c>detail</c> counts the presses of a click run. An uncancelled primary press moves focus and selects by the
+    /// click count, and a secondary press fires <c>contextmenu</c>.</summary>
     public void Press(PointerInput pointer)
     {
         MoveIfElsewhere(pointer);
@@ -285,7 +287,7 @@ public sealed class PageInput
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
             HtmlFocus.FocusFromPointer(document, target, Dispatch);
-            PlaceCaretFromPointer(document, target, pointer.X, pointer.Y);
+            SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
         }
 
         // The macOS and Linux order: contextmenu after the press.
@@ -312,6 +314,7 @@ public sealed class PageInput
         if (pointer.Button == MouseButton.Primary)
         {
             ActiveElement = null;
+            _drag = null;
         }
 
         var count = _clickRun is { } run && run.Button == pointer.Button ? run.Count : 1;
@@ -434,56 +437,6 @@ public sealed class PageInput
         }
 
         return null;
-    }
-
-    // A primary press in editable content focuses its editing host. When the pointer is over the host, the caret
-    // goes to the text position under it.
-    private void PlaceCaretFromPointer(Document document, Element target, double x, double y)
-    {
-        if (HtmlFormControls.IsTextControl(target))
-        {
-            PlaceControlCaretFromPointer(document, target, x, y);
-            return;
-        }
-
-        if (EditingHost.Of(target) is not { } host)
-        {
-            return;
-        }
-
-        if (host.ParentNode is not Document && (document.FocusedElement is not { } focused || !host.Contains(focused)))
-        {
-            HtmlFocus.FocusFromUser(host, FocusTrigger.Pointer, Dispatch);
-        }
-
-        if (_hitTest(x, y) is not { } under || !ReferenceEquals(EditingHost.Of(under), host))
-        {
-            return;
-        }
-
-        var scroll = _page().ScrollState.Root;
-        if (CaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } position)
-        {
-            document.Editor.CollapseTo(host, position);
-        }
-    }
-
-    // A press in a focused text control collapses its selection at the character boundary nearest
-    // the pointer, measured on the value as the last frame scrolled it.
-    private void PlaceControlCaretFromPointer(Document document, Element control, double x, double y)
-    {
-        if (!ReferenceEquals(document.FocusedElement, control))
-        {
-            return;
-        }
-
-        var page = _laidOut();
-        var scroll = page.ScrollState.Root;
-        if (ControlTextLayout.Find(page.Root, control) is { } layout)
-        {
-            var offset = layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, _controlScrollX(control));
-            HtmlFormControls.SetSelectionRange(control, offset, offset, "none");
-        }
     }
 
     // A trusted pointermove carries itself as its one coalesced event.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Common.Text;
 using Starling.Dom.Editing;
 using Starling.Dom.Events;
 
@@ -276,27 +277,12 @@ public static class HtmlTextEditing
         return text[..room];
     }
 
+    // Caret moves and character deletion step over whole extended grapheme clusters [UAX #29].
     private static int PreviousBoundary(string value, int offset)
-    {
-        if (offset <= 0)
-        {
-            return 0;
-        }
-
-        offset--;
-        return offset > 0 && char.IsLowSurrogate(value[offset]) && char.IsHighSurrogate(value[offset - 1]) ? offset - 1 : offset;
-    }
+        => offset <= 0 ? 0 : GraphemeBreaks.Preceding(value, Math.Min(offset, value.Length));
 
     private static int NextBoundary(string value, int offset)
-    {
-        if (offset >= value.Length)
-        {
-            return value.Length;
-        }
-
-        offset++;
-        return offset < value.Length && char.IsHighSurrogate(value[offset - 1]) && char.IsLowSurrogate(value[offset]) ? offset + 1 : offset;
-    }
+        => offset >= value.Length ? value.Length : GraphemeBreaks.Following(value, Math.Max(offset, 0));
 
     private static InputEvent InputEvent(string type, TextEdit edit, string? data, Element target, bool cancelable)
         => new(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))

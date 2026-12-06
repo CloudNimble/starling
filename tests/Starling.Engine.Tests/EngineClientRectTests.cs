@@ -450,6 +450,23 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    public async Task Overflow_clip_adds_its_content_to_scrollable_overflow_up_to_its_clip_edge()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .sc{overflow:auto;width:100px;height:100px} .c{width:90px;height:50px}</style>
+            <div id=margin class=sc><div class=c style="overflow:clip;overflow-clip-margin:20px"><div style="width:400px;height:400px"></div></div></div>
+            <div id=axis class=sc><div class=c style="overflow-x:clip"><div style="width:400px;height:400px"></div></div></div>
+            <script>
+            function size(id) { var e = $(id); return e.scrollWidth + 'x' + e.scrollHeight; }
+            document.title = 'margin=' + size('margin') + ' axis=' + size('axis');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("margin=110x100 axis=100x400");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-area", "4")]
     public async Task Scrollable_overflow_counts_reachable_sides_and_boxes_in_the_containing_block_chain()
