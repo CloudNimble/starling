@@ -63,6 +63,75 @@ public class IncrementalRelayoutTests
     }
 
     [TestMethod]
+    public async Task Child_list_changes_keep_generated_boxes_and_match_a_full_rebuild()
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"starling-inc-{Guid.NewGuid():N}.html");
+        File.WriteAllText(fixture,
+            "<!doctype html><html><head><style>" +
+            "#box::before { content: 'B'; color: rgb(200,0,0) } #box::after { content: 'A'; color: rgb(0,0,200) }" +
+            "li::before { content: '<' } li::after { content: '>' }" +
+            "</style></head><body><div id=box><p>one</p></div><ul><li id=item>x</li></ul></body></html>");
+        try
+        {
+            var engine = new StarlingEngine();
+            var result = await engine.LayoutPageAsync(
+                "file://" + fixture.Replace('\\', '/'), Options, CancellationToken.None);
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            var page = engine.RelayoutPage(result.Value, Options);
+
+            foreach (var id in new[] { "box", "item" })
+            {
+                var parent = page.Document.GetElementById(id)!;
+                var appended = page.Document.CreateElement("span");
+                appended.TextContent = "end";
+                parent.AppendChild(appended);
+                page = RelayoutAndCompare(engine, page);
+
+                var first = page.Document.CreateElement("span");
+                first.TextContent = "start";
+                parent.InsertBefore(first, parent.FirstChild);
+                page = RelayoutAndCompare(engine, page);
+
+                parent.RemoveChild(first);
+                page = RelayoutAndCompare(engine, page);
+            }
+        }
+        finally
+        {
+            if (File.Exists(fixture))
+            {
+                File.Delete(fixture);
+            }
+        }
+    }
+
+    private static LaidOutPage RelayoutAndCompare(StarlingEngine engine, LaidOutPage page)
+    {
+        var incremental = engine.RelayoutPage(page, Options);
+        var size = new Starling.Layout.Size(800, 600);
+        var painter = new Painter();
+        var (referenceRoot, _) = painter.LayoutDocumentWithStyle(incremental.Document, size, defaultFontSize: 16f);
+
+        LayoutVerifier.FindFirstDivergence(incremental.Root, referenceRoot).Should().BeNull();
+        using var painted = painter.PaintLaidOut(incremental.Root, size, scrollState: null);
+        using var reference = painter.PaintLaidOut(referenceRoot, size, scrollState: null);
+        var differing = 0;
+        for (var y = 0; y < reference.Height; y++)
+        {
+            for (var x = 0; x < reference.Width; x++)
+            {
+                if (painted.GetPixel(x, y) != reference.GetPixel(x, y))
+                {
+                    differing++;
+                }
+            }
+        }
+
+        differing.Should().Be(0, "the retained tree paints like a full rebuild");
+        return incremental;
+    }
+
+    [TestMethod]
     public async Task Incremental_relayout_reuses_the_pages_style_engine()
     {
         var fixture = Path.Combine(Path.GetTempPath(), $"starling-inc-{Guid.NewGuid():N}.html");
