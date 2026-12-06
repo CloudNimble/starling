@@ -569,6 +569,7 @@ public sealed class FetchAlgorithmTests
         UnsafeRequest = true,
         Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
         Csp = csp,
+        LocalFiles = new LocalFileGuard(LocalFileReads.None.Instance, static _ => { }),
     };
 
     private static CspList NoPolicy(string origin)

@@ -109,15 +109,6 @@ public static class FetchBinding
             return promise;
         }
 
-        // Fetch §4.3 leaves file: to the implementation. Every page's origin is
-        // either another scheme's or opaque, so no file: response could pass
-        // CORS: it is a network error without touching the file system.
-        if (request.ParsedUrl.IsFile)
-        {
-            StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch."));
-            return promise;
-        }
-
         BlobUrlEntry? blobEntry = null;
         if (request.ParsedUrl.IsBlob && (blobEntry = FileApiBinding.ResolveSameOrigin(realm, request.ParsedUrl)) is null)
         {
@@ -148,6 +139,7 @@ public static class FetchBinding
             UnsafeRequest = true,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, document),
+            LocalFiles = EnvironmentLocalFiles.Of(realm, document),
         };
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));

@@ -193,6 +193,12 @@ public sealed partial class StarlingHttpClient
                     return Blocked(Csp.CspList.BlockedMessage);
                 }
 
+                // Only the first URL can be a file: a redirect to one is refused.
+                if (Current.IsFile && request.Mode != RequestMode.Navigate)
+                {
+                    return await FileResponseAsync(ct).ConfigureAwait(false);
+                }
+
                 if (MainFetchRefusal() is { } refusal)
                 {
                     return Blocked(refusal);
@@ -608,6 +614,32 @@ public sealed partial class StarlingHttpClient
                 return Blocked("The response does not match the request's integrity metadata.");
             }
 
+            return Result<NetworkResponse, FetchFailure>.Ok(
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
+        }
+
+        // [Fetch] scheme fetch leaves file: to the implementation. A read the guard
+        // allows is a basic response.
+        private async Task<Result<NetworkResponse, FetchFailure>> FileResponseAsync(CancellationToken ct)
+        {
+            var file = await request.LocalFiles.ReadAsync(Current, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
+            if (file.IsErr)
+            {
+                return Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.LocalFile, "The local file could not be read."));
+            }
+
+            if (request.Integrity.Length > 0 && !Integrity.Matches(file.Value, request.Integrity))
+            {
+                return Blocked("The response does not match the request's integrity metadata.");
+            }
+
+            var headers = new HttpHeaders();
+            if (LocalFileGuard.ContentTypeOf(Current) is { } contentType)
+            {
+                headers.Set("Content-Type", contentType);
+            }
+
+            Stream? body = _method == "HEAD" ? null : new MemoryStream(file.Value, writable: false);
             return Result<NetworkResponse, FetchFailure>.Ok(
                 new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
         }

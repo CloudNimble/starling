@@ -62,17 +62,20 @@ public static class WorkerScriptFetch
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Fetch <paramref name="url"/> for a client whose URL is
-    /// <paramref name="clientUrl"/> and whose policies are <paramref name="csp"/>. For a <c>blob:</c> URL,
+    /// <paramref name="clientUrl"/>, whose policies are <paramref name="csp"/> and whose local file
+    /// reads <paramref name="localFiles"/> decides. For a <c>blob:</c> URL,
     /// <paramref name="blob"/> is the entry it resolved to when it was
     /// parsed, or null when it resolved to none. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, CspList csp, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, CspList csp,
+        LocalFileGuard localFiles, WorkerScriptKind kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(clientUrl);
         ArgumentNullException.ThrowIfNull(clientOrigin);
+        ArgumentNullException.ThrowIfNull(localFiles);
         if (kind == WorkerScriptKind.Unknown)
         {
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -100,10 +103,13 @@ public static class WorkerScriptFetch
         }
 
         // A worker script fetch is same-origin or CORS, and no client origin
-        // matches a file: response, so it fails without touching the file system.
+        // matches a file: response, so only the guard's directory grant reads one.
         if (url.IsFile)
         {
-            return Fail($"{url} is a local file, which no client may fetch as a worker script");
+            var file = await localFiles.ReadAsync(url, MaxScriptBytes, ct).ConfigureAwait(false);
+            return file.IsErr
+                ? Fail($"{url} could not be read as a worker script")
+                : Checked(url, LocalFileGuard.ContentTypeOf(url), file.Value, kind, null);
         }
 
         if (!url.IsHttp && !url.IsHttps)

@@ -580,7 +580,7 @@ public sealed class PageDriverTests
         picture.Rgba.Should().HaveCount(1280 * 704 * 4);
     }
 
-    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance);
+    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
 
     private string Page(string name, string html)
     {

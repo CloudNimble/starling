@@ -145,7 +145,7 @@ public sealed class WindowSurfaceTests
         var doc = HtmlParser.Parse("<!doctype html><html><head><title>surface</title></head><body></body></html>");
         using var http = new StarlingHttpClient();
         var options = new ScriptSessionOptions(doc, UrlParser.Parse(url).Value,
-            (_, _, _, _, _) => Task.FromResult<ScriptSource?>(null), http, null, NullLoggerFactory.Instance)
+            (_, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null), http, null, NullLoggerFactory.Instance)
         {
             CanvasHost = null,
             WindowState = WindowState.Create(url),

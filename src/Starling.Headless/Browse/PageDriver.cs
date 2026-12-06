@@ -5,6 +5,7 @@ using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Engine;
+using Starling.Net;
 
 namespace Starling.Headless.Browse;
 
@@ -34,17 +35,19 @@ internal sealed class PageDriver : IDisposable
     private PageScripting? _clockOwner;
 
     private PageFrame _frame = PageFrame.Unscaled(new ViewportSize(1280, 800));
-    private RenderOptions _options = new(new ViewportSize(1280, 800), 16f);
+    private RenderOptions _options;
     private OpenPage? _open;
 
     // Click activation reports the link or form submission it starts here, and the driver loads it after dispatch.
     private Document? _activationDocument;
     private Navigation? _pendingNavigation;
 
-    public PageDriver(ILoggerFactory loggerFactory)
+    public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        ArgumentNullException.ThrowIfNull(localFiles);
         _session = new BrowserSession(loggerFactory);
+        _options = new RenderOptions(new ViewportSize(1280, 800), 16f) { LocalFiles = localFiles };
     }
 
     public Task<DriveResult> OpenAsync(string url, CancellationToken ct)

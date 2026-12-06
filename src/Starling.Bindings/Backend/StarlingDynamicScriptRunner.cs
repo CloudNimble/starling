@@ -36,6 +36,7 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly StarlingUrl _baseUrl;
     private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<Net.Csp.CspList> _documentCsp;
+    private readonly Func<Net.LocalFileGuard> _localFiles;
     private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
 
     private readonly Queue<Element> _pending = new();
@@ -44,6 +45,7 @@ internal sealed class StarlingDynamicScriptRunner
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
         ScriptFetcherDelegate fetch,
         Func<Net.Csp.CspList> documentCsp,
+        Func<Net.LocalFileGuard> localFiles,
         Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -53,6 +55,7 @@ internal sealed class StarlingDynamicScriptRunner
         _baseUrl = baseUrl;
         _fetch = fetch;
         _documentCsp = documentCsp;
+        _localFiles = localFiles;
         _runModule = runModule;
     }
 
@@ -136,7 +139,7 @@ internal sealed class StarlingDynamicScriptRunner
         ScriptSource? source;
         try
         {
-            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), Metadata(script), CspFor(script), ct).ConfigureAwait(false);
+            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), Metadata(script), CspFor(script), _localFiles(), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -239,7 +242,7 @@ internal sealed class StarlingDynamicScriptRunner
         ScriptSource? source;
         try
         {
-            source = await _fetch(absolute, cors, Metadata(script), CspFor(script), ct).ConfigureAwait(false);
+            source = await _fetch(absolute, cors, Metadata(script), CspFor(script), _localFiles(), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

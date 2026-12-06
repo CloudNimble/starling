@@ -28,6 +28,7 @@ internal sealed class StarlingModuleHost : IModuleHost
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
     private readonly Func<CspList> _policies;
+    private readonly Func<LocalFileGuard> _localFiles;
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
@@ -39,12 +40,14 @@ internal sealed class StarlingModuleHost : IModuleHost
         StarlingUrl documentUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
         StarlingHttpClient http,
-        Func<CspList> policies)
+        Func<CspList> policies,
+        Func<LocalFileGuard> localFiles)
     {
         _documentUrl = documentUrl;
         _fetch = fetch;
         _http = http;
         _policies = policies;
+        _localFiles = localFiles;
     }
 
     /// <summary>Register an inline module body, returning its synthetic key.</summary>
@@ -137,6 +140,12 @@ internal sealed class StarlingModuleHost : IModuleHost
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
+        }
+
+        if (url.IsFile)
+        {
+            var file = await _localFiles().ReadAsync(url, GuardedFetch.MaxResponseBytes, cancellationToken).ConfigureAwait(false);
+            return file.IsOk ? file.Value : null;
         }
 
         if (url.IsHttp || url.IsHttps || url.IsBlob)

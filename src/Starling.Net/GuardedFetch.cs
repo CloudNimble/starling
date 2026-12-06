@@ -10,10 +10,11 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Net;
 
 /// <summary>The document a resource is fetched for.</summary>
-/// <param name="Url">The document's URL. Only a <c>file:</c> document reads <c>file:</c> URLs.</param>
+/// <param name="Url">The document's URL.</param>
 /// <param name="Origin">The document's one origin record, so an opaque origin matches only itself.</param>
 /// <param name="Csp">The document's CSP list, which every fetch checks.</param>
-public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp);
+/// <param name="LocalFiles">Decides, and logs when it refuses, every read of a <c>file:</c> URL for the document.</param>
+public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles);
 
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="GuardedFetch.MaxResponseBytes"/> long.</param>
@@ -35,21 +36,12 @@ public sealed record DocumentBody(
 /// The one fetch path for what a document loads: its style sheets, scripts,
 /// fonts, images and frame documents. Redirects follow the Fetch Standard's
 /// per-hop rules, responses are capped at <see cref="MaxResponseBytes"/>,
-/// the request timeout bounds the body, and only a <c>file:</c> document
-/// reads <c>file:</c> URLs.
+/// the request timeout bounds the body, and the client's
+/// <see cref="LocalFileGuard"/> decides every <c>file:</c> read.
 /// </summary>
 public static class GuardedFetch
 {
     public const int MaxResponseBytes = 64 * 1024 * 1024;
-
-    /// <summary>Fetch §4.3 leaves <c>file:</c> to the implementation: only a
-    /// document loaded from a file reads files.</summary>
-    public static bool MayRead(StarlingUrl documentUrl, StarlingUrl url)
-    {
-        ArgumentNullException.ThrowIfNull(documentUrl);
-        ArgumentNullException.ThrowIfNull(url);
-        return !url.IsFile || documentUrl.IsFile;
-    }
 
     /// <summary>Fetches a subresource of <paramref name="client"/>'s document.</summary>
     /// <param name="http">Supplies the client for an HTTP(S) or <c>blob:</c> URL. Not called otherwise.</param>
@@ -82,17 +74,16 @@ public static class GuardedFetch
 
         if (url.IsFile)
         {
-            // A file: document has an opaque origin, so a CORS request for a file
-            // never passes. It fails before the file system is touched.
-            if (MayRead(client.Url, url) && mode != CorsSettings.NoCors)
-            {
-                return Result<SubresourceBody, string>.Err("A CORS request for a local file always fails.");
-            }
-
-            var file = await ReadFileAsync(url, client.Url, MaxResponseBytes, ct).ConfigureAwait(false);
+            // A file: document has an opaque origin, so a CORS request reads a file
+            // only under a directory grant. That response counts as same-origin,
+            // which is what lets script read the style sheet or image it gives.
+            var cors = mode != CorsSettings.NoCors;
+            var file = cors
+                ? await client.LocalFiles.ReadAsync(url, MaxResponseBytes, ct).ConfigureAwait(false)
+                : await client.LocalFiles.EmbedAsync(url, MaxResponseBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Result<SubresourceBody, string>.Err(file.Error)
-                : Result<SubresourceBody, string>.Ok(new SubresourceBody(file.Value, null, false, url));
+                : Result<SubresourceBody, string>.Ok(new SubresourceBody(file.Value, null, cors, url));
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -139,7 +130,7 @@ public static class GuardedFetch
                 return Result<DocumentBody, string>.Err(CspList.BlockedMessage);
             }
 
-            var file = await ReadFileAsync(url, client.Url, MaxResponseBytes, ct).ConfigureAwait(false);
+            var file = await client.LocalFiles.EmbedAsync(url, MaxResponseBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Result<DocumentBody, string>.Err(file.Error)
                 : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, TypeFromExtension(url.ToFileSystemPath()), [], url, []));
@@ -169,25 +160,10 @@ public static class GuardedFetch
             CspList.PoliciesOf(headers)));
     }
 
-    /// <summary>Reads the regular file at <paramref name="url"/> for a document at
-    /// <paramref name="documentUrl"/>. Refuses a page that is not a file.</summary>
-    /// <param name="url">A <c>file:</c> URL.</param>
-    /// <param name="documentUrl">The URL of the document that reads the file.</param>
-    /// <param name="maxBytes">The largest file to read.</param>
-    /// <param name="ct">Cancels the read, which then throws <see cref="OperationCanceledException"/>.</param>
-    public static Task<Result<byte[], string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, int maxBytes, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(documentUrl);
-        return url.IsFile && MayRead(documentUrl, url)
-            ? ReadRegularFileAsync(url.ToFileSystemPath(), maxBytes, ct)
-            : Task.FromResult(Result<byte[], string>.Err("A page that is not a local file cannot read local files."));
-    }
-
     /// <summary>Reads the regular file at <paramref name="path"/>, following links.
     /// Refuses a directory, device, pipe or socket without reading from it, and a
-    /// file longer than <paramref name="maxBytes"/>. The caller has already
-    /// decided that the reader may read local files.</summary>
+    /// file longer than <paramref name="maxBytes"/>. A page's reads come through
+    /// <see cref="LocalFileGuard"/>; only a file the host chose is read directly.</summary>
     /// <param name="path">The file's path.</param>
     /// <param name="maxBytes">The largest file to read.</param>
     /// <param name="ct">Cancels the read, which then throws <see cref="OperationCanceledException"/>.</param>
@@ -269,6 +245,7 @@ public static class GuardedFetch
             UnsafeRequest = false,
             Metadata = metadata,
             Csp = client.Csp,
+            LocalFiles = client.LocalFiles,
         };
     }
 

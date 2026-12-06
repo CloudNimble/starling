@@ -67,7 +67,8 @@ public static partial class IFrameBinding
     // [Fetch] the request takes a copy of the container's policies when it starts.
     private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame) =>
         ParseUrl(parent.DocumentUrl) is { } documentUrl
-            ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot())
+            ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
+                EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")))
             : null;
 
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
@@ -100,7 +101,7 @@ public static partial class IFrameBinding
         var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
         var metadata = new Net.Csp.RequestMetadata(
             Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
-        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot());
+        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document));
         var fetched = GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
             target, client, CorsSettings.NoCors, "*/*", metadata, ct).GetAwaiter().GetResult();
@@ -109,7 +110,9 @@ public static partial class IFrameBinding
 
     private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;
 
-    // The one rule of GuardedFetch. A URL that does not parse is not a file.
-    private static bool MayRead(string documentUrl, string url) =>
-        ParseUrl(url) is not { IsFile: true } target || (ParseUrl(documentUrl) is { } document && GuardedFetch.MayRead(document, target));
+    // Whether the document of element may embed url, which the local file guard
+    // decides and logs. A URL that does not parse is not a file.
+    private static bool MayEmbed(JsRealm realm, Element element, string url) =>
+        ParseUrl(url) is not { IsFile: true } target
+        || EnvironmentLocalFiles.Of(realm, element.OwnerDocument ?? throw new InvalidOperationException("The element has no document.")).MayEmbed(target);
 }
