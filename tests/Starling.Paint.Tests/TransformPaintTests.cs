@@ -279,6 +279,112 @@ public sealed class TransformPaintTests
         (lightest - darkest).Should().BeGreaterThan(120, "magnified rows keep their contrast");
     }
 
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Cube_faces_paint_nearest_last_whatever_their_tree_order()
+    {
+        // A 100px cube turned 30deg under 400px perspective. The front face
+        // covers x 78..172 and the left face x 35..78; the back face behind
+        // them spans x 35..116 and the right face x 116..172. The faces come
+        // in tree order left, front, right, back.
+        using var bmp = Render(
+            "<div style=\"position:relative;width:200px;height:200px;perspective:400px\">" +
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;transform:rotateY(30deg)\">" +
+            Face("#ff0", "rotateY(-90deg) translateZ(50px)") +
+            Face("#00f", "translateZ(50px)") +
+            Face("#0f0", "rotateY(90deg) translateZ(50px)") +
+            Face("#f00", "rotateY(180deg) translateZ(50px)") +
+            "</div></div>");
+
+        Colour(bmp.GetPixel(100, 100)).Should().Be("blue", "the front face is in front of the back face");
+        Colour(bmp.GetPixel(150, 100)).Should().Be("blue", "the front face is in front of the right face");
+        Colour(bmp.GetPixel(55, 100)).Should().Be("yellow", "the left face is in front of the back face");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Intersecting_planes_split_where_they_cross()
+    {
+        // Two squares turned 45deg in opposite directions cross along the
+        // vertical centre line. Each is nearer the viewer on one side.
+        using var bmp = Render(CrossingPlanes(string.Empty));
+
+        Colour(bmp.GetPixel(80, 100)).Should().Be("red", "the red plane is nearer left of the crossing");
+        Colour(bmp.GetPixel(120, 100)).Should().Be("blue", "the blue plane is nearer right of the crossing");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
+    [DataRow("overflow:hidden")]
+    [DataRow("isolation:isolate")]
+    [DataRow("filter:saturate(1)")]
+    [DataRow("clip-path:inset(0)")]
+    [DataRow("contain:paint")]
+    [DataRow("mix-blend-mode:multiply")]
+    public void Grouping_property_flattens_a_preserve_3d_box(string grouping)
+    {
+        using var bmp = Render(CrossingPlanes(grouping));
+
+        Colour(bmp.GetPixel(80, 100)).Should().Be("blue", "a flattened box paints its children in tree order");
+        Colour(bmp.GetPixel(120, 100)).Should().Be("blue", "a flattened box paints its children in tree order");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
+    [DataRow("rotateY(0deg)", "blue")]
+    [DataRow("rotateY(180deg)", "red")]
+    [DataRow("rotateY(160deg)", "red")]
+    public void Card_flip_shows_the_face_turned_to_the_viewer(string turn, string colour)
+    {
+        // Each face hides its back face; the back face starts turned away.
+        using var bmp = Render(
+            "<div style=\"position:relative;width:200px;height:200px;perspective:600px\">" +
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;transform:" + turn + "\">" +
+            "<div style=\"position:absolute;inset:0;background:#00f;backface-visibility:hidden\"></div>" +
+            "<div style=\"position:absolute;inset:0;background:#f00;backface-visibility:hidden;transform:rotateY(180deg)\"></div>" +
+            "</div></div>");
+
+        Colour(bmp.GetPixel(100, 100)).Should().Be(colour);
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Preserve_3d_without_depth_paints_like_flat()
+    {
+        // Every box in the context lies in one plane, so paint order alone
+        // decides, exactly as for transform-style: flat.
+        const string Page =
+            "<div style=\"position:relative;width:180px;height:180px;margin:10px;background:#eee;z-index:0;transform-style:{0}\">" +
+            "<div style=\"position:absolute;left:20px;top:20px;width:60px;height:60px;background:#00f;z-index:-1;transform:rotate(10deg)\"></div>" +
+            "<div style=\"width:90px;height:40px;background:#0f0;translate:0.5px 30.25px\">text</div>" +
+            "<div style=\"position:relative;left:40px;width:60px;height:60px;background:#f00\"></div>" +
+            "</div>";
+
+        using var preserved = Render(string.Format(Page, "preserve-3d"));
+        using var flat = Render(string.Format(Page, "flat"));
+
+        BitmapPixels.PixelsEqual(preserved, flat).Should().BeTrue();
+    }
+
+    private static string Face(string colour, string transform)
+        => "<div style=\"position:absolute;inset:0;background:" + colour + ";transform:" + transform + "\"></div>";
+
+    private static string CrossingPlanes(string rootStyle)
+        => "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;" + rootStyle + "\">" +
+           Face("#f00", "rotateY(45deg)") +
+           Face("#00f", "rotateY(-45deg)") +
+           "</div>";
+
+    private static string Colour((byte R, byte G, byte B, byte A) p) => (p.R > 180, p.G > 180, p.B > 180) switch
+    {
+        (true, false, false) => "red",
+        (false, true, false) => "green",
+        (false, false, true) => "blue",
+        (true, true, false) => "yellow",
+        (true, true, true) => "white",
+        _ => $"rgb({p.R},{p.G},{p.B})",
+    };
+
     private static RenderedBitmap Render(string body)
     {
         var document = HtmlParser.Parse("<body style=\"margin:0\">" + body + "</body>");
