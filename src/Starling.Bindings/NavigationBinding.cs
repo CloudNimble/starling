@@ -817,8 +817,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     /// <summary>HTML "shared declarative refresh steps" for the first <c>&lt;meta http-equiv=refresh&gt;</c> of a
     /// document that has completely loaded. The navigation replaces the current entry once the delay passes on
-    /// the page's timer clock.</summary>
-    public void StartDeclarativeRefresh()
+    /// the page's timer clock. <paramref name="delayMs"/> overrides the delay for a document whose refresh started
+    /// waiting before this realm existed; null takes the meta element's.</summary>
+    public void StartDeclarativeRefresh(long? delayMs)
     {
         if (DeclarativeRefresh.Of(Document) is not { } refresh)
         {
@@ -831,14 +832,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
-        var delayMs = refresh.Seconds >= int.MaxValue / 1000 ? int.MaxValue : (int)refresh.Seconds * 1000;
+        var wait = delayMs ?? (refresh.Seconds >= int.MaxValue / 1000 ? int.MaxValue : refresh.Seconds * 1000);
+        var timeout = (int)Math.Min(wait, int.MaxValue);
         TimersBinding.TrySetTimeout(Realm, () =>
         {
             if (Navigation.IsFullyActive)
             {
                 Run(() => Navigate(url, Initiator(null, UserInvolvement.None), NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
             }
-        }, delayMs);
+        }, timeout);
     }
 
     /// <summary>A browser-UI navigation that only changes the fragment. Returns false for any other URL.</summary>
@@ -1101,6 +1103,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var oldUrl = History.Reload();
         History.Commit(url, new SerializedValue.Null(), state, handling == NavigationType.Replace);
         UpdateEntriesForSameDocument(from, handling);
+        if (WindowBinding.LayoutHostForRealm(Realm) is { } layout)
+        {
+            NavigationTargets.ScrollToFragment(Document, url, layout);
+        }
+        else
+        {
+            Document.TargetElement = NavigationTargets.SelectIndicatedPart(Document, url) is IndicatedPart.Target { Element: var target } ? target : null;
+        }
+
         HistoryBindings.FirePopState(Realm, History);
         FireHashChangeIfNeeded(oldUrl, url);
     }
@@ -1122,6 +1133,10 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             return;
         }
+
+        Document.TargetElement = NavigationTargets.SelectIndicatedPart(Document, History.Reload()) is IndicatedPart.Target { Element: var indicated }
+            ? indicated
+            : null;
 
         UpdateEntriesForSameDocument(from, NavigationType.Traverse);
         HistoryBindings.FirePopState(Realm, History);
@@ -1354,12 +1369,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
-        if (NavigationTargets.IndicatedPart(Document, History.Reload()) is { } target)
+        // The target element follows the indicated part; without an element the document scrolls to its top.
+        if (NavigationTargets.SelectIndicatedPart(Document, History.Reload()) is IndicatedPart.Target { Element: var target })
         {
+            Document.TargetElement = target;
             NodeBindings.ScrollIntoView(Realm, target, []);
         }
         else
         {
+            Document.TargetElement = null;
             WindowBinding.LayoutHostForRealm(Realm)?.SetRootScrollOffset(0, 0);
         }
     }

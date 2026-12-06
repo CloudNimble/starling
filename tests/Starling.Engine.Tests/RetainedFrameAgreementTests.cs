@@ -51,20 +51,27 @@ public sealed class RetainedFrameAgreementTests
         """;
 
     [TestMethod]
-    [DataRow(1)]
-    [DataRow(2)]
-    [DataRow(3)]
-    [DataRow(4)]
-    public void Frames_from_retained_styles_match_a_layout_from_scratch(int seed)
+    [DataRow(1, "")]
+    [DataRow(2, "")]
+    [DataRow(3, "")]
+    [DataRow(4, "")]
+    [DataRow(1, "dialog")]
+    [DataRow(2, "dialog")]
+    [DataRow(3, "dialog")]
+    [DataRow(4, "dialog")]
+    public void Frames_from_retained_styles_match_a_layout_from_scratch(int seed, string container)
     {
         var random = new Random(seed);
-        var html = new StringBuilder("<!doctype html><html><head></head><body><ul>");
+        var html = new StringBuilder("<!doctype html><html><head></head><body><div id=outer><p>behind</p>")
+            .Append(container.Length > 0 ? $"<{container} id=top>" : "").Append("<ul>");
         for (var i = 0; i < 24; i++)
         {
             html.Append("<li>item ").Append(i).Append(" <span>s</span></li>");
         }
 
-        var document = HtmlParser.Parse(html.Append("</ul><p>tail <input size=4> <svg width=20 height=20><g fill='rgb(255, 0, 0)'><rect width=20 height=20 /></g></svg></p></body></html>").ToString());
+        var document = HtmlParser.Parse(html.Append("</ul><p>tail <input size=4> <svg width=20 height=20><g fill='rgb(255, 0, 0)'><rect width=20 height=20 /></g></svg></p>")
+            .Append(container.Length > 0 ? $"</{container}>" : "").Append("</div></body></html>").ToString());
+        ShowModal(document);
         var sheet = CssParser.ParseStyleSheet(Css);
         var style = NewStyle(sheet, new SelectorMatchContext());
         var session = new LayoutSession(style);
@@ -79,6 +86,7 @@ public sealed class RetainedFrameAgreementTests
             var root = session.LayoutFrame(document, viewport, measurer, nowMs: null);
 
             var copy = HtmlParser.Parse("<!doctype html>" + HtmlSerializer.SerializeNode(document.DocumentElement!));
+            ShowModal(copy);
             var reference = new LayoutEngine(NewStyle(sheet, Mapped(style.InteractionContext!, document, copy)), measurer)
                 .LayoutDocument(copy, viewport);
             LayoutVerifier.FindFirstDivergence(root, reference).Should().BeNull($"after {change}");
@@ -88,6 +96,15 @@ public sealed class RetainedFrameAgreementTests
         }
 
         session.FrameRestyles.Should().BeGreaterThan(Rounds / 2);
+    }
+
+    private static void ShowModal(Document document)
+    {
+        if (document.GetElementById("top") is { } top)
+        {
+            top.RemoveAttribute("open");
+            HtmlDialog.ShowModal(top);
+        }
     }
 
     private static StyleEngine NewStyle(StyleSheet sheet, SelectorMatchContext interaction)
@@ -104,8 +121,13 @@ public sealed class RetainedFrameAgreementTests
         var items = list.ChildNodes.OfType<Element>().ToList();
         var item = items[random.Next(items.Count)];
         var index = items.IndexOf(item);
-        switch (random.Next(10))
+        switch (random.Next(11))
         {
+            case 10:
+                var outer = document.GetElementById("outer")!;
+                var outerClass = Classes[random.Next(Classes.Length)];
+                outer.SetAttribute("class", outer.GetAttribute("class") == outerClass ? "" : outerClass);
+                return $"class of the outer div to '{outerClass}'";
             case 0:
             case 1:
                 style.InteractionContext = new SelectorMatchContext { HoveredElement = random.Next(4) == 0 ? null : item };

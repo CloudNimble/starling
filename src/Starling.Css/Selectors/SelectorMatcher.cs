@@ -464,9 +464,9 @@ public static class SelectorMatcher
             "focus" => FocusOf(context, element, out _) is { } focused && HasFocus(element, focused),
             "focus-visible" => FocusOf(context, element, out var visible) == element && visible,
             "focus-within" => FocusOf(context, element, out _) is { } focusedWithin && IsFlatInclusiveAncestor(element, focusedWithin),
-            "target" => context.TargetElement == element,
-            "target-within" => context.TargetElement is not null &&
-                (context.TargetElement == element || HasAncestor(context.TargetElement, element)),
+            "target" => TargetOf(context, element) == element,
+            "target-within" => TargetOf(context, element) is { } target &&
+                (target == element || HasAncestor(target, element)),
             "checked" => element.LocalName switch
             {
                 "input" => HtmlFormControls.Checked(element),
@@ -1060,6 +1060,9 @@ public static class SelectorMatcher
         visible = document?.FocusVisible ?? false;
         return document?.FocusedElement;
     }
+
+    private static Element? TargetOf(SelectorMatchContext context, Element element)
+        => context.TargetElement ?? element.OwnerDocument?.TargetElement;
 
     // [HTML] an element has the focus when it is focused, or when it is a host whose shadow tree holds the focused
     // element, at any depth of nested shadow trees.

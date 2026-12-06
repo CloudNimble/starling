@@ -370,6 +370,52 @@ public sealed class DynamicImageLoadTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes", "2.5.7")]
+    public async Task A_lazy_image_of_a_live_page_without_script_loads_when_it_nears_the_viewport()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/near.svg", 10, 10, "red");
+        server.Svg("/far.svg", 10, 10, "blue");
+        server.Page("/page", """
+            <style>body{margin:0}</style>
+            <img id=near loading=lazy src="/near.svg">
+            <div style="height:5000px"></div>
+            <img id=far loading=lazy src="/far.svg">
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        var nearAtLoad = server.Hits("/near.svg");
+        await session.AdvanceAsync();
+        await session.WaitForResourceFetchesAsync();
+
+        nearAtLoad.Should().Be(1, "a lazy image near the viewport holds the load event");
+        server.Hits("/far.svg").Should().Be(0, "the image is far below the viewport");
+
+        await session.ScrollToAsync(0, 4500);
+        await session.AdvanceAsync();
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
+        server.Hits("/far.svg").Should().Be(1);
+        (await session.QueryAsync("#far")).Should().ContainSingle();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes", "2.5.7")]
+    public async Task A_one_shot_render_loads_every_lazy_image()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/far.svg", 10, 10, "blue");
+        server.Page("/page", """<div style="height:5000px"></div><img id=far loading=lazy src="/far.svg">""");
+        var engine = new StarlingEngine();
+
+        var page = await engine.LayoutPageAsync(server.Origin + "/page", new RenderOptions(new ViewportSize(100, 100), 16));
+        using var laidOut = page.Value;
+
+        server.Hits("/far.svg").Should().Be(1, "a one-shot render has no later frame to load it in");
+        laidOut.Scripting.Should().BeNull();
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/images.html#select-an-image-source", "4.8.4.3.5")]
     public async Task Picture_sources_are_selected_by_media_and_type_and_reselected_on_change()
     {

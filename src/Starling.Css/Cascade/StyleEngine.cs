@@ -150,6 +150,9 @@ public sealed class StyleEngine
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
         ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
         ElementStatePseudoClass.Focus => Dependencies.FocusChangeReach(),
+        ElementStatePseudoClass.Target => Dependencies.UsesPseudoClass("target-within")
+            ? StyleChangeReach.Document
+            : Dependencies.PseudoClassChangeReach("target"),
         _ => StyleChangeReach.Unknown,
     };
 

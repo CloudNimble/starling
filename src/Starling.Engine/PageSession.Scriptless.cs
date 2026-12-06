@@ -4,32 +4,26 @@ using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
-// A document with no script, event handler attribute, frame or javascript: URL loads without a script session. Its
-// links, forms, fragment navigations and meta refresh run here, with the steps of HTML "navigate" that script cannot
-// observe: no navigate, popstate or hashchange event can have a listener.
+// A document with no script, event handler attribute or frame loads without a script realm. Until it has one, its
+// links and forms run here, with the steps of HTML "navigate" that script cannot observe: no navigate, popstate or
+// hashchange event can have a listener. A javascript: URL starts the realm, which then follows every link and form.
 public sealed partial class PageSession
 {
-    // The meta refresh of the page on screen, due at DueMs on the frame clock.
-    private ScheduledRefresh? _refresh;
-
-    private sealed record ScheduledRefresh(long DueMs, DocumentNavigationRequest.Load Request);
-
     private void StartScriptlessNavigation()
     {
-        _refresh = null;
         var page = RequirePage();
-        if (page.Scripting is not null)
+        if (page.Scripting is not { HasRealm: false } scripting)
         {
             return;
         }
 
         var document = page.Document;
-        HtmlFocus.RunAutofocus(document);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
-            ReferenceEquals(_page?.Document, document) && FollowHyperlinkWithoutScript(anchor, href, userInvolved));
+            ReferenceEquals(_page?.Document, document)
+            && (scripting.FollowJavaScriptHyperlink(anchor, href, userInvolved) || FollowHyperlinkWithoutScript(anchor, href, userInvolved)));
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
-            ReferenceEquals(_page?.Document, document) && SubmitFormWithoutScript(form, submitter, userInvolved));
-        ScheduleRefresh(page);
+            ReferenceEquals(_page?.Document, document)
+            && (scripting.SubmitToJavaScriptUrl(form, submitter, userInvolved) || SubmitFormWithoutScript(form, submitter, userInvolved)));
     }
 
     // HTML "follow the hyperlink". Frames give a document a script session, so the only navigable a target can
@@ -76,7 +70,7 @@ public sealed partial class PageSession
     // HTML "navigate" for a navigation this document starts.
     private void NavigateWithoutScript(string url, Element source, bool userInvolved, FormPostBody? post)
     {
-        if (post is null && TryNavigateToFragmentWithoutScript(url))
+        if (post is null && RequirePage().Scripting!.TryNavigateToFragment(url))
         {
             return;
         }
@@ -94,58 +88,8 @@ public sealed partial class PageSession
         };
     }
 
-    // HTML "navigate to a fragment": a new or replaced entry for the same document, and a scroll to the indicated
-    // part, or to the top when nothing is indicated.
-    private bool TryNavigateToFragmentWithoutScript(string url)
-    {
-        if (_page is not { Scripting: null } page || Url.UrlParser.Parse(url) is not { IsOk: true } parsed
-            || !NavigationTargets.IsFragmentNavigation(url, _history.Reload()))
-        {
-            return false;
-        }
-
-        url = parsed.Value.ToString();
-        _history.Commit(url, new SerializedValue.Null(), _history.CurrentEntry.NavigationState, replace: url == _history.Reload());
-        var host = new BoxLayoutHost(page.Root, page.Style, page.Document, relayout: null, page.ScrollState);
-        if (NavigationTargets.IndicatedPart(page.Document, url) is { } target)
-        {
-            ElementScrolling.IntoView(host, target, ScrollAlign.Start, ScrollAlign.Nearest);
-        }
-        else
-        {
-            host.SetRootScrollOffset(0, 0);
-        }
-
-        return true;
-    }
-
     // HTML "navigate": a navigation from or to about:blank replaces the entry, as does one to the current URL.
     private bool MustReplace(string url) =>
         url == _history.Reload() || url.StartsWith("about:blank", StringComparison.Ordinal)
             || _history.Reload().StartsWith("about:blank", StringComparison.Ordinal);
-
-    // HTML "shared declarative refresh steps": the refresh replaces the entry once its delay has passed on the frame
-    // clock, which starts when the document is shown.
-    private void ScheduleRefresh(LaidOutPage page)
-    {
-        if (DeclarativeRefresh.Of(page.Document) is not { } refresh || refresh.Seconds > long.MaxValue / 1000
-            || (refresh.Url is null ? _history.Reload() : page.Document.ResolveUrl(refresh.Url)?.ToString()) is not { } url
-            || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        var request = new DocumentNavigationRequest.Load(url, Replace: true) { Initiator = page.InitiatorFor(null) with { UserActivation = false } };
-        _refresh = new ScheduledRefresh(refresh.Seconds * 1000, request);
-        RunDueRefresh();
-    }
-
-    private void RunDueRefresh()
-    {
-        if (_refresh is { } refresh && _frameTimeMs >= refresh.DueMs)
-        {
-            _refresh = null;
-            _scriptNavigation = refresh.Request;
-        }
-    }
 }
