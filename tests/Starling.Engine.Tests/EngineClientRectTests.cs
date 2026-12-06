@@ -499,6 +499,74 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-wrap-property", "5.2")]
+    public async Task Wrap_reverse_stacks_lines_from_the_cross_end_and_swaps_cross_alignment()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .f{display:flex;flex-wrap:wrap-reverse;align-content:flex-start;align-items:flex-start} .f>div{flex:none}</style>
+            <div id=row class=f style="width:300px;height:200px">
+              <div id=a style="width:100px;height:30px"></div><div id=b style="width:100px;height:50px;align-self:flex-end"></div>
+              <div id=c style="width:100px;height:30px;margin-top:auto"></div><div id=d style="width:100px;height:50px;margin-bottom:5px"></div>
+            </div>
+            <div id=col class=f style="flex-direction:column;width:300px;height:100px">
+              <div id=e style="width:40px;height:50px"></div><div id=g style="width:50px;height:50px;align-self:flex-end"></div>
+              <div id=h style="width:50px;height:50px"></div>
+            </div>
+            <div id=sc class=f style="overflow:auto;width:100px;height:50px">
+              <div style="width:100px;height:40px"></div><div id=s2 style="width:100px;height:40px"></div>
+            </div>
+            <script>
+            function at(id, base) { var r = $(id).getBoundingClientRect(), o = $(base).getBoundingClientRect(); return id + '=' + (r.left - o.left) + ',' + (r.top - o.top); }
+            var sc = $('sc');
+            var range = sc.scrollHeight + ',' + sc.scrollTop;
+            sc.scrollTop = -1000;
+            document.title = [at('a', 'row'), at('b', 'row'), at('c', 'row'), at('d', 'row'),
+              at('e', 'col'), at('g', 'col'), at('h', 'col'), 'sc=' + range + ',' + sc.scrollTop + ',' + (Math.round($('s2').getBoundingClientRect().top - sc.getBoundingClientRect().top))].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        // Row: the first line sits at the bottom, 50px tall; flex-start is the
+        // line's bottom edge and flex-end its top, and margin-top:auto still
+        // pushes down. The second line stacks above it. Column: the first
+        // line is the rightmost 50px; flex-start is its right edge.
+        title.Should().Be("a=0,170 b=100,150 c=200,170 d=0,95"
+            + " e=260,0 g=250,50 h=200,0 sc=80,0,-30,0");
+    }
+
+    [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#baseline-participation", "8.3")]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#positional-values", "4.3")]
+    public async Task Wrap_reverse_keeps_baselines_shared_and_start_end_on_physical_sides()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:20px/20px sans-serif} .f{display:flex;flex-wrap:wrap-reverse;width:300px;height:100px} .f>div{flex:none;width:50px}</style>
+            <div id=base class=f style="align-items:baseline">
+              <div><span id=t1>x</span></div><div style="padding-top:20px"><span id=t2>x</span></div>
+            </div>
+            <div id=se class=f style="align-items:start;align-content:end">
+              <div id=s style="height:30px"></div><div id=e style="height:10px;align-self:end"></div>
+            </div>
+            <div id=sc class=f style="flex-direction:column;overflow:auto;width:50px;height:40px">
+              <div style="height:40px"></div><div id=c2 style="height:40px"></div>
+            </div>
+            <script>
+            function yOf(id, base) { return $(id).getBoundingClientRect().top - $(base).getBoundingClientRect().top; }
+            var sc = $('sc');
+            var range = sc.scrollWidth + ',' + sc.scrollLeft;
+            sc.scrollLeft = -1000;
+            document.title = ['t1=' + yOf('t1', 'base'), 't2=' + yOf('t2', 'base'), 's=' + yOf('s', 'se'), 'e=' + yOf('e', 'se'),
+              'sc=' + range + ',' + sc.scrollLeft + ',' + Math.round($('c2').getBoundingClientRect().left - sc.getBoundingClientRect().left)].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        // Baseline items stay on one baseline and sit flush with the line's
+        // bottom, its cross-start. start and end keep their physical sides:
+        // the single 100px line is the whole container, s is at its top and e
+        // at its bottom.
+        title.Should().Be("t1=78 t2=78 s=0 e=90 sc=100,0,-50,0");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollleft", "7")]
     public async Task Reverse_flex_scrollers_reach_start_side_overflow_with_negative_offsets()
