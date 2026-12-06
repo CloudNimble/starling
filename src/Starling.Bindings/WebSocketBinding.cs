@@ -91,27 +91,14 @@ public static class WebSocketBinding
     internal static PageNetwork Page(JsRealm realm) =>
         Pages.TryGetValue(realm, out var page) ? page : throw new InvalidOperationException("WebSocket is not installed in this realm.");
 
-    // A network thread cannot touch the session's task queue, so the task
-    // crosses through the thread-safe microtask queue and is queued as a task
-    // from the script thread. Order is kept because both queues are FIFO.
-    private static void PostTask(JsRealm realm, CancellationToken lifetime, Action task)
-    {
-        void Run()
+    private static void PostTask(JsRealm realm, CancellationToken lifetime, Action task) =>
+        WindowEventLoop.Post(realm, () =>
         {
             if (!lifetime.IsCancellationRequested)
             {
                 task();
             }
-        }
-
-        realm.Microtasks.Enqueue(() =>
-        {
-            if (!MessagingBinding.TryQueueTask(realm, Run))
-            {
-                Run();
-            }
         });
-    }
 
     internal static StarlingUrl? BaseUrl(JsRealm realm, Document document) =>
         UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } parsed ? parsed.Value : null;
