@@ -12,9 +12,9 @@ namespace Starling.Css.Properties;
 /// <summary>
 /// Checks a declared value against its property's grammar (CSS Syntax 3 §8.2,
 /// CSS Values 4 §2). The grammars come from the specifications through the
-/// generated <see cref="PropertyGrammars"/>. Colors, gradients, transform
-/// functions and basic shapes match only when the engine's own parser accepts
-/// them, and types the engine does not implement never match.
+/// generated <see cref="PropertyGrammars"/>. Colors, transform functions and
+/// basic shapes match only when the engine's own parser accepts them, and
+/// types the engine does not implement never match.
 /// </summary>
 internal static class PropertyGrammar
 {
@@ -380,7 +380,7 @@ internal static class PropertyGrammar
         "number", "integer", "length", "percentage", "angle", "time", "frequency", "resolution", "flex",
         "length-percentage", "angle-percentage", "time-percentage", "frequency-percentage", "dimension", "zero",
         "ident", "custom-ident", "dashed-ident", "string", "url",
-        "hex-color", "color", "image", "gradient", "transform-function", "basic-shape",
+        "hex-color", "color", "transform-function", "basic-shape",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private static bool MatchesNative(TypeNode type, CssComponentValue value) => type.Name switch
@@ -393,8 +393,6 @@ internal static class PropertyGrammar
         "url" => IsUrl(value),
         "hex-color" => value is CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } } && ColorParser.TryParseHex(hex, out _),
         "color" => IsColor(value),
-        "image" => IsImage(value),
-        "gradient" => IsGradient(value),
         "transform-function" => IsTransformFunction(value),
         "basic-shape" => IsBasicShape(value),
         _ => IsNumeric(type, value),
@@ -471,22 +469,6 @@ internal static class PropertyGrammar
         "scrollbar", "threeddarkshadow", "threedface", "threedhighlight", "threedlightshadow", "threedshadow", "window",
         "windowframe", "windowtext",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    private static bool IsImage(CssComponentValue value)
-    {
-        if (IsUrl(value) || IsGradient(value))
-        {
-            return true;
-        }
-
-        return value is CssFunction { Name: var name } function
-            && (name.Equals("image-set", StringComparison.OrdinalIgnoreCase) || name.Equals("-webkit-image-set", StringComparison.OrdinalIgnoreCase))
-            && WithoutWhitespace(function.Values).Count > 0;
-    }
-
-    private static bool IsGradient(CssComponentValue value)
-        => value is CssFunction function
-            && ParsesAs(function, static parsed => parsed is CssFunctionValue fn && CssGradientParser.TryParseFunction(fn, out _));
 
     private static bool IsTransformFunction(CssComponentValue value)
         => value is CssFunction function

@@ -181,7 +181,7 @@ public sealed class BackgroundLayerPaintTests
         var resolver = new Resolver(("one.png", image)) { DeviceScale = 2 };
 
         using var bmp = Render("""
-            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.jxl) type("image/x-unsupported") 2x) no-repeat"></div>
+            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.jxl) type('image/x-unsupported') 2x) no-repeat"></div>
             """, 40, 40, resolver);
 
         bmp.GetPixel(5, 5).Should().Be(Red);

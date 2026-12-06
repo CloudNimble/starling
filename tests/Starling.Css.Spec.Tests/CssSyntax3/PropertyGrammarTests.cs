@@ -356,6 +356,7 @@ public sealed class PropertyGrammarTests
         ("writing-mode", "vertical-rl", "vertical"),
         ("z-index", "2", "2.5"),
         ("timeline-scope", "--t", "t"),
+        ("box-decoration-break", "clone", "cloned"),
     ];
 
     public static IEnumerable<object[]> Cases => Rows.Select(r => new object[] { r.Name, r.Valid, r.Invalid });

@@ -33,6 +33,12 @@ public static partial class GrammarGenerator
         ["text-decoration-line"] = "css-text-decor-4",
     };
 
+    // Newer levels whose definitions the engine implements in full.
+    private static readonly HashSet<string> PreferredLevels = new(StringComparer.Ordinal)
+    {
+        "css-images-4",
+    };
+
     // Values from newer specifications that the engine implements, and
     // Chrome and Firefox accept.
     private static readonly Dictionary<string, string> Extensions = new(StringComparer.Ordinal)
@@ -103,7 +109,7 @@ public static partial class GrammarGenerator
         "number", "integer", "length", "percentage", "angle", "time", "frequency", "resolution", "flex",
         "length-percentage", "angle-percentage", "time-percentage", "frequency-percentage", "dimension", "zero",
         "ident", "custom-ident", "dashed-ident", "string", "url", "declaration-value", "any-value",
-        "hex-color", "color", "image", "gradient", "transform-function", "basic-shape",
+        "hex-color", "color", "transform-function", "basic-shape",
     };
 
     // Types and functions the engine does not implement. Grammars that reach
@@ -233,6 +239,14 @@ public static partial class GrammarGenerator
                 {
                     return value;
                 }
+            }
+        }
+
+        foreach (var (spec, value) in definitions)
+        {
+            if (PreferredLevels.Contains(spec))
+            {
+                return value;
             }
         }
 
