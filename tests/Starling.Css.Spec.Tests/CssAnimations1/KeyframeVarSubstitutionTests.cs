@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -65,7 +66,7 @@ public sealed class KeyframeVarSubstitutionTests
             """);
 
         var transform = At(engine, first, 250, PropertyId.Transform);
-        CssTransformParser.Parse(transform).ToMatrix(0, 0).E.Should().BeApproximately(-150, 1e-6);
+        TransformParser.AsList(transform)!.ToMatrix(TransformContext.Empty).M41.Should().BeApproximately(-150, 1e-6);
     }
 
     [SpecFact]
