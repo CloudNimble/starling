@@ -425,6 +425,7 @@ public static class PropertyRegistry
             PropertyId.ContentVisibility => new CssKeyword("visible"),
             PropertyId.WillChange => new CssKeyword("auto"),
             PropertyId.Isolation => new CssKeyword("auto"),
+            PropertyId.BoxDecorationBreak => new CssKeyword("slice"),
             PropertyId.Container => new CssKeyword("none"),
             PropertyId.ContainerType => new CssKeyword("normal"),
             PropertyId.ContainerName => new CssKeyword("none"),
@@ -1220,6 +1221,14 @@ public static class PropertyRegistry
                 }
                 break;
             // Compositing 1 §3.4.1 and §3.4.2: one keyword each.
+            // CSS Break 3 §5.4: slice | clone. The -webkit- alias maps here too.
+            case "box-decoration-break" or "-webkit-box-decoration-break":
+                if (values.Count == 1 && IsValidLonghandValue(PropertyId.BoxDecorationBreak, values[0]))
+                {
+                    yield return new PropertyDeclaration(PropertyId.BoxDecorationBreak, values[0], important);
+                }
+
+                break;
             case "mix-blend-mode" or "isolation":
                 {
                     var compositingId = name == "isolation" ? PropertyId.Isolation : PropertyId.MixBlendMode;
@@ -1314,6 +1323,7 @@ public static class PropertyRegistry
             PropertyId.BackgroundBlendMode => IsBlendModeKeyword(value),
             // Compositing 1 §3.4.2: auto | isolate.
             PropertyId.Isolation => value is CssKeyword { Name: "auto" or "isolate" },
+            PropertyId.BoxDecorationBreak => value is CssKeyword { Name: "slice" or "clone" },
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.

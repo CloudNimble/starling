@@ -27,6 +27,10 @@ namespace Starling.Paint;
 public sealed class Painter
 {
     private readonly FontResolver _fonts;
+
+    // Each paint makes a new backend; the tile rasters outlive it so repeat
+    // frames of an unchanged background reuse them.
+    private readonly BackgroundTileCache _backgroundTiles = new(BackgroundTileCache.DefaultBudgetBytes);
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
 
@@ -116,7 +120,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, _backgroundTiles);
                 }
 
                 using (backend)
@@ -164,7 +168,7 @@ public sealed class Painter
             scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false);
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { BackgroundTiles = _backgroundTiles };
         return backend.Render(list, viewport, scale);
     }
 
@@ -207,7 +211,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, _backgroundTiles);
                 }
 
                 using (backend)
@@ -433,7 +437,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, _backgroundTiles);
                 }
 
                 using (backend)

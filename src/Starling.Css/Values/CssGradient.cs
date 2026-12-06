@@ -243,13 +243,17 @@ public enum CssRadialExtent
     FarthestCorner,
 }
 
-/// <summary>A color-stop position: an absolute length (already resolved to
-/// pixels) or a percentage of the gradient line. Only one is set.</summary>
-public readonly record struct CssGradientStopPosition(double Value, bool IsPercent)
+/// <summary>
+/// A color-stop position along the gradient line: CSS px plus a percentage of
+/// the line. A conic stop's angle is stored as its percentage of a turn.
+/// </summary>
+public readonly record struct CssGradientStopPosition(LinearLengthPercentage Offset)
 {
-    /// <summary>Resolves to a fraction (0..1) of the gradient line length.</summary>
+    public static CssGradientStopPosition Percent(double percent) => new(LinearLengthPercentage.Percentage(percent));
+
+    public static CssGradientStopPosition Px(double px) => new(LinearLengthPercentage.Length(px));
+
+    /// <summary>The position as a fraction of a line <paramref name="lineLengthPx"/> long; px count for nothing on a line of no length.</summary>
     public double ResolveFraction(double lineLengthPx)
-        => IsPercent
-            ? Value / 100.0
-            : (lineLengthPx <= 0 ? 0 : Value / lineLengthPx);
+        => lineLengthPx <= 0 ? Offset.Percent / 100.0 : Offset.Resolve(lineLengthPx) / lineLengthPx;
 }
