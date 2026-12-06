@@ -40,7 +40,27 @@ public sealed class GeneratedContentLayoutTests
         => TextBoxes(root).SelectMany(tb => tb.Fragments.Select(f => f.Text)).ToList();
 
     private static List<string> MarkerTexts(Box.Box root)
-        => TextBoxes(root).Select(tb => tb.Text).ToList();
+        => TextBoxes(root).Select(tb => tb.Text).Concat(ListMarkers(root).Select(MarkerText)).ToList();
+
+    private static IEnumerable<MarkerBox> ListMarkers(Box.Box box)
+    {
+        if (box.Marker is { } marker)
+        {
+            yield return marker;
+        }
+
+        foreach (var nested in box.Children.SelectMany(ListMarkers))
+        {
+            yield return nested;
+        }
+    }
+
+    private static string MarkerText(MarkerBox marker) => marker.Content switch
+    {
+        MarkerContent.Text text => text.Value,
+        MarkerContent.Symbol { Shape: MarkerSymbol.Disc } => ListMarkerDisc,
+        var other => other.ToString()!,
+    };
 
     [TestMethod]
     public void Before_content_yields_a_leading_fragment()

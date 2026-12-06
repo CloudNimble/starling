@@ -1626,14 +1626,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         // A frame window has no task queue of its own; its tasks run on its ancestor's loop.
-        if (WindowEventLoop.For(Realm) is { } loop)
-        {
-            loop.Post(() => Run(task));
-        }
-        else
-        {
-            Realm.Microtasks.Enqueue(() => Run(task));
-        }
+        WindowEventLoop.Post(Realm, () => Run(task));
     }
 
     private SessionHistoryEntry? ClosestEntryWithKey(string key)
