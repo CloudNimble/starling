@@ -478,7 +478,8 @@ public class JsObject
     /// <summary>Spec [[Get]] simplified to data-only resolution: walks the
     /// prototype chain and returns the data slot's value, or Undefined.
     /// Accessor invocation lives in <c>AbstractOperations.Get</c> which has the
-    /// VM in scope to dispatch the getter.</summary>
+    /// VM in scope to dispatch the getter; host code uses
+    /// <see cref="JsRuntime.GetProperty"/>.</summary>
     public virtual JsValue Get(string name)
     {
         for (var o = this; o is not null; o = o.Prototype)
