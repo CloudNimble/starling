@@ -15,9 +15,9 @@ internal sealed class CaretGeometry : ICaretLayout
     private readonly Dictionary<Text, (int First, int Last)> _byText = new(ReferenceEqualityComparer.Instance);
     private readonly BlockBox _root;
 
-    // Null when every fragment was collected up front; otherwise the boxes that text nodes and
-    // elements are looked up in, and the text nodes found to have no fragments.
-    private readonly BoxLookup? _lookup;
+    // Null once every fragment is collected; otherwise the boxes that text nodes and elements are
+    // looked up in, and the text nodes found to have no fragments.
+    private BoxLookup? _lookup;
     private readonly HashSet<Text> _unplaced = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Collects every text fragment of the tree under <paramref name="root"/>.</summary>
@@ -252,10 +252,9 @@ internal sealed class CaretGeometry : ICaretLayout
 
     public CaretPosition? GetPositionFromPoint(Element root, double x, double y)
     {
-        if (_lookup is not null)
-        {
-            return PositionFromPlaced(root, x, y);
-        }
+        // A point can land on any line under root, and one walk that places every fragment costs less
+        // than looking up each node's box.
+        CollectAll();
 
         var candidates = new List<BoxHitTester.PlacedFragment>();
         var targets = new List<object>();
@@ -350,39 +349,19 @@ internal sealed class CaretGeometry : ICaretLayout
         }
     }
 
-    // GetPositionFromPoint over the text nodes and empty lines under root, placed on demand.
-    private CaretPosition? PositionFromPlaced(Element root, double x, double y)
+    private void CollectAll()
     {
-        var candidates = new List<BoxHitTester.PlacedFragment>();
-        var targets = new List<object>();
-        foreach (var node in root.Descendants())
+        if (_lookup is null)
         {
-            if (node is Text text)
-            {
-                foreach (var placed in FragmentsOf(text))
-                {
-                    candidates.Add(placed.Fragment);
-                    targets.Add(placed);
-                }
-            }
+            return;
         }
 
-        if (EmptyLineOf(root) is { } own)
-        {
-            candidates.Add(own.Rect);
-            targets.Add(own.Block);
-        }
-
-        foreach (var node in root.Descendants())
-        {
-            if (node is Element element && EmptyLineOf(element) is { } line)
-            {
-                candidates.Add(line.Rect);
-                targets.Add(line.Block);
-            }
-        }
-
-        return Pick(candidates, targets, x, y);
+        _fragments.Clear();
+        _byText.Clear();
+        _emptyBlocks.Clear();
+        _unplaced.Clear();
+        Collect(_root, 0, 0, new Dictionary<Text, int>(ReferenceEqualityComparer.Instance));
+        _lookup = null;
     }
 
     private static bool HasBlockChild(Box box)
