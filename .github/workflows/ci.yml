@@ -61,6 +61,21 @@ jobs:
       - name: Test (IdlGen)
         run: dotnet test tests/Starling.IdlGen.Tests
 
+  codecs-linux:
+    name: codecs (linux)
+    # The main matrix runs on macOS only. This job runs the image decoder
+    # tests against the Linux system libraries docs/development.md lists.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install native codec libs
+        run: sudo apt-get update && sudo apt-get install -y libpng16-16t64 libturbojpeg libwebp7 libavif16
+      - name: Test (Codecs)
+        run: dotnet test tests/Starling.Codecs.Tests -c Debug
+
   lint:
     name: lint (formatting + interop policy)
     runs-on: ubuntu-24.04
