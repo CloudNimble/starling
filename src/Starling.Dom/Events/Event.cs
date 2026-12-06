@@ -228,6 +228,9 @@ internal sealed record EventPathEntry
     /// entry.</summary>
     public required EventTarget? ShadowAdjustedTarget { get; init; }
 
+    /// <summary>The target listeners at this entry see: the nearest shadow-adjusted target at or before it.</summary>
+    public required EventTarget Target { get; init; }
+
     public required EventTarget? RelatedTarget { get; init; }
 
     /// <summary>Each touch's target retargeted against this entry, in <see cref="Event.TouchTargets"/>
