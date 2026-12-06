@@ -58,7 +58,8 @@ internal static class TableBoxes
     /// its display requires (CSS 2.1 §17.2.1): whitespace between table parts
     /// is dropped, other content of a table or row group goes in an anonymous
     /// row, other content of a row goes in an anonymous cell, and table parts
-    /// outside a table go in an anonymous table. Does not recurse; the caller
+    /// outside a table go in an anonymous table, and a column group keeps only
+    /// its columns. Does not recurse; the caller
     /// visits the new boxes, which wraps their children in turn.
     /// </summary>
     internal static void Fix(Box.Box parent)
@@ -80,6 +81,16 @@ internal static class TableBoxes
         else if (display == "table-row")
         {
             WrapRuns(parent, static d => d == "table-cell", "table-cell", dropWhitespace: true);
+        }
+        else if (display == "table-column-group")
+        {
+            // CSS 2.1 §17.2.1 rule 1.1: a column group holds only columns.
+            parent.Children.RemoveAll(static child => Display(child) != "table-column");
+        }
+        else if (display == "table-column")
+        {
+            // CSS 2.1 §17.2.1 rule 1.1: a column's children are not rendered.
+            parent.Children.Clear();
         }
         else
         {

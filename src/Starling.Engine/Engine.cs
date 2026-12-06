@@ -176,10 +176,6 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("font_size", options.FontSize);
         Activity.Current?.SetTag("output.path", outputPath);
         var roz = new RozRuntime(options.Roz, _loggerFactory);
-        if (roz.Checkpoint("start") is { } startErr)
-        {
-            return Fail(startErr);
-        }
 
         var parsed = UrlParser.Parse(url);
         if (parsed.IsErr)
@@ -238,14 +234,14 @@ public sealed partial class StarlingEngine
         }
 
         var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
-        if (roz.Checkpoint("post_parse_html") is { } parseErr)
+        if (roz.Checkpoint(RenderStage.ParsedHtml) is { } parseErr)
         {
-            return Fail(parseErr);
+            return FailLimit(parseErr);
         }
 
-        if (roz.CheckDomBudget(doc, "post_parse_html") is { } parseDomErr)
+        if (roz.CheckDomBudget(doc, RenderStage.ParsedHtml) is { } parseDomErr)
         {
-            return Fail(parseDomErr);
+            return FailLimit(parseDomErr);
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
@@ -299,9 +295,9 @@ public sealed partial class StarlingEngine
                 FetchSheetsThenFontsAsync()
             ).ConfigureAwait(false);
         }
-        if (roz.Checkpoint("post_fetch_resources") is { } fetchErr)
+        if (roz.Checkpoint(RenderStage.FetchedResources) is { } fetchErr)
         {
-            return Fail(fetchErr);
+            return FailLimit(fetchErr);
         }
 
         // Run page JavaScript. Mutations to the DOM (text content, new
@@ -443,14 +439,14 @@ public sealed partial class StarlingEngine
                 }
             }
         }
-        if (roz.Checkpoint("post_scripts") is { } scriptsErr)
+        if (roz.Checkpoint(RenderStage.RanScripts) is { } scriptsErr)
         {
-            return Fail(scriptsErr);
+            return FailLimit(scriptsErr);
         }
 
-        if (roz.CheckDomBudget(doc, "post_scripts") is { } scriptsDomErr)
+        if (roz.CheckDomBudget(doc, RenderStage.RanScripts) is { } scriptsDomErr)
         {
-            return Fail(scriptsDomErr);
+            return FailLimit(scriptsDomErr);
         }
 
         // Prefetch CSS-referenced background-image url()s now so the paint
@@ -461,9 +457,9 @@ public sealed partial class StarlingEngine
                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                 .ConfigureAwait(false);
         }
-        if (roz.Checkpoint("post_fetch_backgrounds") is { } bgErr)
+        if (roz.Checkpoint(RenderStage.FetchedBackgrounds) is { } bgErr)
         {
-            return Fail(bgErr);
+            return FailLimit(bgErr);
         }
 
         // Extract display text from the post-script DOM so JS-driven
@@ -517,9 +513,9 @@ public sealed partial class StarlingEngine
             Activity.Current?.SetTag("image.w", bitmap.Width);
             Activity.Current?.SetTag("image.h", bitmap.Height);
         }
-        if (roz.Checkpoint("post_render_document") is { } renderErr)
+        if (roz.Checkpoint(RenderStage.RenderedDocument) is { } renderErr)
         {
-            return Fail(renderErr);
+            return FailLimit(renderErr);
         }
 
         try
@@ -541,9 +537,9 @@ public sealed partial class StarlingEngine
             {
                 return Fail($"Save failed: {ex.Message}");
             }
-            if (roz.Checkpoint("post_save_png") is { } saveErr)
+            if (roz.Checkpoint(RenderStage.SavedPng) is { } saveErr)
             {
-                return Fail(saveErr);
+                return FailLimit(saveErr);
             }
 
             StarlingEngineLog.RenderComplete(_log, outputPath, bitmap.Width, bitmap.Height, displayText.Length);
@@ -556,11 +552,16 @@ public sealed partial class StarlingEngine
             bitmap.Dispose();
         }
 
-        Result<RenderOutcome, RenderError> Fail(string message)
+        Result<RenderOutcome, RenderError> Fail(string message) => Failed(new RenderError(message));
+
+        Result<RenderOutcome, RenderError> FailLimit(RenderLimitExceeded exceeded)
+            => Failed(new RenderError(exceeded.Message) { LimitExceeded = exceeded });
+
+        Result<RenderOutcome, RenderError> Failed(RenderError error)
         {
             StarlingTelemetry.Counter("engine.page_load.failed", 1);
-            StarlingEngineLog.RenderFailed(_log, message);
-            return Result<RenderOutcome, RenderError>.Err(new RenderError(message));
+            StarlingEngineLog.RenderFailed(_log, error.Message);
+            return Result<RenderOutcome, RenderError>.Err(error);
         }
     }
 
@@ -2165,90 +2166,6 @@ public sealed partial class StarlingEngine
         }
     }
 
-    private sealed class RozRuntime(RenderRozOptions options, ILoggerFactory loggerFactory)
-    {
-        private readonly ILogger _log = loggerFactory.CreateLogger("Starling.engine.roz");
-        private readonly Stopwatch _wall = Stopwatch.StartNew();
-
-        public string? Checkpoint(string stage)
-        {
-            if (options.MaxRenderWallTimeMs is int maxWallMs && maxWallMs > 0 &&
-                _wall.ElapsedMilliseconds > maxWallMs)
-            {
-                var msg = $"Roz limit exceeded ({stage}): render time {_wall.ElapsedMilliseconds}ms > {maxWallMs}ms.";
-                StarlingTelemetry.Counter("engine.roz.time_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            var managed = GC.GetTotalMemory(forceFullCollection: false);
-            Activity.Current?.SetTag("roz.managed_bytes", managed);
-            if (options.MaxManagedHeapBytes is long maxManagedBytes && maxManagedBytes > 0 &&
-                managed > maxManagedBytes)
-            {
-                var msg = $"Roz limit exceeded ({stage}): managed heap {managed} bytes > {maxManagedBytes} bytes.";
-                StarlingTelemetry.Counter("engine.roz.managed_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            var workingSet = Process.GetCurrentProcess().WorkingSet64;
-            Activity.Current?.SetTag("roz.working_set_bytes", workingSet);
-            if (options.MaxWorkingSetBytes is long maxWorkingBytes && maxWorkingBytes > 0 &&
-                workingSet > maxWorkingBytes)
-            {
-                var msg = $"Roz limit exceeded ({stage}): working set {workingSet} bytes > {maxWorkingBytes} bytes.";
-                StarlingTelemetry.Counter("engine.roz.working_set_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            return null;
-        }
-
-        public string? CheckDomBudget(Document document, string stage)
-        {
-            var maxDepth = options.MaxDomDepth;
-            var maxNodes = options.MaxDomNodes;
-            if ((maxDepth is null || maxDepth <= 0) && (maxNodes is null || maxNodes <= 0))
-            {
-                return null;
-            }
-
-            var visited = 0;
-            var stack = new Stack<(Node Node, int Depth)>();
-            stack.Push((document, 0));
-            while (stack.Count > 0)
-            {
-                var (node, depth) = stack.Pop();
-                visited++;
-                if (maxDepth is int depthLimit && depthLimit > 0 && depth > depthLimit)
-                {
-                    var msg = $"Roz limit exceeded ({stage}): DOM depth {depth} > {depthLimit}.";
-                    StarlingTelemetry.Counter("engine.roz.dom_depth_limit", 1);
-                    RozRuntimeLog.LimitExceeded(_log, msg);
-                    return msg;
-                }
-
-                if (maxNodes is int nodeLimit && nodeLimit > 0 && visited > nodeLimit)
-                {
-                    var msg = $"Roz limit exceeded ({stage}): DOM nodes {visited} > {nodeLimit}.";
-                    StarlingTelemetry.Counter("engine.roz.dom_nodes_limit", 1);
-                    RozRuntimeLog.LimitExceeded(_log, msg);
-                    return msg;
-                }
-
-                for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
-                {
-                    stack.Push((child, depth + 1));
-                }
-            }
-
-            Activity.Current?.SetTag("roz.dom_nodes", visited);
-            return null;
-        }
-    }
-
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
         => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body));
@@ -2406,28 +2323,18 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     };
 }
 
-/// <summary>
-/// Configurable safety budgets enforced by the Roz runtime checks.
-/// Null means "no limit" for that dimension.
-/// </summary>
-public sealed record RenderRozOptions
-{
-    public static RenderRozOptions Default { get; } = new();
-
-    public int? MaxRenderWallTimeMs { get; init; } = 30_000;
-    public long? MaxManagedHeapBytes { get; init; } = 1024L * 1024L * 1024L;
-    public long? MaxWorkingSetBytes { get; init; } = 2L * 1024L * 1024L * 1024L;
-    public int? MaxDomDepth { get; init; } = 4096;
-    public int? MaxDomNodes { get; init; } = 2_000_000;
-}
-
 public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText)
 {
     /// <summary>The HTTP status of the document's response, or null when the document did not come over HTTP.</summary>
     public required int? HttpStatus { get; init; }
 }
 
-public sealed record RenderError(string Message);
+public sealed record RenderError(string Message)
+{
+    /// <summary>The <see cref="RenderRozOptions"/> budget the render went over, or null when it failed for another
+    /// reason.</summary>
+    public RenderLimitExceeded? LimitExceeded { get; init; }
+}
 
 internal static partial class StarlingEngineLog
 {
