@@ -173,6 +173,27 @@ public sealed class Painter
     }
 
     /// <summary>
+    /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>
+    /// for an animation frame whose display list <paramref name="displayList"/>
+    /// takes from the last frame when <paramref name="builtFrom"/> and
+    /// <paramref name="changing"/> allow; see <see cref="RetainedDisplayList.Frame"/>.
+    /// </summary>
+    public RenderedBitmap PaintCpuViewport(
+        RetainedDisplayList displayList, object builtFrom, IReadOnlySet<Element>? changing,
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf)
+    {
+        ArgumentNullException.ThrowIfNull(displayList);
+        var list = displayList.Frame(builtFrom, changing, root, viewport, styleOf, images,
+            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+            canvasRect: viewport,
+            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
+        return backend.Render(list, viewport, scale);
+    }
+
+    /// <summary>
     /// Paints again, into <paramref name="pixels"/>, the device pixels of a CPU viewport frame that
     /// <paramref name="region"/> touches, and leaves the others. <paramref name="pixels"/> holds the RGBA of
     /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>

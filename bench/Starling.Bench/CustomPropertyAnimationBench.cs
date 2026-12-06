@@ -15,8 +15,8 @@ using Starling.Paint.DisplayList;
 namespace Starling.Bench;
 
 // One animation frame of a page whose registered custom properties animate:
-// tick the clock, relayout, and build the display list with every box's
-// style sampled for the frame, as the live frame loop paints.
+// tick the clock, relayout, and build or patch the display list with every
+// box's style sampled for the frame, as the live frame loop paints.
 //   * Angle — 1,000 elements each animate a non-inherited <angle> that their
 //     own transform reads.
 //   * InheritedColor — the root animates an inherited <color> that 1,000
@@ -38,6 +38,7 @@ public class CustomPropertyAnimationBench
     private StyleEngine _style = null!;
     private LayoutSession _session = null!;
     private Func<Box, ComputedStyle?> _frameStyle = null!;
+    private RetainedDisplayList _displayList = null!;
     private double _clock;
 
     [GlobalSetup]
@@ -75,6 +76,7 @@ public class CustomPropertyAnimationBench
         _style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         _session = new LayoutSession(_style) { VerifyAgainstFullRebuild = false };
         _frameStyle = box => box is { Element: { } element, Style: { } style } ? _style.Compositor.Sample(element, style) : box.Style;
+        _displayList = new RetainedDisplayList();
         _style.AnimationEngine.Tick(0);
         _session.Layout(_doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
         _clock = 0;
@@ -106,6 +108,7 @@ public class CustomPropertyAnimationBench
         _clock += FrameMs;
         _style.AnimationEngine.Tick(_clock);
         var root = _session.Layout(_doc, Viewport, DefaultTextMeasurer.Instance, _clock);
-        return new DisplayListBuilder().Build(root, _frameStyle).Items.Count;
+        var changing = _style.Compositor.ElementsChangingOnly(DisplayListBuilder.IsPatchable);
+        return _displayList.Frame(_session.Version, changing, root, viewport: null, _frameStyle).Items.Count;
     }
 }
