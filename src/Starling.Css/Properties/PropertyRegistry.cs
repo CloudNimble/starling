@@ -466,6 +466,8 @@ public static partial class PropertyRegistry
             PropertyId.OutlineOffset => CssLength.Zero,
             PropertyId.Resize => new CssKeyword("none"),
             PropertyId.TextOverflow => new CssKeyword("clip"),
+            // CSS Forms 1 §3: a form control keeps the size its attributes give it.
+            PropertyId.FieldSizing => new CssKeyword("fixed"),
 
             // Logical longhands — default to physical equivalents.
             PropertyId.MarginInlineStart or PropertyId.MarginInlineEnd or PropertyId.MarginBlockStart or PropertyId.MarginBlockEnd => CssLength.Zero,

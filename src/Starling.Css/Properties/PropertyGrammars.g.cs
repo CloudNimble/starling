@@ -149,6 +149,7 @@ internal static class PropertyGrammars
         ["cursor"] = "[<cursor-image>,]* <cursor-predefined>",
         ["direction"] = "ltr | rtl",
         ["display"] = "[ <display-outside> || <display-inside> ] | <display-listitem> | <display-internal> | <display-box> | <display-legacy> | -webkit-box | -webkit-inline-box",
+        ["field-sizing"] = "fixed | content",
         ["fill"] = "<paint>",
         ["fill-opacity"] = "<'opacity'>",
         ["fill-rule"] = "nonzero | evenodd",

@@ -191,6 +191,7 @@ public enum PropertyId
     OutlineOffset,
     Resize,
     TextOverflow,
+    FieldSizing,
 
     // Logical: margin
     MarginInlineStart,

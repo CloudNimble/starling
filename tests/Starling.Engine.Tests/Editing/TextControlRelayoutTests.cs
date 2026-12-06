@@ -23,32 +23,38 @@ public sealed class TextControlRelayoutTests
         """;
 
     [TestMethod]
-    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea><p>after</p>", true)]
-    [DataRow("<div style='display: flex'><input id=c value=one><p>after</p></div>", false)]
-    [DataRow("<div style='display: grid; grid-template-columns: auto 1fr'><input id=c value=one><p>after</p></div>", false)]
-    [DataRow("<table><tr><td><input id=c value=one></td><td>after</td></tr></table>", false)]
-    [DataRow("<div style='position: absolute; top: 80px; left: 10px'><input id=c value=one> after</div>", false)]
-    [DataRow("<div style='float: left'><input id=c value=one></div><p>after</p>", false)]
-    [DataRow("<p><label>Name <input id=c value=one> after</label></p>", false)]
-    [DataRow("<input id=c value=one style='display: block'><p>after</p>", false)]
-    [DataRow("<p><input id=c type=password value=one> after</p>", false)]
-    [DataRow("<p><input id=c size=3 value=one> after</p>", false)]
-    [DataRow("<p><input id=c placeholder=hint value=x> after</p>", false)]
-    public async Task Typing_changes_only_the_control_and_matches_a_page_loaded_with_the_value(string markup, bool multiline)
+    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea><p>after</p>", "ab|Enter|wide wide wide")]
+    [DataRow("<div style='display: flex'><input id=c value=one><p>after</p></div>", "ab|wide wide wide")]
+    [DataRow("<div style='display: grid; grid-template-columns: auto 1fr'><input id=c value=one><p>after</p></div>", "ab|wide wide wide")]
+    [DataRow("<table><tr><td><input id=c value=one></td><td>after</td></tr></table>", "ab|wide wide wide")]
+    [DataRow("<div style='position: absolute; top: 80px; left: 10px'><input id=c value=one> after</div>", "ab|wide wide wide")]
+    [DataRow("<div style='float: left'><input id=c value=one></div><p>after</p>", "ab|wide wide wide")]
+    [DataRow("<p><label>Name <input id=c value=one> after</label></p>", "ab|wide wide wide")]
+    [DataRow("<input id=c value=one style='display: block'><p>after</p>", "ab|wide wide wide")]
+    [DataRow("<p><input id=c type=password value=one> after</p>", "ab|wide wide wide")]
+    [DataRow("<p><input id=c size=3 value=one> after</p>", "ab|wide wide wide")]
+    [DataRow("<p><input id=c placeholder=hint value=x> after</p>", "ab|wide wide wide")]
+    [DataRow("<p><input id=c placeholder=hint> after</p>", "a")]
+    [DataRow("<p><input id=c placeholder=hint value=a> after</p>", "Backspace")]
+    [DataRow("<input id=c placeholder=hint style='display: block'><p>after</p>", "a|Backspace|b")]
+    [DataRow("<style>::placeholder { font-size: 22px; color: green; text-transform: uppercase }</style><p><input id=c placeholder='a  hint' value=a> after</p>", "Backspace")]
+    [DataRow("<textarea id=c rows=3 cols=12 placeholder=hint></textarea><p>after</p>", "a")]
+    [DataRow("<textarea id=c rows=3 cols=12 placeholder='two&#10;lines'>a</textarea><p>after</p>", "Backspace")]
+    [DataRow("<textarea id=c style='field-sizing: content'>a much longer line\nab</textarea><p>after</p>", "c|Backspace|d")]
+    [DataRow("<p><input id=c style='field-sizing: content; width: 80px' value=a> after</p>", "bc")]
+    public async Task Typing_changes_only_the_control_and_matches_a_page_loaded_with_the_value(string markup, string keys)
     {
         await using var typed = await Open(markup, "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
         using var before = await typed.RenderAsync();
-        var page = await typed.LaidOutPageAsync();
+        var page = await typed.PageAsync();
         var boxes = Boxes(page.Root);
         var control = Control(page);
 
-        await typed.TypeTextAsync("ab");
-        if (multiline)
+        foreach (var key in keys.Split('|'))
         {
-            await typed.PressKeyAsync("Enter");
+            await (key is "Enter" or "Backspace" ? typed.PressKeyAsync(key) : typed.TypeTextAsync(key));
         }
 
-        await typed.TypeTextAsync("wide wide wide");
         using var after = await typed.RenderAsync();
         var typedPage = await typed.LaidOutPageAsync();
         var value = (await typed.QueryAsync("#c")).Single().Value!;
@@ -58,9 +64,11 @@ public sealed class TextControlRelayoutTests
         using var reference = await loaded.RenderAsync();
         var loadedPage = await loaded.LaidOutPageAsync();
 
-        typedPage.Root.Should().BeSameAs(page.Root);
+        typedPage.Root.Should().BeSameAs(page.Root, "the first key after load lays out only the control");
         var now = Boxes(typedPage.Root);
-        now.Select(b => b.Box).Should().Equal(boxes.Select(b => b.Box), ReferenceEquals, "every box stays the same object");
+        now.Select(b => b.Box).Where(b => !IsControlRun(b, control)).Should().Equal(
+            boxes.Select(b => b.Box).Where(b => !IsControlRun(b, control)), ReferenceEquals,
+            "every box but the control's text run, which swaps between value and placeholder, stays the same object");
         now.Where(b => !Inside(b.Box, control)).Select(b => b.Frame)
             .Should().Equal(boxes.Where(b => !Inside(b.Box, control)).Select(b => b.Frame), "no box outside the control moves");
         LayoutVerifier.FindFirstDivergence(loadedPage.Root, typedPage.Root).Should().BeNull();
@@ -69,11 +77,14 @@ public sealed class TextControlRelayoutTests
     }
 
     [TestMethod]
-    [DataRow("<textarea id=c rows=3 cols=12 placeholder=hint></textarea><p>after</p>")]
-    [DataRow("<p><input id=c placeholder=hint> after</p>")]
     [DataRow("<style>input:invalid + p { margin-top: 40px }</style><input id=c required><p>after</p>")]
     [DataRow("<style>input:placeholder-shown { width: 50px }</style><p><input id=c placeholder=hint> after</p>")]
     [DataRow("<p><input id=c style='width: max-content'> after</p>")]
+    [DataRow("<p><input id=c style='field-sizing: content'> after</p>")]
+    [DataRow("<p><input id=c style='field-sizing: content' placeholder='a long hint'> after</p>")]
+    [DataRow("<p><input id=c style='field-sizing: content; display: block'> after</p>")]
+    [DataRow("<textarea id=c style='field-sizing: content'></textarea><p>after</p>")]
+    [DataRow("<div style='display: flex'><textarea id=c style='field-sizing: content' placeholder=hint></textarea><p>after</p></div>")]
     public async Task Typing_that_changes_more_than_the_control_text_matches_a_page_loaded_with_the_value(string markup)
     {
         await using var typed = await Open(markup, "c.focus();");
@@ -187,6 +198,8 @@ public sealed class TextControlRelayoutTests
             File.Delete(path);
         }
     }
+
+    private static bool IsControlRun(Box box, Box control) => box is TextBox && Inside(box, control);
 
     private static Box Control(LaidOutPage page)
     {

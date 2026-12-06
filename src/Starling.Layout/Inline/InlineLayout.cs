@@ -1346,39 +1346,48 @@ internal sealed partial class InlineLayout
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
-                if (textControl && !tb.IsPlaceholder)
+                if (ControlRunFragment(tb, box.Style, textControl, width, fontSize, spec, baseline) is { } fragment)
                 {
-                    if (ControlValueFragment(tb, box.Style, width, fontSize, spec, baseline) is { } fragment)
-                    {
-                        tb.Fragments.Add(fragment);
-                        width += fragment.Width;
-                        height = Math.Max(height, fontSize);
-                    }
-
-                    continue;
+                    tb.Fragments.Add(fragment);
+                    width += fragment.Width;
+                    height = Math.Max(height, fontSize);
                 }
-
-                var text = TextTransforms.Apply(NormalizeWhitespace(tb.Text), tb.Style ?? box.Style);
-                if (text.Length == 0)
-                {
-                    continue;
-                }
-
-                var fragWidth = _measurer.MeasureWidth(text, fontSize, spec);
-                tb.Fragments.Add(new TextFragment(text, width, 0, fragWidth, fontSize, baseline));
-                width += fragWidth;
-                height = Math.Max(height, fontSize);
             }
         }
 
         // [Spec] HTML §15.5.15: <input size=N> asks for N average character widths. A text field's
         // width does not grow with its value, which scrolls inside it, as in Chrome and Firefox.
-        return IsTextEntryInput(box.Element) ? InputContentWidth(box) : Math.Max(width, InputContentWidth(box));
+        if (IsTextEntryInput(box.Element))
+        {
+            var entryWidth = InputContentWidth(box);
+            if (SizesToContent(box))
+            {
+                box.TextControlWidth = entryWidth;
+            }
+
+            return entryWidth;
+        }
+
+        return Math.Max(width, InputContentWidth(box));
     }
 
     /// <summary>The one fragment of a single-line text control's value run at pen position
     /// <paramref name="x"/>, or null for an empty value. It keeps every character, one fragment
     /// character per shown character, so caret and selection offsets index it directly.</summary>
+    // The one fragment of a control's text run: its value, keeping every character, or its placeholder
+    // or label, with collapsed white space.
+    private TextFragment? ControlRunFragment(TextBox run, ComputedStyle? controlStyle, bool textControl, double x, double fontSize,
+        FontSpec spec, double baseline)
+    {
+        if (textControl && !run.IsPlaceholder)
+        {
+            return ControlValueFragment(run, controlStyle, x, fontSize, spec, baseline);
+        }
+
+        var text = TextTransforms.Apply(NormalizeWhitespace(run.Text), run.Style ?? controlStyle);
+        return text.Length == 0 ? null : new TextFragment(text, x, 0, _measurer.MeasureWidth(text, fontSize, spec), fontSize, baseline);
+    }
+
     private TextFragment? ControlValueFragment(TextBox run, ComputedStyle? controlStyle, double x, double fontSize, FontSpec spec, double baseline)
     {
         var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(run.Text), run.Style ?? controlStyle);
@@ -1464,6 +1473,11 @@ internal sealed partial class InlineLayout
         if (cols == 0)
         {
             return 0;
+        }
+
+        if (SizesToContent(box) && box.Element is { } control && HtmlFormControls.IsTextControl(control))
+        {
+            return ContentSizedInputWidth(box);
         }
 
         // Blink sizes a text field from the font's average character width

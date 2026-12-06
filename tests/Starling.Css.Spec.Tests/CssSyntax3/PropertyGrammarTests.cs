@@ -152,6 +152,7 @@ public sealed class PropertyGrammarTests
         ("cursor", "pointer", "hand"),
         ("direction", "rtl", "up"),
         ("display", "flex", "flexbox"),
+        ("field-sizing", "content", "auto"),
         ("fill", "red", "10px"),
         ("fill-opacity", "0.5", "red"),
         ("fill-rule", "evenodd", "odd"),
