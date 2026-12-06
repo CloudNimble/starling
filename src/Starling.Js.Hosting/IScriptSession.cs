@@ -49,8 +49,14 @@ public delegate Task<ScriptSource?> ScriptFetcherDelegate(
 /// <param name="MutedErrors">True when the response was not CORS-same-origin. A classic script with
 /// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
 /// <param name="MimeType">The lower-case essence of the response's MIME type, or null when the
-/// response named none, such as a <c>file:</c> URL.</param>
-public sealed record ScriptSource(string Text, bool MutedErrors, string? MimeType);
+/// response named none, such as a <c>file:</c> URL whose extension implies no type.</param>
+public sealed record ScriptSource(string Text, bool MutedErrors, string? MimeType)
+{
+    /// <summary>[HTML] "fetch a single module script": only a response of a
+    /// JavaScript MIME type gives a JavaScript module script.</summary>
+    public bool HasJavaScriptMimeType =>
+        MimeType is { } essence && Net.MimeTypeRecord.Parse(essence) is { } type && Net.MimeSniffing.IsJavaScript(type);
+}
 
 /// <summary>A classic script whose parse and compile started when its text
 /// arrived, from <see cref="IScriptEngineFactory.PrepareClassicScript"/>. Run it

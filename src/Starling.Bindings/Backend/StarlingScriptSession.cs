@@ -803,6 +803,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             ModuleType.Json => fetched.MimeType is { } json && Net.MimeTypeRecord.Parse(json) is { } record && Net.MimeSniffing.IsJson(record),
             ModuleType.Css => fetched.MimeType == "text/css",
+            ModuleType.JavaScript => fetched.HasJavaScriptMimeType,
             _ => true,
         };
         return fits ? fetched.Text : null;

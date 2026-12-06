@@ -454,12 +454,20 @@ internal sealed class DedicatedWorkerScope
         }
     }
 
-    // A module that a module worker imports is fetched in CORS mode and must
-    // have a JavaScript MIME type, whatever module type the import asks for.
-    private async Task<string?> FetchModule(StarlingUrl url, ModuleType _, CancellationToken ct)
+    // A module that a module worker imports is fetched in CORS mode. Its
+    // response must have the MIME type of its module type.
+    private async Task<string?> FetchModule(StarlingUrl url, ModuleType type, CancellationToken ct)
     {
+        // [HTML] "module type allowed": a CSS module script needs a window.
+        if (type == ModuleType.Css)
+        {
+            return null;
+        }
+
+        var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
+
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, kind, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

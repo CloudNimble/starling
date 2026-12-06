@@ -751,6 +751,37 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script", "8.1.4.2")]
+    public async Task A_module_worker_imports_json_and_rejects_css_and_mistyped_modules()
+    {
+        static string Data(string type, string body) => "data:" + type + "," + Uri.EscapeDataString(body);
+        var json = Data("application/json", "{\"v\":7}");
+        var plainJson = Data("text/plain", "{\"v\":7}");
+        var css = Data("text/css", "p { color: red; }");
+        var plainScript = Data("text/plain", "export const v = 7;");
+        var worker = DataWorker($$"""
+            const settle = p => p.then(m => String(m.default ? m.default.v : m.v), e => e.name);
+            const results = await Promise.all([
+                settle(import('{{json}}', { with: { type: 'json' } })),
+                settle(import('{{plainJson}}', { with: { type: 'json' } })),
+                settle(import('{{css}}', { with: { type: 'css' } })),
+                settle(import('{{plainScript}}')),
+            ]);
+            postMessage(results.join('|'));
+            """);
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{worker}}, { type: 'module' });
+            worker.onmessage = function (e) { log(e.data); };
+            worker.onerror = function (e) { log('error:' + e.message); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("7|TypeError|TypeError|TypeError");
+    }
+
+    [SpecFact]
     [Spec("html", ErrorsUrl, ErrorsSection)]
     public async Task Unbounded_recursion_in_a_worker_is_a_RangeError()
     {

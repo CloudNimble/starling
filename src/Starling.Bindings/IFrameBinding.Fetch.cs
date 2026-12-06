@@ -103,7 +103,8 @@ public static partial class IFrameBinding
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct) =>
         FetchFrameScriptAsync(ctx, parent, frameUrl, url, script, mode, ct).GetAwaiter().GetResult();
 
-    /// <summary>The text of a frame document's script.</summary>
+    /// <summary>The text of a frame document's script. A module script's
+    /// response must have a JavaScript MIME type ([HTML] "fetch a single module script").</summary>
     /// <exception cref="IOException">The URL does not parse or the fetch failed.</exception>
     private static async Task<string> FetchFrameScriptAsync(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct)
@@ -122,7 +123,20 @@ public static partial class IFrameBinding
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
             target, client, mode, "*/*", metadata, ct).ConfigureAwait(false);
-        return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
+        if (fetched.IsErr)
+        {
+            throw new IOException(fetched.Error);
+        }
+
+        var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
+        // A frame fetches only its module scripts in CORS mode.
+        if (mode != CorsSettings.NoCors
+            && (contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || !MimeSniffing.IsJavaScript(type)))
+        {
+            throw new IOException($"The module script {url} has the MIME type '{contentType}', which is not a JavaScript MIME type.");
+        }
+
+        return Encoding.UTF8.GetString(fetched.Value.Bytes);
     }
 
     private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;

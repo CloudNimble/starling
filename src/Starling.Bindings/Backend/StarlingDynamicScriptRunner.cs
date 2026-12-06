@@ -439,7 +439,7 @@ internal sealed class StarlingDynamicScriptRunner
 
         static async Task<string?> SourceText(Task<ScriptSource?> fetch, ParsedSourceCache cache, CancellationToken lifetime)
         {
-            var text = (await fetch.ConfigureAwait(false))?.Text;
+            var text = await fetch.ConfigureAwait(false) is { HasJavaScriptMimeType: true } source ? source.Text : null;
             if (text is not null)
             {
                 BackgroundCompile.ParseModule(cache, text, lifetime);
