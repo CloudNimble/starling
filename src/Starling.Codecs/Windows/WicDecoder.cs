@@ -7,11 +7,14 @@ namespace Starling.Codecs.Windows;
 
 /// <summary>
 /// Windows image decoder built on the Windows Imaging Component (WIC,
-/// <c>windowscodecs.dll</c>). WIC decodes every format the OS ships codecs for
-/// (PNG, JPEG, WebP on Win10+, GIF, BMP, TIFF, …). The decode pipeline is:
+/// <c>windowscodecs.dll</c>). WIC decodes every format the OS has codecs for.
+/// <see cref="NativeImageDecoder"/> sends it PNG, JPEG,
+/// WebP and AVIF; AVIF needs the AV1 Video Extension. The decode pipeline is:
 /// create the factory → wrap the bytes in an <c>IWICStream</c> → create a
 /// decoder → take frame 0 → run it through an <c>IWICFormatConverter</c> to
 /// 32bpp RGBA → <c>CopyPixels</c> into the <see cref="DecodedImage"/> buffer.
+/// A clamped image passes through an <c>IWICBitmapScaler</c> first, which
+/// pulls source rows on demand so no full-size buffer reaches managed memory.
 /// </summary>
 /// <remarks>
 /// COM interop uses the <c>[GeneratedComInterface]</c> source generator
@@ -30,6 +33,8 @@ internal sealed partial class WicDecoder : IImageDecoder
         IWICBitmapDecoder? decoder = null;
         IWICBitmapFrameDecode? frame = null;
         IWICFormatConverter? converter = null;
+        IWICFormatConverter? premultiplied = null;
+        IWICBitmapScaler? scaler = null;
         byte[]? pinned = bytes.ToArray();
         try
         {
@@ -50,16 +55,32 @@ internal sealed partial class WicDecoder : IImageDecoder
                 frame = decoder.GetFrame(0);
 
                 frame.GetSize(out uint width, out uint height);
-                var (w, h, _) = NativeImageDecoder.ValidateDecodedDimensions(width, height);
+                var (sourceW, sourceH) = NativeImageDecoder.ValidateSourceDimensions(width, height);
+                var (w, h) = NativeImageDecoder.ClampDecodeTarget(sourceW, sourceH);
+                NativeImageDecoder.ValidateDecodedDimensions(w, h);
+
+                IWICBitmapSource pixels = (IWICBitmapSource)frame;
+                if (w != sourceW || h != sourceH)
+                {
+                    // Scale premultiplied pixels so transparent texels do not
+                    // bleed their colour into the average.
+                    premultiplied = factory.CreateFormatConverter();
+                    premultiplied.Initialize(
+                        pixels, in GUID_WICPixelFormat32bppPRGBA,
+                        WICBitmapDitherTypeNone, 0, 0.0, WICBitmapPaletteTypeCustom);
+                    scaler = factory.CreateBitmapScaler();
+                    scaler.Initialize((IWICBitmapSource)premultiplied, (uint)w, (uint)h, WICBitmapInterpolationModeFant);
+                    pixels = (IWICBitmapSource)scaler;
+                }
 
                 converter = factory.CreateFormatConverter();
                 converter.Initialize(
-                    frame, in GUID_WICPixelFormat32bppRGBA,
+                    pixels, in GUID_WICPixelFormat32bppRGBA,
                     WICBitmapDitherTypeNone, 0, 0.0, WICBitmapPaletteTypeCustom);
 
                 uint stride = (uint)w * 4;
 
-                return DecodedImage.CreatePooled(w, h, span =>
+                return DecodedImage.CreatePooled(w, h, sourceW, sourceH, span =>
                 {
                     fixed (byte* dst = span)
                     {
@@ -81,6 +102,8 @@ internal sealed partial class WicDecoder : IImageDecoder
             // The generated COM marshaller owns the underlying RCW lifetime;
             // dropping the references is enough. pinned is GC-managed.
             converter = null;
+            scaler = null;
+            premultiplied = null;
             frame = null;
             decoder = null;
             stream = null;
@@ -103,6 +126,7 @@ internal sealed partial class WicDecoder : IImageDecoder
     private const uint WICDecodeMetadataCacheOnDemand = 1;
     private const int WICBitmapDitherTypeNone = 0;
     private const int WICBitmapPaletteTypeCustom = 0;
+    private const int WICBitmapInterpolationModeFant = 3;
 
     // CLSID_WICImagingFactory {CACAF262-9370-4615-A13B-9F5539DA4C0A}
     private static readonly Guid CLSID_WICImagingFactory =
@@ -115,6 +139,10 @@ internal sealed partial class WicDecoder : IImageDecoder
     // GUID_WICPixelFormat32bppRGBA {F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9}
     private static readonly Guid GUID_WICPixelFormat32bppRGBA =
         new(0xF5C7AD2D, 0x6A8D, 0x43DD, 0xA7, 0xA8, 0xA2, 0x99, 0x35, 0x26, 0x1A, 0xE9);
+
+    // GUID_WICPixelFormat32bppPRGBA {3CC4A650-A527-4D37-A916-3142C7EBEDBA}
+    private static readonly Guid GUID_WICPixelFormat32bppPRGBA =
+        new(0x3CC4A650, 0xA527, 0x4D37, 0xA9, 0x16, 0x31, 0x42, 0xC7, 0xEB, 0xED, 0xBA);
 
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(
@@ -153,8 +181,7 @@ internal partial interface IWICImagingFactory
 
     IWICFormatConverter CreateFormatConverter();
 
-    [PreserveSig]
-    int CreateBitmapScaler(out nint scaler);
+    IWICBitmapScaler CreateBitmapScaler();
 
     [PreserveSig]
     int CreateBitmapClipper(out nint clipper);
@@ -307,9 +334,53 @@ internal partial interface IWICFormatConverter
 
     // IWICFormatConverter-specific members.
     void Initialize(
-        IWICBitmapFrameDecode source, in Guid dstFormat, int dither,
+        IWICBitmapSource source, in Guid dstFormat, int dither,
         nint palette, double alphaThreshold, int paletteType);
 
     [PreserveSig]
     int CanConvert(in Guid srcPixelFormat, in Guid dstPixelFormat, out int canConvert);
+}
+
+/// <summary>The pixel source every WIC frame, converter and scaler
+/// implements. The generated COM wrappers cast between interfaces with
+/// <c>QueryInterface</c>, so any of them converts to this.</summary>
+[GeneratedComInterface]
+[Guid("00000120-A8F2-4877-BA0A-FD2B6645FB94")]
+internal partial interface IWICBitmapSource
+{
+    void GetSize(out uint width, out uint height);
+
+    [PreserveSig]
+    int GetPixelFormat(out Guid pixelFormat);
+
+    [PreserveSig]
+    int GetResolution(out double dpiX, out double dpiY);
+
+    [PreserveSig]
+    int CopyPalette(nint palette);
+
+    void CopyPixels(nint rect, uint stride, uint bufferSize, nint buffer);
+}
+
+/// <summary>Resamples a source to a new size, reading source rows as the
+/// output is copied.</summary>
+[GeneratedComInterface]
+[Guid("00000302-A8F2-4877-BA0A-FD2B6645FB94")]
+internal partial interface IWICBitmapScaler
+{
+    // IWICBitmapSource slots first (see note on IWICBitmapFrameDecode).
+    void GetSize(out uint width, out uint height);
+
+    [PreserveSig]
+    int GetPixelFormat(out Guid pixelFormat);
+
+    [PreserveSig]
+    int GetResolution(out double dpiX, out double dpiY);
+
+    [PreserveSig]
+    int CopyPalette(nint palette);
+
+    void CopyPixels(nint rect, uint stride, uint bufferSize, nint buffer);
+
+    void Initialize(IWICBitmapSource source, uint width, uint height, int mode);
 }
