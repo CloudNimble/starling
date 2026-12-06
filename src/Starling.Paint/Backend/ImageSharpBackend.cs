@@ -12,6 +12,7 @@ using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Paint.Gradients;
 using Starling.Layout.Text;
@@ -361,6 +362,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return end;
         }
 
+        if (item is PushPlane pushPlane)
+        {
+            var end = MatchingPopPlane(items, idx);
+            ApplyPlaneGroup(canvas, items, idx + 1, end - 1, pushPlane, scale, pendingImageSources, transforms, target);
+            return end;
+        }
+
         if (item is PushBlendGroup pushBlendGroup)
         {
             var depth = 1;
@@ -385,6 +393,190 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         Apply(canvas, item, scale, pendingImageSources, transforms, target);
         return idx + 1;
+    }
+
+    /// <summary>The index past the <see cref="PopPlane"/> that closes the plane opened at <paramref name="start"/>.</summary>
+    private static int MatchingPopPlane(IReadOnlyList<DisplayItem> items, int start)
+    {
+        var depth = 1;
+        var end = start + 1;
+        while (end < items.Count && depth > 0)
+        {
+            if (items[end] is PushPlane)
+            {
+                depth++;
+            }
+            else if (items[end] is PopPlane)
+            {
+                depth--;
+            }
+
+            end++;
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// Renders the items of a <see cref="PushPlane"/> group upright into a
+    /// layer, then warps the layer onto the canvas through the plane's
+    /// perspective map with one bilinear pass over premultiplied pixels. Each
+    /// device pixel maps back onto the plane; pixels whose point lies behind
+    /// the viewer or off the layer stay untouched. The active clip still applies.
+    /// </summary>
+    private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
+        PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+    {
+        var bounds = UnionGroupBounds(items, start, end, pushPlane.Bounds);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        // Device space is scale × current × plane map.
+        var current = transforms.Peek();
+        var s = scale > 0 ? scale : 1f;
+        var toDevice = TransformMatrix.Scale(s, s, 1)
+            .Multiply(TransformMatrix.FromAffine(current))
+            .Multiply(pushPlane.Matrix);
+        var deviceTarget = ToDeviceTarget(target, scale);
+        if (!TryPlaneDeviceWindow(bounds, toDevice, deviceTarget, out var visible))
+        {
+            return;
+        }
+
+        // The layer resolution follows the device scale, reduced when the
+        // layer would exceed the pixel budget; a smaller layer still paints.
+        var layerScale = (double)s;
+        var area = bounds.Width * bounds.Height * layerScale * layerScale;
+        if (area > MaxLayerPixels)
+        {
+            layerScale *= Math.Sqrt(MaxLayerPixels / area);
+        }
+
+        var layerW = Math.Max(1, (int)Math.Ceiling(bounds.Width * layerScale));
+        var layerH = Math.Max(1, (int)Math.Ceiling(bounds.Height * layerScale));
+        using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
+        var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
+        var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
+        layer.Mutate(ctx => ctx.Paint(c =>
+        {
+            var layerTransforms = new Stack<Matrix2D>();
+            layerTransforms.Push(layerTransform);
+            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerTransform, scale) });
+            var i = start;
+            while (i < end)
+            {
+                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
+            }
+
+            c.Restore();
+        }));
+
+        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible);
+        pendingImageSources.Add(warped);
+        canvas.Save(new DrawingOptions());
+        try
+        {
+            canvas.DrawImage(warped, warped.Bounds, visible);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    /// <summary>
+    /// The device pixels the plane can cover inside <paramref name="deviceTarget"/>.
+    /// A layer corner behind the viewer leaves the projection unbounded, so
+    /// the whole target is searched.
+    /// </summary>
+    private static bool TryPlaneDeviceWindow(LayoutRect bounds, in TransformMatrix toDevice, Rectangle deviceTarget, out Rectangle visible)
+    {
+        visible = deviceTarget;
+        if (DisplayItemBounds.TryProjectBounds(bounds, toDevice, out var projected))
+        {
+            var left = (int)Math.Max(Math.Floor(projected.X) - 1, deviceTarget.Left);
+            var top = (int)Math.Max(Math.Floor(projected.Y) - 1, deviceTarget.Top);
+            var right = (int)Math.Min(Math.Ceiling(projected.Right) + 1, deviceTarget.Right);
+            var bottom = (int)Math.Min(Math.Ceiling(projected.Bottom) + 1, deviceTarget.Bottom);
+            visible = Rectangle.FromLTRB(left, top, right, bottom);
+        }
+
+        return visible.Width > 0 && visible.Height > 0;
+    }
+
+    /// <summary>
+    /// Inverse-maps each pixel centre of <paramref name="visible"/> onto the
+    /// plane and samples <paramref name="layer"/> bilinearly in premultiplied
+    /// alpha, so edges fade without dark fringes.
+    /// </summary>
+    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible)
+    {
+        var map = toDevice;
+        var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
+        var width = layer.Width;
+        var height = layer.Height;
+        layer.ProcessPixelRows(result, (source, target) =>
+        {
+            for (var y = 0; y < target.Height; y++)
+            {
+                var row = target.GetRowSpan(y);
+                var deviceY = visible.Top + y + 0.5;
+                for (var x = 0; x < row.Length; x++)
+                {
+                    if (!map.TryUnprojectPoint(visible.Left + x + 0.5, deviceY, out var lx, out var ly))
+                    {
+                        continue;
+                    }
+
+                    // Layer pixel centres sit at half-pixel offsets.
+                    var u = ((lx - bounds.X) * layerScale) - 0.5;
+                    var v = ((ly - bounds.Y) * layerScale) - 0.5;
+                    if (u <= -1 || v <= -1 || u >= width || v >= height)
+                    {
+                        continue;
+                    }
+
+                    var x0 = (int)Math.Floor(u);
+                    var y0 = (int)Math.Floor(v);
+                    var fx = u - x0;
+                    var fy = v - y0;
+                    double r = 0, g = 0, b = 0, a = 0;
+                    Accumulate(source, x0, y0, (1 - fx) * (1 - fy), width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0 + 1, y0, fx * (1 - fy), width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0, y0 + 1, (1 - fx) * fy, width, height, ref r, ref g, ref b, ref a);
+                    Accumulate(source, x0 + 1, y0 + 1, fx * fy, width, height, ref r, ref g, ref b, ref a);
+                    if (a <= 0)
+                    {
+                        continue;
+                    }
+
+                    row[x] = new Rgba32(
+                        (byte)Math.Clamp(Math.Round(r / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(g / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(b / a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(a), 0, 255));
+                }
+            }
+        });
+        return result;
+
+        static void Accumulate(PixelAccessor<Rgba32> source, int x, int y, double weight, int width, int height,
+            ref double r, ref double g, ref double b, ref double a)
+        {
+            if (weight <= 0 || x < 0 || y < 0 || x >= width || y >= height)
+            {
+                return;
+            }
+
+            var p = source.GetRowSpan(y)[x];
+            var wa = weight * p.A;
+            r += wa * p.R;
+            g += wa * p.G;
+            b += wa * p.B;
+            a += wa;
+        }
     }
 
     /// <summary>
@@ -652,6 +844,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case PopFilter:
             case PushBlendGroup:
             case PopBlendGroup:
+                break;
+            case PushPlane:
+            case PopPlane:
                 break;
             // backdrop-filter needs the pixels already painted UNDER the item,
             // which a recording DrawingCanvas cannot read back mid-replay. The
@@ -3428,6 +3623,24 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     stack.Push(transform);
                     transform = transform.Multiply(p.Matrix);
                     continue;
+                case PushPlane plane:
+                    {
+                        // A plane's items are in its own coordinates; its
+                        // extent is the projection of their union.
+                        var close = MatchingPopPlane(items, i);
+                        var inner = UnionGroupBounds(items, i + 1, close - 1, plane.Bounds);
+                        if (DisplayItemBounds.TryProjectBounds(inner, plane.Matrix, out var projected))
+                        {
+                            var planeAabb = TransformedAabb(projected, transform);
+                            minX = Math.Min(minX, planeAabb.X);
+                            minY = Math.Min(minY, planeAabb.Y);
+                            maxX = Math.Max(maxX, planeAabb.Right);
+                            maxY = Math.Max(maxY, planeAabb.Bottom);
+                        }
+
+                        i = close - 1;
+                        continue;
+                    }
                 case DisplayList.PopTransform:
                     if (stack is { Count: > 0 })
                     {
@@ -3632,10 +3845,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             switch (items[i])
             {
-                case PushMask or PushFilter or PushBlendGroup:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopBlendGroup:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;
@@ -3692,10 +3905,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
             switch (items[i])
             {
-                case PushMask or PushFilter or PushBlendGroup:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopBlendGroup:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;

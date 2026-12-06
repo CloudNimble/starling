@@ -4,8 +4,7 @@ namespace Starling.Css.Values;
 /// Typed value for the CSS Images 3 <c>&lt;gradient&gt;</c> functions
 /// (<see href="https://www.w3.org/TR/css-images-3/#gradients">§3</see>).
 /// <see cref="CssGradientParser"/> builds it from a generic
-/// <see cref="CssFunctionValue"/>, the same way <see cref="CssTransformParser"/>
-/// builds transforms. It carries what the paint backend needs to build a
+/// <see cref="CssFunctionValue"/>. It carries what the paint backend needs to build a
 /// gradient brush.
 /// <para>
 /// Covers <c>linear-gradient</c>, <c>radial-gradient</c>, and

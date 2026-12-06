@@ -1,6 +1,7 @@
 using System.Globalization;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Cascade;
@@ -221,12 +222,23 @@ public sealed class ComputedStyle
     /// style of the element whose box contains this one, past any
     /// <c>display: contents</c> ancestors, or null at the root. An <c>auto</c>
     /// minimum size resolves to <c>0px</c> unless the box is a flex or grid
-    /// item (css-sizing-3 §5.2).
+    /// item (css-sizing-3 §5.2). <paramref name="transformBox"/> is the
+    /// reference box of the element's box, or null when it has no box;
+    /// <c>transform</c> then resolves to its computed function list.
     /// </summary>
-    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox)
+    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox, TransformContext? transformBox)
     {
-        if (!PropertyRegistry.TryGetPropertyId(name, out var property)
-            || property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
+        if (!PropertyRegistry.TryGetPropertyId(name, out var property))
+        {
+            return GetPropertyValue(name);
+        }
+
+        if (property == PropertyId.Transform)
+        {
+            return ResolvedTransform(transformBox);
+        }
+
+        if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
         {
             return GetPropertyValue(name);
         }
@@ -237,6 +249,24 @@ public sealed class ComputedStyle
             CssNumber { Value: 0 } => "0px",
             var value => ToCssText(value),
         };
+    }
+
+    // CSSOM resolved value and CSS Transforms 2: an element with a box resolves
+    // transform to the matrix of its function list; without one it keeps the
+    // list, unless the list needs no box to become a matrix.
+    private string ResolvedTransform(TransformContext? transformBox)
+    {
+        if (TransformParser.AsList(Get(PropertyId.Transform)) is not { } list)
+        {
+            return "none";
+        }
+
+        if (transformBox is { } box)
+        {
+            return list.ToMatrix(box).ToCssString();
+        }
+
+        return list.NeedsContext ? list.ToString() : list.ToMatrix(TransformContext.Empty).ToCssString();
     }
 
     private bool IsFlexOrGridItem(ComputedStyle? parentBox)

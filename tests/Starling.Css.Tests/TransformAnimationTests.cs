@@ -2,7 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
-using Starling.Css.Values;
+using Starling.Css.Transforms;
 using Starling.Dom;
 
 namespace Starling.Css.Tests;
@@ -10,7 +10,7 @@ namespace Starling.Css.Tests;
 /// <summary>
 /// CSS Transforms 1 §10: an animated <c>transform</c> must interpolate, not snap
 /// at 50%. Regression for the bug where keyframe transform values (stored as
-/// function values, not <see cref="CssTransform"/>) missed the interpolator's
+/// function values, not typed lists) missed the interpolator's
 /// type switch and fell back to the discrete rule.
 /// </summary>
 [TestClass]
@@ -46,8 +46,8 @@ public sealed class TransformAnimationTests
         {
             e.AnimationEngine.Tick(ms);
             var value = e.ComputeWithAnimations(el, ms).Get(PropertyId.Transform);
-            var m = CssTransformParser.Parse(value).ToMatrix(0, 0);
-            return Math.Atan2(m.B, m.A) * 180d / Math.PI;
+            var m = TransformParser.AsList(value)!.ToMatrix(TransformContext.Empty);
+            return Math.Atan2(m.M12, m.M11) * 180d / Math.PI;
         }
 
         // Linear 0deg -> 90deg over 1000ms: quarter points are 22.5 / 45 / 67.5.
@@ -69,7 +69,7 @@ public sealed class TransformAnimationTests
         {
             e.AnimationEngine.Tick(ms);
             var value = e.ComputeWithAnimations(el, ms).Get(PropertyId.Transform);
-            return CssTransformParser.Parse(value).ToMatrix(0, 0).E;
+            return TransformParser.AsList(value)!.ToMatrix(TransformContext.Empty).M41;
         }
 
         TranslateXAt(250).Should().BeApproximately(25.0, 0.5);

@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Spec.Tests.CssTransforms1;
@@ -31,8 +32,19 @@ public sealed class CssTransforms1Tests
         return CssValueParser.Parse(decl.Value);
     }
 
-    private static CssTransform ParseTransform(string source)
-        => CssTransformParser.Parse(ParsePropertyValue(source));
+    private static Parsed ParseTransform(string source)
+        => new(TransformParser.TryParseList(ParsePropertyValue(source), out var list) ? list : null);
+
+    /// <summary>A parsed list, or no list for <c>none</c> and invalid input.</summary>
+    private sealed record Parsed(TransformList? List)
+    {
+        public bool IsNone => List is null;
+
+        public IReadOnlyList<TransformFunction> Functions => List?.Functions ?? [];
+
+        public Matrix2D ToMatrix(double width, double height)
+            => List?.ToMatrix(new TransformContext(width, height, 16, 16)).ToAffineOnPlane() ?? Matrix2D.Identity;
+    }
 
     private static List<PropertyDeclaration> Expand(string css)
     {
@@ -81,7 +93,7 @@ public sealed class CssTransforms1Tests
     public void Translate_two_px_args_produces_CssTranslate()
     {
         var t = ParseTransform("translate(10px, 20px)");
-        t.Functions.Should().ContainSingle().Which.Should().BeOfType<CssTranslate>();
+        t.Functions.Should().ContainSingle().Which.Should().BeOfType<TransformFunction.Translate>();
     }
 
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#funcdef-transform-translate", section: "9")]
@@ -184,7 +196,7 @@ public sealed class CssTransforms1Tests
     public void Scale_single_arg_produces_CssScale_with_equal_axes()
     {
         var t = ParseTransform("scale(2)");
-        var fn = t.Functions.Should().ContainSingle().Which.Should().BeOfType<CssScale>().Which;
+        var fn = t.Functions.Should().ContainSingle().Which.Should().BeOfType<TransformFunction.Scale>().Which;
         fn.X.Should().BeApproximately(2, Tol);
         fn.Y.Should().BeApproximately(2, Tol);
     }
@@ -204,7 +216,7 @@ public sealed class CssTransforms1Tests
     [SpecFact]
     public void Scale_two_args_produces_independent_sx_sy()
     {
-        var fn = (CssScale)ParseTransform("scale(2, 3)").Functions.Single();
+        var fn = (TransformFunction.Scale)ParseTransform("scale(2, 3)").Functions.Single();
         fn.X.Should().BeApproximately(2, Tol);
         fn.Y.Should().BeApproximately(3, Tol);
     }
@@ -258,7 +270,7 @@ public sealed class CssTransforms1Tests
     public void Rotate_produces_CssRotate_function()
     {
         ParseTransform("rotate(45deg)").Functions.Should().ContainSingle()
-            .Which.Should().BeOfType<CssRotate>();
+            .Which.Should().BeOfType<TransformFunction.Rotate>();
     }
 
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#funcdef-transform-rotate", section: "9")]
@@ -359,8 +371,8 @@ public sealed class CssTransforms1Tests
     [SpecFact]
     public void SkewX_produces_CssSkew_with_y_zero()
     {
-        var fn = (CssSkew)ParseTransform("skewX(30deg)").Functions.Single();
-        fn.YRadians.Should().BeApproximately(0, Tol);
+        var fn = (TransformFunction.SkewX)ParseTransform("skewX(30deg)").Functions.Single();
+        fn.Angle.InDegrees.Should().BeApproximately(30, Tol);
     }
 
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#funcdef-transform-skewx", section: "9")]
@@ -377,8 +389,8 @@ public sealed class CssTransforms1Tests
     [SpecFact]
     public void SkewY_produces_CssSkew_with_x_zero()
     {
-        var fn = (CssSkew)ParseTransform("skewY(30deg)").Functions.Single();
-        fn.XRadians.Should().BeApproximately(0, Tol);
+        var fn = (TransformFunction.SkewY)ParseTransform("skewY(30deg)").Functions.Single();
+        fn.Angle.InDegrees.Should().BeApproximately(30, Tol);
     }
 
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#funcdef-transform-skewy", section: "9")]
@@ -419,7 +431,7 @@ public sealed class CssTransforms1Tests
     public void Matrix_six_args_produces_CssMatrix()
     {
         ParseTransform("matrix(1, 2, 3, 4, 5, 6)").Functions.Should()
-            .ContainSingle().Which.Should().BeOfType<CssMatrix>();
+            .ContainSingle().Which.Should().BeOfType<TransformFunction.Matrix>();
     }
 
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#funcdef-transform-matrix", section: "9")]
@@ -569,8 +581,8 @@ public sealed class CssTransforms1Tests
     {
         var t = ParseTransform("translate(10px, 20px) rotate(45deg)");
         t.Functions.Should().HaveCount(2);
-        t.Functions[0].Should().BeOfType<CssTranslate>();
-        t.Functions[1].Should().BeOfType<CssRotate>();
+        t.Functions[0].Should().BeOfType<TransformFunction.Translate>();
+        t.Functions[1].Should().BeOfType<TransformFunction.Rotate>();
     }
 
     // -----------------------------------------------------------------------

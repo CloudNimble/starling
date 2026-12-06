@@ -28,8 +28,6 @@ internal static class CssValueEquality
             case (CssFunctionValue fa, CssFunctionValue fb):
                 return string.Equals(fa.Name, fb.Name, StringComparison.Ordinal)
                     && AllDeepEqual(fa.Arguments, fb.Arguments);
-            case (CssTransform ta, CssTransform tb):
-                return ta.Functions.SequenceEqual(tb.Functions);
             case (CssBoxShadow sa, CssBoxShadow sb):
                 return sa.Layers.SequenceEqual(sb.Layers);
             case (CssTextShadow sa, CssTextShadow sb):
