@@ -55,6 +55,27 @@ public sealed class PageSessionTransitionTests
     }
 
     [SpecFact]
+    [DataRow("translate:0", "translate:40px", "transition:translate 200ms linear")]
+    [DataRow("translate:none", "translate:40px 0", "transition:all 200ms linear")]
+    [DataRow("transform:translateX(0) translateZ(0)", "transform:translateX(40px) translateZ(0)", "transition:transform 200ms linear")]
+    [DataRow("transform:none", "transform:matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 40,0,0,1)", "transition:transform 200ms linear")]
+    public async Task Individual_and_3D_transforms_transition(string from, string to, string transition)
+    {
+        using var files = new Pages();
+        var url = files.Write("individual.html", $$"""
+            <style>body{margin:0;background:#0000ff}div{width:20px;height:20px;background:#ff0000;{{from}};{{transition}}}.moved{{{to}}}</style>
+            <div></div>
+            <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
+
+        await ShouldSlideAsync(session, startMs: 0);
+    }
+
+    [SpecFact]
     [DataRow("transition:transform 200ms linear")]
     [DataRow("transition:all 200ms linear")]
     public async Task First_pointer_move_animates_a_hover_change_from_the_loaded_value(string transition)

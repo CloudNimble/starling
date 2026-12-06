@@ -11,7 +11,7 @@ namespace Starling.Css.Spec.Tests.CssTransforms2;
 /// the individual transform properties (§3), 3D transform functions (§4), and the
 /// <c>perspective</c> / <c>perspective-origin</c> properties. Level 1 parsing
 /// (2D functions, <c>matrix()</c>, the <c>transform</c> function list) is already
-/// covered by <c>CssTransformParserTests</c> and <c>TransformPropertyTests</c>
+/// covered by <c>TransformParserTests</c> and <c>TransformPropertyTests</c>
 /// and is not duplicated here.
 /// </summary>
 [TestClass]
@@ -156,8 +156,8 @@ public sealed class CssTransforms2Tests
 
     // ----- §4 3D transform functions inside `transform` -----
     // These functions are accepted syntactically by the value parser as generic
-    // CssFunctionValues (the matrix-resolving CssTransformParser still rejects
-    // them, see CssTransformParserTests). These tests assert the parse shape.
+    // CssFunctionValues; TransformParserTests covers their matrices. These
+    // tests assert the parse shape.
 
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#three-d-transform-functions", section: "4")]
     [SpecFact]

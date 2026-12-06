@@ -3,9 +3,11 @@ using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Engine;
 
@@ -747,7 +749,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 computed = AnimationTimeline.For(document).Compositor.Sample(element, computed);
             }
 
-            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element));
+            var transformBox = _boxByElement.TryGetValue(element, out var box) ? BoxTransform.Context(box, computed) : (TransformContext?)null;
+            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
         }
         catch
         {
@@ -819,7 +822,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
             }
 
-            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
+            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle, transformBox: null) ?? string.Empty;
         }
         catch
         {
