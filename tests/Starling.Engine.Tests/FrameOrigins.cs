@@ -40,6 +40,9 @@ internal sealed class FrameOrigins : IDisposable
     /// an empty string when the request had none.</summary>
     public ConcurrentDictionary<string, string> RefererHeaders { get; } = new();
 
+    /// <summary>The method of the latest request of each path.</summary>
+    public ConcurrentDictionary<string, string> Methods { get; } = new();
+
     public static async Task<FrameOrigins> StartAsync()
     {
         var pages = new FrameOrigins[1];
@@ -68,8 +71,10 @@ internal sealed class FrameOrigins : IDisposable
 
     private byte[] Respond(ConcurrentDictionary<string, (string Headers, string Body)> pages, string request)
     {
-        var path = request.Split("\r\n")[0].Split(' ')[1];
+        var requestLine = request.Split("\r\n")[0].Split(' ');
+        var path = requestLine[1];
         Requests.Enqueue(path);
+        Methods[path] = requestLine[0];
         OriginHeaders[path] = HeaderValue(request, "Origin");
         RefererHeaders[path] = HeaderValue(request, "Referer");
         var query = path.IndexOf('?', StringComparison.Ordinal);
