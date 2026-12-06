@@ -94,7 +94,8 @@ public static class NavigationTargets
                 "button" or "input" => element.GetAttribute("formaction"),
                 _ => null,
             };
-            if (url is not null && url.TrimStart().StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+            // The URL parser drops tabs and newlines anywhere, so only the parsed scheme tells.
+            if (url is not null && UrlParser.Parse(url, document.BaseUrl) is { IsOk: true, Value.Scheme: "javascript" })
             {
                 return true;
             }

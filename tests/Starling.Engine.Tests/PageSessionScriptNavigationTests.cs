@@ -290,12 +290,15 @@ public sealed class PageSessionScriptNavigationTests
         late.History.Should().Equal(start, done);
     }
 
-    [SpecFact]
+    // The URL parser strips tabs anywhere in the input, so "java&#9;script:" is a javascript: URL too.
+    [TestMethod]
+    [DataRow("javascript:")]
+    [DataRow("java&#9;script:")]
     [Spec("html", Html + "browsing-the-web.html#navigate-to-a-javascript:-url", "7.4.2.3.3")]
-    public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url()
+    public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url(string scheme)
     {
         using var server = RoutedHttpServer.Start();
-        var page = server.Page("/page", "<title>before</title><a id=run href=\"javascript:void(document.title='ran%20it')\">Run</a>");
+        var page = server.Page("/page", $"<title>before</title><a id=run href=\"{scheme}void(document.title='ran%20it')\">Run</a>");
         await using var session = new PageSession();
         (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
 
@@ -659,7 +662,7 @@ public sealed class PageSessionScriptNavigationTests
     }
 
     [SpecFact]
-    [Spec("html", Html + "browsing-the-web.html#scroll-to-fragid", "7.4.6.3")]
+    [Spec("html", Html + "browsing-the-web.html#scroll-to-fragid")]
     public async Task A_page_without_script_follows_fragment_links_and_host_fragments_in_place()
     {
         using var server = RoutedHttpServer.Start();
