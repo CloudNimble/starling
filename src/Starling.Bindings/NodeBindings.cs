@@ -72,6 +72,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(nodeProto), writable: false, enumerable: false, configurable: false));
         nodeProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(nodeCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(nodeProto, "Node");
 
         realm.NodeConstructor = nodeCtor;
         realm.GlobalObject.DefineOwnProperty("Node",
@@ -93,6 +94,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(elProto), writable: false, enumerable: false, configurable: false));
         elProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(elCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(elProto, "Element");
         realm.ElementConstructor = elCtor;
         realm.GlobalObject.DefineOwnProperty("Element",
             PropertyDescriptor.Data(JsValue.Object(elCtor), writable: true, enumerable: false, configurable: true));
@@ -106,6 +108,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(htmlElProto), writable: false, enumerable: false, configurable: false));
         htmlElProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(htmlElCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(htmlElProto, "HTMLElement");
         realm.GlobalObject.DefineOwnProperty("HTMLElement",
             PropertyDescriptor.Data(JsValue.Object(htmlElCtor), writable: true, enumerable: false, configurable: true));
         realm.HtmlElementPrototype = htmlElProto;
@@ -166,6 +169,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(proto, interfaceName);
         realm.GlobalObject.DefineOwnProperty(interfaceName,
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
         return proto;
@@ -234,6 +238,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(docProto), writable: false, enumerable: false, configurable: false));
         docProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(docCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(docProto, "Document");
         realm.DocumentConstructor = docCtor;
         realm.GlobalObject.DefineOwnProperty("Document",
             PropertyDescriptor.Data(JsValue.Object(docCtor), writable: true, enumerable: false, configurable: true));
@@ -250,6 +255,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(xmlDocProto), writable: false, enumerable: false, configurable: false));
         xmlDocProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(xmlDocCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(xmlDocProto, "XMLDocument");
         realm.GlobalObject.DefineOwnProperty("XMLDocument",
             PropertyDescriptor.Data(JsValue.Object(xmlDocCtor), writable: true, enumerable: false, configurable: true));
         // HTMLDocument is an alias for Document (HTML §3.1).
@@ -379,6 +385,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(cdProto), writable: false, enumerable: false, configurable: false));
         cdProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(cdCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(cdProto, "CharacterData");
         realm.GlobalObject.DefineOwnProperty("CharacterData",
             PropertyDescriptor.Data(JsValue.Object(cdCtor), writable: true, enumerable: false, configurable: true));
 
@@ -402,6 +409,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(textProto), writable: false, enumerable: false, configurable: false));
         textProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(textCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(textProto, "Text");
         realm.TextConstructor = textCtor;
         realm.GlobalObject.DefineOwnProperty("Text",
             PropertyDescriptor.Data(JsValue.Object(textCtor), writable: true, enumerable: false, configurable: true));
@@ -414,6 +422,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(cdataProto), writable: false, enumerable: false, configurable: false));
         cdataProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(cdataProto, "CDATASection");
         CDataSectionPrototypes.AddOrUpdate(realm, cdataProto);
         realm.GlobalObject.DefineOwnProperty("CDATASection",
             PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
@@ -433,6 +442,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(commentProto), writable: false, enumerable: false, configurable: false));
         commentProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(commentCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(commentProto, "Comment");
         realm.CommentConstructor = commentCtor;
         realm.GlobalObject.DefineOwnProperty("Comment",
             PropertyDescriptor.Data(JsValue.Object(commentCtor), writable: true, enumerable: false, configurable: true));
@@ -447,6 +457,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(piProto), writable: false, enumerable: false, configurable: false));
         piProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(piCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(piProto, "ProcessingInstruction");
         realm.GlobalObject.DefineOwnProperty("ProcessingInstruction",
             PropertyDescriptor.Data(JsValue.Object(piCtor), writable: true, enumerable: false, configurable: true));
 
@@ -465,6 +476,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(dfProto), writable: false, enumerable: false, configurable: false));
         dfProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(dfProto, "DocumentFragment");
         realm.DocumentFragmentConstructor = dfCtor;
         realm.GlobalObject.DefineOwnProperty("DocumentFragment",
             PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
@@ -479,6 +491,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(shadowRootProto), writable: false, enumerable: false, configurable: false));
         shadowRootProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(shadowRootCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(shadowRootProto, "ShadowRoot");
         realm.GlobalObject.DefineOwnProperty("ShadowRoot",
             PropertyDescriptor.Data(JsValue.Object(shadowRootCtor), writable: true, enumerable: false, configurable: true));
 
@@ -492,6 +505,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(dtProto), writable: false, enumerable: false, configurable: false));
         dtProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(dtCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(dtProto, "DocumentType");
         realm.DocumentTypeConstructor = dtCtor;
         realm.GlobalObject.DefineOwnProperty("DocumentType",
             PropertyDescriptor.Data(JsValue.Object(dtCtor), writable: true, enumerable: false, configurable: true));
@@ -722,6 +736,7 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(attrProto), writable: false, enumerable: false, configurable: false));
         attrProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(attrCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(attrProto, "Attr");
         realm.AttrConstructor = attrCtor;
         realm.GlobalObject.DefineOwnProperty("Attr",
             PropertyDescriptor.Data(JsValue.Object(attrCtor), writable: true, enumerable: false, configurable: true));

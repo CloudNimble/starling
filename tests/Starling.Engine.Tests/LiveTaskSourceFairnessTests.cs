@@ -88,16 +88,19 @@ public sealed class LiveTaskSourceFairnessTests
         return frameTime;
     }
 
-    // At most 8 simulated seconds of 16 ms frames. Each step yields so the
-    // network thread can complete the response.
+    // Advances 16 ms frames until the title arrives. The response finishes on
+    // other threads, so each frame waits briefly on real time. The bound is a
+    // liveness limit on wall-clock time, not a page-time budget: a busy page loop
+    // that starves the response never delivers it, however long the host waits.
     private static async Task<string> AdvanceUntilTitleAsync(PageSession session, long frameTime, string expected)
     {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         var title = (await session.GetStateAsync()).Title ?? "";
-        for (var frame = 0; frame < 500 && title != expected; frame++)
+        while (title != expected && DateTime.UtcNow < deadline)
         {
             frameTime += 16;
             title = (await session.AdvanceAsync(frameTime)).Title ?? "";
-            await Task.Yield();
+            await Task.Delay(1);
         }
 
         return title;

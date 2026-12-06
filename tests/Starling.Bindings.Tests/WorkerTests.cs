@@ -641,6 +641,27 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ContinueDynamicImport", "16.2.1.9")]
+    public async Task A_worker_import_after_boot_settles_from_the_worker_event_loop()
+    {
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{DataWorker("""
+                onmessage = function () {
+                    var url = URL.createObjectURL(new Blob(['export default 7;'], { type: 'text/javascript' }));
+                    import(url).then(function (m) { postMessage('module:' + m.default); }, function (err) { postMessage(err.name); });
+                };
+                postMessage('booted');
+                """)}}, { type: 'module' });
+            worker.onmessage = function (e) { log(e.data); if (e.data === 'booted') { worker.postMessage('go'); } };
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().Equal("booted", "module:7");
+    }
+
+    [SpecFact]
     [Spec("webidl", "https://webidl.spec.whatwg.org/#Exposed", "3.3.7")]
     public async Task Window_only_members_are_absent_in_a_worker()
     {

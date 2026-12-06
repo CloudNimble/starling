@@ -524,7 +524,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         public ViewportRect BoundingBox => new(geometry.BoundingBox.X, geometry.BoundingBox.Y, geometry.BoundingBox.Width, geometry.BoundingBox.Height);
 
-        public AffineMatrix Ctm => ToAffine(geometry.UserToSvg);
+        public AffineMatrix Ctm => ToAffine(geometry.UserToNearestViewport);
 
         public AffineMatrix ScreenCtm => ToAffine(geometry.UserToSvg * svgToViewport);
 
@@ -659,9 +659,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         EnsureFresh("scrollIntoView");
         bounds = default;
-        if (!_boxByElement.TryGetValue(element, out var box) || !_boxByElement.TryGetValue(ancestor, out var ancestorBox))
+        if (!_boxByElement.TryGetValue(ancestor, out var ancestorBox))
         {
             return false;
+        }
+
+        if (!_boxByElement.TryGetValue(element, out var box))
+        {
+            if (!TryGetSvgChildBounds(element, out var svgBox, out var local) || !IsBelow(svgBox, ancestorBox))
+            {
+                return false;
+            }
+
+            bounds = BoxGeometry.ToViewportRect(_geometry.ToAncestor(svgBox, ancestorBox).MapBounds(local));
+            return true;
         }
 
         _rectScratch.Clear();
@@ -682,7 +693,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
-    private bool AppendBoundsIn(Box box, Box ancestor)
+    private static bool IsBelow(Box box, Box ancestor)
     {
         var parent = box.Parent;
         while (parent is not null && !ReferenceEquals(parent, ancestor))
@@ -690,7 +701,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
             parent = parent.Parent;
         }
 
-        if (parent is null)
+        return parent is not null;
+    }
+
+    private bool AppendBoundsIn(Box box, Box ancestor)
+    {
+        if (!IsBelow(box, ancestor))
         {
             return false;
         }
@@ -1280,6 +1296,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 {
                     if (seen.Add(element))
                     {
+                        foreach (var shape in InlineSvgHitTest.Shapes(box, x, y, static b => b.Style, _scrollState))
+                        {
+                            if (seen.Add(shape))
+                            {
+                                elements.Add(shape);
+                            }
+                        }
+
                         elements.Add(element);
                     }
 

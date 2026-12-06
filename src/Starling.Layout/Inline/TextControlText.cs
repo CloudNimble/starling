@@ -36,6 +36,11 @@ internal sealed partial class InlineLayout
     /// average character widths. Scrollbars overlay the content, so they add nothing.</summary>
     internal double TextareaContentWidth(Box.Box textarea)
     {
+        if (SizesToContent(textarea))
+        {
+            return ContentSizedTextareaWidth(textarea);
+        }
+
         var cols = ReflectedAttributes.GetUnsignedLong(textarea.Element!, "cols", 20);
         if (cols <= 0)
         {
@@ -62,6 +67,11 @@ internal sealed partial class InlineLayout
     /// the line height.</summary>
     internal double TextareaContentHeight(Box.Box textarea)
     {
+        if (SizesToContent(textarea) && textarea.TextControlHeight is { } laid)
+        {
+            return laid;
+        }
+
         var rows = ReflectedAttributes.GetUnsignedLong(textarea.Element!, "rows", 2);
         if (rows <= 0)
         {
@@ -90,6 +100,7 @@ internal sealed partial class InlineLayout
         if (FindRun(textarea) is not { } run)
         {
             textarea.TextControl = null;
+            textarea.TextControlHeight = null;
             return;
         }
 
@@ -108,6 +119,8 @@ internal sealed partial class InlineLayout
             Build(placeholder, run.Text, context);
             var empty = new TextControlLines([new TextControlLine(0, 0, 0, context.LineHeight, [(float)context.EmptyLineX])]);
             textarea.TextControl = new TextControlLayout(run, empty, placeholder.Starts, placeholder.Ends, showsPlaceholder: true);
+            textarea.TextControlHeight = placeholder.Lines.Count == 0 ? context.LineHeight
+                : placeholder.Lines[^1].Top + placeholder.Lines[^1].Height;
             return;
         }
 
@@ -139,48 +152,76 @@ internal sealed partial class InlineLayout
         holder.Last = assembly;
         textarea.TextControl = assembly.Published ??= new TextControlLayout(run, new TextControlLines(assembly.Lines), assembly.Starts,
             assembly.Ends, showsPlaceholder: false);
+        textarea.TextControlHeight = textarea.TextControl.Lines.Height;
     }
 
-    /// <summary>Lays out a new <paramref name="value"/> of a laid-out textarea in place. Its box keeps
-    /// its size, so only its lines change. Returns false, changing nothing, when the control shows its
-    /// placeholder.</summary>
-    internal bool TryRelayoutTextareaValue(Box.Box textarea, string value)
+    /// <summary>[Spec] CSS Forms 1 §3: <c>field-sizing: content</c> sizes a text control to the text it
+    /// shows, its value or else its placeholder, in place of <c>size</c>, <c>cols</c> and <c>rows</c>.</summary>
+    internal static bool SizesToContent(Box.Box control)
+        => control.Style?.Get(PropertyId.FieldSizing) is CssKeyword { Name: "content" };
+
+    // A control sized to its text leaves room for the caret after the text, as Chrome does.
+    private const double ContentSizedCaretWidth = 1;
+
+    private static readonly Dictionary<PropertyId, CssValue> StartAligned = new() { [PropertyId.TextAlign] = new CssKeyword("start") };
+
+    // Wide enough that no paragraph wraps, and finite so start-aligned lines stay at their offsets.
+    private const double UnwrappedWidth = 1e7;
+
+    /// <summary>The intrinsic content width of a single-line text control sized to its text.</summary>
+    internal double ContentSizedInputWidth(Box.Box control)
     {
-        if (textarea.TextControl is not { ShowsPlaceholder: false } layout)
-        {
-            return false;
-        }
-
-        var contentWidth = Math.Max(0, textarea.Frame.Width - textarea.Border.Horizontal - textarea.Padding.Horizontal);
-        layout.Text.Text = value;
-        LayoutTextareaValue(textarea, contentWidth);
-        return true;
-    }
-
-    /// <summary>Lays out a new <paramref name="shown"/> value of a laid-out single-line text control in
-    /// place. Its box keeps its size, so only its one line changes. Returns false, changing nothing, when
-    /// the control shows its placeholder.</summary>
-    internal bool TryRelayoutInputValue(Box.Box control, string shown)
-    {
-        if (control.TextControl is not { ShowsPlaceholder: false } layout || control.Element is not { } element)
-        {
-            return false;
-        }
-
-        var run = layout.Text;
-        var line = layout.Lines.Lines[0];
         var fontSize = ResolveFontSize(control.Style);
         var spec = ResolveFontSpec(control.Style);
-        run.Text = shown;
-        run.Fragments.Clear();
-        if (ControlValueFragment(run, control.Style, 0, fontSize, spec, 0) is { } fragment)
+        var text = FindRun(control) is { } run
+            && ControlRunFragment(run, control.Style, textControl: true, 0, fontSize, spec, 0) is { } fragment
+            ? fragment.Width : 0;
+        return text + ContentSizedCaretWidth;
+    }
+
+    // The widest line of the textarea's text with no paragraph wrapped.
+    private double ContentSizedTextareaWidth(Box.Box textarea)
+    {
+        if (FindRun(textarea) is not { } run)
         {
-            var baseline = _measurer.Baseline(fontSize, spec) + HalfLeading(line.Height, fontSize, spec);
-            run.Fragments.Add(fragment with { Y = line.Top, Height = line.Height, Baseline = baseline });
+            return ContentSizedCaretWidth;
         }
 
-        RecordInputLine(control, element, line.Top, line.Height);
-        return true;
+        var context = ParagraphContextFor(textarea.Style?.WithOverrides(StartAligned), run.Style ?? textarea.Style, UnwrappedWidth);
+        var fragments = new List<TextFragment>();
+        LayParagraphs(run.Text, 0, run.Text.Length, 0, context, fragments, [], [], [], []);
+        var width = 0d;
+        foreach (var fragment in fragments)
+        {
+            width = Math.Max(width, fragment.X + fragment.Width);
+        }
+
+        return width + ContentSizedCaretWidth;
+    }
+
+    /// <summary>Lays out in place the run a laid-out textarea shows now, its value or its placeholder.
+    /// Its box keeps its size, so only its lines change.</summary>
+    internal void RelayoutTextareaText(Box.Box textarea)
+        => LayoutTextareaValue(textarea, Math.Max(0, textarea.Frame.Width - textarea.Border.Horizontal - textarea.Padding.Horizontal));
+
+    /// <summary>Lays out in place the run a laid-out single-line text control shows now, its value or
+    /// its placeholder. Its box keeps its size, so only its one line changes.</summary>
+    internal void RelayoutInputText(Box.Box control)
+    {
+        var line = control.TextControl!.Lines.Lines[0];
+        var fontSize = ResolveFontSize(control.Style);
+        var spec = ResolveFontSpec(control.Style);
+        var baseline = _measurer.Baseline(fontSize, spec) + HalfLeading(line.Height, fontSize, spec);
+        if (FindRun(control) is { } run)
+        {
+            run.Fragments.Clear();
+            if (ControlRunFragment(run, control.Style, textControl: true, 0, fontSize, spec, 0) is { } fragment)
+            {
+                run.Fragments.Add(fragment with { Y = line.Top, Height = line.Height, Baseline = baseline });
+            }
+        }
+
+        RecordInputLine(control, control.Element!, line.Top, line.Height);
     }
 
     /// <summary>Records in <see cref="Box.Box.TextControl"/> the one line of single-line text control

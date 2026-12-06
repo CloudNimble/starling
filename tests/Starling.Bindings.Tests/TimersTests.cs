@@ -575,7 +575,7 @@ public sealed class TimersTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) ? specifier : null;
 
-        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+        public Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken) =>
             Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var source) ? source : null);
     }
 }
