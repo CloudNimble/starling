@@ -535,6 +535,20 @@ public sealed class LayoutSession
             }
         }
 
+        // An svg can paint a gradient, pattern or clip path from another svg,
+        // even one without boxes, so a change to any svg element draws every
+        // laid-out svg again; an svg whose tree did not change keeps its raster.
+        if (roots.Concat(spliceParents).Concat(restyled.Keys).Any(element => element.Namespace == SvgNamespace))
+        {
+            foreach (var mapped in _elementMap.Keys)
+            {
+                if (mapped is { Namespace: SvgNamespace, LocalName: "svg" } && mapped.ParentElement?.Namespace != SvgNamespace)
+                {
+                    roots.Add(mapped);
+                }
+            }
+        }
+
         foreach (var root in roots)
         {
             if (!root.IsConnected || HasAncestorIn(root, roots) || IsHidden(root, styles, ownStyleKept: false))
@@ -573,6 +587,8 @@ public sealed class LayoutSession
 
         return RecountIfNeeded(nowMs);
     }
+
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
 
     // Puts the element's new style on the boxes its build made from the old
     // one, and lays them out again when the change can move them. Returns
