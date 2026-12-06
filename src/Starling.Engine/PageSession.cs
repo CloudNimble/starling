@@ -29,6 +29,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly StarlingEngine _engine;
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
+    private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new();
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
@@ -62,6 +63,8 @@ public sealed partial class PageSession : IAsyncDisposable
             Languages = _options.Languages,
         });
         _http = NewClient();
+        _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
+        _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
         _engine = new StarlingEngine(_diagnostics, _painter, NewClient, scriptCache);
     }
@@ -84,6 +87,32 @@ public sealed partial class PageSession : IAsyncDisposable
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
+
+    /// <summary>Shows or hides the page, as a browser does when its tab is shown or hidden. The page's
+    /// <c>document.visibilityState</c> follows, and a change fires <c>visibilitychange</c>. A document loaded
+    /// while the page is hidden starts hidden. Before the first navigation it sets the state the first page
+    /// loads with.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibility"/> is not a defined state.</exception>
+    public Task<PageState> SetVisibilityAsync(PageVisibility visibility, CancellationToken ct = default)
+    {
+        var state = visibility switch
+        {
+            PageVisibility.Visible => DocumentVisibilityState.Visible,
+            PageVisibility.Hidden => DocumentVisibilityState.Hidden,
+            _ => throw new ArgumentOutOfRangeException(nameof(visibility)),
+        };
+        return StateAsync(() =>
+        {
+            _options = _options with { Visibility = state };
+            if (_page?.Scripting is { } scripting)
+            {
+                scripting.UpdateVisibility(state);
+                RelayoutIfNeeded();
+            }
+
+            return State();
+        }, ct);
+    }
 
     /// <summary>
     /// Sets the viewport in CSS pixels and lays out the loaded page again. Before the first navigation it sets
@@ -163,7 +192,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {
-        var fetches = await ReadAsync(() => _page?.Scripting?.WhenFetchesSettle() ?? Task.CompletedTask, ct).ConfigureAwait(false);
+        var fetches = await ReadAsync(() => Task.WhenAll(_page?.Scripting?.WhenFetchesSettle() ?? Task.CompletedTask, _keepalive.WhenIdle()), ct)
+            .ConfigureAwait(false);
         await fetches.WaitAsync(ct).ConfigureAwait(false);
     }
 
@@ -538,6 +568,8 @@ public sealed partial class PageSession : IAsyncDisposable
             try
             {
                 _page?.Dispose();
+                // Beacons and keepalive fetches outlive the page, as they outlive a closed browser tab.
+                await _keepalive.WhenIdle().ConfigureAwait(false);
             }
             finally
             {
@@ -566,3 +598,11 @@ public sealed record PageState(string? Url, string? Title, ViewportSize Viewport
 }
 
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);
+
+/// <summary>Whether the host shows the page, which <c>document.visibilityState</c> reports.</summary>
+public enum PageVisibility
+{
+    Unset = 0,
+    Visible,
+    Hidden,
+}

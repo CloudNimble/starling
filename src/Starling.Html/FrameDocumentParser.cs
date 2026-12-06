@@ -6,11 +6,14 @@ namespace Starling.Html;
 
 public static class FrameDocumentParser
 {
-    /// <summary>Parses a frame's document, restricted by <paramref name="sandboxingFlags"/>.
-    /// A document whose sandbox blocks script parses <c>noscript</c> as markup.</summary>
-    public static Document Parse(DecodedHtml body, string contentType, SandboxingFlagSet sandboxingFlags)
+    /// <summary>Decodes and parses a frame's document, restricted by <paramref name="sandboxingFlags"/>.
+    /// XML uses the XML encoding rules and HTML the HTML ones. A document whose sandbox blocks script
+    /// parses <c>noscript</c> as markup.</summary>
+    public static Document Parse(ReadOnlySpan<byte> bytes, string contentType, SandboxingFlagSet sandboxingFlags)
     {
-        var document = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
+        var isXml = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase);
+        var body = isXml ? HtmlEncodingSniffer.DecodeXml(contentType, bytes) : HtmlEncodingSniffer.Decode(contentType, bytes);
+        var document = isXml
             ? ParseXml(body.Text)
             : HtmlParser.ParseNavigatedDocument(body.Text, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
         document.ApplySandboxingFlags(sandboxingFlags);
@@ -22,6 +25,21 @@ public static class FrameDocumentParser
     /// document. A well-formedness error gives a document whose only child is a
     /// <c>parsererror</c> element.</summary>
     public static Document ParseXml(string body)
+    {
+        if (ParseWellFormedXml(body) is { } parsed)
+        {
+            return parsed;
+        }
+
+        // Not well-formed: browsers replace the document with a parsererror tree.
+        var doc = new Document { IsHtml = false };
+        doc.AppendChild(doc.CreateElementNS("http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror"));
+        return doc;
+    }
+
+    /// <summary>Parses <paramref name="body"/> as a namespace-aware XML document, or returns null
+    /// when it is not well-formed.</summary>
+    public static Document? ParseWellFormedXml(string body)
     {
         var doc = new Document { IsHtml = false };
         try
@@ -108,15 +126,9 @@ public static class FrameDocumentParser
         }
         catch (System.Xml.XmlException)
         {
-            // Not well-formed: browsers replace the document with a parsererror tree.
-            while (doc.FirstChild is { } c)
-            {
-                c.RemoveFromParent();
-            }
-
-            doc.AppendChild(doc.CreateElementNS(
-                "http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror"));
+            return null;
         }
+
         return doc;
     }
 }
