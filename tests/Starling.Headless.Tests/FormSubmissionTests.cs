@@ -177,6 +177,20 @@ public sealed class FormSubmissionTests
         Paragraphs(closed).Should().Equal("closed:yes");
     }
 
+    [TestMethod]
+    public async Task A_post_from_a_served_page_sends_its_origin_and_referrer()
+    {
+        var form = Form("<form method='post' action='/save'><input name='q' aria-label='Query' value='x'><button>Send</button></form>");
+        using var server = EchoHttpServer.Start(new Dictionary<string, string> { ["/form"] = form });
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(server.Url("/form"), CancellationToken.None));
+
+        var sent = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Send"), CancellationToken.None));
+
+        Paragraphs(sent)[0].Should().Be("POST /save");
+        sent.Title.Should().Be($"Origin http://localhost:{server.Port} Referer {server.Url("/form")}");
+    }
+
     private async Task<PageOutline> SubmitAsync(string form)
     {
         using var driver = NewDriver();

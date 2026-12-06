@@ -46,7 +46,7 @@ public sealed class BackgroundClipTextPaintTests
         clips[0].Gradient.Should().NotBeNull("the background is a gradient");
         clips[0].Glyphs.Should().NotBeEmpty("the clip must carry the element's glyph runs");
 
-        dl.Items.OfType<FillGradient>()
+        dl.Items.OfType<DrawBackgroundLayer>()
             .Should().BeEmpty("the gradient must not also fill the whole box (the bar bug)");
     }
 

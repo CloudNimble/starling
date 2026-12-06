@@ -18,9 +18,18 @@ internal static class SubresourceFetch
     public static RequestMetadata MetadataOf(Element element, RequestDestination destination) =>
         new(destination, ReflectedAttributes.GetNonce(element), ParserMetadata.None);
 
-    /// <summary>The policies that govern a request <paramref name="element"/> starts.</summary>
-    public static FetchClient ClientFor(FetchClient client, Element element) =>
-        Js.Hosting.DocumentCsp.ForElement(element) is { } csp && !ReferenceEquals(csp, client.Csp) ? client with { Csp = csp } : client;
+    /// <summary>The policies that govern a request <paramref name="element"/> starts: the
+    /// element's CSP list and its <c>referrerpolicy</c> attribute over the document's.</summary>
+    public static FetchClient ClientFor(FetchClient client, Element element)
+    {
+        if (Js.Hosting.DocumentCsp.ForElement(element) is { } csp && !ReferenceEquals(csp, client.Csp))
+        {
+            client = client with { Csp = csp };
+        }
+
+        var policy = Js.Hosting.DocumentReferrers.ForElement(element);
+        return policy == client.ReferrerPolicy.Value ? client : client with { ReferrerPolicy = new LiveReferrerPolicy(policy) };
+    }
 
     /// <summary>The state of an element's <c>crossorigin</c> attribute.</summary>
     public static CorsSettings ModeOf(Element element) => CorsSettingsAttribute.Parse(element.GetAttribute("crossorigin"));
