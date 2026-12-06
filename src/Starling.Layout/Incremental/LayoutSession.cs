@@ -83,6 +83,10 @@ public sealed class LayoutSession
     // The image resolver version the tree's replaced boxes were sized with.
     private int _frameImages;
 
+    // The image resolver version when the retained tree was last built in full. A splice builds only some boxes, so
+    // only a full build brings every replaced box up to date.
+    private int _treeImages;
+
     // The elements whose boxes hold styles composed at the last frame's time,
     // which Layout and LayoutFrame both build again once they stop.
     private HashSet<Element> _frameAnimated = new(ReferenceEqualityComparer.Instance);
@@ -245,7 +249,7 @@ public sealed class LayoutSession
             var cachesWereCoherent = _scrollCachesCoherent;
             _scrollCachesCoherent = false;
 
-            if (_root is not null && viewport == _viewport && (reconciled ?? TryReconcile(batch, nowMs)))
+            if (_root is not null && viewport == _viewport && _treeImages == _images.Version && (reconciled ?? TryReconcile(batch, nowMs)))
             {
                 // Scoped scroll measurement needs the extent caches to mirror
                 // the tree, which holds only if every relayout since the last
@@ -462,6 +466,7 @@ public sealed class LayoutSession
                 _viewport = viewport;
                 _elementMap.Clear();
                 _textMap.Clear();
+                _treeImages = _images.Version;
                 var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
                 _root = builder.Build(document, pass.Cache);
                 _countersInUse = builder.CountersRead;
@@ -1516,6 +1521,7 @@ public sealed class LayoutSession
             var cache = pass.Cache;
             _elementMap.Clear();
             _textMap.Clear();
+            _treeImages = _images.Version;
             var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
             _root = builder.Build(document, cache);
             _countersInUse = builder.CountersRead;
