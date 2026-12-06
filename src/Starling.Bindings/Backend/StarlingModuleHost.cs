@@ -26,7 +26,7 @@ namespace Starling.Bindings.Backend;
 internal sealed class StarlingModuleHost : IModuleHost
 {
     private readonly Func<StarlingUrl> _documentBaseUrl;
-    private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
+    private readonly Func<StarlingUrl, ModuleType, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
     private readonly Func<FetchClient> _client;
 
@@ -38,7 +38,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 
     public StarlingModuleHost(
         Func<StarlingUrl> documentBaseUrl,
-        Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
+        Func<StarlingUrl, ModuleType, CancellationToken, Task<string?>> fetch,
         StarlingHttpClient http,
         Func<FetchClient> client)
     {
@@ -102,7 +102,7 @@ internal sealed class StarlingModuleHost : IModuleHost
         return _importMap.Resolve(specifier, baseUrl)?.ToString();
     }
 
-    public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
+    public Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken)
     {
         if (_inlineSources.TryGetValue(resolvedUrl, out var inline))
         {
@@ -115,7 +115,7 @@ internal sealed class StarlingModuleHost : IModuleHost
         }
 
         var parsed = UrlParser.Parse(resolvedUrl);
-        return parsed.IsErr ? Task.FromResult<string?>(null) : _fetch(parsed.Value, cancellationToken);
+        return parsed.IsErr ? Task.FromResult<string?>(null) : _fetch(parsed.Value, type, cancellationToken);
     }
 
     /// <summary>Reads the module's bytes over the same schemes as

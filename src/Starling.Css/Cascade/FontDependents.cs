@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
+using Starling.Dom;
 
 namespace Starling.Css.Cascade;
 
@@ -23,6 +26,80 @@ internal sealed record FontDependents(
 {
     /// <summary>The common case: an inherited font size and nothing else.</summary>
     public static FontDependents InheritedFontSize { get; } = new(new CssLength(1, CssLengthUnit.Em), null, [], [], UsesRootUnits: false);
+
+    /// <summary>Registered custom properties that compute on the element from
+    /// font- or root-relative values, with their values before computing.</summary>
+    public IReadOnlyList<KeyValuePair<string, IReadOnlyList<CssComponentValue>>> CustomLengths { get; init; } = [];
+
+    /// <summary>Custom properties taken from a parent whose value depends on the font.</summary>
+    public IReadOnlyList<string> InheritedCustom { get; init; } = [];
+
+    /// <summary>True when an element inheriting the custom property <paramref name="name"/> from this one inherits a font-dependent value.</summary>
+    public bool CoversCustom(string name)
+    {
+        foreach (var length in CustomLengths)
+        {
+            if (string.Equals(length.Key, name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        foreach (var inherited in InheritedCustom)
+        {
+            if (string.Equals(inherited, name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when <paramref name="values"/> holds a font-relative
+    /// length; <paramref name="usesRoot"/> tells whether one is root-relative.</summary>
+    public static bool UseFontUnits(IReadOnlyList<CssComponentValue> values, out bool usesRoot)
+    {
+        usesRoot = false;
+        var usesFont = false;
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token: { Type: CssTokenType.Dimension, Unit: var unit } }:
+                    if (IsRootUnit(unit))
+                    {
+                        usesRoot = true;
+                        usesFont = true;
+                    }
+                    else if (IsFontUnit(unit))
+                    {
+                        usesFont = true;
+                    }
+
+                    break;
+                case CssFunction function when UseFontUnits(function.Values, out var root):
+                    usesRoot |= root;
+                    usesFont = true;
+                    break;
+                case CssSimpleBlock block when UseFontUnits(block.Values, out var root):
+                    usesRoot |= root;
+                    usesFont = true;
+                    break;
+            }
+        }
+
+        return usesFont;
+    }
+
+    // CSS Values 4 §6.1.1.
+    private static bool IsFontUnit(string unit)
+        => unit.Equals("em", StringComparison.OrdinalIgnoreCase) || unit.Equals("ex", StringComparison.OrdinalIgnoreCase)
+            || unit.Equals("cap", StringComparison.OrdinalIgnoreCase) || unit.Equals("ch", StringComparison.OrdinalIgnoreCase)
+            || unit.Equals("ic", StringComparison.OrdinalIgnoreCase) || unit.Equals("lh", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRootUnit(string unit)
+        => unit.Length > 1 && (unit[0] is 'r' or 'R') && IsFontUnit(unit[1..]);
 
     /// <summary>True when an element inheriting <paramref name="property"/> from this one inherits a font-dependent value.</summary>
     public bool Covers(PropertyId property)
@@ -58,7 +135,8 @@ internal sealed record FontDependents(
         var lineHeight = overridden.ContainsKey(PropertyId.LineHeight) ? null : LineHeight;
         var lengths = Lengths.Where(l => !overridden.ContainsKey(l.Key)).ToArray();
         var inherited = Inherited.Where(p => !overridden.ContainsKey(p)).ToArray();
-        if (fontSize is null && lineHeight is null && lengths.Length == 0 && inherited.Length == 0)
+        if (fontSize is null && lineHeight is null && lengths.Length == 0 && inherited.Length == 0
+            && CustomLengths.Count == 0 && InheritedCustom.Count == 0)
         {
             return null;
         }
@@ -66,7 +144,11 @@ internal sealed record FontDependents(
         return lengths.Length == Lengths.Count && inherited.Length == Inherited.Count
             && ReferenceEquals(fontSize, FontSize) && ReferenceEquals(lineHeight, LineHeight)
             ? this
-            : new FontDependents(fontSize, lineHeight, lengths, inherited, UsesRootUnits);
+            : new FontDependents(fontSize, lineHeight, lengths, inherited, UsesRootUnits)
+            {
+                CustomLengths = CustomLengths,
+                InheritedCustom = InheritedCustom,
+            };
     }
 }
 
@@ -91,7 +173,7 @@ internal static class FontFrame
     /// root-relative lengths resolve again, and inherited font-dependent
     /// values come from the parent's frame.
     /// </summary>
-    public static ComputedStyle FollowParent(ComputedStyle style, ComputedStyle? parentFrame, RootFontFrame? root)
+    public static ComputedStyle FollowParent(Element element, ComputedStyle style, ComputedStyle? parentFrame, RootFontFrame? root)
     {
         if (style.FontDependents is not { } dependents || (parentFrame is null && (root is null || !dependents.UsesRootUnits)))
         {
@@ -116,10 +198,11 @@ internal static class FontFrame
             ? StyleEngine.ResolveFontSizeValue(fontSize, parentFontPx, fontSizeContext)
             : style.LengthContext.FontSizePx;
         var overrides = new Dictionary<PropertyId, CssValue>();
-        var context = Resolve(style, fontPx, fontSizeContext, parentFrame, animatedLineHeight: null, overrides, root, isRoot: false);
-        return overrides.Count == 0 && context.Equals(style.LengthContext)
+        var customProperties = style.CustomProperties;
+        var context = Resolve(element, style, fontPx, fontSizeContext, parentFrame, animatedLineHeight: null, overrides, root, isRoot: false, ref customProperties);
+        return overrides.Count == 0 && context.Equals(style.LengthContext) && ReferenceEquals(customProperties, style.CustomProperties)
             ? style
-            : style.WithFrameFont(overrides, context, fontSizeContext, style.CustomProperties);
+            : style.WithFrameFont(overrides, context, fontSizeContext, customProperties);
     }
 
     /// <summary>
@@ -129,9 +212,12 @@ internal static class FontFrame
     /// given, supplies inherited values; <paramref name="animatedLineHeight"/>,
     /// when given, is the frame's computed line height; <paramref name="root"/>,
     /// when given, is the frame's root font. The root element's own rem and
-    /// rlh follow its own frame font instead.
+    /// rlh follow its own frame font instead. <paramref name="customProperties"/>
+    /// takes the frame's values of the element's font-dependent custom
+    /// properties, and the declarations that read them resolve again.
     /// </summary>
     public static CssResolutionContext Resolve(
+        Element element,
         ComputedStyle style,
         double fontPx,
         CssResolutionContext fontSizeContext,
@@ -139,7 +225,8 @@ internal static class FontFrame
         CssValue? animatedLineHeight,
         Dictionary<PropertyId, CssValue> overrides,
         RootFontFrame? root,
-        bool isRoot)
+        bool isRoot,
+        ref IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
         var dependents = style.FontDependents;
         var context = style.LengthContext;
@@ -205,6 +292,61 @@ internal static class FontFrame
             }
         }
 
+        ResolveCustom(element, style, dependents, scaled, parentFrame, overrides, ref customProperties);
         return scaled;
+    }
+
+    // Registered custom properties compute against the frame's font, and the
+    // declarations that read them follow (CSS Properties and Values API 1 §2.4).
+    private static void ResolveCustom(
+        Element element,
+        ComputedStyle style,
+        FontDependents dependents,
+        CssResolutionContext context,
+        ComputedStyle? parentFrame,
+        Dictionary<PropertyId, CssValue> overrides,
+        ref IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+    {
+        Dictionary<string, IReadOnlyList<CssComponentValue>>? changed = null;
+        foreach (var (name, specified) in dependents.CustomLengths)
+        {
+            if (style.Registrations.TryGetValue(name, out var registration))
+            {
+                (changed ??= new(StringComparer.Ordinal))[name] = registration.Syntax.Compute(specified, context, CustomPropertyCascade.BaseUrlOf(specified, element.OwnerDocument?.BaseUrl));
+            }
+        }
+
+        if (parentFrame is not null)
+        {
+            foreach (var name in dependents.InheritedCustom)
+            {
+                if (parentFrame.CustomProperties.TryGetValue(name, out var value))
+                {
+                    (changed ??= new(StringComparer.Ordinal))[name] = value;
+                }
+            }
+        }
+
+        if (changed is null)
+        {
+            return;
+        }
+
+        customProperties = CustomPropertyMap.Create(customProperties, changed);
+        if (style.VarDependents is not { } varDependents)
+        {
+            return;
+        }
+
+        var names = new HashSet<string>(changed.Keys, StringComparer.Ordinal);
+        foreach (var dependent in varDependents.Properties)
+        {
+            // The font itself resolved before these values, so it cannot follow them.
+            if (dependent.Property is not (PropertyId.FontSize or PropertyId.LineHeight) && VarReferences.ReadsAny(dependent.References, names))
+            {
+                overrides[dependent.Property] = StyleEngine.ComputeFrameValue(
+                    dependent, customProperties, element, style, context, parentFrame?.Get(dependent.Property));
+            }
+        }
     }
 }

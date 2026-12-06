@@ -300,7 +300,7 @@ internal static class FetchBodies
                     failure = ex;
                 }
 
-                realm.Microtasks.Enqueue(() => _runtime.WithActiveVm(() => Deliver(stream, promise, read, failure)));
+                WindowEventLoop.Post(realm, () => _runtime.WithActiveVm(() => Deliver(stream, promise, read, failure)));
                 pending.Dispose();
             }, CancellationToken.None);
             return promise;

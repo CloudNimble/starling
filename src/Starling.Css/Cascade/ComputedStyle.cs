@@ -167,9 +167,19 @@ public sealed class ComputedStyle
             || !CssValueEquality.DeepEquals(a.FontSize, b.FontSize)
             || !CssValueEquality.DeepEquals(a.LineHeight, b.LineHeight)
             || !a.Inherited.SequenceEqual(b.Inherited)
-            || a.Lengths.Count != b.Lengths.Count)
+            || a.Lengths.Count != b.Lengths.Count
+            || !a.InheritedCustom.SequenceEqual(b.InheritedCustom)
+            || a.CustomLengths.Count != b.CustomLengths.Count)
         {
             return false;
+        }
+
+        for (var i = 0; i < a.CustomLengths.Count; i++)
+        {
+            if (a.CustomLengths[i].Key != b.CustomLengths[i].Key || !SameComponents(a.CustomLengths[i].Value, b.CustomLengths[i].Value))
+            {
+                return false;
+            }
         }
 
         for (var i = 0; i < a.Lengths.Count; i++)
