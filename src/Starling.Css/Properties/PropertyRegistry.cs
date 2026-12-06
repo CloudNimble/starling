@@ -533,6 +533,7 @@ public static partial class PropertyRegistry
             PropertyId.StrokeLinejoin => new CssKeyword("miter"),
             PropertyId.StrokeMiterlimit => new CssNumber(4),
             PropertyId.PaintOrder => new CssKeyword("normal"),
+            PropertyId.VectorEffect => new CssKeyword("none"),
             PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
             PropertyId.TableLayout => new CssKeyword("auto"),

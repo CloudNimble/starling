@@ -280,6 +280,7 @@ public sealed class PropertyGrammarTests
         ("padding-right", "1px", "-1px"),
         ("padding-top", "1px", "-1px"),
         ("paint-order", "stroke fill", "fill fill"),
+        ("vector-effect", "non-scaling-stroke", "scaling"),
         ("perspective", "100px", "-100px"),
         ("perspective-origin", "left top", "left right"),
         ("place-content", "center start", "middle"),
