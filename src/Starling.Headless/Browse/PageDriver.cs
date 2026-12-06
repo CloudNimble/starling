@@ -322,9 +322,11 @@ internal sealed class PageDriver : IDisposable
 
         var down = MouseInput("mousedown", point, relatedTarget: null);
         var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!down.DefaultPrevented)
         {
-            domChanged |= Focus(page, target, FocusTrigger.Pointer);
+            var before = page.Document.MutationVersion;
+            HtmlFocus.FocusFromPointer(page.Document, target);
+            domChanged |= page.Document.MutationVersion != before;
         }
 
         domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
@@ -548,17 +550,10 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        Focus(open.Page, field.Element, FocusTrigger.Keyboard);
+        HtmlFocus.FocusFromUser(field.Element, FocusTrigger.Keyboard);
         HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
-    }
-
-    private static bool Focus(LaidOutPage page, Element element, FocusTrigger trigger)
-    {
-        var before = page.Document.MutationVersion;
-        HtmlFocus.FocusFromUser(element, trigger);
-        return page.Document.MutationVersion != before;
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)

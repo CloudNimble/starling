@@ -1333,7 +1333,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
         else
         {
-            HtmlFocus.UnfocusDocument(Document);
+            HtmlFocus.FocusViewport(Document);
         }
     }
 

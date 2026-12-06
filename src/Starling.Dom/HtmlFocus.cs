@@ -33,12 +33,23 @@ public static class HtmlFocus
 
     /// <summary>True for an element the user or script can focus: not inert,
     /// not actually disabled, and focusable by default, an editing host or given
-    /// a valid <c>tabindex</c>.</summary>
+    /// a valid <c>tabindex</c>. Rendering is not checked here; the host's focus fixup
+    /// blurs a focused element that is no longer rendered.</summary>
     public static bool IsFocusable(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.Namespace != Element.HtmlNamespace || HtmlDialog.IsInert(element)
-            || (HtmlFormControls.IsSubmittable(element) && HtmlFormControls.IsActuallyDisabled(element))
+        if (HtmlDialog.IsInert(element))
+        {
+            return false;
+        }
+
+        // SVG and MathML elements take focus through tabindex.
+        if (element.Namespace != Element.HtmlNamespace)
+        {
+            return HasValidTabIndex(element);
+        }
+
+        if ((HtmlFormControls.IsSubmittable(element) && HtmlFormControls.IsActuallyDisabled(element))
             || (element.LocalName == "input" && HtmlFormControls.InputType(element) == "hidden"))
         {
             return false;
@@ -48,6 +59,7 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
+            "summary" => ReflectedAttributes.IsSummaryForParentDetails(element),
             _ => false,
         };
     }
@@ -73,14 +85,17 @@ public static class HtmlFocus
         }
     }
 
-    /// <summary>The focusing steps that dialogs, popovers and autofocus run. <paramref name="evenIfNotFocusable"/>
-    /// focuses a dialog with nothing focusable inside.</summary>
-    internal static void Focus(Element element, bool evenIfNotFocusable = false)
+    /// <summary>The focusing steps that dialogs and popovers run. <paramref name="evenIfNotFocusable"/> focuses a
+    /// dialog with nothing focusable inside. Returns true when <paramref name="element"/> holds focus
+    /// afterwards.</summary>
+    internal static bool Focus(Element element, bool evenIfNotFocusable = false)
     {
         if (evenIfNotFocusable || IsFocusable(element))
         {
             RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep);
         }
+
+        return element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element);
     }
 
     /// <summary>Moves focus to <paramref name="target"/> for user input and runs the focus update steps. A text
@@ -114,24 +129,73 @@ public static class HtmlFocus
         RunFocusingSteps(target, trigger, default, caret);
     }
 
+    /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
+    /// <paramref name="hit"/> that is focusable gets focus, or the viewport does when there is none. A null hit
+    /// focuses the viewport of <paramref name="document"/>.</summary>
+    public static void FocusFromPointer(Document document, Element? hit)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        document.InputModality = FocusTrigger.Pointer;
+        for (Node? node = hit; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
+        {
+            if (node is Element candidate && IsFocusable(candidate))
+            {
+                RunFocusingSteps(candidate, FocusTrigger.Pointer, default, CaretPlacement.End);
+                return;
+            }
+        }
+
+        FocusViewport(document);
+    }
+
     /// <summary>The unfocusing steps of <c>blur()</c>: when <paramref name="element"/> has focus, focus moves to
     /// the viewport through the focus update steps.</summary>
     public static void Unfocus(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element))
+        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element)
+            && !HtmlDialog.IsInert(element))
         {
-            LeaveFocus(document, element, related: null);
+            FocusViewport(document);
         }
     }
 
-    /// <summary>Moves focus to the viewport: the focused element, if any, commits its change and gets
-    /// <c>blur</c> and <c>focusout</c>.</summary>
-    internal static void UnfocusDocument(Document document)
+    /// <summary>The focus fixup that "update the rendering" runs: when the focused element is no longer connected,
+    /// focusable or rendered, the viewport takes focus and <c>blur</c> and <c>focusout</c> fire at the element.
+    /// <paramref name="focusedElementIsRendered"/> is whether the host's layout has a box for the focused
+    /// element.</summary>
+    public static void FixUp(Document document, bool focusedElementIsRendered)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.FocusedElement is { } focused
+            && (!focusedElementIsRendered || !focused.IsConnectedToDocument || !IsFocusable(focused)))
+        {
+            FocusViewport(document);
+        }
+    }
+
+    /// <summary>The focusing steps for the document's viewport: the focused element, if any, commits its change
+    /// and gets <c>blur</c> and <c>focusout</c> with no related target.</summary>
+    internal static void FocusViewport(Document document)
     {
         if (document.FocusedElement is { } old)
         {
             LeaveFocus(document, old, related: null);
+        }
+    }
+
+    /// <summary>HTML node removing steps: when the focused element leaves the document with
+    /// <paramref name="removed"/>, the viewport takes focus. No blur fires.</summary>
+    internal static void Removed(Node removed, Document document)
+    {
+        for (Node? node = document.FocusedElement; node is not null; node = node.ParentNode ?? (node as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(node, removed))
+            {
+                document.FocusedElement = null;
+                document.FocusVisible = false;
+                return;
+            }
         }
     }
 
@@ -152,8 +216,8 @@ public static class HtmlFocus
     }
 
     /// <summary>HTML "flush autofocus candidates" for a document that has finished parsing: when nothing has
-    /// focus yet and the URL names no fragment target, the first focusable element with <c>autofocus</c> takes
-    /// focus as script focus would give it.</summary>
+    /// focus yet, the first focusable element with <c>autofocus</c> takes focus as script focus would give
+    /// it.</summary>
     public static void RunAutofocus(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -185,7 +249,7 @@ public static class HtmlFocus
     // remove the target, so the target is checked again before it takes focus.
     private static void RunFocusingSteps(Element target, FocusTrigger trigger, FocusOptions options, CaretPlacement caret)
     {
-        if (target.OwnerDocument is not { } document || !target.IsConnectedToDocument
+        if (target.OwnerDocument is not { } document || !target.IsConnectedToDocument || HtmlDialog.IsInert(target)
             || ReferenceEquals(document.FocusedElement, target))
         {
             return;

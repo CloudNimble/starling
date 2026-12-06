@@ -19,6 +19,7 @@ public sealed partial class PageSession
     // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
+    private (LaidOutPage Page, Element Element, bool Rendered)? _focusRendered;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
@@ -362,10 +363,9 @@ public sealed partial class PageSession
             Dispatch(target, mouseDown);
         }
 
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary
-            && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
-            HtmlFocus.FocusFromUser(target, FocusTrigger.Pointer);
+            HtmlFocus.FocusFromPointer(document, target);
         }
 
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
@@ -509,6 +509,42 @@ public sealed partial class PageSession
                 Pressure = buttons == 0 ? 0 : 0.5f,
                 CoalescedEvents = coalesced ?? [],
             };
+    }
+
+    // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
+    private void FixUpFocus()
+    {
+        var page = RequirePage();
+        if (page.Document.FocusedElement is not { } focused)
+        {
+            return;
+        }
+
+        // Only a relayout, which replaces the page, can change whether the element has a box.
+        if (_focusRendered is not { } known || !ReferenceEquals(known.Page, page) || !ReferenceEquals(known.Element, focused))
+        {
+            _focusRendered = known = (page, focused, HasBox(page.Root, focused));
+        }
+
+        HtmlFocus.FixUp(page.Document, known.Rendered);
+
+        static bool HasBox(Box box, Element element)
+        {
+            if (ReferenceEquals(box.Element, element))
+            {
+                return true;
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (HasBox(child, element))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     private void Dispatch(EventTarget target, Event evt)

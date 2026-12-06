@@ -24,7 +24,7 @@ internal static class EventDispatcher
             // the bubble pass, both at the AT_TARGET phase — so capture listeners on
             // the target fire before its bubble listeners regardless of registration
             // order.
-            var path = BuildPath(target);
+            var path = BuildPath(target, @event);
             @event.SetComposedPath(path);
 
             activationTarget = ActivationTarget(path, @event);
@@ -119,14 +119,23 @@ internal static class EventDispatcher
         return null;
     }
 
-    private static List<EventTarget> BuildPath(EventTarget target)
+    private static List<EventTarget> BuildPath(EventTarget target, Event @event)
     {
         var path = new List<EventTarget> { target };
         if (target is Node node)
         {
+            var root = node;
             for (var ancestor = node.ParentNode; ancestor is not null; ancestor = ancestor.ParentNode)
             {
                 path.Add(ancestor);
+                root = ancestor;
+            }
+
+            // [DOM] A document's get the parent is its relevant global object, except for load events and documents
+            // without a browsing context.
+            if (root is Document { WindowTarget: { } window } && @event.Type != "load")
+            {
+                path.Add(window);
             }
         }
         else
