@@ -633,7 +633,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
                 break;
             case DrawBackgroundLayer layer:
-                DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target);
+                DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case FillBackgroundTextClip clip:
                 FillBackgroundTextClip(canvas, clip, scale, transforms.Peek(), target, pendingImageSources);
@@ -927,7 +927,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// [Spec] CSS Backgrounds 3 §3: the layer composites source-over onto the
     /// layers and color already painted below it.
     /// </summary>
-    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, float scale, LayoutRect target)
+    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, float scale, LayoutRect target,
+        DisposableBag pendingImageSources)
     {
         var area = item.PaintingArea;
         if (area.Width <= 0 || area.Height <= 0 || !Intersects(TransformedAabb(area, current), target))
@@ -936,7 +937,32 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var brush = new BackgroundLayerBrush(item.Image, item.Tiling, _backgroundTiles, _resampler);
-        canvas.Fill(brush, item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii));
+        var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
+        if (!_useWebGpu)
+        {
+            canvas.Fill(brush, path);
+            return;
+        }
+
+        // The WebGPU scene encoder accepts only its built-in brushes, so the
+        // layer fills an offscreen CPU raster of its visible window first.
+        if (!TryGetLayerWindow(area, scale, current, target, 0, out var pw, out var ph, out var window) || IsOversizedLayer(window))
+        {
+            return;
+        }
+
+        var layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
+        pendingImageSources.Add(layer);
+        var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
+            * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
+            * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
+        layer.Mutate(ctx => ctx.Paint(c =>
+        {
+            c.Save(new DrawingOptions { Transform = toLayer });
+            c.Fill(brush, path);
+            c.Restore();
+        }));
+        BlitLayerWindow(canvas, layer, area, pw, ph, window, current, target, scale, pendingImageSources);
     }
 
     /// <summary>
