@@ -153,6 +153,9 @@ public sealed class LaidOutPage : IDisposable
     // another media feature must start a new one.
     internal void DiscardLayoutSession() => _layoutSession = null;
 
+    /// <summary>The page's layout session, or null before a relayout made one.</summary>
+    internal LayoutSession? LayoutSessionIfAny => _layoutSession;
+
     /// <summary>The layout session's <see cref="LayoutSession.Version"/>, which
     /// a layout for script moves without a new page; zero without a session.</summary>
     internal int LayoutVersion => _layoutSession?.Version ?? 0;
