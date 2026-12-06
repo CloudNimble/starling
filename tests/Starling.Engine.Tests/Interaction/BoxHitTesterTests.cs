@@ -4,6 +4,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutBox = Starling.Layout.Box.Box;
 
 namespace Starling.Engine.Tests;
@@ -18,7 +19,38 @@ namespace Starling.Engine.Tests;
 public sealed class BoxHitTesterTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
+
+    [TestMethod]
+    [DataRow("li { position: relative; margin-top: -6px; background: #eee } li:nth-child(odd) { z-index: 1 }")]
+    [DataRow("ul { position: relative; z-index: 0 } li:nth-child(3n) { position: relative; z-index: -1; margin: -4px 0 }")]
+    [DataRow("ul { border-radius: 30px; overflow: hidden; height: 150px }")]
+    [DataRow("ul { height: 120px; overflow: auto } li:nth-child(2) { pointer-events: none }")]
+    [DataRow("li:nth-child(2n) { transform: rotate(3deg) translateX(10px) } li:nth-child(5) { visibility: hidden }")]
+    [DataRow("li:nth-child(4) { position: fixed; top: 100px; left: 120px } li:nth-child(6) { position: sticky; top: 0 }")]
+    [DataRow("li:nth-child(3) { clip-path: circle(20px) } li:nth-child(7) { float: right; width: 60px }")]
+    public void An_indexed_hit_test_finds_the_box_a_fresh_one_finds(string rule)
+    {
+        var html = new System.Text.StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif } ul { margin: 0; padding: 8px }")
+            .Append(rule).Append("</style><dialog open style='position: absolute; top: 200px'>top</dialog><ul>");
+        for (var i = 0; i < 14; i++)
+        {
+            html.Append("<li>item number ").Append(i).Append(" <span>tail</span></li>");
+        }
+
+        var root = Layout(html.Append("</ul>").ToString(), new Size(300, 300));
+        var index = new BoxHitTester.HitIndex();
+        index.KeyTo(root);
+        for (var y = 0.5; y < 300; y += 7)
+        {
+            for (var x = 0.5; x < 300; x += 13)
+            {
+                var fresh = BoxHitTester.HitTest(root, x, y, 0, 0, null, null, static box => box.Style, index: null);
+                var indexed = BoxHitTester.HitTest(root, x, y, 0, 0, null, null, static box => box.Style, index);
+                indexed.Box.Should().BeSameAs(fresh.Box, $"the point ({x}, {y}) hits the same box");
+            }
+        }
+    }
 
     /// <summary>
     /// The inline formatter emits a fragment for the space between two
@@ -344,6 +376,42 @@ public sealed class BoxHitTesterTests
             """, new Size(800, 600));
 
         Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("later");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-clip-edge")]
+    [DataRow("hidden")]
+    [DataRow("auto")]
+    public void Clipping_overflow_leaves_the_border_to_the_box(string overflow)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;height:600px">
+              <div id="box" style="position:absolute;left:50px;top:50px;width:100px;height:100px;border:10px solid #000;overflow:{{overflow}}">
+                <div id="child" style="margin-left:-60px;width:240px;height:50px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 155, 70)).Should().Be("child");
+        Target(BoxHitTester.HitTest(root, 165, 70)).Should().Be("box");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    [DataRow("overflow-clip-margin:20px", 165, 175)]
+    [DataRow("border:10px solid #000", 155, 165)]
+    public void Overflow_clip_is_hit_up_to_its_clip_edge(string style, int inside, int outside)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;height:600px">
+              <div id="clip" style="position:absolute;left:50px;top:50px;width:100px;height:100px;overflow:clip;{{style}}">
+                <div id="child" style="margin-left:-60px;width:220px;height:50px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, inside, 70)).Should().Be("child");
+        Target(BoxHitTester.HitTest(root, outside, 70)).Should().NotBe("child");
     }
 
     [TestMethod]

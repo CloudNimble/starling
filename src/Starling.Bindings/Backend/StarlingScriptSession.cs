@@ -24,7 +24,7 @@ namespace Starling.Bindings.Backend;
 /// methods: it owns the <see cref="JsRuntime"/> and the simulated
 /// <see cref="WebEventLoop"/>, installs the Window/Timers/AnimationFrame
 /// bindings, owns the dynamic <c>&lt;script src&gt;</c> runner + the
-/// <see cref="ScriptSrcHook"/> registration + the runtime-injection routing,
+/// script <c>src</c> steps of its document + the runtime-injection routing,
 /// runs classic and module scripts, fires DOMContentLoaded/load, drains
 /// microtasks, and advances the loop one pump iteration at a time.
 /// </summary>
@@ -38,6 +38,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly JsRuntime _runtime;
     private readonly WebEventLoop _loop;
     private readonly Document _document;
+    private readonly Action<Element> _scriptSrcSet;
     private readonly StarlingUrl _baseUrl;
     private readonly ScriptFetcherDelegate _fetcher;
     private readonly ILoggerFactory _loggerFactory;
@@ -106,6 +107,15 @@ internal sealed class StarlingScriptSession : IScriptSession
             _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
+        if (parent is null && options.LateStartFrameMs is { } frameMs)
+        {
+            // The page has been shown on the host's frame clock since it loaded, so this realm's clock continues
+            // from that frame time.
+            _loop.AdvanceBy((int)Math.Clamp(frameMs - _loop.NowMilliseconds, 0, int.MaxValue));
+            _liveStarted = true;
+            _livePrevElapsedMs = frameMs;
+        }
+
         _runtime = new JsRuntime { SourceCache = sourceCache };
         if (parent is not null)
         {
@@ -171,7 +181,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
         _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
-            (url, token) => FetchModuleText(url, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
+            (url, type, token) => FetchModuleText(url, type, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
                 EnvironmentPolicies.Of(_runtime.Realm, _document).Snapshot(), EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -195,7 +205,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             StartModuleScript,
             _moduleLoader,
             _lifetime.Token);
-        ScriptSrcHook.Register(_runtime.Realm, PrepareInsertedScript);
+        _scriptSrcSet = PrepareInsertedScript;
+        HtmlScriptElements.AttachSrcSteps(_document, _scriptSrcSet);
 
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -235,7 +246,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = null,
-            WindowState = _options.WindowState.ForFrame(context.Context),
+            WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context)),
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
@@ -333,6 +344,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
+    public Task WhenFetchesQueued() => FetchBinding.WhenFetchesQueued(_runtime);
+
     /// <summary>The frame windows of this window and of every frame nested in it.</summary>
     public int FrameWindowCount
     {
@@ -406,9 +419,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
-                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
+                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script));
             }
         },
+        ParsingBlockingScriptReady = (script, resume) =>
+            _scriptingDisabled || !IsClassicJavascriptType(script) || _dynamicRunner.ParsingBlockingReady(script, resume),
         QueueAsyncScript = script =>
         {
             if (!_scriptingDisabled)
@@ -642,17 +657,31 @@ internal sealed class StarlingScriptSession : IScriptSession
         pending.Run();
     }
 
-    /// <summary>Runs a module script before returning, waiting on this thread
-    /// for its graph. For a host that cannot return to the event loop first.</summary>
-    internal void RunModuleScriptNow(ModuleScriptBody body, Element element)
+    /// <summary>Runs <paramref name="then"/> from a task of the event loop once
+    /// <paramref name="fetch"/> has completed, whatever its outcome. The host
+    /// waits for the fetch as for an inserted script's.</summary>
+    internal void RunAfterFetch(Task fetch, Action then) => _dynamicRunner.RunAfterFetch(fetch, then);
+
+    /// <summary>Runs a module script, then <paramref name="then"/>. A graph
+    /// that loads at once runs before this returns. Otherwise the event loop
+    /// runs the script and <paramref name="then"/> once the graph has loaded.</summary>
+    internal void RunModuleScriptThen(ModuleScriptBody body, Element element, Action then)
     {
         if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
+            then();
             return;
         }
 
-        _runtime.WithActiveVm(() => _moduleLoader.DriveScriptGraph(pending.Graph));
-        pending.Run();
+        _runtime.WithActiveVm(() => _moduleLoader.RunCompletedFetches());
+        if (!pending.Ready.IsCompleted)
+        {
+            _dynamicRunner.RunModuleThen(element, pending, then);
+            return;
+        }
+
+        _dynamicRunner.RunModuleNow(element, pending);
+        then();
     }
 
     private static ModuleEntry EntryOf(ModuleScriptBody body) => body switch
@@ -764,12 +793,37 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     // A module that a module script imports, fetched with that script's nonce.
-    // HTML §8.1.5.2: descendants use the nonce and referrer policy of the element whose graph is fetched.
-    private async Task<string?> FetchModuleText(StarlingUrl url, ModuleFetchOptions? options, CancellationToken token) =>
-        (await _fetcher(url, CorsSettings.Anonymous,
-            new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, options?.Nonce ?? "", Net.Csp.ParserMetadata.NotParserInserted),
+    // HTML §8.1.5.2: descendants use the nonce and referrer policy of the
+    // element whose graph is fetched. HTML "fetch a single module script":
+    // the request's destination follows the module type, and a response
+    // whose MIME type does not fit the type fails the import.
+    private async Task<string?> FetchModuleText(StarlingUrl url, ModuleType type, ModuleFetchOptions? options, CancellationToken token)
+    {
+        var destination = type switch
+        {
+            ModuleType.Json => Net.Csp.RequestDestination.Json,
+            ModuleType.Css => Net.Csp.RequestDestination.Style,
+            ModuleType.Text => Net.Csp.RequestDestination.Empty,
+            _ => Net.Csp.RequestDestination.Script,
+        };
+        var fetched = await _fetcher(url, CorsSettings.Anonymous,
+            new Net.Csp.RequestMetadata(destination, options?.Nonce ?? "", Net.Csp.ParserMetadata.NotParserInserted),
             EnvironmentPolicies.Of(_runtime.Realm, _document), options?.ReferrerPolicy ?? DocumentReferrers.PolicyOf(_document),
-            EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text;
+            EnvironmentLocalFiles.Of(_runtime.Realm, _document), token).ConfigureAwait(false);
+        if (fetched is null)
+        {
+            return null;
+        }
+
+        var fits = type switch
+        {
+            ModuleType.Json => fetched.MimeType is { } json && Net.MimeTypeRecord.Parse(json) is { } record && Net.MimeSniffing.IsJson(record),
+            ModuleType.Css => fetched.MimeType == "text/css",
+            ModuleType.JavaScript => fetched.HasJavaScriptMimeType,
+            _ => true,
+        };
+        return fits ? fetched.Text : null;
+    }
 
     /// <summary>The fetch options a module script element gives its graph.</summary>
     private sealed record ModuleFetchOptions(string Nonce, Net.Fetch.ReferrerPolicy ReferrerPolicy);
@@ -780,15 +834,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _dynamicRunner.RunWrittenDeferredAsync(writer, ct);
     }
 
-    public bool PreloadModule(StarlingUrl url)
+    public bool PreloadModule(StarlingUrl url, string source)
     {
         ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(source);
         if (_disposed)
         {
             return false;
         }
 
-        // Waiting for the fetch takes up other finished fetches, which can run a graph.
+        // A primed source loads at once, so the preload never waits.
+        _moduleHost.PrimeSource(url.ToString(), source);
         var preloaded = false;
         _runtime.WithActiveVm(() => preloaded = _moduleLoader.Preload(url.ToString()));
         return preloaded;
@@ -822,6 +878,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             performance.NavigationEntry.RecordLoadEventEnd(performance.Now());
             performance.Timeline.QueueNavigationEntry();
+        }
+    }
+
+    public void StartDeclarativeRefresh(long delayMs)
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(() => navigation.StartDeclarativeRefresh(delayMs));
         }
     }
 
@@ -947,12 +1011,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // executes, and every chunk load "times out").
         if (_dynamicRunner.HasPending)
         {
-            // This thread waits for the network and then runs the script
-            // itself. A script can prepare more scripts or queue microtasks,
-            // which the next iteration picks up.
-            _dynamicRunner.WaitUntilReady(_abortToken);
-            _dynamicRunner.RunReady();
-            return true;
+            // A script whose fetch has finished runs here. While one is still
+            // on the network, posted tasks run but the clock stands still, and
+            // the host waits for the fetch through WhenInsertedScriptsSettle.
+            return RunReadyScriptsOrTasks();
         }
 
         // Posted message tasks (MessageChannel, postMessage, rejection
@@ -1010,6 +1072,25 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public bool OnlyClockWorkPending => !HasOtherWork && HasClockWork;
 
+    // One load-time step while inserted scripts are pending. Returns false when
+    // nothing could run, which leaves the clock where it is.
+    private bool RunReadyScriptsOrTasks()
+    {
+        if (_dynamicRunner.RunReady())
+        {
+            return true;
+        }
+
+        if (TaskFrontOpen)
+        {
+            _taskBatches++;
+            MessagingBinding.RunPendingTasks(_runtime);
+            return true;
+        }
+
+        return false;
+    }
+
     private bool HasOtherWork =>
         _runtime.Realm.Microtasks.PendingCount > 0
         || _dynamicRunner.HasPending
@@ -1026,8 +1107,12 @@ internal sealed class StarlingScriptSession : IScriptSession
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
     public bool HasPendingHostAsyncWork =>
-        FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight
+        FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
         || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
+
+    public bool HasPendingLoadDelayingWork =>
+        FetchBinding.HasPendingLoadWork(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
+        || _frames.Exists(static frame => frame.HasPendingLoadDelayingWork);
 
     /// <summary>One load-time pump step of a frame window at the page's clock time
     /// <paramref name="now"/>. Returns false when the frame and its own frames had nothing to run.</summary>
@@ -1052,9 +1137,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         if (_dynamicRunner.HasPending)
         {
-            _dynamicRunner.WaitUntilReady(_abortToken);
-            _dynamicRunner.RunReady();
-            return true;
+            return RunReadyScriptsOrTasks();
         }
 
         if (TaskFrontOpen)
@@ -1417,7 +1500,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
-        ScriptSrcHook.Register(_runtime.Realm, null);
+        HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);
         _indexedDb?.Discard();
         _document.CustomElementHost = null;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;

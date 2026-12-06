@@ -155,10 +155,17 @@ public sealed class Touch
         ArgumentNullException.ThrowIfNull(target);
         Identifier = identifier;
         Target = target;
+        OriginalTarget = target;
     }
 
     public int Identifier { get; }
-    public EventTarget Target { get; }
+
+    /// <summary>The target as seen from the tree of the listener running now. Outside a dispatch, the target
+    /// the last dispatch left, retargeted out of every shadow tree it crossed.</summary>
+    public EventTarget Target { get; internal set; }
+
+    /// <summary>The target the touch was created with, which dispatch retargets from.</summary>
+    internal EventTarget OriginalTarget { get; }
     public double ScreenX { get; init; }
     public double ScreenY { get; init; }
     public double ClientX { get; init; }
@@ -182,6 +189,8 @@ public sealed class TouchList(IReadOnlyList<Touch> touches)
     /// <summary>The touch at the <c>unsigned long</c> <paramref name="index"/>, or null
     /// past the end. The int holds all 32 bits, so a negative value is past the end.</summary>
     public Touch? Item(int index) => (uint)index < (uint)touches.Count ? touches[index] : null;
+
+    internal IReadOnlyList<Touch> Items => touches;
 }
 
 /// <summary>TouchEvent — [Touch Events §5](https://w3c.github.io/touch-events/#touchevent-interface).</summary>
@@ -192,6 +201,10 @@ public class TouchEvent : UiEvent
     public TouchList Touches { get; init; } = new([]);
     public TouchList TargetTouches { get; init; } = new([]);
     public TouchList ChangedTouches { get; init; } = new([]);
+
+    /// <summary>[Touch Events] the touch target list: every touch in the three lists, once each.</summary>
+    internal override IReadOnlyList<Touch> TouchTargets
+        => [.. Touches.Items.Concat(TargetTouches.Items).Concat(ChangedTouches.Items).Distinct()];
 
     public EventModifiers Modifiers { get; init; }
     public bool AltKey => (Modifiers & EventModifiers.Alt) != 0;

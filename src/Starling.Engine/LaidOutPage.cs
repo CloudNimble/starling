@@ -40,6 +40,8 @@ public sealed class LaidOutPage : IDisposable
     // Null when Root did not come from a layout with no frame timestamp over
     // these inputs: a relayout successor, or a tree adopted from script.
     private readonly LayoutInputs? _staticLayoutInputs;
+    private readonly int _imageVersion;
+    private readonly int _webFontVersion;
     private bool _disposed;
     private bool _resourcesTransferred;
 
@@ -80,6 +82,8 @@ public sealed class LaidOutPage : IDisposable
         _scripting = scripting;
         DefaultFontSize = defaultFontSize;
         _staticLayoutInputs = staticLayoutInputs;
+        _imageVersion = images.Version;
+        _webFontVersion = webFonts.Version;
         StyleSheetVersion = document.StyleSheetVersion;
         DisplayListVersion = System.Threading.Interlocked.Increment(ref _nextVersion);
     }
@@ -87,11 +91,23 @@ public sealed class LaidOutPage : IDisposable
     public BlockBox Root { get; }
     public Document Document { get; }
 
+    /// <summary>True when an image or web font has arrived or gone since <see cref="Root"/> was laid out, which a
+    /// layout must take up. A DOM change is not counted.</summary>
+    public bool ResourcesChangedSinceLayout => _images.Version != _imageVersion || _webFonts.Version != _webFontVersion;
+
     private ComputedStyle? FrameStyle(Box box)
     {
-        // A text box carries its parent's style and animates with it.
-        var owner = box is TextBox { Parent: { } parent } && ReferenceEquals(box.Style, parent.Style) ? parent : box;
-        return owner is { Element: { } element, Style: { } style } ? Style.Compositor.Sample(element, style) : box.Style;
+        // A text box carries its element's style, under any anonymous boxes
+        // between them, and animates with it.
+        var owner = box;
+        while (owner is { Element: null, Parent: { } parent })
+        {
+            owner = parent;
+        }
+
+        return owner is { Element: { } element, Style: { } style } && ReferenceEquals(box.Style, style)
+            ? Style.Compositor.Sample(element, style)
+            : box.Style;
     }
 
     /// <summary>
@@ -131,12 +147,9 @@ public sealed class LaidOutPage : IDisposable
     public Func<Box, ComputedStyle?> FrameStyleLookup { get; }
 
     /// <summary>
-    /// The live JS context for this page, or null for pages without scripts (or
-    /// non-interactive renders). The shell uses it to dispatch DOM events into
-    /// page listeners and to pump timers/rAF/fetch after first paint. Owned by
-    /// the page: disposed in <see cref="Dispose"/> and transferred to a relayout
-    /// successor so the realm survives reflows. Attached once, post-load, by the
-    /// engine's interactive path.
+    /// The live context of an interactive page, with or without a script realm yet; null only for a
+    /// one-shot render. Owned by the page: disposed in <see cref="Dispose"/> and transferred to a
+    /// relayout successor.
     /// </summary>
     public PageScripting? Scripting => _scripting;
 
@@ -152,6 +165,9 @@ public sealed class LaidOutPage : IDisposable
     // The session keeps its tree while the viewport and DOM hold, so a change to
     // another media feature must start a new one.
     internal void DiscardLayoutSession() => _layoutSession = null;
+
+    /// <summary>The page's layout session, or null before a relayout made one.</summary>
+    internal LayoutSession? LayoutSessionIfAny => _layoutSession;
 
     /// <summary>Attach the live JS context after construction — used by the
     /// interactive path when the first-paint page is returned unchanged (no
@@ -199,7 +215,7 @@ public sealed class LaidOutPage : IDisposable
         var url = parsed.IsOk ? parsed.Value : Starling.Url.UrlParser.Parse("about:blank").Value;
         return new Js.Hosting.NavigationInitiator(origin, referrer, policy, UserActivation: true)
         {
-            Creator = new Js.Hosting.CreatorEnvironment(origin, url, url),
+            Creator = new Js.Hosting.CreatorEnvironment(origin, url, Document.BaseUrl),
         };
     }
 

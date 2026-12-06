@@ -51,6 +51,38 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-length", "7.2.3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigation-entries", "7.2.6.3")]
+    public async Task A_capped_history_drops_its_oldest_entries_and_cannot_traverse_to_them()
+    {
+        using var files = new Pages();
+        files.Write("page.html", """
+            <p></p><button id=far onclick="history.go(-3)">far</button><button id=back onclick="history.go(-2)">back</button>
+            <script>
+            if (location.search === '?4' && !location.hash) { history.pushState(null, '', '#pushed'); }
+            document.querySelector('p').textContent = history.length + ':' + navigation.entries().length + ':' + navigation.currentEntry.index;
+            </script>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var page = $"http://127.0.0.1:{server.Port}/page.html";
+        await using var session = new PageSession { MaxHistoryEntries = 3 };
+        for (var i = 1; i <= 4; i++)
+        {
+            (await session.NavigateAsync($"{page}?{i}")).IsOk.Should().BeTrue();
+        }
+
+        var last = await session.ClickAsync("#far");
+        last.Value.History.Should().Equal($"{page}?3", $"{page}?4", $"{page}?4#pushed");
+        last.Value.Url.Should().Be($"{page}?4#pushed");
+        (await session.QueryAsync("p")).Single().Text.Should().Be("3:3:2");
+
+        var oldest = await session.ClickAsync("#back");
+        oldest.Value.Url.Should().Be($"{page}?3");
+        (await session.QueryAsync("p")).Single().Text.Should().Be("3:3:0");
+        (await session.BackAsync()).IsOk.Should().BeFalse();
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#shared-history-push/replace-state-steps", "7.2.3")]
     public async Task Host_history_traverses_script_entries()
     {
@@ -749,25 +781,63 @@ public sealed class PageSessionTests
         (await session.GetComputedStyleAsync("#intro", Starling.Css.Properties.PropertyId.Opacity)).Should().Be("1");
     }
 
-    [TestMethod]
-    public async Task Repeating_timer_clock_tracks_real_time_while_a_fetch_is_in_flight()
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers", "8.6")]
+    public async Task A_repeating_timer_follows_the_session_clock_whether_or_not_a_fetch_is_in_flight()
     {
-        var routes = new Dictionary<string, Route> { ["/data"] = new("text/plain", "loaded", 1_500) };
-        using var server = new ConcurrencyTrackingServer(routes);
-        var origin = $"http://127.0.0.1:{server.Port}";
-        routes["/page"] = new("text/html", "<!doctype html><body>" + ElapsedClockScript + $$"""
-            <p id=data>pending</p>
-            <script>fetch('{{origin}}/data').then(r => r.text()).then(t => { document.getElementById('data').textContent = t; });</script>
-            </body>
-            """, 0);
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/data", () => ImageRouteServer.Response(200, "text/plain", "loaded"u8.ToArray()));
+        server.Hold("/data");
+        server.Page("/page", """
+            <!doctype html><p id=ticks>0</p><p id=data>pending</p>
+            <script>
+            var ticks = 0;
+            setInterval(() => document.getElementById('ticks').textContent = ++ticks, 100);
+            fetch('/data').then(r => r.text()).then(t => document.getElementById('data').textContent = t);
+            </script>
+            """);
         await using var session = new PageSession();
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await server.Requested("/data");
+        // Far past the session's real clock, so each advance below moves the page clock by exactly its step.
+        const long Base = 10_000_000;
+        await session.AdvanceAsync(Base);
 
-        var wall = System.Diagnostics.Stopwatch.StartNew();
-        (await session.NavigateAsync(origin + "/page")).IsOk.Should().BeTrue();
-        var loadSeconds = wall.Elapsed.TotalSeconds;
+        var whileHeld = await TicksOverAsync(session, Base, 10);
+        server.Release("/data");
+        var data = await ReadBodyAsync(session, Base + 1000);
+        var afterResponse = await TicksOverAsync(session, Base + 1000, 10);
 
-        (await session.QueryAsync("#data")).Single().Text.Should().Be("loaded");
-        (await PageSecondsAsync(session)).Should().BeLessThanOrEqualTo(loadSeconds + 2.5);
+        whileHeld.Should().Be(10);
+        data.Should().Be("loaded");
+        afterResponse.Should().Be(10);
+    }
+
+    // Each read of the response body starts when the page takes up the previous one, so each round waits for the reads
+    // in flight and then runs a frame at nowMs, which does not move the clock. The rounds end when the text is in.
+    private static async Task<string> ReadBodyAsync(PageSession session, long nowMs)
+    {
+        var text = "";
+        for (var round = 0; round < 10 && text != "loaded"; round++)
+        {
+            await session.WaitForResourceFetchesAsync();
+            await session.AdvanceAsync(nowMs);
+            text = (await session.QueryAsync("#data")).Single().Text;
+        }
+
+        return text;
+    }
+
+    // The interval ticks over steps 100 ms advances of the session clock from fromMs.
+    private static async Task<int> TicksOverAsync(PageSession session, long fromMs, int steps)
+    {
+        var before = int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
+        for (var i = 1; i <= steps; i++)
+        {
+            await session.AdvanceAsync(fromMs + i * 100);
+        }
+
+        return int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture) - before;
     }
 
     [TestMethod]
@@ -1215,12 +1285,86 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#hide-popover-algorithm", "6.12")]
+    [DataRow("popovertarget=p")]
+    [DataRow("commandfor=p command=toggle-popover")]
+    public async Task Closing_a_popover_returns_focus_to_the_invoker_that_opened_it(string invoker)
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-focus.html", $"""
+            <button id=open {invoker}>open</button>
+            <div id=p popover><input id=field autofocus></div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        var focusedWhileOpen = (await session.QueryAsync("#field:focus")).Count;
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+
+        focusedWhileOpen.Should().Be(1);
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+        (await session.QueryAsync("#open:focus")).Should().HaveCount(1);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#topmost-clicked-popover", "6.12.4")]
+    public async Task Clicking_the_command_invoker_of_an_open_popover_toggles_it_closed()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-command.html", """
+            <button id=open commandfor=p command=toggle-popover>open</button>
+            <div id=p popover>p</div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        var openedByFirstClick = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+
+        openedByFirstClick.Should().Be(1);
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#topmost-popover-ancestor", "6.12")]
+    public async Task A_popover_opened_by_an_invoker_inside_another_nests_under_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-nested.html", """
+            <button id=open popovertarget=a>open</button>
+            <div id=a popover><button id=inner commandfor=b command=show-popover>inner</button></div>
+            <div id=b popover><span id=inside>inside</span></div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inner");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inside");
+        await session.AdvanceAsync();
+        var openAfterInsideClick = (await session.QueryAsync("[popover]:popover-open")).Select(e => e.Id).ToArray();
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var openAfterEscape = (await session.QueryAsync("[popover]:popover-open")).Select(e => e.Id).ToArray();
+
+        openAfterInsideClick.Should().Equal("a", "b");
+        openAfterEscape.Should().Equal("a");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss", "6.12.4")]
     public async Task Escape_and_clicks_outside_dismiss_an_auto_popover()
     {
         using var files = new Pages();
         var url = files.Write("popover.html", """
-            <style>[popover]{margin:0;inset:auto 0 0 auto}#m{inset:auto auto 0 0}</style>
             <button id=open popovertarget=p>open</button>
             <div id=outside>outside</div>
             <div id=p popover><span id=inside>inside</span></div>
@@ -1253,6 +1397,51 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
         (await session.QueryAsync("#m:popover-open")).Should().HaveCount(1);
         (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("open closed open closed");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#close-requests", "6.9.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script", "8.1.4.4")]
+    public async Task Escape_fires_dialog_and_popover_events_as_user_input_with_microtasks_after_each_listener()
+    {
+        using var files = new Pages();
+        var url = files.Write("escape-events.html", """
+            <button id=b>b</button><dialog id=d><button>in</button></dialog><div id=p popover>p</div><p id=log></p>
+            <script>
+            function note(text) { log.textContent += text + ' '; }
+            function watch(target, name) {
+              for (const type of ['cancel', 'beforetoggle']) {
+                target.addEventListener(type, () => { note(name + ':' + type); Promise.resolve().then(() => note('micro')); });
+              }
+            }
+            watch(d, 'd');
+            watch(p, 'p');
+            b.addEventListener('focus', () => note('focus:b'));
+            document.addEventListener('keydown', e => {
+              if (e.key === 'd') { d.showModal(); } else if (e.key === 'p') { p.showPopover(); }
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#b");
+        await session.PressKeyAsync("d");
+        await session.AdvanceAsync();
+        await session.PressKeyAsync("p");
+        await session.AdvanceAsync();
+        var before = await Log(session);
+
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var popoverClosed = (await Log(session))[before.Length..];
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var dialogClosed = (await Log(session))[(before.Length + popoverClosed.Length)..];
+
+        popoverClosed.Trim().Should().Be("p:beforetoggle micro");
+        dialogClosed.Trim().Should().Be("d:cancel micro d:beforetoggle micro focus:b");
+
+        static async Task<string> Log(PageSession session) => (await session.QueryAsync("#log")).Single().Text;
     }
 
     [SpecFact]
@@ -1305,7 +1494,6 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("dialog.html", """
-            <style>dialog{margin:0;inset:auto 0 0 auto}</style>
             <button id=outside>outside</button>
             <button id=openany>open any</button>
             <dialog id=d><button id=inside>inside</button></dialog>

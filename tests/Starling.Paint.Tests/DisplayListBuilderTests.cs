@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Paint.Tests;
 
 [TestClass]
@@ -14,7 +15,7 @@ public sealed class DisplayListBuilderTests
     private static Starling.Paint.DisplayList.DisplayList BuildList(string html, Size viewport)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, viewport);
         return new DisplayListBuilder().Build(root);

@@ -5,6 +5,7 @@ using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssSyntax3;
 
@@ -121,6 +122,7 @@ public sealed class PropertyGrammarTests
         ("caret-color", "red", "10px"),
         ("clear", "both", "all"),
         ("clip-path", "circle(50%)", "circle(50%) circle(50%)"),
+        ("clip-rule", "evenodd", "odd"),
         ("color", "red", "10px"),
         ("color-scheme", "dark", "10px"),
         ("column-count", "3", "-3"),
@@ -150,7 +152,10 @@ public sealed class PropertyGrammarTests
         ("cursor", "pointer", "hand"),
         ("direction", "rtl", "up"),
         ("display", "flex", "flexbox"),
+        ("field-sizing", "content", "auto"),
         ("fill", "red", "10px"),
+        ("fill-opacity", "0.5", "red"),
+        ("fill-rule", "evenodd", "odd"),
         ("filter", "blur(2px)", "blur(red)"),
         ("flex", "1 1 10px", "1 1 1"),
         ("flex-basis", "10px", "red"),
@@ -160,6 +165,8 @@ public sealed class PropertyGrammarTests
         ("flex-shrink", "2", "-2"),
         ("flex-wrap", "wrap", "always"),
         ("float", "left", "middle"),
+        ("flood-color", "red", "10px"),
+        ("flood-opacity", "0.5", "red"),
         ("font", "12px serif", "12px"),
         ("font-family", "serif", "10px"),
         ("font-feature-settings", "\"liga\" 0", "liga"),
@@ -225,6 +232,10 @@ public sealed class PropertyGrammarTests
         ("margin-left", "1px", "red"),
         ("margin-right", "1px", "red"),
         ("margin-top", "1px", "red"),
+        ("marker", "url(#m)", "red"),
+        ("marker-end", "url(#m)", "red"),
+        ("marker-mid", "url(#m)", "red"),
+        ("marker-start", "url(#m)", "red"),
         ("mask", "url(a.png) no-repeat", "url(a.png) 5"),
         ("mask-clip", "content-box", "inside"),
         ("mask-composite", "subtract", "minus"),
@@ -271,6 +282,8 @@ public sealed class PropertyGrammarTests
         ("padding-left", "1px", "-1px"),
         ("padding-right", "1px", "-1px"),
         ("padding-top", "1px", "-1px"),
+        ("paint-order", "stroke fill", "fill fill"),
+        ("vector-effect", "non-scaling-stroke", "scaling"),
         ("perspective", "100px", "-100px"),
         ("perspective-origin", "left top", "left right"),
         ("place-content", "center start", "middle"),
@@ -311,7 +324,14 @@ public sealed class PropertyGrammarTests
         ("shape-outside", "circle(50%)", "red"),
         ("size-adjust", "90%", "-90%"),
         ("stop-color", "red", "10px"),
+        ("stop-opacity", "0.5", "red"),
         ("stroke", "red", "10px"),
+        ("stroke-dasharray", "5 10", "red"),
+        ("stroke-dashoffset", "5px", "red"),
+        ("stroke-linecap", "round", "curved"),
+        ("stroke-linejoin", "bevel", "curved"),
+        ("stroke-miterlimit", "4", "red"),
+        ("stroke-opacity", "0.5", "red"),
         ("stroke-width", "2px", "red"),
         ("tab-size", "4", "-4"),
         ("table-layout", "fixed", "static"),
@@ -400,7 +420,7 @@ public sealed class PropertyGrammarTests
     public void Every_supported_property_has_a_row()
     {
         var names = PropertyRegistry.SupportedNames
-            .Where(n => !n.StartsWith("-webkit-", StringComparison.Ordinal) || !PropertyRegistry.TryGetPropertyId(n, out _));
+            .Where(n => PropertyRegistry.Unalias(n) == n);
 
         names.Except(Rows.Select(r => r.Name)).Should().BeEmpty();
     }
@@ -410,7 +430,7 @@ public sealed class PropertyGrammarTests
         var doc = new Document();
         var el = doc.CreateElement("p");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"p {{ {declarations} }}"));
         var style = engine.Compute(el);
         IEnumerable<string> longhands = PropertyRegistry.TryGetLonghands(name, out var ids)

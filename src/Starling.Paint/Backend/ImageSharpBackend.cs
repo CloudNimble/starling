@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -50,6 +51,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
 
+    // The text cache of every CPU paint scope, used only by text drawn through the library's text renderer.
+    // That draw clears it first: a cached glyph run serves later runs of the same glyphs at other sub-pixel
+    // positions, so a run's pixels would depend on which run of those glyphs the list drew first.
+    private readonly DrawingTextCache _textCache = new();
+
     // Largest offscreen layer (or visible part of one) a single item may
     // rasterize: 64M px, 256 MB of RGBA.
     private const long MaxLayerPixels = 64L * 1024 * 1024;
@@ -76,7 +82,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// Rasters that outlive a frame. A backend made for one frame takes its
     /// owner's caches so the next frame reuses the rasters.
     /// </summary>
-    internal PaintCaches Caches { get; init; } = new();
+    // Made on first use: a backend that takes its owner's caches does not build its own.
+    internal PaintCaches Caches
+    {
+        get => _caches ??= new PaintCaches();
+        init => _caches = value;
+    }
+
+    private PaintCaches? _caches;
 
     private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
@@ -160,6 +173,32 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 "Metal/Vulkan/D3D12 access. Fall back to STARLING_PAINT_BACKEND=imagesharp " +
                 "to use the pure-CPU rasterizer.");
         }
+    }
+
+    /// <summary>Rasterizes <paramref name="list"/> on the CPU over the whole <paramref name="viewport"/> and
+    /// copies only the device pixel rows <paramref name="top"/> to <paramref name="bottom"/> and columns
+    /// <paramref name="left"/> to <paramref name="right"/>, ends exclusive, into <paramref name="target"/>,
+    /// an RGBA buffer the size of the viewport.</summary>
+    internal void RenderCpuInto(PaintList list, LayoutRect viewport, float scale, byte[] target, int left, int top, int right, int bottom)
+    {
+        var width = DeviceExtent(viewport.Width, scale);
+        var height = DeviceExtent(viewport.Height, scale);
+        using var image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
+        using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
+        {
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            PaintSurface(image, list.Items, 0, list.Items.Count, Matrix2D.Translate(-viewport.X, -viewport.Y),
+                new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
+        }
+
+        image.ProcessPixelRows(rows =>
+        {
+            for (var y = top; y < bottom; y++)
+            {
+                var row = MemoryMarshal.AsBytes(rows.GetRowSpan(y)[left..right]);
+                row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
+            }
+        });
     }
 
     private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
@@ -741,7 +780,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(maskLayer);
         var toLayer = PageToLayer(bounds, px, py, window);
-        maskLayer.Mutate(ctx => ctx.Paint(c =>
+        maskLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             switch (pushMask.Source)
@@ -750,7 +789,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, _resampler), ToRectPath(bounds));
                     break;
                 case MaskSource.Glyphs glyphs:
-                    DrawGlyphCoverage(c, glyphs.Runs);
+                    DrawGlyphCoverage(c, glyphs.Runs, toLayer);
                     break;
             }
 
@@ -789,9 +828,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
 
     /// <summary>Draws <paramref name="runs"/> in opaque white, positioned in page CSS px.</summary>
-    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs)
+    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs, Matrix4x4 toDevice)
     {
-        var brush = Brushes.Solid(Color.White);
         foreach (var run in runs)
         {
             if (string.IsNullOrEmpty(run.Text))
@@ -799,12 +837,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 continue;
             }
 
-            var size = (float)run.FontSize;
-            var font = ResolveFont(run.Font, size);
-            var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
-                ? shaped.TextBlock
-                : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-            canvas.DrawText(textBlock, new PointF((float)run.X, (float)run.BaselineY), -1, brush, null);
+            DrawTextRun(canvas, run.Text, run.Shaped, run.Font, (float)run.FontSize, run.X, run.BaselineY, toDevice, Color.White);
         }
     }
 
@@ -918,10 +951,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 DrawBoxShadow(canvas, shadow, scale, transforms.Peek(), pendingImageSources);
                 break;
             case DrawText text:
-                DrawText(canvas, text);
+                DrawText(canvas, text, ToCanvasMatrix(transforms.Peek(), scale));
                 break;
             case DrawTextShadow shadow:
-                DrawTextShadow(canvas, shadow, transforms.Peek(), target, pendingImageSources);
+                DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case DrawTextDecoration decoration:
                 DrawTextDecoration(canvas, decoration);
@@ -990,30 +1023,78 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private static void ApplyPushClipPath(DrawingCanvas canvas, PushClipPath pushClipPath, Matrix2D composed, float scale)
     {
         canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
-        var shapePath = BuildBasicShapePath(pushClipPath.ClipPath, pushClipPath.ReferenceBox);
-        // An unsupported shape keeps the saved state balanced without a clip.
-        if (shapePath is not null)
-        {
-            canvas.Clip(ClipOperation.Intersection, shapePath);
-        }
+        canvas.Clip(ClipOperation.Intersection, ToPath(pushClipPath.Shape));
     }
 
     /// <summary>
-    /// CSS Masking 1 §7: <paramref name="clip"/> as an ImageSharp path in CSS
-    /// px, from the shape hit testing also uses. A shape with no area is an
-    /// empty path, which clips everything. Null for <c>none</c> and <c>url()</c>.
+    /// CSS Masking 1 §7: <paramref name="shape"/> as an ImageSharp path in CSS
+    /// px, built from the region hit testing also uses. A shape with no area
+    /// is an empty path, which clips everything.
     /// </summary>
-    private static IPath? BuildBasicShapePath(CssClipPath clip, LayoutRect refBox)
-        => ClipShape.Resolve(clip, refBox) switch
+    internal static IPath ToPath(ClipShape shape) => shape switch
+    {
+        ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
+        ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
+        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+        ClipShape.Polygon polygon => ToPath(polygon),
+        ClipShape.Union union => Combine(union.Parts, BooleanOperation.Union),
+        ClipShape.Intersection both => Combine([both.First, both.Second], BooleanOperation.Intersection),
+        _ => EmptyPath.ClosedPath,
+    };
+
+    // Empty parts add nothing to a union and empty an intersection; the
+    // boolean operations are not given them.
+    private static IPath Combine(IReadOnlyList<ClipShape> parts, BooleanOperation operation)
+    {
+        IPath? region = null;
+        foreach (var part in parts)
         {
-            null => null,
-            ClipShape.Empty => EmptyPath.ClosedPath,
-            ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
-            ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
-            ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
-            ClipShape.Polygon polygon => new Polygon(ToPoints(polygon.Points)),
-            _ => null,
-        };
+            if (part is ClipShape.Empty)
+            {
+                if (operation == BooleanOperation.Intersection)
+                {
+                    return EmptyPath.ClosedPath;
+                }
+
+                continue;
+            }
+
+            var path = ToPath(part);
+            region = region is null ? path : region.Clip(operation, path);
+        }
+
+        return region ?? EmptyPath.ClosedPath;
+    }
+
+    // The canvas clips by the nonzero rule. An even-odd region is first
+    // resolved into contours that nonzero fills the same way.
+    private static IPath ToPath(ClipShape.Polygon polygon)
+    {
+        IPath region;
+        if (polygon.Contours.Count == 1)
+        {
+            region = new Polygon(ToPoints(polygon.Contours[0]));
+        }
+        else
+        {
+            var pieces = new IPath[polygon.Contours.Count];
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                pieces[i] = new Polygon(ToPoints(polygon.Contours[i]));
+            }
+
+            region = new ComplexPolygon(pieces);
+        }
+
+        if (!polygon.EvenOdd)
+        {
+            return region;
+        }
+
+        var b = polygon.BoundingBox;
+        var bounds = new RectanglePolygon((float)b.X - 1, (float)b.Y - 1, (float)b.Width + 2, (float)b.Height + 2);
+        return region.Clip(BooleanOperation.Intersection, IntersectionRule.EvenOdd, bounds);
+    }
 
     private static PointF[] ToPoints(IReadOnlyList<(double X, double Y)> points)
     {
@@ -1093,7 +1174,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
             * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
-        layer.Mutate(ctx => ctx.Paint(c =>
+        layer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             c.Fill(brush, path);
@@ -1210,36 +1291,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             r.BottomRightX * scale, r.BottomRightY * scale,
             r.BottomLeftX * scale, r.BottomLeftY * scale);
 
-    private void DrawText(DrawingCanvas canvas, DrawText text)
+    private void DrawText(DrawingCanvas canvas, DrawText text, Matrix4x4 toDevice)
     {
         if (string.IsNullOrEmpty(text.Text))
         {
             return;
         }
 
-        var size = (float)text.FontSize;
-        var font = ResolveFont(text.Font, size);
-        var color = ToColor(text.Color);
-
-        var originX = (float)text.X;
-        var originY = (float)text.BaselineY;
-        var brush = Brushes.Solid(color);
-
-        // Reusing the layout-time shaped run skips a paint-time reshape; a miss
-        // (no ImageSharp run, or a font-size mismatch) rebuilds the TextBlock
-        // here — re-shaping the run, the cost the postmortem suspected. Track
-        // both so the trace shows the reuse ratio for text-heavy pages.
-        TextBlock textBlock;
-        if (text.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size))
-        {
-            textBlock = shaped.TextBlock;
-        }
-        else
-        {
-            textBlock = new TextBlock(text.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-        }
-
-        canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
+        DrawTextRun(canvas, text.Text, text.Shaped, text.Font, (float)text.FontSize, text.X, text.BaselineY, toDevice,
+            ToColor(text.Color));
     }
 
     // ---- CSS Text Decoration 3 (wp:M5-css-15) ----
@@ -1361,7 +1421,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return pb.Build();
     }
 
-    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, LayoutRect target,
+    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, float scale, LayoutRect target,
         DisposableBag pendingImageSources)
     {
         if (string.IsNullOrEmpty(s.Text))
@@ -1377,20 +1437,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var originX = (float)(s.X + s.OffsetX);
         var originY = (float)(s.BaselineY + s.OffsetY);
 
-        TextBlock textBlock;
-        if (s.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size))
-        {
-            textBlock = shaped.TextBlock;
-        }
-        else
-        {
-            textBlock = new TextBlock(s.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-        }
-
         if (s.Blur <= 0)
         {
             // Sharp shadow: just an offset copy of the text in the shadow color.
-            canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
+            DrawTextRun(canvas, s.Text, s.Shaped, s.Font, size, originX, originY, ToCanvasMatrix(current, scale), color);
             return;
         }
 
@@ -1412,8 +1462,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        var width = (int)layerWidth;
-        var height = (int)layerHeight;
+        // A wide blur low-passes the glyphs so far that drawing them at a
+        // reduced size and scaling the blurred layer back up loses nothing
+        // visible, and both the glyph fill and the blur cost shrink with the
+        // square of the reduction.
+        var reduction = Math.Clamp((int)MathF.Floor((float)s.Blur / ShadowSigmaPerReducedPixel), 1, MaxShadowReduction);
+        var width = ((int)layerWidth + reduction - 1) / reduction;
+        var height = ((int)layerHeight + reduction - 1) / reduction;
 
         var glyphLayer = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
         // canvas.DrawImage records a command and rasterizes lazily when the
@@ -1421,17 +1476,20 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // Stage it in the bag that is disposed after readback (mirrors DrawImage).
         pendingImageSources.Add(glyphLayer);
 
-        // This offscreen glyph render + Gaussian blur is a full nested
-        // rasterization that the lazy outer command_record span never sees;
-        // its own span makes shadow-heavy pages attributable.
         // The layer's top is the ascent above the baseline, plus the padding.
-        glyphLayer.Mutate(ctx => ctx.Paint(c =>
-            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null)));
-        glyphLayer.Mutate(ctx => ctx.GaussianBlur((float)s.Blur));
+        glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        {
+            var toLayer = Matrix4x4.CreateScale(1f / reduction);
+            c.Save(new DrawingOptions { Transform = toLayer });
+            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color);
+            c.Restore();
+        }));
+        LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
 
-        // Composite at the offset origin minus the padding we added.
-        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width, height);
-        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, _resampler);
+        // Composite at the offset origin minus the padding we added. A reduced
+        // layer holds no detail a bilinear upscale could lose.
+        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width * reduction, height * reduction);
+        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, reduction > 1 ? KnownResamplers.Triangle : _resampler);
     }
 
     private void DrawImage(DrawingCanvas canvas, DrawImage item, float scale, Matrix2D current, LayoutRect target,
@@ -1503,13 +1561,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var deviceScale = scale * DeviceScaleOf(current);
-        var raster = item.Image.Rasterize(
+        // The draw copies the pixels it shows into the images it composites,
+        // so the borrow ends with this method.
+        using var borrowed = item.Image.Borrow(
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
             (float)deviceScale);
-        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
-        pendingImageSources.Add(src);
-
+        var raster = borrowed.Image;
         var unitX = raster.Width / item.ImageRect.Width;
         var unitY = raster.Height / item.ImageRect.Height;
         var x = Math.Clamp((int)Math.Round((item.Bounds.X - item.ImageRect.X) * unitX), 0, raster.Width);
@@ -1521,8 +1579,56 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), ToRectF(item.Bounds), ToCanvasMatrix(current, scale),
+        var dest = ToRectF(item.Bounds);
+        if (VisibleSource(item, current, target, unitX, unitY, new Rectangle(x, y, w, h)) is { } visible
+            && (visible.Width < w || visible.Height < h))
+        {
+            // The part outside the target only feeds resampling taps the
+            // target never shows, so a region repaint copies only the part
+            // it shows, mapped through the same pixel grid.
+            var (perX, perY) = (dest.Width / w, dest.Height / h);
+            dest = new RectangleF(dest.X + ((visible.X - x) * perX), dest.Y + ((visible.Y - y) * perY), visible.Width * perX, visible.Height * perY);
+            var pixels = MemoryMarshal.Cast<byte, Rgba32>(raster.Pixels.Span);
+            var cropped = new Rgba32[visible.Width * visible.Height];
+            for (var row = 0; row < visible.Height; row++)
+            {
+                pixels.Slice(((visible.Y + row) * raster.Width) + visible.X, visible.Width)
+                    .CopyTo(cropped.AsSpan(row * visible.Width, visible.Width));
+            }
+
+            var crop = Image.LoadPixelData<Rgba32>(cropped, visible.Width, visible.Height);
+            pendingImageSources.Add(crop);
+            DrawImageWithinTarget(canvas, crop, new Rectangle(0, 0, visible.Width, visible.Height), dest, ToCanvasMatrix(current, scale),
+                ToDeviceTarget(target, scale), pendingImageSources);
+            return;
+        }
+
+        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
+        pendingImageSources.Add(src);
+        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), dest, ToCanvasMatrix(current, scale),
             ToDeviceTarget(target, scale), pendingImageSources);
+    }
+
+    // The source pixels of a vector raster drawn under an axis-aligned
+    // transform that land in the target, with a margin for resampling taps;
+    // null under rotation or skew.
+    private static Rectangle? VisibleSource(DrawVectorImage item, Matrix2D current, LayoutRect target, double unitX, double unitY,
+        Rectangle drawn)
+    {
+        const int tapMargin = 4;
+        if (current.B != 0 || current.C != 0 || !(current.A > 0) || !(current.D > 0))
+        {
+            return null;
+        }
+
+        var left = (((target.X - current.E) / current.A) - item.ImageRect.X) * unitX;
+        var top = (((target.Y - current.F) / current.D) - item.ImageRect.Y) * unitY;
+        var right = (((target.Right - current.E) / current.A) - item.ImageRect.X) * unitX;
+        var bottom = (((target.Bottom - current.F) / current.D) - item.ImageRect.Y) * unitY;
+        var visible = Rectangle.Intersect(drawn, Rectangle.FromLTRB(
+            (int)Math.Floor(left) - tapMargin, (int)Math.Floor(top) - tapMargin,
+            (int)Math.Ceiling(right) + tapMargin, (int)Math.Ceiling(bottom) + tapMargin));
+        return visible.Width > 0 && visible.Height > 0 ? visible : null;
     }
 
     /// <summary>The larger axis scale of a transform, so a raster drawn
@@ -1930,6 +2036,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     // upscale of an inherently low-passed image is visually exact.
     private const float MaxShadowSigmaPerRaster = 4f;
 
+    // A blurred text shadow draws its glyphs with at least this deviation, in
+    // layer pixels, left after the reduction.
+    private const float ShadowSigmaPerReducedPixel = 4f;
+
+    private const int MaxShadowReduction = 16;
+
     private Image<Rgba32> RasterizeBoxShadow(DrawBoxShadow shadow, BoxShadowRasterGeometry geometry)
     {
         // Grow each corner radius by the spread so the silhouette stays a
@@ -1951,7 +2063,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 geometry.SilhouetteWidth / (double)down, geometry.SilhouetteHeight / (double)down);
             var shapeSmall = BuildRoundedRectPath(silhouetteSmall, ScaleRadii(grown, 1f / down));
             var small = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
-            small.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
+            small.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
             small.Mutate(ctx => ctx.GaussianBlur(sigma / down));
             small.Mutate(ctx => ctx.Resize(geometry.ImageWidth, geometry.ImageHeight));
             return small;
@@ -1961,7 +2073,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var shape = BuildRoundedRectPath(silhouette, grown);
 
         var shadowImage = new Image<Rgba32>(geometry.ImageWidth, geometry.ImageHeight, new Rgba32(0, 0, 0, 0));
-        shadowImage.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
+        shadowImage.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
         if (shadow.Blur > 0)
         {
             shadowImage.Mutate(ctx => ctx.GaussianBlur(sigma));
@@ -2064,7 +2176,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         if (shadow.Blur > 0)
         {
-            shadowImage.Mutate(ctx => ctx.GaussianBlur((float)(Math.Max(0, shadow.Blur) / 2d)));
+            LayerBlur.Blur(shadowImage, (float)(Math.Max(0, shadow.Blur) / 2d), BlurEdge.Clamp);
         }
 
         // Clip to the (rounded) padding box — this also clears the bleed

@@ -5,6 +5,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -47,7 +48,7 @@ public class VarSubstitutionBench
 
     private int Precompute(StyleSheet sheet)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(sheet);
         var cache = new CascadeCache();
         engine.PrecomputeTree(_doc.DocumentElement!, cache);

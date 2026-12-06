@@ -9,6 +9,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -24,6 +25,12 @@ public sealed class InlineSvgBoxTests
     /// <summary>Resolver that hands back a fixed 24×24 raster for any inline svg.</summary>
     private sealed class FakeSvgResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         public CssColor? LastCurrentColor;
         public bool TryResolve(Element element, out ResolvedImage image) { image = default; return false; }
         public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
@@ -36,7 +43,7 @@ public sealed class InlineSvgBoxTests
     }
 
     private static BlockBox Layout(string html, IImageResolver images, Size viewport)
-        => new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images)
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images)
             .LayoutDocument(HtmlParser.Parse(html), viewport);
 
     private static T? Find<T>(Box.Box box) where T : Box.Box

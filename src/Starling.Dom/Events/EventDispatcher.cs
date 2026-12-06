@@ -12,57 +12,143 @@ internal static class EventDispatcher
     {
         Element? activationTarget = null;
         PreActivation preActivation = PreActivation.None.Instance;
+        var clearTargets = false;
         @event.DispatchFlag = true;
         @event.ListenerThrew = false;
         try
         {
-            @event.Target = target;
-
-            // Build the event path: target up to root. For Node targets, walk ParentNode.
-            // path[0] is the target. DOM §2.9 invokes the target's capture-flagged
-            // listeners during the capture pass and its non-capture listeners during
-            // the bubble pass, both at the AT_TARGET phase — so capture listeners on
-            // the target fire before its bubble listeners regardless of registration
-            // order.
-            var path = BuildPath(target, @event);
-            @event.SetComposedPath(path);
-
-            activationTarget = ActivationTarget(path, @event);
-            if (activationTarget is not null)
+            var originalRelated = @event.DispatchRelatedTarget;
+            var touches = @event.TouchTargets;
+            var relatedTarget = ShadowIncluding.Retarget(originalRelated, target);
+            if (!ReferenceEquals(target, relatedTarget) || ReferenceEquals(target, originalRelated))
             {
-                preActivation = HtmlActivation.LegacyPreActivation(activationTarget);
-            }
-
-            // 1) Capture pass: root → target (inclusive). Ancestors run with the
-            //    CAPTURING_PHASE; the target runs at AT_TARGET (capture listeners).
-            for (var i = path.Count - 1; i >= 0; i--)
-            {
-                if (@event.PropagationStopped)
+                // The roots of the target and of each parent are carried up the path, so a path through a deep tree
+                // costs time in proportion to its length.
+                var targetRoot = (target as Node)?.GetRootNode(default);
+                var firstRoot = targetRoot;
+                var path = new List<EventPathEntry>();
+                Append(path, target, target, target, relatedTarget, RetargetTouches(touches, target), slotInClosedTree: false,
+                    inShadowTree: targetRoot is ShadowRoot);
+                var isActivationEvent = HtmlActivation.IsActivationEvent(@event);
+                if (isActivationEvent && target is Element element && HtmlActivation.HasActivationBehavior(element))
                 {
-                    break;
+                    activationTarget = element;
                 }
 
-                @event.EventPhase = i == 0 ? EventPhase.AtTarget : EventPhase.CapturingPhase;
-                InvokeListeners(path[i], @event, capture: true);
-            }
+                Node? slottable = target is Node targetNode && ShadowIncluding.AssignedSlot(targetNode) is not null
+                    ? targetNode
+                    : null;
+                var slotInClosedTree = false;
+                var child = target;
+                var childRoot = targetRoot;
 
-            // 2) Bubble pass: target → root. The target runs at AT_TARGET (its
-            //    non-capture listeners); ancestors run at BUBBLING_PHASE, but only
-            //    when the event bubbles.
-            for (var i = 0; i < path.Count; i++)
-            {
-                if (@event.PropagationStopped)
+                // Retargeting against a node depends only on the root of its tree.
+                var retargetedFor = (Valid: false, Root: (Node?)null);
+                IReadOnlyList<EventTarget> touchTargets = [];
+                var parent = GetTheParent(target, @event, firstRoot);
+                while (parent is not null)
                 {
-                    break;
+                    var parentRoot = parent is not Node parentNode
+                        ? null
+                        : child is Node childNode && ReferenceEquals(childNode.ParentNode, parentNode)
+                            ? childRoot
+                            : parentNode.GetRootNode(default);
+                    if (slottable is not null)
+                    {
+                        slottable = null;
+                        if (parent is Node && parentRoot is ShadowRoot { Mode: ShadowRootMode.Closed })
+                        {
+                            slotInClosedTree = true;
+                        }
+                    }
+
+                    if (parent is Node slotted && ShadowIncluding.AssignedSlot(slotted) is not null)
+                    {
+                        slottable = slotted;
+                    }
+
+                    if (parent is not Node || !retargetedFor.Valid || !ReferenceEquals(retargetedFor.Root, parentRoot))
+                    {
+                        relatedTarget = ShadowIncluding.Retarget(originalRelated, parent);
+                        touchTargets = RetargetTouches(touches, parent);
+                        retargetedFor = (parent is Node, parentRoot);
+                    }
+
+                    // [DOM] gives a window this case. Any parent that is not a node gets it too, so a non-node
+                    // chain such as an IndexedDB request's keeps the original target, as in browsers.
+                    if (parent is not Node
+                        || target is not Node
+                        || IsInRootChain(targetRoot, parentRoot))
+                    {
+                        if (isActivationEvent && @event.Bubbles && activationTarget is null && parent is Element candidate
+                            && HtmlActivation.HasActivationBehavior(candidate))
+                        {
+                            activationTarget = candidate;
+                        }
+
+                        Append(path, parent, null, target, relatedTarget, touchTargets, slotInClosedTree, parentRoot is ShadowRoot);
+                    }
+                    else if (ReferenceEquals(parent, relatedTarget))
+                    {
+                        parent = null;
+                    }
+                    else
+                    {
+                        target = parent;
+                        targetRoot = parentRoot;
+                        if (isActivationEvent && activationTarget is null && target is Element host
+                            && HtmlActivation.HasActivationBehavior(host))
+                        {
+                            activationTarget = host;
+                        }
+
+                        Append(path, parent, target, target, relatedTarget, touchTargets, slotInClosedTree, parentRoot is ShadowRoot);
+                    }
+
+                    if (parent is not null)
+                    {
+                        child = parent;
+                        childRoot = parentRoot;
+                        parent = GetTheParent(parent, @event, firstRoot);
+                    }
+
+                    slotInClosedTree = false;
                 }
 
-                if (i > 0 && !@event.Bubbles)
+                @event.Path = path;
+                var clearTargetsEntry = path.FindLast(static entry => entry.ShadowAdjustedTarget is not null)!;
+                clearTargets = IsInShadowTree(clearTargetsEntry.ShadowAdjustedTarget)
+                    || IsInShadowTree(clearTargetsEntry.RelatedTarget)
+                    || clearTargetsEntry.TouchTargets.Any(IsInShadowTree);
+
+                if (activationTarget is not null)
                 {
-                    break;
+                    preActivation = HtmlActivation.LegacyPreActivation(activationTarget);
                 }
 
-                @event.EventPhase = i == 0 ? EventPhase.AtTarget : EventPhase.BubblingPhase;
-                InvokeListeners(path[i], @event, capture: false);
+                for (var i = path.Count - 1; i >= 0; i--)
+                {
+                    @event.EventPhase = path[i].ShadowAdjustedTarget is not null ? EventPhase.AtTarget : EventPhase.CapturingPhase;
+                    Invoke(path, i, @event, capture: true);
+                }
+
+                for (var i = 0; i < path.Count; i++)
+                {
+                    if (path[i].ShadowAdjustedTarget is not null)
+                    {
+                        @event.EventPhase = EventPhase.AtTarget;
+                    }
+                    else if (!@event.Bubbles)
+                    {
+                        continue;
+                    }
+                    else
+                    {
+                        @event.EventPhase = EventPhase.BubblingPhase;
+                    }
+
+                    Invoke(path, i, @event, capture: false);
+                }
             }
         }
         finally
@@ -72,9 +158,15 @@ internal static class EventDispatcher
             // can be dispatched again (canceled flag is preserved).
             @event.EventPhase = EventPhase.None;
             @event.CurrentTarget = null;
-            @event.SetComposedPath(Array.Empty<EventTarget>());
+            @event.Path = [];
+            @event.InvocationTargetInShadowTree = false;
             @event.DispatchFlag = false;
             @event.ClearPropagationFlags();
+            if (clearTargets)
+            {
+                @event.Target = null;
+                @event.DispatchRelatedTarget = null;
+            }
         }
 
         // DOM §2.9 dispatch step 11: activation runs after the event is reset, so its listeners see a finished
@@ -94,65 +186,93 @@ internal static class EventDispatcher
         return !@event.DefaultPrevented;
     }
 
-    // DOM §2.9 dispatch step 5: the target if it has activation behavior, otherwise the nearest ancestor that has
-    // one, but only for a bubbling event.
-    private static Element? ActivationTarget(List<EventTarget> path, Event @event)
+    // DOM "append to an event path".
+    private static void Append(List<EventPathEntry> path, EventTarget invocationTarget, EventTarget? shadowAdjustedTarget,
+        EventTarget target, EventTarget? relatedTarget, IReadOnlyList<EventTarget> touchTargets, bool slotInClosedTree,
+        bool inShadowTree)
+        => path.Add(new EventPathEntry
+        {
+            InvocationTarget = invocationTarget,
+            ShadowAdjustedTarget = shadowAdjustedTarget,
+            Target = target,
+            RelatedTarget = relatedTarget,
+            TouchTargets = touchTargets,
+            InvocationTargetInShadowTree = inShadowTree,
+            RootOfClosedTree = invocationTarget is ShadowRoot { Mode: ShadowRootMode.Closed },
+            SlotInClosedTree = slotInClosedTree,
+        });
+
+    private static bool IsInShadowTree(EventTarget? target) => target is Node node && node.GetRootNode(default) is ShadowRoot;
+
+    // True when the tree rooted at targetRoot is the tree rooted at nodeRoot or holds it as a nested shadow tree:
+    // the target's root is then a shadow-including inclusive ancestor of the node.
+    private static bool IsInRootChain(Node? targetRoot, Node? nodeRoot)
     {
-        if (!HtmlActivation.IsActivationEvent(@event))
+        for (var root = nodeRoot; root is not null; root = (root as ShadowRoot)?.Host?.GetRootNode(default))
         {
-            return null;
-        }
-
-        for (var i = 0; i < path.Count; i++)
-        {
-            if (i > 0 && !@event.Bubbles)
+            if (ReferenceEquals(root, targetRoot))
             {
-                return null;
-            }
-
-            if (path[i] is Element element && HtmlActivation.HasActivationBehavior(element))
-            {
-                return element;
+                return true;
             }
         }
 
-        return null;
+        return false;
     }
 
-    private static List<EventTarget> BuildPath(EventTarget target, Event @event)
+    private static EventTarget[] RetargetTouches(IReadOnlyList<Touch> touches, EventTarget against)
     {
-        var path = new List<EventTarget> { target };
-        if (target is Node node)
+        var targets = new EventTarget[touches.Count];
+        for (var i = 0; i < touches.Count; i++)
         {
-            var root = node;
-            for (var ancestor = node.ParentNode; ancestor is not null; ancestor = ancestor.ParentNode)
-            {
-                path.Add(ancestor);
-                root = ancestor;
-            }
+            targets[i] = ShadowIncluding.Retarget(touches[i].OriginalTarget, against)!;
+        }
 
-            // [DOM] A document's get the parent is its relevant global object, except for load events and documents
-            // without a browsing context.
-            if (root is Document { WindowTarget: { } window } && @event.Type != "load")
-            {
-                path.Add(window);
-            }
-        }
-        else
-        {
-            for (var parent = target.GetTheParent(); parent is not null; parent = parent.GetTheParent())
-            {
-                path.Add(parent);
-            }
-        }
-        return path;
+        return targets;
     }
 
-    /// <summary>
-    /// Invoke listeners on <paramref name="target"/> matching the event type.
-    /// <paramref name="capture"/>: true → capture-only, false → bubble-only, null → both (at-target phase).
-    /// </summary>
-    private static void InvokeListeners(EventTarget target, Event @event, bool? capture)
+    // DOM "get the parent" for each kind of event target.
+    private static EventTarget? GetTheParent(EventTarget target, Event @event, Node? firstRoot)
+    {
+        switch (target)
+        {
+            case ShadowRoot root:
+                return !@event.Composed && ReferenceEquals(firstRoot, root)
+                    ? null
+                    : root.Host;
+            case Document document:
+                // A document without a browsing context has no window.
+                return @event.Type == "load" ? null : document.WindowTarget;
+            case Node node:
+                return (EventTarget?)ShadowIncluding.AssignedSlot(node) ?? node.ParentNode;
+            default:
+                return target.GetTheParent();
+        }
+    }
+
+    // DOM "invoke": the event's target is the nearest shadow-adjusted target at or before the entry.
+    private static void Invoke(List<EventPathEntry> path, int index, Event @event, bool capture)
+    {
+        var entry = path[index];
+        @event.Target = entry.Target;
+
+        @event.DispatchRelatedTarget = entry.RelatedTarget;
+        var touches = @event.TouchTargets;
+        for (var i = 0; i < touches.Count; i++)
+        {
+            touches[i].Target = entry.TouchTargets[i];
+        }
+
+        if (@event.PropagationStopped)
+        {
+            return;
+        }
+
+        @event.InvocationTargetInShadowTree = entry.InvocationTargetInShadowTree;
+        InvokeListeners(entry.InvocationTarget, @event, capture);
+    }
+
+    // DOM "inner invoke": the capturing pass runs capture listeners and the bubbling pass the others.
+    private static void InvokeListeners(EventTarget target, Event @event, bool capture)
     {
         @event.CurrentTarget = target;
         // Snapshot to allow add/remove during dispatch (spec: only listeners present at start are invoked).
@@ -171,7 +291,7 @@ internal static class EventDispatcher
                 continue;
             }
 
-            if (capture is not null && entry.Capture != capture.Value)
+            if (entry.Capture != capture)
             {
                 continue;
             }

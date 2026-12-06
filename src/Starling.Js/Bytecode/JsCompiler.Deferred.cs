@@ -22,7 +22,7 @@ public sealed partial class JsCompiler
     /// <summary>A function whose source is this long or longer compiles with
     /// its enclosing code. A shorter function cannot reach a 16-bit bytecode
     /// limit, so compiling it later cannot fail on one.</summary>
-    private const int DeferredSourceLimit = 16 * 1024;
+    internal const int DeferredSourceLimit = 16 * 1024;
 
     /// <summary>What lies outside the function a compiler emits.</summary>
     private abstract class Enclosure;
@@ -132,7 +132,7 @@ public sealed partial class JsCompiler
         _b.CallerOwnNames = scope.CallerOwnNames;
         _b.CallerOuterWithCount = scope.CallerOuterWithCount;
         _earlyErrorsChecked = earlyErrorsChecked;
-        foreach (var capture in scope.Captures)
+        foreach (var capture in NodeLists.Each(scope.Captures))
         {
             _upvalueByName[capture.Name] = _upvalues.Count;
             _upvalues.Add(capture.Source);
@@ -202,7 +202,7 @@ public sealed partial class JsCompiler
     /// code can reach. Resolving a name here captures it in this compiler and
     /// its live parents, exactly as compiling the body here would.</summary>
     private EnclosingScope DescribeScopeFor(
-        IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body, bool isArrow)
+        IReadOnlyList<Expression> parameters, FunctionBody body, bool isArrow)
     {
         var facts = _captureAnalysis.Describe(parameters, body);
         var captures = new List<CapturedBinding>();
@@ -240,7 +240,7 @@ public sealed partial class JsCompiler
                     }
                 }
 
-                foreach (var name in compiler._upvalueByName.Keys.ToArray())
+                foreach (var name in NodeLists.Each(compiler._upvalueByName.Keys.ToArray()))
                 {
                     if (seen.Add(name))
                     {
@@ -324,18 +324,33 @@ public sealed partial class JsCompiler
     /// function's first call when that cannot change what script observes;
     /// otherwise it compiles now.</summary>
     private FunctionCode CodeFor(DeferredBody body, AstNode function,
-        IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> statements)
+        IReadOnlyList<Expression> parameters, FunctionBody functionBody)
     {
         var defer = function.End.Offset - function.Start.Offset < DeferredSourceLimit
-            && (_earlyErrorsChecked || AcceptsEarlyErrors(function, parameters, statements, body.PrivateNames));
+            && (_earlyErrorsChecked || AcceptsEarlyErrors(function, parameters, functionBody, body.PrivateNames));
         return defer
             ? new FunctionCode(body)
             : new FunctionCode(body.Compile(_captureAnalysis, _earlyErrorsChecked));
     }
 
+    /// <summary>Can a function with this source compile at its first call
+    /// without hiding an early error? It can when this is true and the code
+    /// around it declares each of <paramref name="freePrivateNames"/>.</summary>
+    internal static bool CanCompileLater(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body,
+        out string[] freePrivateNames)
+        => EarlyErrorScan.Scan(parameters, body, out freePrivateNames);
+
     private bool AcceptsEarlyErrors(AstNode function, IReadOnlyList<Expression> parameters,
-        IReadOnlyList<Statement> statements, IReadOnlyDictionary<string, string>? privateNames)
+        FunctionBody functionBody, IReadOnlyDictionary<string, string>? privateNames)
     {
+        // The pre-parse accepted the body apart from the private names it
+        // leaves to the code around it.
+        if (functionBody is PreParsedFunctionBody preParsed)
+        {
+            return EarlyErrorScan.DeclaresAll(privateNames, preParsed.Outcome.FreePrivateNames);
+        }
+
+        var statements = StatementsOf(functionBody);
         if (_treeFacts is null)
         {
             return EarlyErrorScan.Accepts(parameters, statements, privateNames);
@@ -355,11 +370,26 @@ public sealed partial class JsCompiler
     private void EmitFunctionDeclarationValue(FunctionDeclaration fd)
     {
         _b.SourcePosition = fd.Start;
-        var scope = DescribeScopeFor(fd.Params, fd.Body.Body, isArrow: false);
-        var code = CodeFor(new DeferredDeclaration(scope, fd), fd, fd.Params, fd.Body.Body);
+        var scope = DescribeScopeFor(fd.Params, fd.Body, isArrow: false);
+        var code = CodeFor(new DeferredDeclaration(scope, fd), fd, fd.Params, fd.Body);
         EmitFunctionConstructor(fd.Name.Name, code, CountSimpleParams(fd.Params), SourcesOf(scope),
             ResolveFunctionKind(fd.Async, fd.Generator), fd.SourceText, isMethod: false);
     }
+
+    /// <summary>The statements of a body that the parser built. The compiler
+    /// emits a body only after <see cref="WithParsedBody(FunctionBody)"/>.</summary>
+    private static IReadOnlyList<Statement> StatementsOf(FunctionBody body) => body is ParsedFunctionBody parsed
+        ? parsed.Block.Body
+        : throw new InvalidOperationException("A pre-parsed function body must be parsed before it compiles.");
+
+    /// <summary>The body with its statements, parsing a pre-parsed body again.</summary>
+    /// <exception cref="Parse.JsParseException">Too little native stack is left.</exception>
+    private static ParsedFunctionBody WithParsedBody(FunctionBody body) => body switch
+    {
+        ParsedFunctionBody parsed => parsed,
+        PreParsedFunctionBody preParsed => new ParsedFunctionBody(Parse.JsParser.BodyOf(preParsed)),
+        _ => throw new InvalidOperationException($"Unknown function body {body.GetType().Name}."),
+    };
 
     private static UpvalueRef[] SourcesOf(EnclosingScope scope)
     {
@@ -399,14 +429,15 @@ public sealed partial class JsCompiler
 
         public override Chunk Compile(CaptureAnalysis captureAnalysis, bool earlyErrorsChecked)
         {
+            var parsed = declaration with { Body = WithParsedBody(declaration.Body) };
             var sub = new JsCompiler(Scope, captureAnalysis, earlyErrorsChecked);
-            sub._b.IsStrict = declaration.Strict;
+            sub._b.IsStrict = parsed.Strict;
             // §14.11 / §10.2.1 — a function declared inside a `with` keeps the
             // enclosing object Environment Records on its scope chain.
             sub.ConfigureWithCapture(Scope.WithDepth);
-            sub.RunCaptureAnalysisForFunction(declaration.Params, declaration.Body.Body);
-            sub.EmitFunctionBody(declaration);
-            return sub._b.Build(declaration.Name.Name);
+            sub.RunCaptureAnalysisForFunction(parsed.Params, StatementsOf(parsed.Body));
+            sub.EmitFunctionBody(parsed);
+            return sub._b.Build(parsed.Name.Name);
         }
     }
 
@@ -421,14 +452,15 @@ public sealed partial class JsCompiler
 
         public override Chunk Compile(CaptureAnalysis captureAnalysis, bool earlyErrorsChecked)
         {
+            var parsed = expression with { Body = WithParsedBody(expression.Body) };
             var sub = new JsCompiler(Scope, captureAnalysis, earlyErrorsChecked);
-            sub._b.IsStrict = expression.Strict;
+            sub._b.IsStrict = parsed.Strict;
             // The VM gives an arrow closure the home object of the frame
             // that creates it, so the chunk must say that it is an arrow.
             sub._b.IsArrow = isArrow;
             sub.ConfigureWithCapture(Scope.WithDepth);
-            sub.EmitFunctionExpressionBody(expression, isArrow);
-            return sub._b.Build(expression.Name?.Name ?? "");
+            sub.EmitFunctionExpressionBody(parsed, isArrow);
+            return sub._b.Build(parsed.Name?.Name ?? "");
         }
     }
 
@@ -443,10 +475,11 @@ public sealed partial class JsCompiler
 
         public override Chunk Compile(CaptureAnalysis captureAnalysis, bool earlyErrorsChecked)
         {
+            var parsed = method with { Body = WithParsedBody(method.Body) };
             var sub = new JsCompiler(Scope, captureAnalysis, earlyErrorsChecked);
             sub._b.IsStrict = true;
             sub._classMethodDepth = 1;
-            sub.EmitMethodBody(method);
+            sub.EmitMethodBody(parsed);
             return sub._b.Build(keyName);
         }
     }

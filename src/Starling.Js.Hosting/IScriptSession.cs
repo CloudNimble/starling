@@ -48,7 +48,15 @@ public delegate Task<ScriptSource?> ScriptFetcherDelegate(
 /// <param name="Text">The decoded source.</param>
 /// <param name="MutedErrors">True when the response was not CORS-same-origin. A classic script with
 /// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
-public sealed record ScriptSource(string Text, bool MutedErrors);
+/// <param name="MimeType">The lower-case essence of the response's MIME type, or null when the
+/// response named none, such as a <c>file:</c> URL whose extension implies no type.</param>
+public sealed record ScriptSource(string Text, bool MutedErrors, string? MimeType)
+{
+    /// <summary>[HTML] "fetch a single module script": only a response of a
+    /// JavaScript MIME type gives a JavaScript module script.</summary>
+    public bool HasJavaScriptMimeType =>
+        MimeType is { } essence && Net.MimeTypeRecord.Parse(essence) is { } type && Net.MimeSniffing.IsJavaScript(type);
+}
 
 /// <summary>A classic script whose parse and compile started when its text
 /// arrived, from <see cref="IScriptEngineFactory.PrepareClassicScript"/>. Run it
@@ -115,6 +123,11 @@ public sealed record ScriptSessionOptions(
 
     /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
     public required CanvasHost? CanvasHost { get; init; }
+
+    /// <summary>For a session that starts after its document loaded, the host's frame time at its start in
+    /// milliseconds. The session's clock starts no earlier, and its first live frame advances from it. Null for a
+    /// session that loads its document.</summary>
+    public long? LateStartFrameMs { get; init; }
 }
 
 /// <summary>
@@ -162,11 +175,10 @@ public interface IScriptSession : IDisposable
     /// runs once its fetch finishes and fires <c>load</c> or <c>error</c>.</summary>
     Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct);
 
-    /// <summary>Add the JavaScript module at <paramref name="url"/> to the
-    /// module map without linking or evaluating it, fetching it through the
-    /// session's <see cref="ScriptFetcherDelegate"/>. Returns false when the
-    /// fetch or the parse fails.</summary>
-    bool PreloadModule(StarlingUrl url);
+    /// <summary>Add the JavaScript module at <paramref name="url"/>, whose
+    /// fetched text is <paramref name="source"/>, to the module map without
+    /// linking or evaluating it. Returns false when the parse fails.</summary>
+    bool PreloadModule(StarlingUrl url, string source);
 
     /// <summary>Fire <c>DOMContentLoaded</c> on the document/window.</summary>
     void FireDomContentLoaded();
@@ -179,6 +191,10 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Fire <c>load</c> on the window.</summary>
     void FireLoad();
+
+    /// <summary>HTML "shared declarative refresh steps" for a document that completely loaded before this session
+    /// started: its refresh navigates after <paramref name="delayMs"/> more milliseconds on the session's clock.</summary>
+    void StartDeclarativeRefresh(long delayMs);
 
     /// <summary>Fire <c>beforeunload</c> on the window.</summary>
     void FireBeforeUnload();
@@ -224,6 +240,12 @@ public interface IScriptSession : IDisposable
     /// the promise job that will resolve it.</summary>
     bool HasPendingHostAsyncWork { get; }
 
+    /// <summary>True while host work that delays the document's <c>load</c> event can still enqueue JS jobs:
+    /// frame document loads, font loads, and the fetches of inserted and module scripts, at any frame depth. A
+    /// subset of <see cref="HasPendingHostAsyncWork"/>, which also counts <c>fetch</c>, XMLHttpRequest, socket
+    /// and event stream handshakes, and worker messages.</summary>
+    bool HasPendingLoadDelayingWork { get; }
+
     /// <summary>Completes when the fetches of the script-inserted external
     /// scripts in flight now have finished, whatever their outcome. The next
     /// <see cref="PumpFrame"/> runs those scripts and fires <c>load</c> or <c>error</c>.</summary>
@@ -232,6 +254,11 @@ public interface IScriptSession : IDisposable
     /// <summary>Completes when the frame document fetches in flight now, at any frame
     /// depth, have finished. Each completion is then a task on the page's event loop.</summary>
     Task WhenFrameFetchesSettle();
+
+    /// <summary>Completes once every <c>fetch</c>, XMLHttpRequest and response
+    /// body read in flight now, and any started after it, has queued its
+    /// completion as a task on the page's event loop.</summary>
+    Task WhenFetchesQueued();
 
     /// <summary>The frame windows of this window and of every frame nested in it.</summary>
     int FrameWindowCount { get; }

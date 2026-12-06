@@ -304,6 +304,12 @@ internal sealed class PositionLayout
             // identical geometry.
             _block.NoteRelaid(box);
 
+            // The placement laid the contents out again at their natural positions, after pass 1 shifted them.
+            foreach (var child in box.Children)
+            {
+                ApplyRelativeOffsets(child, parentOriginX: 0, parentOriginY: 0);
+            }
+
             // After placing, the box's frame is in *parent content* coords,
             // and we want to recurse into its children using its NEW
             // padding-box as their containing block. Recompute.
@@ -379,6 +385,7 @@ internal sealed class PositionLayout
         // positioned box lost its padding from the frame (and the content
         // width subtraction below removed it a second time).
         var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
+            ?? IntrinsicWidth(box, props, cbDocRect)
             ?? (box is Box.ImageBox image
                 ? _block.ReplacedSize(image, cbDocRect.Width).Width
                 : ShrinkToFitWidth(box, props, cbDocRect, staticDocX));
@@ -400,7 +407,9 @@ internal sealed class PositionLayout
 
         // Resolve insets against the containing block's content-box
         // dimensions.
-        var (left, right, usedWidth) = ResolveAxis(
+        var marginLeftAuto = IsAutoMargin(box, PropertyId.MarginLeft);
+        var marginRightAuto = IsAutoMargin(box, PropertyId.MarginRight);
+        var (left, right, usedWidth, marginLeft, marginRight) = ResolveAxis(
             startInset: props.Left,
             endInset: props.Right,
             cbStart: cbDocRect.X,
@@ -408,7 +417,8 @@ internal sealed class PositionLayout
             explicitSize: widthResolved,
             startMargin: box.Margin.Left,
             endMargin: box.Margin.Right,
-            outerInsets: box.Padding.Horizontal + box.Border.Horizontal,
+            startMarginAuto: marginLeftAuto,
+            endMarginAuto: marginRightAuto,
             staticStart: staticDocX);
 
         // CSS 2.1 §10.4: a width that the insets alone set is clamped too.
@@ -416,7 +426,7 @@ internal sealed class PositionLayout
         if (widthResolved is null && _block.ClampWidth(box, insetContentWidth, insetContentWidth, cbDocRect.Width) is var clamped
             && clamped != insetContentWidth)
         {
-            (left, right, usedWidth) = ResolveAxis(
+            (left, right, usedWidth, marginLeft, marginRight) = ResolveAxis(
                 startInset: props.Left,
                 endInset: props.Right,
                 cbStart: cbDocRect.X,
@@ -424,13 +434,17 @@ internal sealed class PositionLayout
                 explicitSize: clamped + box.Padding.Horizontal + box.Border.Horizontal,
                 startMargin: box.Margin.Left,
                 endMargin: box.Margin.Right,
-                outerInsets: box.Padding.Horizontal + box.Border.Horizontal,
+                startMarginAuto: marginLeftAuto,
+                endMarginAuto: marginRightAuto,
                 staticStart: staticDocX);
         }
 
+        // css-sizing-3: min-content, max-content and fit-content heights are the content height, so two insets
+        // do not stretch the box.
         var bothVerticalInsets =
             props.Top.Resolve(cbDocRect.Height) is not null &&
-            props.Bottom.Resolve(cbDocRect.Height) is not null;
+            props.Bottom.Resolve(cbDocRect.Height) is not null &&
+            !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Height));
 
         // CSS 2.1 §10.6.4: a specified height, or an auto height between two
         // set insets, is known before the contents, so the formatting context
@@ -447,7 +461,8 @@ internal sealed class PositionLayout
                 explicitSize: null,
                 startMargin: box.Margin.Top,
                 endMargin: box.Margin.Bottom,
-                outerInsets: box.Padding.Vertical + box.Border.Vertical,
+                startMarginAuto: false,
+                endMarginAuto: false,
                 staticStart: staticDocY).UsedSize;
         }
 
@@ -483,7 +498,7 @@ internal sealed class PositionLayout
             ? (double?)null
             : naturalHeight + box.Padding.Vertical + box.Border.Vertical);
 
-        var (top, bottom, usedHeight) = ResolveAxis(
+        var (top, _, usedHeight, marginTop, marginBottom) = ResolveAxis(
             startInset: props.Top,
             endInset: props.Bottom,
             cbStart: cbDocRect.Y,
@@ -491,8 +506,11 @@ internal sealed class PositionLayout
             explicitSize: heightExplicit,
             startMargin: box.Margin.Top,
             endMargin: box.Margin.Bottom,
-            outerInsets: box.Padding.Vertical + box.Border.Vertical,
+            startMarginAuto: IsAutoMargin(box, PropertyId.MarginTop),
+            endMarginAuto: IsAutoMargin(box, PropertyId.MarginBottom),
             staticStart: staticDocY);
+        _ = right;
+        box.Margin = new Edges(marginTop, marginRight, marginBottom, marginLeft);
 
         // Document-space top-left of the element's *border box*.
         var docX = left + box.Margin.Left;
@@ -566,7 +584,9 @@ internal sealed class PositionLayout
     /// box is positioned itself, so the text box is never positioned again.
     /// </summary>
     private static PositionedProps PropsOf(Box.Box box)
-        => box is Box.TextBox ? PositionedProps.Static : PositionParser.Parse(box.Style);
+        => box is Box.TextBox || box.Style is not { PositionScheme: not Css.Values.PositionScheme.Static } style
+            ? PositionedProps.Static
+            : PositionParser.Parse(style);
 
     /// <summary>
     /// CSS 2.1 §10.3.7: the content width of a non-replaced box with an auto
@@ -595,21 +615,12 @@ internal sealed class PositionLayout
     }
 
     /// <summary>
-    /// Resolve one axis of a positioned box. Returns:
-    /// <list type="bullet">
-    ///   <item><c>start</c>: the document-space start coordinate of the
-    ///   element's outer-edge (margin-box) along this axis.</item>
-    ///   <item><c>end</c>: the document-space end coordinate of the
-    ///   element's margin-box.</item>
-    ///   <item><c>usedSize</c>: the element's border-box size along this
-    ///   axis.</item>
-    /// </list>
-    /// Implements CSS 2.1 §10.3.7 (horizontal) / §10.6.4 (vertical),
-    /// simplified — auto margins resolve to 0 rather than absorbing slack.
-    /// <paramref name="staticStart"/> is the document-space hypothetical
-    /// static position for this axis, used when BOTH insets are auto.
+    /// Resolve one axis of a positioned box (CSS 2.1 §10.3.7 horizontal, §10.6.4 vertical, with the auto margins of
+    /// css-position-3 §4.1). Returns the document-space start and end of the margin box, the border-box size and the
+    /// used margins. <paramref name="staticStart"/> is the hypothetical static position, used when both insets are
+    /// auto. An auto margin enters as 0 and takes the free space only when both insets and the size are set.
     /// </summary>
-    private static (double Start, double End, double UsedSize) ResolveAxis(
+    private static (double Start, double End, double UsedSize, double StartMargin, double EndMargin) ResolveAxis(
         Inset startInset,
         Inset endInset,
         double cbStart,
@@ -617,7 +628,8 @@ internal sealed class PositionLayout
         double? explicitSize,
         double startMargin,
         double endMargin,
-        double outerInsets,
+        bool startMarginAuto,
+        bool endMarginAuto,
         double staticStart)
     {
         var s = startInset.Resolve(cbExtent);
@@ -630,9 +642,7 @@ internal sealed class PositionLayout
         {
             // Both auto → the hypothetical static position recorded by the
             // flow pass (CSS 2.1 §10.3.7 rule 1 / §10.6.4 rule 1): the box
-            // stays where in-flow layout would have put it. x.com's fixed
-            // sidebar card has no insets at all — it must paint inside the
-            // sidebar (x≈837), not at the viewport origin.
+            // stays where in-flow layout would have put it.
             startCoord = staticStart;
             usedSize = explicitSize ?? 0;
         }
@@ -643,33 +653,68 @@ internal sealed class PositionLayout
         }
         else if (s is null && e is { } ev)
         {
-            // End edge anchored: usedSize must come from explicitSize, then
-            // place start = cbEnd - end - usedSize - margins.
+            // End edge anchored: place start = cbEnd - end - usedSize - margins.
             usedSize = explicitSize ?? 0;
             startCoord = cbStart + cbExtent - ev - usedSize - startMargin - endMargin;
         }
         else
         {
-            // Both set. If explicitSize is given, `end` is over-constrained
-            // (spec: ignore `right` / `bottom` in LTR/TTB writing modes).
-            // If explicit is null, width = remaining space.
             var startVal = s!.Value;
             var endVal = e!.Value;
+            startCoord = cbStart + startVal;
             if (explicitSize is { } sz)
             {
-                startCoord = cbStart + startVal;
                 usedSize = sz;
+                var free = cbExtent - startVal - endVal - sz - startMargin - endMargin;
+                if (startMarginAuto && endMarginAuto)
+                {
+                    // Equal margins, unless that makes them negative: then the start margin is 0.
+                    var half = free / 2;
+                    (startMargin, endMargin) = half >= 0 ? (startMargin + half, endMargin + half) : (startMargin, endMargin + free);
+                }
+                else if (startMarginAuto)
+                {
+                    startMargin += free;
+                }
+                else if (endMarginAuto)
+                {
+                    endMargin += free;
+                }
+
+                // Otherwise the end inset is over-constrained and ignored.
             }
             else
             {
-                startCoord = cbStart + startVal;
-                var available = cbExtent - startVal - endVal - startMargin - endMargin;
-                usedSize = System.Math.Max(0, available);
+                usedSize = System.Math.Max(0, cbExtent - startVal - endVal - startMargin - endMargin);
             }
         }
 
         usedSize = System.Math.Max(0, usedSize);
-        return (startCoord, startCoord + startMargin + endMargin + usedSize, usedSize);
+        return (startCoord, startCoord + startMargin + endMargin + usedSize, usedSize, startMargin, endMargin);
+    }
+
+    private static bool IsAutoMargin(Box.Box box, PropertyId margin)
+        => box.Style?.Get(margin) is CssKeyword { Name: var name } && name.Equals("auto", System.StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsIntrinsicKeyword(CssValue? value)
+        => value is CssKeyword { Name: "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" };
+
+    /// <summary>
+    /// css-sizing-3 §3.2: a min-content, max-content or fit-content width, with the stretch size taken from the
+    /// space between the insets, or the containing block when an inset is auto. Null for any other width.
+    /// </summary>
+    private double? IntrinsicWidth(Box.Box box, PositionedProps props, Rect cbDocRect)
+    {
+        if (box is Box.ImageBox || box.Style?.Get(PropertyId.Width) is not { } width || !IsIntrinsicKeyword(width))
+        {
+            return null;
+        }
+
+        var available = cbDocRect.Width - (props.Left.Resolve(cbDocRect.Width) ?? 0) - (props.Right.Resolve(cbDocRect.Width) ?? 0)
+            - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal;
+        return _block.TryResolveIntrinsicWidth(width, box, System.Math.Max(0, available), cbDocRect.Width, out var resolved)
+            ? resolved
+            : null;
     }
 
     private static (double Width, double Height) ContainingBlockContentSizeOf(Box.Box? parent)

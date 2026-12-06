@@ -29,6 +29,35 @@ public readonly record struct PaintStep<TState>(PaintStepKind Kind, Box.Box Box,
 /// </summary>
 public static class StackingOrder
 {
+    private static readonly PropertyId[] s_contextProperties =
+    [
+        PropertyId.ZIndex, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
+        PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
+        PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
+        PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
+        PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
+    ];
+
+    /// <summary>
+    /// True when <paramref name="after"/> differs from <paramref name="before"/> in a property that
+    /// decides whether a box forms a stacking context, where the context sits in paint order, or how
+    /// it maps and clips what it paints, so the paint steps collected under the old style no longer hold.
+    /// </summary>
+    public static bool ChangesContexts(ComputedStyle before, ComputedStyle after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        foreach (var property in s_contextProperties)
+        {
+            if (!before.SameValue(property, after))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Appends to <paramref name="sink"/> the paint steps of the descendants of
     /// <paramref name="context"/>, which the caller paints first (its own
@@ -76,6 +105,9 @@ public static class StackingOrder
         {
             sink.Add(step);
         }
+
+        // CSS Position 4: the top layer paints last, in its own order.
+        sink.AddRange(collector.TopLayer);
     }
 
     /// <summary>
@@ -122,6 +154,8 @@ public static class StackingOrder
 
         public List<(int Z, int Order, PaintStep<TState> Step)> Positive { get; } = [];
 
+        public List<PaintStep<TState>> TopLayer { get; } = [];
+
         public void PlaceChildren(Box.Box parent, TState childState, Layer<TState> layer)
         {
             // An anonymous block's children are not flex or grid items.
@@ -137,6 +171,12 @@ public static class StackingOrder
         private void Place(Box.Box box, TState state, Layer<TState> layer, bool isItem)
         {
             var step = new PaintStep<TState>(PaintStepKind.OwnContent, box, state);
+            if (box.InTopLayer)
+            {
+                TopLayer.Add(step with { Kind = PaintStepKind.StackingContext });
+                return;
+            }
+
             if (box.Kind is BoxKind.Text)
             {
                 // Text carries its parent's style, except the ::placeholder

@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.Svg2;
 
@@ -18,7 +19,7 @@ public sealed class PresentationAttributeTests
         var doc = new Document();
         var svg = doc.CreateElementNS(SvgNamespace, "svg");
         doc.AppendChild(svg);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return (engine, svg);
     }
@@ -69,5 +70,29 @@ public sealed class PresentationAttributeTests
         svg.AppendChild(div);
 
         engine.Compute(div).GetColor(PropertyId.Fill).Should().Be(Starling.Css.Values.CssColor.Black);
+    }
+
+    [SpecFact]
+    public void A_presentation_attribute_write_restyles_a_retained_cascade()
+    {
+        var (engine, svg) = Build("");
+        var group = Child(svg, "g", ("fill", "rgb(255, 0, 0)"));
+        var rect = Child(group, "rect");
+        var stop = Child(svg, "stop", ("stop-color", "rgb(255, 0, 0)"));
+        var document = svg.OwnerDocument!;
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        engine.PrecomputeTree(svg, cache);
+        var inputs = engine.CaptureRuleInputs();
+
+        group.SetAttribute("fill", "rgb(0, 0, 255)");
+        stop.SetAttribute("stop-color", "rgb(0, 128, 0)");
+        var complete = document.TryDrainStyleChanges(out var changes);
+        engine.InvalidateSince(cache, document, inputs, complete, changes);
+        engine.PrecomputeTree(svg, cache);
+
+        engine.Compute(group, context: null, cache).GetPropertyValue("fill").Should().Be("rgb(0, 0, 255)");
+        engine.Compute(rect, context: null, cache).GetPropertyValue("fill").Should().Be("rgb(0, 0, 255)", "fill inherits");
+        engine.Compute(stop, context: null, cache).GetPropertyValue("stop-color").Should().Be("rgb(0, 128, 0)");
     }
 }

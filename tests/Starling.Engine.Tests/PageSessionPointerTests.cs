@@ -167,6 +167,39 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#retarget", "4.2.2")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-mouseenter")]
+    public async Task Pointer_events_from_a_closed_shadow_tree_reach_the_host_retargeted_and_enter_crosses_into_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("shadow.html", """
+            <style>html,body{margin:0}</style>
+            <div id=host><template shadowrootmode=closed><style>span{display:block;width:100px;height:50px}</style><span id=in></span><slot></slot></template><b id=light style="display:block;width:100px;height:50px">x</b></div>
+            <div id=out style="width:100px;height:50px"></div>
+            <script>
+            var host = document.getElementById('host'), hostLog = [], docLog = [];
+            ['mouseover', 'mouseenter', 'click'].forEach(function (type) {
+              host.addEventListener(type, function (e) {
+                hostLog.push(type + ':' + e.target.id + (type === 'click' ? ':' + e.composedPath().length : ''));
+                report();
+              });
+            });
+            document.addEventListener('click', function (e) { docLog.push(e.target.id + ':' + e.composedPath().length); report(); });
+            function report() { document.title = hostLog.join(' ') + ' | ' + docLog.join(' '); }
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(10, 125);
+        await session.MoveAsync(10, 25);
+        await session.ClickAsync(10, 25);
+        var state = await session.ClickAsync(10, 75);
+
+        state.Value.Title.Should().Be("mouseover:host mouseenter:host click:host:5 mouseover:light click:light:6 | host:5 light:6");
+    }
+
+    [SpecFact]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-active-pseudo", "6.2")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-active", "4.16.3")]
     public async Task Active_matches_the_pressed_element_and_its_ancestors_until_release()
@@ -229,6 +262,36 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-direction-property", "5.1")]
+    public async Task Wheel_scrolls_a_reverse_flex_scroller_into_its_negative_range()
+    {
+        using var files = new Pages();
+        var url = files.Write("wheel-reverse.html", """
+            <style>html,body{margin:0}#box{display:flex;flex-direction:column-reverse;width:100px;height:100px;overflow:auto}#tall{flex:none;height:300px}#page{height:2000px}</style>
+            <div id=box><div id=tall></div></div><div id=page></div>
+            <p id=log></p>
+            <script>
+            var log = [];
+            document.getElementById('box').addEventListener('scroll', function () {
+              log.push(document.getElementById('box').scrollTop);
+              document.getElementById('log').textContent = log.join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ScrollAsync(10, 10, 0, -40);
+        await session.AdvanceAsync(50);
+        await session.ScrollAsync(10, 10, 0, -500);
+        await session.AdvanceAsync(50);
+        await session.ScrollAsync(10, 10, 0, 30);
+        await session.AdvanceAsync(50);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("-40 -200 -170");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-an-element-into-view", "6")]
     public async Task A_selector_click_scrolls_the_element_into_view_and_clicks_its_centre()
     {
@@ -280,6 +343,29 @@ public sealed class PageSessionPointerTests
         hidden.IsErr.Should().BeTrue();
         hidden.Error.Message.Should().Be("The element matching '#hidden' has no visible box to click.");
         (await session.AdvanceAsync()).Title.Should().Be("cover");
+    }
+
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public async Task Moving_the_hover_between_items_restyles_only_the_items_it_left_and_entered()
+    {
+        using var files = new Pages();
+        var items = string.Concat(Enumerable.Range(0, 300).Select(i => $"<li><span>{i}</span></li>"));
+        var url = files.Write("list.html", $$"""
+            <style>html,body,ul{margin:0;padding:0}li{display:block;height:10px;color:rgb(1,2,3)}
+            li:hover{background-color:rgb(0,0,255)}li:hover span{color:rgb(255,0,0)}</style>
+            <ul>{{items}}</ul>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.MoveAsync(5, 5);
+        var before = await session.StyleWorkCountsAsync();
+
+        await session.MoveAsync(5, 15);
+
+        var after = await session.StyleWorkCountsAsync();
+        var restyled = after.Cascaded + after.Shared - before.Cascaded - before.Shared;
+        restyled.Should().BeLessThanOrEqualTo(4, "only the two items and their spans change");
     }
 
     private sealed class Pages : IDisposable

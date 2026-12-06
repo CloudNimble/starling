@@ -90,7 +90,7 @@ internal static class CustomPropertyCascade
                 unresolved.Remove(name);
             }
 
-            var resolver = new Resolver(inherited, own, unresolved, registrations, element);
+            var resolver = new Resolver(inherited, inherited, own, unresolved, registrations, element);
             foreach (var name in declared.Keys)
             {
                 resolver.Resolve(name);
@@ -99,6 +99,91 @@ internal static class CustomPropertyCascade
 
         return Merge(inherited, own);
     }
+
+    /// <summary>
+    /// The value an animation gives the custom property <paramref name="name"/>
+    /// of <paramref name="element"/> when a keyframe sets it to
+    /// <paramref name="value"/>, which holds substitution functions (Web
+    /// Animations 1 §5.3.2). References read <paramref name="computed"/>, the
+    /// element's custom properties, except that the element's
+    /// <paramref name="declared"/> custom properties that hold references
+    /// resolve again with the keyframe value in place, so a cycle through the
+    /// animated property makes it invalid at computed-value time (CSS Variables
+    /// 1 §3.3). An invalid registered property takes its unset value from
+    /// <paramref name="inherited"/>, the parent's custom properties. Null is
+    /// the guaranteed-invalid value.
+    /// </summary>
+    internal static IReadOnlyList<CssComponentValue>? ResolveAnimated(
+        string name,
+        IReadOnlyList<CssComponentValue> value,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> computed,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>>? declared,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
+        Element element)
+    {
+        var own = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(StringComparer.Ordinal);
+        var unresolved = new HashSet<string>(StringComparer.Ordinal);
+        if (declared is not null)
+        {
+            foreach (var (declaredName, declaredValue) in declared)
+            {
+                if (CssWideKeyword(declaredValue) is null && CssValueParser.ContainsSubstitutionFunction(declaredValue))
+                {
+                    own[declaredName] = declaredValue;
+                    unresolved.Add(declaredName);
+                }
+            }
+        }
+
+        own[name] = value;
+        unresolved.Add(name);
+        foreach (var cyclic in FindCyclicProperties(own, unresolved))
+        {
+            registrations.TryGetValue(cyclic, out var registration);
+            own[cyclic] = InvalidAtComputedValueTime(cyclic, registration, inherited);
+            unresolved.Remove(cyclic);
+        }
+
+        new Resolver(computed, inherited, own, unresolved, registrations, element).Resolve(name);
+        return own[name];
+    }
+
+    /// <summary>
+    /// <paramref name="computed"/> with each registered property that the
+    /// element did not inherit unchanged computed by its syntax (CSS Properties
+    /// and Values API 1 §2.4). <paramref name="context"/> resolves the
+    /// element's relative lengths, so this runs once its font size is known.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> ComputeRegistered(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> computed,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
+        CssResolutionContext context,
+        Starling.Url.Url? documentBase)
+    {
+        Dictionary<string, IReadOnlyList<CssComponentValue>>? changed = null;
+        foreach (var (name, registration) in registrations)
+        {
+            if (registration.Syntax.IsUniversal
+                || !computed.TryGetValue(name, out var value)
+                || ReferenceEquals(value, registration.InitialValue)
+                || (inherited.TryGetValue(name, out var parentValue) && ReferenceEquals(value, parentValue)))
+            {
+                continue;
+            }
+
+            (changed ??= new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal))[name] =
+                registration.Syntax.Compute(value, context, BaseUrlOf(value, documentBase));
+        }
+
+        return changed is null ? computed : CustomPropertyMap.Create(computed, changed);
+    }
+
+    /// <summary>The base URL that relative URLs in <paramref name="value"/>
+    /// resolve against: its style sheet's, else <paramref name="documentBase"/>.</summary>
+    internal static Starling.Url.Url? BaseUrlOf(IReadOnlyList<CssComponentValue> value, Starling.Url.Url? documentBase)
+        => value is SourcedComponentValues { BaseUrl: { } sheetBase } ? sheetBase : documentBase;
 
     // True when every declared value is already its computed value.
     private static bool AreFinal(Dictionary<string, IReadOnlyList<CssComponentValue>> declared)
@@ -276,7 +361,7 @@ internal static class CustomPropertyCascade
     /// <summary>Collects the name in every <c>var()</c> of
     /// <paramref name="values"/>, including those in fallbacks, which still
     /// count as references (CSS Variables 1 §3.3).</summary>
-    private static void CollectVarReferences(IReadOnlyList<CssComponentValue> values, HashSet<string> into)
+    internal static void CollectVarReferences(IReadOnlyList<CssComponentValue> values, HashSet<string> into)
     {
         foreach (var value in values)
         {
@@ -316,7 +401,11 @@ internal static class CustomPropertyCascade
     /// property that is not yet computed computes it first, so references
     /// resolve in dependency order and read validated values.
     /// </summary>
+    /// <remarks><paramref name="lookup"/> holds the values of the names the
+    /// element does not resolve itself, and <paramref name="inherited"/> the
+    /// parent's values, which an invalid registered property takes.</remarks>
     private sealed class Resolver(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> lookup,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
         Dictionary<string, IReadOnlyList<CssComponentValue>?> own,
         HashSet<string> unresolved,
@@ -334,7 +423,9 @@ internal static class CustomPropertyCascade
             if (CssValueParser.ContainsSubstitutionFunction(value))
             {
                 var substituted = new List<CssComponentValue>(value.Count);
-                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted) ? substituted : null;
+                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted)
+                    ? WithText(value, substituted)
+                    : null;
             }
 
             registrations.TryGetValue(name, out var registration);
@@ -346,6 +437,28 @@ internal static class CustomPropertyCascade
             own[name] = value;
         }
 
+        // CSS Variables 1 §4.1: the substituted value serializes from the
+        // authored text, comments included, with each reference replaced.
+        private IReadOnlyList<CssComponentValue> WithText(IReadOnlyList<CssComponentValue> declared, List<CssComponentValue> substituted)
+        {
+            if (declared is not SourcedComponentValues sourced)
+            {
+                return substituted;
+            }
+
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            CollectVarReferences(declared, names);
+            var referenced = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(names.Count, StringComparer.Ordinal);
+            foreach (var name in names)
+            {
+                referenced[name] = TryGetValue(name, out var value) ? value : null;
+            }
+
+            return new SourcedComponentValues(
+                substituted,
+                () => SubstitutionText.Substitute(sourced.Text, referenced) ?? ComputedStyle.SerializeCustomProperty(substituted));
+        }
+
         public bool TryGetValue(string name, [MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
         {
             if (own.ContainsKey(name))
@@ -355,7 +468,7 @@ internal static class CustomPropertyCascade
                 return value is not null;
             }
 
-            return inherited.TryGetValue(name, out value);
+            return lookup.TryGetValue(name, out value);
         }
     }
 }

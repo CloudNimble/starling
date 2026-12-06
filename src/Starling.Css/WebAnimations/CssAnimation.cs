@@ -73,7 +73,22 @@ public sealed class CssAnimation : WebAnimation
     public override void Cancel()
     {
         CanceledByScript = true;
+        NotifyCanceling();
         base.Cancel();
+    }
+
+    /// <summary>
+    /// Called before the animation leaves a running, paused or finished state for idle,
+    /// while its current time still holds the time it is canceled at.
+    /// </summary>
+    internal Action<CssAnimation>? Canceling { get; set; }
+
+    private void NotifyCanceling()
+    {
+        if (PlayState != WebAnimations.AnimationPlayState.Idle)
+        {
+            Canceling?.Invoke(this);
+        }
     }
 
     /// <summary>Applies a changed <c>animation-*</c> declaration for the same name.</summary>
@@ -103,7 +118,11 @@ public sealed class CssAnimation : WebAnimation
     }
 
     /// <summary>Stops the animation because its name left <c>animation-name</c>.</summary>
-    internal void CancelFromStyle() => base.Cancel();
+    internal void CancelFromStyle()
+    {
+        NotifyCanceling();
+        base.Cancel();
+    }
 }
 
 /// <summary>The keyframe effect of a <see cref="CssAnimation"/>: its
@@ -162,8 +181,16 @@ internal sealed class CssAnimationEffect : KeyframeEffect
 
     public void UpdateFromStyle(AnimationDeclaration declaration)
     {
+        // A layout primes every animation from its style again; one whose
+        // declaration and timing hold has not changed.
+        var timing = TimingFrom(Timing, declaration, _scriptTiming);
+        if (_declaration.Equals(declaration) && timing.Equals(Timing))
+        {
+            return;
+        }
+
         _declaration = declaration;
-        SetTiming(TimingFrom(Timing, declaration, _scriptTiming));
+        SetTiming(timing);
     }
 
     private protected override void OnScriptTimingUpdate(OptionalEffectTiming update)
@@ -223,7 +250,11 @@ internal sealed class CssAnimationEffect : KeyframeEffect
             var properties = new List<KeyframeProperty>(frame.Declarations.Count);
             foreach (var declaration in frame.Declarations)
             {
-                if (PropertyRegistry.TryGetPropertyId(declaration.Property, out var id))
+                if (declaration.Value is CssCustomPropertyValue && AnimatedProperty.IsCustomName(declaration.Property))
+                {
+                    properties.Add(KeyframeProperty.FromValue(new AnimatedProperty.Custom(declaration.Property), declaration.Value));
+                }
+                else if (PropertyRegistry.TryGetPropertyId(declaration.Property, out var id))
                 {
                     properties.Add(KeyframeProperty.FromValue(id, declaration.Value));
                 }
@@ -240,14 +271,14 @@ internal sealed class CssAnimationEffect : KeyframeEffect
 /// <summary>An animation that a <c>transition</c> created (CSS Transitions 2 §4).</summary>
 public sealed class CssTransition : WebAnimation
 {
-    internal CssTransition(DocumentAnimations home, Element owner, PropertyId property, CssValue from, CssValue to, double durationMs, double delayMs, TimingFunction easing)
+    internal CssTransition(DocumentAnimations home, Element owner, AnimatedProperty property, CssValue from, CssValue to, double durationMs, double delayMs, TimingFunction easing)
         : base(home, effect: null, home.Timeline)
     {
         OwningElement = owner;
         Property = property;
         From = from;
         To = to;
-        TransitionProperty = PropertyRegistry.Name(property);
+        TransitionProperty = property.Name;
         var timing = EffectTiming.Default.With(new OptionalEffectTiming
         {
             Duration = new IterationDuration.Milliseconds(durationMs),
@@ -267,7 +298,7 @@ public sealed class CssTransition : WebAnimation
     /// <summary>The transitioned property's name.</summary>
     public string TransitionProperty { get; }
 
-    public PropertyId Property { get; }
+    public AnimatedProperty Property { get; }
 
     public CssValue From { get; }
 

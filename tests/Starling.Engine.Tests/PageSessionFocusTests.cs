@@ -43,6 +43,39 @@ public sealed class PageSessionFocusTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-focus", "4.16.3")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-within-pseudo", "9.4")]
+    public async Task Focus_into_a_shadow_tree_restyles_the_host_and_the_flat_tree_ancestors_of_a_slotted_element()
+    {
+        using var files = new Pages();
+        var url = files.Write("shadow-focus.html", """
+            <title>start</title>
+            <style>#host:focus { color: rgb(0, 128, 0); }</style>
+            <div id=host><input id=light></div>
+            <script>
+            var root = host.attachShadow({ mode: 'closed', delegatesFocus: true });
+            root.innerHTML = '<style>p:focus-within { color: rgb(0, 0, 255); }</style><input id=inner><p><slot></slot></p>';
+            var p = root.querySelector('p');
+            document.title = getComputedStyle(p).color;
+            document.addEventListener('keydown', function () { document.title = getComputedStyle(p).color; });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var unfocused = await session.GetComputedStyleAsync("#host", PropertyId.Color);
+
+        await session.FocusAsync("#host");
+        var hostFocused = await session.GetComputedStyleAsync("#host", PropertyId.Color);
+        await session.FocusAsync("#light");
+        var slotted = await session.PressKeyAsync("Shift");
+
+        unfocused.Should().NotBe("rgb(0, 128, 0)");
+        hostFocused.Should().Be("rgb(0, 128, 0)");
+        (await session.GetComputedStyleAsync("#host", PropertyId.Color)).Should().Be(unfocused);
+        slotted.Title.Should().Be("rgb(0, 0, 255)");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#unfocusing-steps", "6.6.4")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#event-input-change", "4.10.5.5")]
     public async Task Script_blur_commits_a_typed_change_before_blur()
@@ -110,6 +143,21 @@ public sealed class PageSessionFocusTests
 
         (await Ids(session, ":focus")).Should().Be("y");
         (await Text(session, "#log")).Should().Be("focus");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#flush-autofocus-candidates", "6.6.6")]
+    public async Task Autofocus_focuses_a_control_on_a_page_without_script()
+    {
+        using var files = new Pages();
+        var url = files.Write("autofocus-plain.html", "<input id=x><input id=y autofocus>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.TypeTextAsync("abc");
+
+        (await Ids(session, ":focus")).Should().Be("y");
+        (await session.QueryAsync("#y"))[0].Value.Should().Be("abc");
     }
 
     [SpecFact]

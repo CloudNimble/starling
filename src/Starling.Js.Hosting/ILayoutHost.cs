@@ -43,7 +43,9 @@ public interface ILayoutHost
     /// <paramref name="text"/> in the UTF-16 range
     /// [<paramref name="start"/>, <paramref name="end"/>), in content order.
     /// Each spans the selected glyphs' advance and the font's content area.
-    /// Appends nothing when none of those characters is rendered. Default:
+    /// When <paramref name="start"/> equals <paramref name="end"/>, appends one
+    /// zero-width rect at that boundary. Appends nothing when none of those
+    /// characters is rendered. Default:
     /// nothing rendered.</summary>
     void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
     {
@@ -149,6 +151,13 @@ public interface ILayoutHost
     /// containing block chain. Default: the bounding rect, unclipped.</summary>
     IntersectionGeometry? ComputeIntersection(Element target, Element? root, Starling.Js.Hosting.IntersectionMargin scrollMargin) =>
         TryGetBoundingClientRect(target, out var rect) ? new IntersectionGeometry(rect, rect) : null;
+
+    /// <summary>
+    /// [Spec] SVG 2 §8: the geometry of <paramref name="element"/>, an element
+    /// inside an inline svg, in the current layout. Null when it is not
+    /// rendered there. Default: null.
+    /// </summary>
+    ISvgGeometry? GetSvgGeometry(Element element) => null;
 
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
@@ -344,3 +353,36 @@ public readonly record struct OffsetMetrics(
     double ClientWidth,
     double ClientHeight,
     Element? OffsetParent);
+
+/// <summary>
+/// The geometry of an element inside an inline svg. Points and lengths are
+/// in the element's user space, before its own transform applies to them
+/// through <see cref="Ctm"/>.
+/// </summary>
+public interface ISvgGeometry
+{
+    /// <summary>[Spec] SVG 2 §8.10 the object bounding box, in user space.</summary>
+    ViewportRect BoundingBox { get; }
+
+    /// <summary>The map from user space to the outer svg's viewport, in CSS px.</summary>
+    AffineMatrix Ctm { get; }
+
+    /// <summary>The map from user space to the client viewport, in CSS px.</summary>
+    AffineMatrix ScreenCtm { get; }
+
+    /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
+    double TotalLength { get; }
+
+    /// <summary>The outline point <paramref name="distance"/> along it, clamped to the
+    /// outline; the origin for an element that is not a shape.</summary>
+    (double X, double Y) PointAtLength(double distance);
+
+    /// <summary>True when the point is in the fill area by the element's fill rule.</summary>
+    bool IsPointInFill(double x, double y);
+
+    /// <summary>True when the point is in the stroke area by the element's stroke width.</summary>
+    bool IsPointInStroke(double x, double y);
+}
+
+/// <summary>A 2D affine matrix, named as DOMMatrix names its entries.</summary>
+public readonly record struct AffineMatrix(double A, double B, double C, double D, double E, double F);

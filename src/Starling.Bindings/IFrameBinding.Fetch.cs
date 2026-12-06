@@ -12,9 +12,6 @@ namespace Starling.Bindings;
 
 public static partial class IFrameBinding
 {
-    // The fetches of one frame load that block the page's event loop end after this long.
-    private static readonly TimeSpan BlockingFetchLimit = TimeSpan.FromSeconds(10);
-
     private static readonly ConditionalWeakTable<Element, CancellationTokenSource> FrameFetches = new();
     private static readonly Lock FrameFetchLock = new();
 
@@ -72,29 +69,30 @@ public static partial class IFrameBinding
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             : null;
 
+    // HTML navigation params: a navigation a document starts sends that document's origin,
+    // referrer and referrer policy. The container's policies still decide frame-src.
+    private static FetchClient InitiatorClient(JsRealm parentRealm, Element frame, Js.Hosting.NavigationInitiator initiator) =>
+        new(initiator.Creator.Url, initiator.Origin, EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
+            EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
+            new LiveReferrerPolicy(initiator.ReferrerPolicy));
+
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
+    // blob is the entry a blob: URL named when the container parsed it. post is the
+    // form data of a submission that targets the frame.
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        FetchClient? client, ParentEnv parent, string url, Element frame, CancellationToken ct) =>
+        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Element frame, CancellationToken ct) =>
         client is not null && ParseUrl(url) is { } target
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, FrameDestination(frame), ct)
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
-    // The page's event loop waits for a frame load's blocking fetches, so they
-    // share one deadline, whatever the server does.
-    private static CancellationTokenSource BlockingDeadline(CancellationToken ct)
-    {
-        var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(BlockingFetchLimit);
-        return deadline;
-    }
-
-    // A script of a frame document, fetched for the frame's own origin while
-    // the event loop waits. ct carries the load's blocking deadline.
+    // A script of a frame document that no fetch started before its turn: a
+    // file: script, which the local file guard reads, or one whose src changed.
     private static string FetchFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct) =>
         FetchFrameScriptAsync(ctx, parent, frameUrl, url, script, mode, ct).GetAwaiter().GetResult();
 
-    /// <summary>The text of a frame document's script.</summary>
+    /// <summary>The text of a frame document's script. A module script's
+    /// response must have a JavaScript MIME type ([HTML] "fetch a single module script").</summary>
     /// <exception cref="IOException">The URL does not parse or the fetch failed.</exception>
     private static async Task<string> FetchFrameScriptAsync(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct)
@@ -113,7 +111,20 @@ public static partial class IFrameBinding
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
             target, client, mode, "*/*", metadata, ct).ConfigureAwait(false);
-        return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
+        if (fetched.IsErr)
+        {
+            throw new IOException(fetched.Error);
+        }
+
+        var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
+        // A frame fetches only its module scripts in CORS mode.
+        if (mode != CorsSettings.NoCors
+            && (contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || !MimeSniffing.IsJavaScript(type)))
+        {
+            throw new IOException($"The module script {url} has the MIME type '{contentType}', which is not a JavaScript MIME type.");
+        }
+
+        return Encoding.UTF8.GetString(fetched.Value.Bytes);
     }
 
     private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;

@@ -67,7 +67,7 @@ public sealed class PageSessionControlKeyTests
 
     [SpecFact]
     [Spec("ui-events", "https://w3c.github.io/uievents/#events-keyboardevents")]
-    public async Task Page_up_and_page_down_move_a_textarea_caret_to_its_ends()
+    public async Task Page_up_and_page_down_move_a_textarea_caret_by_its_visible_height()
     {
         using var files = new Pages();
         await using var session = await Open(files, "<textarea id=f>a\nb\nc</textarea>", "#f");
@@ -77,7 +77,8 @@ public sealed class PageSessionControlKeyTests
         await session.PressKeyAsync("PageDown", shift: true);
         await session.PressKeyAsync("F2");
 
-        (await Text(session)).Should().Be("f=0 f=0-5");
+        // Two rows: a page is two lines, so PageUp goes from the third line to the first and back.
+        (await Text(session)).Should().Be("f=0 f=0-4");
     }
 
     [SpecFact]

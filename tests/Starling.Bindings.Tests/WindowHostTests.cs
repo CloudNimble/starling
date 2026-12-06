@@ -151,9 +151,9 @@ public sealed class WindowHostTests
     [Spec("html", Html + "system-state.html#concept-navigator-compatibility-mode", "navigator compatibility mode")]
     public void Gecko_compatibility_mode_exposes_oscpu_and_taintEnabled()
     {
-        var env = new Env();
+        var env = new Env(options: new WindowInstallOptions(UserAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"));
         env.Eval("result = [navigator.productSub, navigator.taintEnabled(), JSON.stringify(navigator.oscpu)].join();")
-            .AsString.Should().Be("20100101,false,\"\"");
+            .AsString.Should().Be("20100101,false,\"Linux x86_64\"");
     }
 
     [SpecFact]

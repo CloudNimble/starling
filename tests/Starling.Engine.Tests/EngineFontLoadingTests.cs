@@ -302,6 +302,40 @@ public sealed class EngineFontLoadingTests
         (await AdvanceUntilDoneAsync(session)).Should().Be("done 400:loaded 700:loaded");
     }
 
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-face-loading", "4.8")]
+    public async Task A_page_without_script_loads_the_weight_hover_selects()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        var mono = BundledFontBytes("GeistMono-Variable.ttf");
+        server.Raw("/regular.ttf", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Raw("/bold.ttf", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Page("/page", """
+            <style>
+              @font-face { font-family: Probe; font-weight: 400; src: url(/regular.ttf) }
+              @font-face { font-family: Probe; font-weight: 700; src: url(/bold.ttf) }
+              body { margin: 0; font: 40px Probe }
+              #t:hover { font-weight: 700 }
+            </style>
+            <div id=t>iiii</div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        server.Hits("/bold.ttf").Should().Be(0);
+
+        await session.MoveAsync(10, 20);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        for (var step = 0; step < 20 && server.Hits("/bold.ttf") == 0; step++)
+        {
+            await session.AdvanceAsync(ct: deadline.Token);
+            await session.WaitForResourceFetchesAsync(deadline.Token);
+        }
+
+        server.Hits("/bold.ttf").Should().Be(1);
+        await session.AdvanceAsync(ct: deadline.Token);
+        (await session.NeedsRenderAsync(deadline.Token)).Should().BeTrue("the arrived face changes the text's layout");
+    }
+
     private static async Task<string> AdvanceUntilDoneAsync(PageSession session)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));

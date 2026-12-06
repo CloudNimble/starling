@@ -11,6 +11,7 @@ using Starling.Layout.Tree;
 using Starling.Paint;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -83,7 +84,7 @@ public class BackgroundPaintBench
     {
         var images = new SingleImage(ImageUrl, _image);
         var doc = HtmlParser.Parse($"""<!doctype html><html><body style="margin:0"><div style="width:1024px; height:768px; {background}"></div></body></html>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images).LayoutDocument(doc, Viewport);
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images).LayoutDocument(doc, Viewport);
         return new DisplayListBuilder().Build(root, styleOverride: null, images: images);
     }
 
@@ -114,7 +115,7 @@ public class BackgroundPaintBench
             return false;
         }
 
-        public bool TryResolveUrl(string candidate, out DecodedImage decoded)
+        public bool TryResolveUrl(string candidate, out ImageSource decoded)
         {
             decoded = candidate == url ? image : null!;
             return decoded is not null;

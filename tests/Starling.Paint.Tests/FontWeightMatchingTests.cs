@@ -154,6 +154,9 @@ public sealed class FontWeightMatchingTests
         Differ(declined, plain).Should().BeFalse("font-synthesis: none draws the regular upright face");
         Differ(styleOnly, slanted).Should().BeFalse("font-synthesis: style allows the slant but not the bold");
         Differ(slanted, plain).Should().BeTrue();
+
+        using var emboldened = new Painter().RenderDocument(HtmlParser.Parse(Page("font-weight: 700")), new LayoutSize(600, 100), webFonts: registry);
+        DarkPixels(emboldened, 0, 100).Should().BeGreaterThan(DarkPixels(plain, 0, 100) + 100, "synthetic bold thickens the stems");
     }
 
     private static bool Differ(RenderedBitmap a, RenderedBitmap b)

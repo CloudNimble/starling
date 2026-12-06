@@ -27,9 +27,9 @@ public static class HtmlKeyboard
 
     /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
     /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
-    /// page for caret moves by line in an editing host, and is called only for them. <paramref name="dispatch"/>
-    /// fires <c>keypress</c> and the input events, so that the host can run a microtask checkpoint after
-    /// each.</summary>
+    /// page for caret moves by line in an editing host or a textarea, and is called only for them.
+    /// <paramref name="dispatch"/> fires every event the defaults cause, such as <c>keypress</c>, input, focus,
+    /// <c>change</c> and <c>click</c>.</summary>
     public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
         Action<EventTarget, Event> dispatch)
     {
@@ -55,25 +55,31 @@ public static class HtmlKeyboard
         switch (key)
         {
             case "Escape":
-                _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
+                _ = HtmlPopover.CloseRequest(document, dispatch) || HtmlDialog.CloseRequest(document, dispatch);
                 return;
             case "Tab" when !command:
-                HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey);
+                HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey, dispatch);
                 return;
         }
 
         if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey && KeyboardKeys.IsCharacter(key))
         {
-            HtmlAccessKeys.Trigger(document, key);
+            HtmlAccessKeys.Trigger(document, key, dispatch);
             return;
         }
 
-        if (element is not null && !command && HtmlControlKeys.Run(element, key))
+        if (element is not null && HtmlControlKeys.OpensPicker(element, keydown))
+        {
+            HtmlSelectPicker.Show(element);
+            return;
+        }
+
+        if (element is not null && !command && HtmlControlKeys.Run(element, key, dispatch))
         {
             return;
         }
 
-        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, dispatch))
+        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, caretLayout, dispatch))
         {
             return;
         }
@@ -90,7 +96,7 @@ public static class HtmlKeyboard
 
         if (key == "Enter" && element is { LocalName: "a" or "area" } link && link.HasAttribute("href"))
         {
-            HtmlActivation.ClickFromUser(link);
+            HtmlActivation.ClickFromUser(link, dispatch);
             return;
         }
 
@@ -107,12 +113,13 @@ public static class HtmlKeyboard
 
     /// <summary>Runs the default action of <paramref name="keyup"/> after the host dispatched it at
     /// <paramref name="target"/>: Space released at the button, checkbox, radio button or summary that its
-    /// uncancelled <c>keydown</c> pressed clicks it.</summary>
-    public static void KeyUp(Document document, EventTarget target, KeyboardEvent keyup)
+    /// uncancelled <c>keydown</c> pressed clicks it, through <paramref name="dispatch"/>.</summary>
+    public static void KeyUp(Document document, EventTarget target, KeyboardEvent keyup, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(keyup);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (keyup.Key != " " || !SpacePressed.TryGetValue(document, out var pressed))
         {
             return;
@@ -121,14 +128,15 @@ public static class HtmlKeyboard
         SpacePressed.Remove(document);
         if (!keyup.DefaultPrevented && ReferenceEquals(target, pressed))
         {
-            HtmlActivation.ClickFromUser(pressed);
+            HtmlActivation.ClickFromUser(pressed, dispatch);
         }
     }
 
     // Editing and caret keys of a focused text control. Returns true when the key needs no further default.
     // The engine has no platform, so word keys follow the modifier: Control moves and deletes as on Windows
     // and Linux, and Alt as on macOS.
-    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Action<EventTarget, Event> dispatch)
+    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Func<ICaretLayout?> caretLayout,
+        Action<EventTarget, Event> dispatch)
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
@@ -175,7 +183,7 @@ public static class HtmlKeyboard
         {
             case "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown":
                 HtmlTextEditing.MoveCaretVertically(control, forward: keydown.Key is "ArrowDown" or "PageDown",
-                    page: keydown.Key is "PageUp" or "PageDown", extend);
+                    page: keydown.Key is "PageUp" or "PageDown", extend, TextControlView(control, caretLayout));
                 return true;
             case "Backspace":
                 HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, EditOrigin.User, dispatch);
@@ -190,15 +198,19 @@ public static class HtmlKeyboard
                 HtmlTextEditing.MoveCaret(control, CaretMove.Right, extend);
                 return true;
             case "Home":
-                HtmlTextEditing.MoveCaret(control, CaretMove.LineStart, extend);
+                HtmlTextEditing.MoveCaretToLineEdge(control, end: false, extend, TextControlView(control, caretLayout));
                 return true;
             case "End":
-                HtmlTextEditing.MoveCaret(control, CaretMove.LineEnd, extend);
+                HtmlTextEditing.MoveCaretToLineEdge(control, end: true, extend, TextControlView(control, caretLayout));
                 return true;
             default:
                 return false;
         }
     }
+
+    // Only a textarea has more than one line to move between.
+    private static TextControlView? TextControlView(Element control, Func<ICaretLayout?> caretLayout)
+        => control.LocalName == "textarea" ? caretLayout()?.GetTextControlView(control) : null;
 
     // Caret, deletion and shortcut keys of an editing host. Typed characters and Enter wait for keypress.
     // Returns true when the key needs no further default.
@@ -249,12 +261,12 @@ public static class HtmlKeyboard
         }
         else if (HtmlFormControls.IsTextControl(focused))
         {
-            HtmlTextEditing.CommitChange(focused);
-            SubmitImplicitly(focused);
+            HtmlTextEditing.CommitChange(focused, dispatch);
+            SubmitImplicitly(focused, dispatch);
         }
         else if (IsButtonLike(focused) && !IsCheckable(focused))
         {
-            HtmlActivation.ClickFromUser(focused);
+            HtmlActivation.ClickFromUser(focused, dispatch);
         }
     }
 
@@ -269,7 +281,7 @@ public static class HtmlKeyboard
         => element.LocalName == "input" && HtmlFormControls.InputType(element) is "checkbox" or "radio";
 
     /// <summary>[HTML] §4.10.21.2 implicit submission from a field of a form.</summary>
-    private static void SubmitImplicitly(Element field)
+    private static void SubmitImplicitly(Element field, Action<EventTarget, Event> dispatch)
     {
         if (HtmlFormControls.FormOwner(field) is not { } form)
         {
@@ -284,7 +296,7 @@ public static class HtmlKeyboard
                 // The default button: its click submits, and a disabled one blocks implicit submission.
                 if (!HtmlFormControls.IsActuallyDisabled(control))
                 {
-                    HtmlActivation.ClickFromUser(control);
+                    HtmlActivation.ClickFromUser(control, dispatch);
                 }
 
                 return;

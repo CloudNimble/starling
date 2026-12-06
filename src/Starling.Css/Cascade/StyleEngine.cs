@@ -98,7 +98,8 @@ public sealed class StyleEngine
     /// <paramref name="name"/> of <paramref name="element"/> changes from
     /// <paramref name="oldValue"/> (null when absent) to its current value,
     /// through selectors alone. An attribute a pseudo-class reads reaches the
-    /// document. An <c>attr()</c> value can read any attribute of its element.
+    /// document. An <c>attr()</c> value can read any attribute of its element,
+    /// and an SVG presentation attribute is a declaration of its element.
     /// Box building and layout read other attributes, such as an <c>li</c>
     /// element's <c>value</c>, which the caller must handle.</summary>
     public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
@@ -107,7 +108,8 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(name);
         var reach = Dependencies.AttributeChangeReach(element, name, oldValue);
         if (reach == StyleChangeReach.None
-            && (_sheetIndexes.Values.Any(index => index.UsesAttr)
+            && (IsPresentationAttribute(element, name)
+                || _sheetIndexes.Values.Any(index => index.UsesAttr)
                 || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true))
         {
             return StyleChangeReach.Subtree;
@@ -137,6 +139,9 @@ public sealed class StyleEngine
     /// stops matching <c>:defined</c>.</summary>
     public StyleChangeReach DefinedChangeReach() => Dependencies.PseudoClassChangeReach("defined");
 
+    /// <summary>True when some rule matches on a control's value, so a value change can restyle an element.</summary>
+    public bool ReadsFormValue => Dependencies.ReadsFormValue;
+
     /// <summary>The elements whose style can change when an element starts or
     /// stops matching <paramref name="pseudoClass"/>.</summary>
     public StyleChangeReach StatePseudoClassChangeReach(ElementStatePseudoClass pseudoClass) => pseudoClass switch
@@ -144,8 +149,13 @@ public sealed class StyleEngine
         ElementStatePseudoClass.State => Dependencies.PseudoClassChangeReach("state"),
         ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
+        ElementStatePseudoClass.Checked => Dependencies.PseudoClassChangeReach("checked"),
+        ElementStatePseudoClass.Open => Dependencies.PseudoClassChangeReach("open"),
         ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
         ElementStatePseudoClass.Focus => Dependencies.FocusChangeReach(),
+        ElementStatePseudoClass.Target => Dependencies.UsesPseudoClass("target-within")
+            ? StyleChangeReach.Document
+            : Dependencies.PseudoClassChangeReach("target"),
         _ => StyleChangeReach.Unknown,
     };
 
@@ -156,39 +166,6 @@ public sealed class StyleEngine
     /// can read, or null if none. Equal targets imply equal hover matches for unchanged rules and DOM.</summary>
     public Element? HoverStyleTarget(Element? pointerTarget)
         => pointerTarget is null ? null : Dependencies.HoverStyleTarget(pointerTarget);
-
-    /// <summary>Re-cascade a hover target's text decoration. Null requires layout; otherwise only
-    /// the decoration line can differ from the laid-out style.</summary>
-    public ComputedStyle? ComputeHoverDecoration(Element element, ComputedStyle laidOutStyle, double nowMs)
-    {
-        ArgumentNullException.ThrowIfNull(element);
-        ArgumentNullException.ThrowIfNull(laidOutStyle);
-        if (_shadowScopes.Count != 0 || element.ShadowRoot is not null || element.FirstElementChild is not null
-            || element.GetRootNode(default) is not Document || !Dependencies.CanRepaintHoverDecoration(element))
-        {
-            return null;
-        }
-
-        var style = Compute(element);
-        if (!Equals(style.Get(PropertyId.TransitionDuration), PropertyRegistry.InitialValue(PropertyId.TransitionDuration))
-            || !Equals(style.Get(PropertyId.TransitionDelay), PropertyRegistry.InitialValue(PropertyId.TransitionDelay))
-            || !Equals(style.Get(PropertyId.AnimationName), PropertyRegistry.InitialValue(PropertyId.AnimationName)))
-        {
-            return null;
-        }
-
-        style = Compositor.Compose(element, style, nowMs);
-        if (laidOutStyle.ValuesEqual(style))
-        {
-            return laidOutStyle;
-        }
-
-        var decoration = laidOutStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
-        {
-            [PropertyId.TextDecorationLine] = style.Get(PropertyId.TextDecorationLine),
-        });
-        return decoration.ValuesEqual(style) ? decoration : null;
-    }
 
     /// <summary>Resolver built from every <c>@counter-style</c> rule in the
     /// attached stylesheets (CSS Counter Styles 3 §3). Holds the predefined
@@ -209,18 +186,9 @@ public sealed class StyleEngine
 
     /// <summary>The document's script registrations
     /// (<c>CSS.registerProperty</c>).</summary>
-    public PropertiesValues.CustomPropertyRegistry ScriptRegistry
-    {
-        get => _scriptRegistry;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _scriptRegistry = value;
-            _registeredProperties = null;
-        }
-    }
+    public PropertiesValues.CustomPropertyRegistry ScriptRegistry => _scriptRegistry;
 
-    private PropertiesValues.CustomPropertyRegistry _scriptRegistry = new();
+    private readonly PropertiesValues.CustomPropertyRegistry _scriptRegistry;
 
     private IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> CustomPropertyRegistrations
         => Registrations.Cascade;
@@ -243,8 +211,17 @@ public sealed class StyleEngine
 
     private readonly AnimationTimeline _timeline;
 
-    public StyleEngine(bool includeUserAgentStyleSheet = true, ILoggerFactory? loggerFactory = null)
-        : this(includeUserAgentStyleSheet, loggerFactory, timeline: null)
+    /// <summary>
+    /// Build a style engine. <paramref name="registry"/> is
+    /// <see cref="PropertiesValues.CustomPropertyRegistry.For"/> of the
+    /// document the engine styles, or a new registry for an engine with no
+    /// document.
+    /// </summary>
+    public StyleEngine(
+        PropertiesValues.CustomPropertyRegistry registry,
+        bool includeUserAgentStyleSheet = true,
+        ILoggerFactory? loggerFactory = null)
+        : this(registry, includeUserAgentStyleSheet, loggerFactory, timeline: null)
     {
     }
 
@@ -257,8 +234,14 @@ public sealed class StyleEngine
     /// fresh, engine-local timeline is created (the single-shot render and unit
     /// test default).
     /// </summary>
-    public StyleEngine(bool includeUserAgentStyleSheet, ILoggerFactory? loggerFactory, AnimationTimeline? timeline)
+    public StyleEngine(
+        PropertiesValues.CustomPropertyRegistry registry,
+        bool includeUserAgentStyleSheet,
+        ILoggerFactory? loggerFactory,
+        AnimationTimeline? timeline)
     {
+        ArgumentNullException.ThrowIfNull(registry);
+        _scriptRegistry = registry;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StyleEngine>();
         _timeline = timeline ?? new AnimationTimeline();
@@ -281,7 +264,7 @@ public sealed class StyleEngine
 
     /// <summary>The animation engine fed by <c>@keyframes</c> rules in every
     /// stylesheet attached via <see cref="AddStyleSheet(StyleSheet)"/>. Sample with
-    /// <see cref="AnimationEngine.GetEffective(Element, PropertyId, Func{CssValue, CssValue})"/> after
+    /// <see cref="AnimationEngine.GetEffective(Element, AnimatedProperty, Func{CssValue, CssValue})"/> after
     /// cascaded declarations have been fed to it. Lives on the
     /// <see cref="AnimationTimeline"/> so it outlives this engine.</summary>
     public AnimationEngine AnimationEngine => _timeline.Animations;
@@ -295,22 +278,28 @@ public sealed class StyleEngine
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
 
-    /// <summary>The state of an engine that, with the document and the
-    /// container sizes, decides every computed style: the sheet objects of each
-    /// tree in order, the media context and the font metrics.</summary>
+    /// <summary>The state of an engine that, with the document, the
+    /// interaction state and the container sizes, decides every computed style:
+    /// the sheet objects of each tree in order, the media context, the font
+    /// metrics and the script's property registrations. A
+    /// <see cref="CascadeCache"/> follows interaction state itself.</summary>
     public sealed class RuleInputs
     {
         internal RuleInputs(
             MediaContext media,
             IFontMetricsProvider fontMetrics,
             StyleSheet[] documentSheets,
-            Dictionary<ShadowRoot, StyleSheet[]> shadowSheets)
+            Dictionary<ShadowRoot, StyleSheet[]> shadowSheets,
+            int registryVersion)
         {
             Media = media;
             FontMetrics = fontMetrics;
             DocumentSheets = documentSheets;
             ShadowSheets = shadowSheets;
+            RegistryVersion = registryVersion;
         }
+
+        internal int RegistryVersion { get; }
 
         internal MediaContext Media { get; }
 
@@ -322,32 +311,26 @@ public sealed class StyleEngine
     }
 
     /// <summary>A copy of this engine's rule inputs, which later changes to the
-    /// engine do not reach. Null while interaction state is set, because that
-    /// state also decides which rules match.</summary>
-    public RuleInputs? CaptureRuleInputs()
+    /// engine do not reach.</summary>
+    public RuleInputs CaptureRuleInputs()
     {
-        if (InteractionContext is not null)
-        {
-            return null;
-        }
-
         var shadowSheets = new Dictionary<ShadowRoot, StyleSheet[]>(_shadowScopes.Count, ReferenceEqualityComparer.Instance);
         foreach (var (root, scope) in _shadowScopes)
         {
             shadowSheets.Add(root, [.. scope.Sheets]);
         }
 
-        return new RuleInputs(_mediaContext, FontMetrics, [.. _documentSheets], shadowSheets);
+        return new RuleInputs(_mediaContext, FontMetrics, [.. _documentSheets], shadowSheets, _scriptRegistry.Version);
     }
 
     /// <summary>Whether this engine computes, for every element of an unchanged
     /// document, the style an engine with <paramref name="inputs"/> computed.
-    /// Container sizes are not compared.</summary>
+    /// Container sizes and interaction state are not compared.</summary>
     public bool HasRuleInputs(RuleInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(inputs);
-        if (InteractionContext is not null
-            || _mediaContext != inputs.Media
+        if (_mediaContext != inputs.Media
+            || _scriptRegistry.Version != inputs.RegistryVersion
             || !SameFontMetrics(FontMetrics, inputs.FontMetrics)
             || !_documentSheets.SequenceEqual(inputs.DocumentSheets, ReferenceEqualityComparer.Instance)
             || _shadowScopes.Count != inputs.ShadowSheets.Count)
@@ -371,7 +354,7 @@ public sealed class StyleEngine
     /// the user-agent sheet, <paramref name="media"/>,
     /// <paramref name="fontMetrics"/>, <paramref name="documentSheets"/> in
     /// order, and each sheet of <paramref name="shadowSheets"/> added to its
-    /// shadow root in order. False while interaction state is set.</summary>
+    /// shadow root in order.</summary>
     public bool HasSheets(
         MediaContext media,
         IFontMetricsProvider fontMetrics,
@@ -382,8 +365,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(fontMetrics);
         ArgumentNullException.ThrowIfNull(documentSheets);
         ArgumentNullException.ThrowIfNull(shadowSheets);
-        if (InteractionContext is not null
-            || _mediaContext != media
+        if (_mediaContext != media
             || !SameFontMetrics(FontMetrics, fontMetrics)
             || _documentSheets.Count != documentSheets.Count + 1
             || !ReferenceEquals(_documentSheets[0], s_userAgentSheet)
@@ -427,18 +409,18 @@ public sealed class StyleEngine
     /// <summary>
     /// Elements whose subtrees hold each element of <paramref name="document"/>
     /// that this engine can style differently from an engine with
-    /// <paramref name="inputs"/>, for the same document. Null when the
-    /// difference can reach other elements: interaction state, other media or
-    /// font metrics, a reordered sheet, or a changed sheet with a rule other
+    /// <paramref name="inputs"/>, for the same document and interaction state.
+    /// Null when the difference can reach other elements: other media, font
+    /// metrics or property registrations, a reordered sheet, or a changed sheet with a rule other
     /// than a style rule, <c>@media</c> or <c>@supports</c>, or with a
-    /// <c>::part()</c> selector.
+    /// <c>::part()</c> or <c>::slotted()</c> selector.
     /// </summary>
     public List<Element>? RuleInputChangeRoots(RuleInputs inputs, Document document)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(document);
-        if (InteractionContext is not null
-            || _mediaContext != inputs.Media
+        if (_mediaContext != inputs.Media
+            || _scriptRegistry.Version != inputs.RegistryVersion
             || !SameFontMetrics(FontMetrics, inputs.FontMetrics))
         {
             return null;
@@ -467,7 +449,7 @@ public sealed class StyleEngine
         {
             foreach (var node in document.Descendants())
             {
-                if (node is Element element && SelectorDependencies.MayMatchWithoutInteraction(element, subjects))
+                if (node is Element element && SelectorDependencies.MayMatchAnyStatic(element, subjects))
                 {
                     roots.Add(element);
                 }
@@ -514,7 +496,7 @@ public sealed class StyleEngine
             {
                 foreach (var part in complex.Parts)
                 {
-                    if (part.Compound.SimpleSelectors.Any(simple => simple is PseudoElementSelector { Kind: PseudoElement.Part }))
+                    if (part.Compound.SimpleSelectors.Any(simple => simple is PartSelector or SlottedSelector))
                     {
                         return false;
                     }
@@ -798,6 +780,15 @@ public sealed class StyleEngine
                     {
                         sink.Add(attr.Name);
                     }
+                    else if (simple is PartSelector)
+                    {
+                        sink.Add("part");
+                        sink.Add("exportparts");
+                    }
+                    else if (simple is SlottedSelector slotted)
+                    {
+                        CollectReferencedAttributes(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]), sink);
+                    }
                     else if (simple is PseudoClassSelector pc)
                     {
                         switch (pc.Argument)
@@ -929,6 +920,9 @@ public sealed class StyleEngine
 
         /// <summary>A declaration of the sheet calls <c>attr()</c>.</summary>
         public bool UsesAttr { get; set; }
+
+        /// <summary>The sheet's <see cref="StyleSheet.OwnerNode"/>.</summary>
+        public required Element? Owner { get; init; }
     }
 
     private static readonly ConditionalWeakTable<StyleSheet, SheetIndex> s_sheetIndexes = new();
@@ -946,26 +940,35 @@ public sealed class StyleEngine
         StyleRule rule,
         IReadOnlyList<RuleCondition> conditions,
         int sourceOrder,
-        string? layerPath)
+        string? layerPath,
+        ScopeCondition? scope)
     {
         public StyleRule Rule { get; } = rule;
         public IReadOnlyList<RuleCondition> Conditions { get; } = conditions;
         public int SourceOrder { get; } = sourceOrder;
         public string? LayerPath { get; } = layerPath;
+
+        /// <summary>The innermost <c>@scope</c> around the rule, or null.</summary>
+        public ScopeCondition? Scope { get; } = scope;
+
+        /// <summary>Whether a declaration calls attr(), whose value comes from
+        /// the element rather than the rule.</summary>
+        public bool ReadsAttributes { get; } = rule.Declarations.Any(static d => UsesAttr(d.Value));
     }
 
     private static SheetIndex BuildSheetIndex(StyleSheet sheet, ILoggerFactory loggerFactory)
     {
-        var index = new SheetIndex();
+        var index = new SheetIndex { Owner = sheet.OwnerNode };
         var sourceOrder = 0;
         var log = loggerFactory.CreateLogger(typeof(StyleEngine));
         IndexRules(
             index,
-            sheet.Rules,
+            sheet.BaseUrl is { } baseUrl ? WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules,
             log,
             currentLayerPath: null,
-            parentSelectors: null,
+            SelectorParseContext.ForRules(sheet.Rules),
             conditions: sheet.Media is { } media ? [SheetMediaCondition(media)] : [],
+            scope: null,
             ref sourceOrder);
         index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
         var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -974,6 +977,69 @@ public sealed class StyleEngine
         index.ReferencedAttributes = attributes;
         index.UsesAttr = UsesAttr(sheet.Rules);
         return index;
+    }
+
+    // A custom property value keeps its sheet's base URL, which a registered
+    // <url> resolves against when it computes. A value that already has one
+    // came from an imported sheet and keeps it.
+    internal static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
+    {
+        CssRule[]? rewritten = null;
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var rule = rules[i];
+            var updated = rule switch
+            {
+                StyleRule style => WithBaseUrl(style, baseUrl),
+                AtRule { Rules.Count: > 0 } at when WithBaseUrl(at.Rules, baseUrl) is var nested && !ReferenceEquals(nested, at.Rules)
+                    => at with { Rules = nested },
+                _ => rule,
+            };
+            if (!ReferenceEquals(updated, rule))
+            {
+                rewritten ??= [.. rules];
+                rewritten[i] = updated;
+            }
+        }
+
+        return rewritten ?? rules;
+    }
+
+    private static StyleRule WithBaseUrl(StyleRule rule, Starling.Url.Url baseUrl)
+    {
+        CssDeclaration[]? declarations = null;
+        for (var i = 0; i < rule.Declarations.Count; i++)
+        {
+            var declaration = rule.Declarations[i];
+            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && declaration.Value is not SourcedComponentValues { BaseUrl: not null }
+                && ContainsUrl(declaration.Value))
+            {
+                declarations ??= [.. rule.Declarations];
+                var text = declaration.Value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(declaration.Value);
+                declarations[i] = declaration with { Value = new SourcedComponentValues(declaration.Value, text) { BaseUrl = baseUrl } };
+            }
+        }
+
+        var nested = rule.NestedRulesOrEmpty.Count > 0 ? WithBaseUrl(rule.NestedRulesOrEmpty, baseUrl) : rule.NestedRules;
+        return declarations is null && ReferenceEquals(nested, rule.NestedRules)
+            ? rule
+            : rule with { Declarations = (IReadOnlyList<CssDeclaration>?)declarations ?? rule.Declarations, NestedRules = nested };
+    }
+
+    private static bool ContainsUrl(IReadOnlyList<CssComponentValue> values)
+    {
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Url }:
+                case CssFunction function when function.Name.Equals("url", StringComparison.OrdinalIgnoreCase) || ContainsUrl(function.Values):
+                case CssSimpleBlock block when ContainsUrl(block.Values):
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     // Text that does not parse as one media rule prelude, such as one with
@@ -1027,8 +1093,9 @@ public sealed class StyleEngine
         IReadOnlyList<CssRule> rules,
         ILogger log,
         string? currentLayerPath,
-        SelectorList? parentSelectors,
+        SelectorParseContext selectors,
         IReadOnlyList<RuleCondition> conditions,
+        ScopeCondition? scope,
         ref int sourceOrder)
     {
         foreach (var rule in rules)
@@ -1042,9 +1109,9 @@ public sealed class StyleEngine
                     SelectorList parsed;
                     try
                     {
-                        parsed = parentSelectors is null
-                            ? SelectorParser.ParseSelectorList(styleRule.Prelude)
-                            : ResolveSelectorList(styleRule.Prelude, parentSelectors);
+                        parsed = selectors.Nesting is { } nesting
+                            ? SelectorParser.ParseRelativeSelectorList(styleRule.Prelude, selectors, nesting)
+                            : SelectorParser.ParseSelectorList(styleRule.Prelude, selectors);
                     }
                     catch (FormatException ex)
                     {
@@ -1052,14 +1119,15 @@ public sealed class StyleEngine
                         break;
                     }
                     index.SelectorLists.Add(parsed);
-                    index.Dependencies.AddRule(parsed, styleRule.Declarations);
+                    index.Dependencies.AddRule(parsed);
                     if (styleRule.Declarations.Count > 0)
                     {
                         var indexedRule = new IndexedStyleRule(
                             styleRule,
                             conditions,
                             sourceOrder++,
-                            currentLayerPath);
+                            currentLayerPath,
+                            scope);
                         index.Selectors.Add(parsed, indexedRule);
                         if (RuleDeclaresContent(styleRule))
                         {
@@ -1073,8 +1141,9 @@ public sealed class StyleEngine
                             styleRule.NestedRulesOrEmpty,
                             log,
                             currentLayerPath,
-                            parsed,
+                            selectors with { Nesting = new PseudoClassSelector("is", parsed), ScopeAnchors = false },
                             conditions,
+                            scope,
                             ref sourceOrder);
                     }
                     break;
@@ -1084,8 +1153,9 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Media, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("supports", StringComparison.OrdinalIgnoreCase):
@@ -1094,8 +1164,9 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Supports, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("container", StringComparison.OrdinalIgnoreCase):
@@ -1104,8 +1175,9 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Container, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("layer", StringComparison.OrdinalIgnoreCase):
@@ -1133,11 +1205,92 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         layerPath,
-                        parentSelectors,
+                        selectors,
                         conditions,
+                        scope,
+                        ref sourceOrder);
+                    break;
+                case AtRule atRule when atRule.Name.Equals("scope", StringComparison.OrdinalIgnoreCase):
+                    if (ParseScope(atRule.Prelude, selectors, scope, index.Owner, log) is not { } inner)
+                    {
+                        break;
+                    }
+
+                    foreach (var bound in (ReadOnlySpan<SelectorList?>)[inner.Start, inner.End])
+                    {
+                        if (bound is not null)
+                        {
+                            index.SelectorLists.Add(bound);
+                            index.Dependencies.AddScopeBound(bound);
+                        }
+                    }
+
+                    IndexRules(
+                        index,
+                        atRule.Rules,
+                        log,
+                        currentLayerPath,
+                        selectors with { Nesting = s_whereScope, ScopeAnchors = true },
+                        conditions,
+                        inner,
                         ref sourceOrder);
                     break;
             }
+        }
+    }
+
+    private static readonly PseudoClassSelector s_whereScope = new(
+        "where",
+        new SelectorList([new ComplexSelector([new(new CompoundSelector([new PseudoClassSelector("scope")]), SelectorCombinator.None)])]));
+
+    // CSS Cascade 6 §2.5: @scope [(<scope-start>)]? [to (<scope-end>)]?. Null
+    // when the prelude is invalid, which drops the rule.
+    private static ScopeCondition? ParseScope(
+        IReadOnlyList<CssComponentValue> prelude,
+        SelectorParseContext selectors,
+        ScopeCondition? parent,
+        Element? owner,
+        ILogger log)
+    {
+        var values = prelude.Where(static value => value is not CssTokenValue { Token.Type: CssTokenType.Whitespace }).ToList();
+        CssSimpleBlock? start = null;
+        CssSimpleBlock? end = null;
+        var i = 0;
+        if (i < values.Count && values[i] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } startBlock)
+        {
+            start = startBlock;
+            i++;
+        }
+
+        if (i + 1 < values.Count
+            && values[i] is CssTokenValue { Token: { Type: CssTokenType.Ident } to }
+            && to.Value.Equals("to", StringComparison.OrdinalIgnoreCase)
+            && values[i + 1] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } endBlock)
+        {
+            end = endBlock;
+            i += 2;
+        }
+
+        if (i != values.Count)
+        {
+            return null;
+        }
+
+        try
+        {
+            // Inside a style rule, & in <scope-start> is the parent selector,
+            // and an @scope without one is rooted at the parent's subjects.
+            var startList = start is not null ? SelectorParser.ParseSelectorList(start.Values, selectors with { ScopeAnchors = false })
+                : selectors is { ScopeAnchors: false, Nesting: { } nesting }
+                    ? new SelectorList([new ComplexSelector([new(new CompoundSelector([nesting]), SelectorCombinator.None)])])
+                    : null;
+            var endList = end is null ? null : SelectorParser.ParseSelectorList(end.Values, selectors with { Nesting = s_whereScope, ScopeAnchors = false });
+            return new ScopeCondition(startList, endList, parent, owner);
+        }
+        catch (FormatException ex)
+        {
+            StyleEngineLog.InvalidSelector(log, ex.Message);
+            return null;
         }
     }
 
@@ -1199,17 +1352,27 @@ public sealed class StyleEngine
     /// Returns the static <see cref="ComputedStyle"/> unchanged when no
     /// animation or transition affects the element. <paramref name="parentFrame"/>,
     /// when given, is the parent's style for this frame, whose font the
-    /// element's font-relative values follow.
+    /// element's font-relative values follow, and
+    /// <paramref name="rootFrame"/> the root's font for this frame, which its
+    /// rem and rlh values follow.
     /// </summary>
     public ComputedStyle ComputeWithAnimations(
         Element element,
         double nowMs,
         SelectorMatchContext? context = null,
         CascadeCache? cache = null,
-        ComputedStyle? parentFrame = null)
+        ComputedStyle? parentFrame = null,
+        RootFontFrame? rootFrame = null)
     {
         var staticStyle = Compute(element, context, cache);
-        return Compositor.Compose(element, staticStyle, nowMs, parentFrame);
+        return Compositor.Compose(element, staticStyle, nowMs, parentFrame, rootFrame);
+    }
+
+    /// <summary>The root font of <paramref name="frame"/>, the root element's style for one frame.</summary>
+    public static RootFontFrame RootFontOf(ComputedStyle frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        return new RootFontFrame(frame.LengthContext.FontSizePx, frame.LengthContext.LineHeightPx);
     }
 
     /// <summary>
@@ -1225,37 +1388,53 @@ public sealed class StyleEngine
     }
 
     /// <summary>
-    /// Pre-cascade an entire element subtree in parallel, populating
-    /// <paramref name="cache"/> so subsequent
+    /// True when <paramref name="frame"/>, a style for one frame, gives its
+    /// children other values than <paramref name="staticStyle"/> does: a
+    /// different font, or any property value a child may take by inheritance
+    /// or the <c>inherit</c> keyword.
+    /// </summary>
+    public static bool FrameDiffers(ComputedStyle frame, ComputedStyle staticStyle)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(staticStyle);
+        if (ReferenceEquals(frame, staticStyle))
+        {
+            return false;
+        }
+
+        if (!frame.LengthContext.Equals(staticStyle.LengthContext))
+        {
+            return true;
+        }
+
+        foreach (var property in PropertyRegistry.Ids)
+        {
+            if (!ReferenceEquals(frame.Get(property), staticStyle.Get(property)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Brings the style of every element of <paramref name="root"/>'s flat
+    /// tree up to date in <paramref name="cache"/>, so later
     /// <see cref="Compute(Element, SelectorMatchContext?, CascadeCache?)"/>
-    /// calls hit the cache without doing real work. This is the Stylo-style
-    /// depth-breadth-first parallel cascade: level K+1 elements are
-    /// independent of each other (they only depend on level K's already-
-    /// cached styles), so the level can be split across cores.
+    /// calls are cache hits. Elements of one depth depend only on the depth
+    /// above, so each depth is cascaded in parallel.
     /// </summary>
     /// <remarks>
-    /// Falls back to sequential when:
-    /// <list type="bullet">
-    ///   <item><paramref name="context"/> is non-null (pseudo-class state is
-    ///   per-element; the cache is bypassed anyway).</item>
-    ///   <item>A level has very few elements — the Parallel.ForEach setup
-    ///   overhead outweighs the work.</item>
-    /// </list>
-    /// Thread safety: <see cref="CascadeCache"/> uses ConcurrentDictionary
-    /// internally so concurrent element and shared writes from worker threads
-    /// are safe. <c>Compute</c> itself is otherwise re-entrant — it reads
-    /// <c>_sheets</c>/<c>_sheetIndexes</c>/<c>_layerOrders</c> which are not
-    /// mutated during cascade.
+    /// A small depth runs on the calling thread, where parallel setup costs
+    /// more than the work. Matching only reads the engine's sheets and indexes.
     /// </remarks>
     public void PrecomputeTree(Element root, CascadeCache cache, SelectorMatchContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(cache);
         context ??= InteractionContext;
-        if (!cache.IsFor(context))
-        {
-            return;
-        }
+        SyncInteraction(cache, context, root.OwnerDocument);
 
         // Group the flat tree descendants by depth (relative to root). Root is
         // level 0. An element inherits from its flat tree parent, which is one
@@ -1264,22 +1443,19 @@ public sealed class StyleEngine
         var levels = new List<List<Element>> { new() { root } };
         FillLevels(root, depth: 1, levels);
 
+        var pass = (context ?? SelectorMatchContext.Default).ForPass();
         foreach (var level in levels)
         {
-            // For tiny levels parallelism is a net loss — Parallel.ForEach
-            // creates a Task per partition, queues to ThreadPool, and joins.
-            // The break-even point is around a dozen items; below that, run
-            // straight through.
             if (level.Count < 12)
             {
                 foreach (var el in level)
                 {
-                    Compute(el, context, cache);
+                    ComputeInPass(el, pass, cache);
                 }
             }
             else
             {
-                Parallel.ForEach(level, el => Compute(el, context, cache));
+                Parallel.ForEach(level, el => ComputeInPass(el, pass, cache));
             }
         }
     }
@@ -1310,49 +1486,175 @@ public sealed class StyleEngine
     }
 
     /// <summary>
-    /// Compute styles for <paramref name="element"/>, optionally honouring an
-    /// interactive <see cref="SelectorMatchContext"/> so <c>:hover</c>,
-    /// <c>:focus</c>, and <c>:active</c> selectors fire. Interactive shells
-    /// pass a context with <see cref="SelectorMatchContext.HoveredElement"/>
-    /// (etc.) set, then ask the engine for an updated style to push to the
-    /// affected view.
+    /// Computes the style of <paramref name="element"/> under the pseudo-class
+    /// state of <paramref name="context"/>, or of <see cref="InteractionContext"/>
+    /// when it is null.
     /// </summary>
     /// <remarks>
-    /// Pass a <see cref="CascadeCache"/> when computing styles for many
-    /// elements that share ancestors (e.g. during box-tree construction) to
-    /// avoid recomputing each ancestor's cascade once per descendant. The
-    /// cache is bypassed when <paramref name="context"/> is not the context
-    /// it holds styles for, because pseudo-class state is part of the
-    /// selector-match input.
+    /// <paramref name="cache"/> keeps the styles of the elements cascaded, so
+    /// ancestors and later calls reuse them. Calls with one cache take one
+    /// context at a time: a call whose context holds other hover, focus,
+    /// active or target state first restyles the elements that state reaches.
     /// </remarks>
-    /// <summary>
-    /// Compute under an interactive pseudo-class context WITH a caller-owned
-    /// cache. The general overloads bypass the cache under a context so a
-    /// shared cache cannot mix entries from different pseudo-class states. A
-    /// hover pass re-cascades a subtree plus the ancestor chain under ONE
-    /// fixed context, where a private per-pass cache is safe — and saves the
-    /// repeated ancestor-chain walks that made every hover toggle re-cascade
-    /// the same ancestors once per affected element.
-    /// </summary>
-    public ComputedStyle ComputeForContext(Element element, SelectorMatchContext context, CascadeCache cache)
-    {
-        ArgumentNullException.ThrowIfNull(element);
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(cache);
-        var elementsStyled = 0;
-        return ComputeWithAncestors(element, context, cache.IsFor(context) ? cache : null, ref elementsStyled);
-    }
-
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
         ArgumentNullException.ThrowIfNull(element);
         context ??= InteractionContext;
-        var effectiveCache = cache is not null && cache.IsFor(context) ? cache : null;
+        if (cache is not null)
+        {
+            SyncInteraction(cache, context, element.OwnerDocument);
+            if (cache.TryGet(element, out var cached))
+            {
+                return cached;
+            }
+        }
 
+        return ComputeInPass(element, context?.ForPass(), cache);
+    }
+
+    /// <summary>
+    /// Marks the retained styles in <paramref name="cache"/> that
+    /// <paramref name="changes"/>, a complete list of the changes to the
+    /// cache's document since its last cascade, can alter. The next cascade
+    /// recomputes those, and the descendants whose inherited values change.
+    /// </summary>
+    public void InvalidateStyles(CascadeCache cache, IReadOnlyList<StyleChange> changes)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(changes);
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            var invalidator = NewInvalidator(cache);
+            foreach (var change in changes)
+            {
+                invalidator.Apply(change);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Marks the retained styles in <paramref name="cache"/> that can differ
+    /// from what this engine computes now, for <paramref name="document"/>
+    /// whose styles the cache holds as an engine with
+    /// <paramref name="styledWith"/> computed them. <paramref name="changes"/>
+    /// lists the document's changes since; when <paramref name="changesComplete"/>
+    /// is false it does not, and every element matches again.
+    /// </summary>
+    public void InvalidateSince(
+        CascadeCache cache, Document document, RuleInputs styledWith, bool changesComplete, IReadOnlyList<StyleChange> changes)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(styledWith);
+        ArgumentNullException.ThrowIfNull(changes);
+        if (!changesComplete)
+        {
+            InvalidateAllStyles(cache, document);
+            return;
+        }
+
+        if (!HasRuleInputs(styledWith))
+        {
+            if (RuleInputChangeRoots(styledWith, document) is not { } roots)
+            {
+                InvalidateAllStyles(cache, document);
+                return;
+            }
+
+            InvalidateSubtrees(cache, roots);
+        }
+
+        InvalidateStyles(cache, changes);
+    }
+
+    /// <summary>Marks the retained styles of each root and its descendants
+    /// in <paramref name="cache"/>.</summary>
+    public void InvalidateSubtrees(CascadeCache cache, IEnumerable<Element> roots)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(roots);
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            var invalidator = NewInvalidator(cache);
+            foreach (var root in roots)
+            {
+                invalidator.Subtree(root);
+            }
+        }
+    }
+
+    /// <summary>Marks every retained style in <paramref name="cache"/>, for
+    /// changes no list describes, and drops the styles of elements that left
+    /// <paramref name="document"/>. A restyled element whose style comes out
+    /// equal keeps its style object.</summary>
+    public void InvalidateAllStyles(CascadeCache cache, Document document)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(document);
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            cache.RemoveDisconnected(document);
+            NewInvalidator(cache).Document();
+        }
+    }
+
+    /// <summary>Whether <paramref name="a"/> and <paramref name="b"/> give
+    /// selector matching the same hover, focus, active and target state.</summary>
+    public static bool SameInteractionState(SelectorMatchContext? a, SelectorMatchContext? b)
+        => ReferenceEquals(a, b) || InteractionState.Of(a).Matches(b);
+
+    /// <summary>The cascade work this engine has done.</summary>
+    public StyleWorkCounts WorkCounts => _work.Snapshot;
+
+    private readonly StyleWorkCounter _work = new();
+
+    private StyleInvalidator NewInvalidator(CascadeCache cache) => new(Dependencies, cache, _work)
+    {
+        UsesAttr = _sheetIndexes.Values.Any(index => index.UsesAttr),
+        ReadsStyleAttribute = _referencedAttributes.Contains("style"),
+    };
+
+    // The interaction state is a matching input: a cache matched under other
+    // state restyles the elements whose pseudo-classes the difference flips.
+    private void SyncInteraction(CascadeCache cache, SelectorMatchContext? context, Document? document)
+    {
+        if (cache.Interaction is { } bound && bound.Matches(context))
+        {
+            return;
+        }
+
+        lock (cache.Sync)
+        {
+            var before = cache.Interaction;
+            if (before is not null && before.Matches(context))
+            {
+                return;
+            }
+
+            var after = InteractionState.Of(context);
+            if (before is not null && cache.Count != 0)
+            {
+                cache.BeginInvalidation();
+                NewInvalidator(cache).Interaction(before, after, document);
+            }
+
+            cache.Interaction = after;
+        }
+    }
+
+    private ComputedStyle ComputeInPass(Element element, SelectorMatchContext? pass, CascadeCache? cache)
+    {
         try
         {
-            var elementsStyled = 0;
-            return ComputeWithAncestors(element, context, effectiveCache, ref elementsStyled);
+            return ComputeWithAncestors(element, pass, cache);
         }
         catch (Exception ex)
         {
@@ -1361,173 +1663,61 @@ public sealed class StyleEngine
         }
     }
 
-    private ComputedStyle ComputeWithAncestors(
-        Element element,
-        SelectorMatchContext? context,
-        CascadeCache? cache,
-        ref int elementsStyled)
+    private ComputedStyle ComputeWithAncestors(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
-        if (cache is not null && cache.TryGet(element, out var cached))
+        var lookup = RetainedLookup.Missing;
+        ComputedStyle? retained = null;
+        ComputedStyle? retainedParent = null;
+        if (cache is not null)
         {
-            return cached;
+            lookup = cache.Lookup(element, out retained, out retainedParent);
+            if (lookup == RetainedLookup.Current)
+            {
+                return retained!;
+            }
         }
 
         // CSS Cascade 5 §7.2: inheritance follows the flat tree.
         var parent = FlatTree.InheritanceParent(element);
         var parentStyle = parent is null
             ? null
-            : ComputeWithAncestors(parent, context, cache, ref elementsStyled);
+            : ComputeWithAncestors(parent, context, cache);
+
+        // A style whose own matches hold stays valid while it inherits from the
+        // same parent style object.
+        if (lookup == RetainedLookup.Stale && ReferenceEquals(retainedParent, parentStyle))
+        {
+            cache!.Revalidate(element);
+            return retained!;
+        }
+
         var tree = element.GetRootNode(default) as ShadowRoot;
+        var computed = Compute(element, parentStyle, tree, context, cache);
+        return cache is null
+            ? computed
+            : Retain(cache, element, retained, computed, parentStyle, rematched: lookup == RetainedLookup.Dirty);
+    }
 
-        // Style sharing: the key narrows likely matches. The stored selector
-        // profile must also match this element before the style can be reused.
-        // A host also takes the :host rules of its own shadow tree, which no
-        // other element shares.
-        SharingKey? sharingKey = null;
-        if (cache is not null && element.ShadowRoot is null)
+    // Keeps the retained style object when the new style equals it, so the
+    // element's descendants, which inherited from it, stay valid.
+    private ComputedStyle Retain(
+        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle, bool rematched)
+    {
+        if (retained is not null && !ReferenceEquals(retained, computed) && !retained.SameComputation(computed))
         {
-            sharingKey = BuildSharingKey(element, parentStyle, tree);
-            if (cache.TryGetSharedEntry(sharingKey.Value, out var shared)
-                && CanReuseSharedStyle(element, shared.Validation, context, tree)
-                && ReadsSameContainerSize(element, shared.Style))
+            cache.NoteRestyled(element, retained, computed);
+        }
+        else if (retained is not null)
+        {
+            computed = retained;
+            if (rematched && Dependencies.UsesPseudoElements)
             {
-                cache.Set(element, shared.Style);
-                return shared.Style;
+                cache.NoteRematched(element, retained);
             }
         }
 
-        elementsStyled++;
-        var validation = sharingKey is null ? null : RentValidationList();
-        var computed = Compute(element, parentStyle, tree, context, validation);
-        cache?.Set(element, computed);
-        if (sharingKey is { } key)
-        {
-            cache!.SetSharedEntry(
-                key,
-                new SharedStyleEntry(computed, validation!.ToArray()));
-            ReturnValidationList(validation);
-        }
+        cache.Set(element, computed, parentStyle);
         return computed;
-    }
-
-    // An element records hundreds of candidate selectors. Growing a fresh list
-    // to that size per element dominated the cascade, so each thread fills one
-    // reused list and the shared entry keeps an exact-size copy.
-    [ThreadStatic]
-    private static List<SelectorValidationResult>? t_validationScratch;
-
-    private static List<SelectorValidationResult> RentValidationList()
-    {
-        var list = t_validationScratch ?? new List<SelectorValidationResult>();
-        t_validationScratch = null;
-        return list;
-    }
-
-    private static void ReturnValidationList(List<SelectorValidationResult> list)
-    {
-        list.Clear();
-        t_validationScratch = list;
-    }
-
-    // A style that resolved cq* units against its element's query container
-    // only fits another element whose container has the same size.
-    private bool ReadsSameContainerSize(Element element, ComputedStyle shared)
-        => ContainerSizeReads is not { } reads
-            || !reads.TryGetValue(shared, out var read)
-            || read.Reads.All(r => FindContainerSize(element, r.Name) == (r.Width, r.Height));
-
-    private bool CanReuseSharedStyle(
-        Element element,
-        IReadOnlyList<SelectorValidationResult>? validation,
-        SelectorMatchContext? context,
-        ShadowRoot? tree)
-    {
-        if (validation is null)
-        {
-            return false;
-        }
-
-        var matchContext = (context ?? new SelectorMatchContext()).WithShadowHost(tree?.Host);
-        foreach (var result in validation)
-        {
-            var matched = ConditionsMatch(result.Conditions, element)
-                && SelectorMatcher.Matches(result.Selector, element, matchContext);
-            if (matched != result.Matched)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Build the style-sharing signature for <paramref name="element"/>. The
-    /// signature captures every input visible to selector matching that the
-    /// sharing cache supports: tag, sorted attribute set, parent computed
-    /// style (reference), previous element sibling's tag (null when the
-    /// element is the first element child — handles <c>:first-child</c> and
-    /// adjacent-sibling selectors that only look one element back), and the
-    /// shadow root of the element's tree, which decides the sheets that apply.
-    /// </summary>
-    private static SharingKey BuildSharingKey(Element element, ComputedStyle? parentStyle, ShadowRoot? tree)
-        => new(
-            element.LocalName,
-            SerializeAttributes(element),
-            parentStyle,
-            PreviousElementSiblingTag(element),
-            tree);
-
-    private static string SerializeAttributes(Element element)
-    {
-        var count = element.Attributes.Count;
-        if (count == 0)
-        {
-            return string.Empty;
-        }
-        // Sort by name so two elements with the same attributes in different
-        // source order hit the same key. For attribute names + values we use
-        // ordinal comparison — HTML attribute names are already lower-cased
-        // by Element on set, and CSS attribute selectors are case-sensitive
-        // for values unless an `i` flag is present.
-        if (count == 1)
-        {
-            var only = element.Attributes[0];
-            return only.Name + "=" + only.Value;
-        }
-        var pairs = new (string Name, string Value)[count];
-        for (var i = 0; i < count; i++)
-        {
-            var a = element.Attributes[i];
-            pairs[i] = (a.Name, a.Value);
-        }
-        Array.Sort(pairs, (a, b) => string.CompareOrdinal(a.Name, b.Name));
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < pairs.Length; i++)
-        {
-            if (i > 0)
-            {
-                sb.Append(';');
-            }
-
-            sb.Append(pairs[i].Name);
-            sb.Append('=');
-            sb.Append(pairs[i].Value);
-        }
-        return sb.ToString();
-    }
-
-    private static string? PreviousElementSiblingTag(Element element)
-    {
-        for (var n = element.PreviousSibling; n is not null; n = n.PreviousSibling)
-        {
-            if (n is Element prev)
-            {
-                return prev.LocalName;
-            }
-        }
-
-        return null;
     }
 
     public void Invalidate(Element root)
@@ -1567,7 +1757,7 @@ public sealed class StyleEngine
             VisitedHrefs = b.VisitedHrefs,
             PseudoElement = pseudo,
         };
-        return Compute(element, parentStyle: elementStyle, element.GetRootNode(default) as ShadowRoot, pseudoContext, validation: null);
+        return Compute(element, parentStyle: elementStyle, element.GetRootNode(default) as ShadowRoot, pseudoContext, sharing: null);
     }
 
     /// <summary>
@@ -1599,7 +1789,7 @@ public sealed class StyleEngine
         };
         var tree = element.GetRootNode(default) as ShadowRoot;
         return HasMatchingPseudoContentDeclaration(element, pseudo, tree, pseudoContext)
-            ? Compute(element, parentStyle: elementStyle, tree, pseudoContext, validation: null)
+            ? Compute(element, parentStyle: elementStyle, tree, pseudoContext, sharing: null)
             : null;
     }
 
@@ -1627,7 +1817,7 @@ public sealed class StyleEngine
             PseudoElement = PseudoElement.Marker,
         };
         var tree = element.GetRootNode(default) as ShadowRoot;
-        var cascaded = Compute(element, parentStyle: elementStyle, tree, pseudoContext, validation: null);
+        var cascaded = Compute(element, parentStyle: elementStyle, tree, pseudoContext, sharing: null);
         return LimitToMarkerProperties(cascaded, elementStyle);
     }
 
@@ -1691,8 +1881,27 @@ public sealed class StyleEngine
         bool contentOnly,
         bool authorOnly)
     {
-        var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
-        var selectorScratchSeen = new HashSet<int>();
+        var scratch = MatchScratch.Rent();
+        try
+        {
+            return HasMatchingPseudoRule(element, pseudo, tree, context, contentOnly, authorOnly, scratch.Entries, scratch.Seen);
+        }
+        finally
+        {
+            MatchScratch.Return(scratch);
+        }
+    }
+
+    private bool HasMatchingPseudoRule(
+        Element element,
+        PseudoElement pseudo,
+        ShadowRoot? tree,
+        SelectorMatchContext context,
+        bool contentOnly,
+        bool authorOnly,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
         var treeContext = context.WithShadowHost(tree?.Host);
 
         foreach (var sheet in _documentSheets)
@@ -1756,7 +1965,7 @@ public sealed class StyleEngine
         {
             var indexedRule = entry.Value;
             if (ConditionsMatch(indexedRule.Conditions, element)
-                && SelectorMatcher.Matches(entry.Selector, element, context))
+                && ScopeProximity(indexedRule.Scope, entry.Selector, element, context) is not null)
             {
                 return true;
             }
@@ -1780,25 +1989,89 @@ public sealed class StyleEngine
 
     // `tree` is the shadow root of the element's tree, or null when the
     // element is not in a shadow tree.
+    /// <summary>The style of <paramref name="element"/>, or of the pseudo-element
+    /// <paramref name="context"/> names. With <paramref name="sharing"/>, an
+    /// element whose matched declarations and parent style equal an earlier
+    /// element's takes that element's style.</summary>
     private ComputedStyle Compute(
         Element element,
         ComputedStyle? parentStyle,
         ShadowRoot? tree,
         SelectorMatchContext? context,
-        List<SelectorValidationResult>? validation)
+        CascadeCache? sharing)
+    {
+        context ??= new SelectorMatchContext();
+        var matched = MatchedStyleKey.Rent();
+        var scratch = MatchScratch.Rent();
+        try
+        {
+            return Compute(element, parentStyle, tree, context, sharing, matched, scratch);
+        }
+        finally
+        {
+            MatchScratch.Return(scratch);
+            MatchedStyleKey.Return(matched);
+        }
+    }
+
+    // The candidate selectors of one sheet for one element, refilled per
+    // sheet. One per thread, so matching allocates no lists of its own.
+    private sealed class MatchScratch
+    {
+        [ThreadStatic]
+        private static MatchScratch? t_free;
+
+        public List<SelectorIndexEntry<IndexedStyleRule>> Entries { get; } = [];
+
+        public HashSet<int> Seen { get; } = [];
+
+        /// <summary>The declarations of each property. A property keeps its
+        /// emptied list between elements, so an empty list means none.</summary>
+        public Dictionary<PropertyId, List<CascadedValue>> Candidates { get; } = [];
+
+        public Dictionary<string, List<CustomPropertyValue>> CustomCandidates { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<PropertyId, CascadedValue> Winners { get; } = [];
+
+        /// <summary>A nested cascade on the same thread rents a new one.</summary>
+        public static MatchScratch Rent()
+        {
+            var scratch = t_free ?? new MatchScratch();
+            t_free = null;
+            return scratch;
+        }
+
+        public static void Return(MatchScratch scratch)
+        {
+            scratch.Entries.Clear();
+            scratch.Seen.Clear();
+            foreach (var list in scratch.Candidates.Values)
+            {
+                list.Clear();
+            }
+
+            scratch.CustomCandidates.Clear();
+            scratch.Winners.Clear();
+            t_free = scratch;
+        }
+    }
+
+    private ComputedStyle Compute(
+        Element element,
+        ComputedStyle? parentStyle,
+        ShadowRoot? tree,
+        SelectorMatchContext context,
+        CascadeCache? sharing,
+        MatchedStyleKey matched,
+        MatchScratch scratch)
     {
         t_containerRead = null;
-        context ??= new SelectorMatchContext();
-        var allCandidates = new Dictionary<PropertyId, List<CascadedValue>>();
-        var customCandidates = new Dictionary<string, List<CustomPropertyValue>>(StringComparer.Ordinal);
-        var inheritedCustomProperties = parentStyle?.CustomProperties ?? s_emptyCustomProperties;
-        var order = 0;
-        var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
-        var selectorScratchSeen = new HashSet<int>();
+        var selectorScratch = scratch.Entries;
+        var selectorScratchSeen = scratch.Seen;
 
-        if (context.PseudoElement is null && element.Namespace == SvgNamespace)
+        if (context.PseudoElement is null)
         {
-            AddPresentationAttributes(element, allCandidates, customCandidates, ref order);
+            PresentationalHints.AddTo(element, matched, PresentationAttributeLayerIndex, OwnTreeContextRank, UnscopedProximity);
         }
 
         // CSS Shadow 1 §3.2.1: the selectors of a sheet match within the
@@ -1817,11 +2090,8 @@ public sealed class StyleEngine
                     sheetIndex,
                     sheet.Origin,
                     element,
-                    allCandidates,
-                    customCandidates,
                     treeContext,
-                    validation,
-                    ref order,
+                    matched,
                     _layerOrders[sheet.Origin],
                     OwnTreeContextRank,
                     selectorScratch,
@@ -1839,11 +2109,8 @@ public sealed class StyleEngine
                         sheetIndex,
                         sheet.Origin,
                         element,
-                        allCandidates,
-                        customCandidates,
                         treeContext,
-                        validation,
-                        ref order,
+                        matched,
                         treeScope.Layers,
                         OwnTreeContextRank,
                         selectorScratch,
@@ -1852,8 +2119,7 @@ public sealed class StyleEngine
             }
         }
 
-        // A host also takes the :host rules of the shadow tree it hosts. The
-        // host is skipped by style sharing, so these matches are not recorded.
+        // A host also takes the :host rules of the shadow tree it hosts.
         if (element.ShadowRoot is { } hosted && _shadowScopes.TryGetValue(hosted, out var hostedScope))
         {
             var hostContext = context.WithShadowHost(element);
@@ -1865,11 +2131,8 @@ public sealed class StyleEngine
                         sheetIndex,
                         sheet.Origin,
                         element,
-                        allCandidates,
-                        customCandidates,
                         hostContext,
-                        validation: null,
-                        ref order,
+                        matched,
                         hostedScope.Layers,
                         HostedTreeContextRank,
                         selectorScratch,
@@ -1878,10 +2141,72 @@ public sealed class StyleEngine
             }
         }
 
+        if (context.PseudoElement is null)
+        {
+            GatherSlotted(element, context, matched, selectorScratch, selectorScratchSeen);
+            if (tree is not null && element.GetAttribute("part") is { } part)
+            {
+                GatherParts(element, tree, part, context, matched, selectorScratch, selectorScratchSeen);
+            }
+        }
+
         // A style attribute styles its element only, not the element's
         // pseudo-elements (CSS Style Attributes §3).
-        var inlineStyle = context?.PseudoElement is null ? element.GetAttribute("style") : null;
-        if (!string.IsNullOrWhiteSpace(inlineStyle) && Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, inlineStyle))
+        var inlineStyle = context.PseudoElement is null ? element.GetAttribute("style") : null;
+        if (string.IsNullOrWhiteSpace(inlineStyle) || !Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, inlineStyle))
+        {
+            inlineStyle = null;
+        }
+
+        // An SVG element's presentation attributes, the attribute values
+        // attr() reads and the size of a query container are inputs the key
+        // does not hold.
+        var shareable = sharing is not null && context.PseudoElement is null && element.Namespace != SvgNamespace
+            && t_containerRead is null
+            && !matched.ReadsAttributes
+            && (inlineStyle is null || !inlineStyle.Contains("attr(", StringComparison.OrdinalIgnoreCase));
+        if (shareable)
+        {
+            matched.Complete(parentStyle, tree, inlineStyle);
+            if (sharing!.TryGetMatched(matched, out var shared))
+            {
+                _work.Shared();
+                return shared;
+            }
+        }
+
+        if (sharing is not null)
+        {
+            _work.Cascaded();
+        }
+
+        var allCandidates = scratch.Candidates;
+        var customCandidates = scratch.CustomCandidates;
+        var inheritedCustomProperties = parentStyle?.CustomProperties ?? s_emptyCustomProperties;
+        var order = 0;
+        if (context.PseudoElement is null && element.Namespace == SvgNamespace)
+        {
+            AddPresentationAttributes(element, allCandidates, customCandidates, ref order);
+        }
+
+        for (var i = 0; i < matched.Count; i++)
+        {
+            ref readonly var block = ref matched[i];
+            AddDeclarations(
+                block.Declarations,
+                block.Origin,
+                inline: false,
+                block.Specificity,
+                allCandidates,
+                customCandidates,
+                ref order,
+                block.LayerIndex,
+                block.LayerPath,
+                block.ContextRank,
+                block.ScopeProximity);
+        }
+
+        if (inlineStyle is not null)
         {
             var parser = new CssParser(inlineStyle);
             var declarations = parser.ParseDeclarationList();
@@ -1904,10 +2229,13 @@ public sealed class StyleEngine
                 ref order,
                 layerIndex: LayerOrder.UnlayeredIndex,
                 layerPath: null,
-                OwnTreeContextRank);
+                OwnTreeContextRank,
+                UnscopedProximity);
         }
 
-        var customWinners = new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal);
+        var customWinners = customCandidates.Count == 0
+            ? s_noDeclaredCustomProperties
+            : new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal);
         foreach (var kvp in customCandidates)
         {
             CustomPropertyValue? best = null;
@@ -1946,10 +2274,10 @@ public sealed class StyleEngine
         // its physical bucket and drop the logical bucket.
         var writingMode = ResolveKeywordEarly(PropertyId.WritingMode, allCandidates, parentStyle, "horizontal-tb", element, ref substitution);
         var direction = ResolveKeywordEarly(PropertyId.Direction, allCandidates, parentStyle, "ltr", element, ref substitution);
-        MergeLogicalIntoPhysical(allCandidates, BuildLogicalToPhysical(writingMode, direction));
+        MergeLogicalIntoPhysical(allCandidates, LogicalToPhysical(writingMode, direction));
 
         // Pick winners for each property.
-        var winners = new Dictionary<PropertyId, CascadedValue>();
+        var winners = scratch.Winners;
         foreach (var kvp in allCandidates)
         {
             CascadedValue? best = null;
@@ -1969,12 +2297,20 @@ public sealed class StyleEngine
 
         var values = new CssValue[PropertyRegistry.All.Count];
         List<PropertyId>? inheritedDependents = null;
-        foreach (var property in PropertyRegistry.All)
+        List<VarDependent>? varDependents = null;
+        List<PropertyId>? inheritedVarDependents = null;
+        ulong[]? inherited = null;
+        foreach (var property in PropertyRegistry.Ids)
         {
             CssValue value;
             if (winners.TryGetValue(property, out var cascaded))
             {
                 value = ResolveSpecialKeywords(cascaded, property, parentStyle, allCandidates, element, ref substitution);
+                if (cascaded.Value is CssPendingSubstitution pending)
+                {
+                    (varDependents ??= []).Add(new VarDependent(property, pending, VarReferences.Of(pending.Values),
+                        new Rollback(cascaded, [.. allCandidates[property]])));
+                }
             }
             else if (PropertyRegistry.Inherits(property) && parentStyle is not null)
             {
@@ -1985,10 +2321,26 @@ public sealed class StyleEngine
                 value = PropertyRegistry.InitialValue(property);
             }
 
+            // A declared value is never the parent's instance, so the value
+            // is the parent's only by inheritance or a CSS-wide keyword.
+            if (parentStyle is not null && ReferenceEquals(value, parentStyle.Get(property))
+                && (cascaded is null
+                    ? PropertyRegistry.Inherits(property)
+                    : cascaded.Value is CssKeyword { Name: "inherit" or "unset" or "revert" or "revert-layer" } or CssPendingSubstitution))
+            {
+                InheritedProperties.Add(ref inherited, property);
+            }
+
             if (parentStyle?.FontDependents is { } parentDependents && ReferenceEquals(value, parentStyle.Get(property))
                 && property != PropertyId.FontSize && parentDependents.Covers(property))
             {
                 (inheritedDependents ??= []).Add(property);
+            }
+
+            if (parentStyle?.VarDependents is { } parentVarDependents && ReferenceEquals(value, parentStyle.Get(property))
+                && parentVarDependents.Covers(property))
+            {
+                (inheritedVarDependents ??= []).Add(property);
             }
 
             values[(int)property] = value;
@@ -2004,9 +2356,15 @@ public sealed class StyleEngine
 
         var fontSizeInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.FontSize], parentStyle.Get(PropertyId.FontSize));
         var lineHeightInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.LineHeight], parentStyle.Get(PropertyId.LineHeight));
-        var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
-        var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
+        var fontDependents = WithFontRelativeCustomProperties(
+            CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents),
+            customProperties,
+            inheritedCustomProperties,
+            parentStyle);
+        var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext, readsContainer) = ResolveLengths(values, parentStyle, element);
 
+        customProperties = CustomPropertyCascade.ComputeRegistered(
+            customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext, element.OwnerDocument?.BaseUrl);
         var style = new ComputedStyle(values, customProperties)
         {
             RootFontSizePx = rootFontPx,
@@ -2014,14 +2372,20 @@ public sealed class StyleEngine
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
             FontDependents = fontDependents,
+            VarDependents = CollectVarDependents(varDependents, inheritedVarDependents, customWinners),
+            Inherited = InheritedProperties.Of(inherited),
+            Registrations = CustomPropertyRegistrations,
         };
         if (t_containerRead is { } read)
         {
             t_containerRead = null;
             ContainerSizeReads?.TryAdd(style, read);
+            return style;
         }
 
-        return style;
+        // Of two threads that computed equal styles, both keep the first, so
+        // the children of either share with each other.
+        return shareable && !readsContainer ? sharing!.AddMatched(matched.ToStored(), style) : style;
     }
 
     /// <summary>
@@ -2036,8 +2400,9 @@ public sealed class StyleEngine
     /// <returns>The px values <c>rem</c> and <c>rlh</c> resolve to in this
     /// element's descendants, which are the root element's computed font size
     /// and line height, the context that resolved this element's lengths,
-    /// and the one that resolved its font size.</returns>
-    private (double RootFontPx, double RootLineHeightPx, CssResolutionContext Context, CssResolutionContext FontSizeContext) ResolveLengths(
+    /// the one that resolved its font size, and whether a value resolved
+    /// against the element's query container.</returns>
+    private (double RootFontPx, double RootLineHeightPx, CssResolutionContext Context, CssResolutionContext FontSizeContext, bool ReadsContainer) ResolveLengths(
         CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
@@ -2054,13 +2419,15 @@ public sealed class StyleEngine
         var parentLineHeightPx = parentStyle?.LengthContext.LineHeightPx ?? CssResolutionContext.Default.LineHeightPx;
         var inheritedRootLineHeightPx = parentStyle?.RootLineHeightPx ?? CssResolutionContext.Default.RootLineHeightPx;
 
-        var recordRead = ContainerSizeReads is not null;
+        // Without a lookup every element's container is the viewport.
+        var watchContainer = ContainerSizeLookup is not null || ContainerSizeReads is not null;
+        var readsContainer = false;
         var container = ResolveContainerSize(element);
         var fontSize = values[(int)PropertyId.FontSize];
-        if (recordRead && CssCalcResolver.UsesContainerUnits(fontSize))
+        if (watchContainer && CssCalcResolver.UsesContainerUnits(fontSize))
         {
             RecordContainerRead(element, name: null);
-            recordRead = false;
+            readsContainer = true;
         }
 
         var fontSizeContext = FontSizeContext(parentFontPx, inheritedRootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, container);
@@ -2075,24 +2442,24 @@ public sealed class StyleEngine
             ctx = ctx with { RootLineHeightPx = ctx.LineHeightPx };
         }
 
-        foreach (var property in PropertyRegistry.All)
+        foreach (var property in PropertyRegistry.Ids)
         {
             if (property == PropertyId.FontSize)
             {
                 continue;
             }
 
-            if (recordRead && CssCalcResolver.UsesContainerUnits(values[(int)property]))
+            if (watchContainer && !readsContainer && CssCalcResolver.UsesContainerUnits(values[(int)property]))
             {
                 RecordContainerRead(element, name: null);
-                recordRead = false;
+                readsContainer = true;
             }
 
             values[(int)property] = CssCalcResolver.Resolve(values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
         }
 
         ComputeTransforms(values);
-        return (rootFontPx, ctx.RootLineHeightPx, ctx, fontSizeContext);
+        return (rootFontPx, ctx.RootLineHeightPx, ctx, fontSizeContext, readsContainer);
     }
 
     /// <summary>
@@ -2102,19 +2469,25 @@ public sealed class StyleEngine
     private static FontDependents? CollectFontDependents(
         CssValue[] values, bool isRoot, bool fontSizeInherited, bool lineHeightInherited, List<PropertyId>? inherited)
     {
+        // The root's own rem and rlh in font-size and line-height name the
+        // initial values, and elsewhere its own, so the root follows no root.
+        bool UsesRoot(CssValue value) => !isRoot && CssCalcResolver.UsesRootFontUnits(value);
+        var usesRoot = false;
         var fontSize = values[(int)PropertyId.FontSize];
         CssValue? fontSizeDependent = isRoot ? null
             : fontSizeInherited ? FontDependents.InheritedFontSize.FontSize
-            : fontSize is CssPercentage or CssKeyword { Name: "larger" or "smaller" } || CssCalcResolver.UsesFontRelativeUnits(fontSize) ? fontSize
+            : fontSize is CssPercentage or CssKeyword { Name: "larger" or "smaller" } || CssCalcResolver.UsesFontRelativeUnits(fontSize) || UsesRoot(fontSize) ? fontSize
             : null;
+        usesRoot |= fontSizeDependent is not null && UsesRoot(fontSizeDependent);
 
         var lineHeight = values[(int)PropertyId.LineHeight];
-        var lineHeightDependent = !lineHeightInherited && (lineHeight is CssPercentage || CssCalcResolver.UsesFontRelativeUnits(lineHeight))
+        var lineHeightDependent = !lineHeightInherited && (lineHeight is CssPercentage || CssCalcResolver.UsesFontRelativeUnits(lineHeight) || UsesRoot(lineHeight))
             ? lineHeight
             : null;
+        usesRoot |= lineHeightDependent is not null && UsesRoot(lineHeightDependent);
 
         List<KeyValuePair<PropertyId, CssValue>>? lengths = null;
-        foreach (var property in PropertyRegistry.All)
+        foreach (var property in PropertyRegistry.Ids)
         {
             if (property is PropertyId.FontSize or PropertyId.LineHeight)
             {
@@ -2122,9 +2495,11 @@ public sealed class StyleEngine
             }
 
             var value = values[(int)property];
-            if (CssCalcResolver.UsesFontRelativeUnits(value))
+            var root = CssCalcResolver.UsesRootFontUnits(value);
+            if (root || CssCalcResolver.UsesFontRelativeUnits(value))
             {
                 (lengths ??= []).Add(new(property, value));
+                usesRoot |= root;
             }
         }
 
@@ -2132,10 +2507,61 @@ public sealed class StyleEngine
         {
             return fontSizeDependent is null ? null
                 : ReferenceEquals(fontSizeDependent, FontDependents.InheritedFontSize.FontSize) ? FontDependents.InheritedFontSize
-                : new FontDependents(fontSizeDependent, null, [], []);
+                : new FontDependents(fontSizeDependent, null, [], [], usesRoot);
         }
 
-        return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? []);
+        return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? [], usesRoot);
+    }
+
+    // Registered custom properties compute their font-relative lengths
+    // against the element's font, so an animated font changes them too.
+    private FontDependents? WithFontRelativeCustomProperties(
+        FontDependents? dependents,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> specified,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        ComputedStyle? parentStyle)
+    {
+        List<KeyValuePair<string, IReadOnlyList<CssComponentValue>>>? lengths = null;
+        List<string>? inheritedNames = null;
+        var usesRoot = false;
+        foreach (var (name, registration) in CustomPropertyRegistrations)
+        {
+            if (registration.Syntax.IsUniversal
+                || !specified.TryGetValue(name, out var value)
+                || ReferenceEquals(value, registration.InitialValue))
+            {
+                continue;
+            }
+
+            if (inherited.TryGetValue(name, out var parentValue) && ReferenceEquals(value, parentValue))
+            {
+                if (parentStyle?.FontDependents?.CoversCustom(name) == true)
+                {
+                    (inheritedNames ??= []).Add(name);
+                }
+            }
+            else if (FontDependents.UseFontUnits(value, out var root))
+            {
+                (lengths ??= []).Add(new(name, value));
+                usesRoot |= root;
+            }
+        }
+
+        if (lengths is null && inheritedNames is null)
+        {
+            return dependents;
+        }
+
+        return new FontDependents(
+            dependents?.FontSize,
+            dependents?.LineHeight,
+            dependents?.Lengths ?? [],
+            dependents?.Inherited ?? [],
+            (dependents?.UsesRootUnits ?? false) || usesRoot)
+        {
+            CustomLengths = (IReadOnlyList<KeyValuePair<string, IReadOnlyList<CssComponentValue>>>?)lengths ?? [],
+            InheritedCustom = (IReadOnlyList<string>?)inheritedNames ?? [],
+        };
     }
 
     private static readonly PropertyId[] TransformListProperties =
@@ -2467,11 +2893,8 @@ public sealed class StyleEngine
         SheetIndex sheetIndex,
         StyleOrigin origin,
         Element element,
-        Dictionary<PropertyId, List<CascadedValue>> candidates,
-        Dictionary<string, List<CustomPropertyValue>> customCandidates,
         SelectorMatchContext? context,
-        List<SelectorValidationResult>? validation,
-        ref int order,
+        MatchedStyleKey matched,
         LayerOrder layerOrder,
         int contextRank,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
@@ -2500,38 +2923,170 @@ public sealed class StyleEngine
                     : LayerOrder.UnlayeredIndex;
             }
 
-            if (!currentConditionsMatched)
-            {
-                validation?.Add(new SelectorValidationResult(
-                    entry.Selector,
-                    indexedRule.Conditions,
-                    Matched: false));
-                continue;
-            }
-
-            var selectorMatched = SelectorMatcher.Matches(entry.Selector, element, context);
-            validation?.Add(new SelectorValidationResult(
-                entry.Selector,
-                indexedRule.Conditions,
-                selectorMatched));
-            if (!selectorMatched)
+            if (!currentConditionsMatched
+                || ScopeProximity(indexedRule.Scope, entry.Selector, element, context ?? SelectorMatchContext.Default) is not { } proximity)
             {
                 continue;
             }
 
-            AddDeclarations(
+            matched.Add(
                 indexedRule.Rule.Declarations,
                 origin,
-                inline: false,
                 entry.Selector.Specificity,
-                candidates,
-                customCandidates,
-                ref order,
                 currentLayerIndex,
                 indexedRule.LayerPath,
-                contextRank);
+                contextRank,
+                proximity,
+                indexedRule.ReadsAttributes);
         }
     }
+
+    // CSS Shadow 1 §3.2.4: the ::slotted() rules of each shadow tree whose
+    // slot the element is assigned to, after flattening. A deeper slot's tree
+    // comes later in shadow-including tree order, so it is further in.
+    private void GatherSlotted(
+        Element element,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var rank = OwnTreeContextRank;
+        for (var slot = ShadowIncluding.AssignedSlot(element); slot is not null; slot = ShadowIncluding.AssignedSlot(slot))
+        {
+            rank++;
+            if (slot.GetRootNode(default) is ShadowRoot root && _shadowScopes.TryGetValue(root, out var scope))
+            {
+                GatherShadowPseudoElement(
+                    scope.Sheets, scope.Layers, slot, element, partNames: null, context.WithShadowHost(root.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+        }
+    }
+
+    // CSS Shadow 1 §5.4: the ::part() rules that reach the element through its
+    // part attribute and the exportparts of each host around it. The tree
+    // that holds a host comes before the host's shadow tree, so it is further out.
+    private void GatherParts(
+        Element element,
+        ShadowRoot tree,
+        string part,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var names = PartNames.Parse(part);
+        var rank = OwnTreeContextRank;
+        for (var root = tree; names.Count > 0;)
+        {
+            var host = root.Host;
+            if (_shadowScopes.TryGetValue(root, out var inner))
+            {
+                GatherShadowPseudoElement(
+                    inner.Sheets, inner.Layers, host, element, names, context.WithShadowHost(host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            rank--;
+            if (host.GetRootNode(default) is not ShadowRoot outer)
+            {
+                GatherShadowPseudoElement(
+                    _documentSheets, layers: null, host, element, names, context.WithShadowHost(null), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+                return;
+            }
+
+            if (_shadowScopes.TryGetValue(outer, out var outerScope))
+            {
+                GatherShadowPseudoElement(
+                    outerScope.Sheets, outerScope.Layers, host, element, names, context.WithShadowHost(outer.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            names = PartNames.Export(host.GetAttribute("exportparts"), names);
+            root = outer;
+        }
+    }
+
+    private void GatherShadowPseudoElement(
+        List<StyleSheet> sheets,
+        LayerOrder? layers,
+        Element originating,
+        Element subject,
+        IReadOnlyCollection<string>? partNames,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        int contextRank,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var pseudo = partNames is null ? PseudoElement.Slotted : PseudoElement.Part;
+        foreach (var sheet in sheets)
+        {
+            if (!_sheetIndexes.TryGetValue(sheet, out var sheetIndex))
+            {
+                continue;
+            }
+
+            var layerOrder = layers ?? _layerOrders[sheet.Origin];
+            sheetIndex.Selectors.GetCandidates(originating, selectorScratch, selectorScratchSeen, filterPseudoElement: true, pseudo);
+            foreach (var entry in selectorScratch)
+            {
+                var rule = entry.Value;
+                if (!ConditionsMatch(rule.Conditions, subject)
+                    || !SelectorMatcher.MatchesShadowPseudoElement(entry.Selector, originating, subject, partNames, context))
+                {
+                    continue;
+                }
+
+                matched.Add(
+                    rule.Rule.Declarations,
+                    sheet.Origin,
+                    entry.Selector.Specificity,
+                    layerOrder.GetIndex(rule.LayerPath),
+                    rule.LayerPath,
+                    contextRank,
+                    UnscopedProximity,
+                    rule.ReadsAttributes);
+            }
+        }
+    }
+
+    /// <summary>CSS Cascade 6 §2.5: the number of generations from
+    /// <paramref name="element"/> up to the nearest scoping root of
+    /// <paramref name="scope"/> from which <paramref name="selector"/> matches
+    /// it, <see cref="UnscopedProximity"/> for an unscoped rule, or null when
+    /// the selector does not match.</summary>
+    private static int? ScopeProximity(ScopeCondition? scope, ComplexSelector selector, Element element, SelectorMatchContext context)
+    {
+        if (scope is null)
+        {
+            return SelectorMatcher.Matches(selector, element, context) ? UnscopedProximity : null;
+        }
+
+        var proximity = 0;
+        for (Element? root = element; root is not null; root = ScopeParent(root, context), proximity++)
+        {
+            if (scope.IsRoot(root, context) && scope.InScope(element, root, context)
+                && SelectorMatcher.Matches(selector, element, context.WithScope(root)))
+            {
+                return proximity;
+            }
+        }
+
+        return null;
+    }
+
+    // A scope reaches from a shadow tree to its host, the root of a
+    // prelude-less @scope in a shadow tree.
+    internal static Element? ScopeParent(Element element, SelectorMatchContext context)
+        => element.ParentNode switch
+        {
+            Element parent => parent,
+            ShadowRoot { Host: var host } when ReferenceEquals(host, context.ShadowHost) => host,
+            _ => null,
+        };
 
     private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element element)
     {
@@ -2570,218 +3125,8 @@ public sealed class StyleEngine
         return true;
     }
 
-    private static SelectorList ResolveSelectorList(
-        IReadOnlyList<CssComponentValue> prelude,
-        SelectorList? parentSelectors)
-    {
-        if (parentSelectors is null)
-        {
-            return SelectorParser.ParseSelectorList(prelude);
-        }
-
-        // CSS Nesting 1 §3: textually desugar `&` and implicit-`&` against parent selectors,
-        // then reparse via SelectorParser.
-        var rawText = ComponentValuesToText(prelude).Trim();
-        var parentText = SelectorListToText(parentSelectors);
-        // Split on top-level commas to handle `& .a, & .b` correctly.
-        var pieces = SplitTopLevelCommas(rawText);
-        var rebuilt = new System.Text.StringBuilder();
-        for (var i = 0; i < pieces.Count; i++)
-        {
-            if (i > 0)
-            {
-                rebuilt.Append(", ");
-            }
-
-            var piece = pieces[i].Trim();
-            if (piece.Contains('&', StringComparison.Ordinal))
-            {
-                rebuilt.Append(piece.Replace("&", $":is({parentText})", StringComparison.Ordinal));
-            }
-            else
-            {
-                rebuilt.Append($":is({parentText}) {piece}");
-            }
-        }
-        return SelectorParser.ParseSelectorList(rebuilt.ToString());
-    }
-
-    private static List<string> SplitTopLevelCommas(string text)
-    {
-        var result = new List<string>();
-        var sb = new System.Text.StringBuilder();
-        var depth = 0;
-        foreach (var c in text)
-        {
-            if (c == '(' || c == '[')
-            {
-                depth++;
-            }
-            else if (c == ')' || c == ']')
-            {
-                depth = Math.Max(0, depth - 1);
-            }
-
-            if (c == ',' && depth == 0)
-            {
-                result.Add(sb.ToString());
-                sb.Clear();
-                continue;
-            }
-            sb.Append(c);
-        }
-        result.Add(sb.ToString());
-        return result;
-    }
-
-    private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var v in values)
-        {
-            AppendComponentValueText(sb, v);
-        }
-
-        return sb.ToString();
-    }
-
-    private static void AppendComponentValueText(System.Text.StringBuilder sb, CssComponentValue value)
-    {
-        switch (value)
-        {
-            case CssTokenValue tv:
-                AppendTokenText(sb, tv.Token);
-                break;
-            case CssFunction fn:
-                sb.Append(fn.Name).Append('(');
-                foreach (var v in fn.Values)
-                {
-                    AppendComponentValueText(sb, v);
-                }
-
-                sb.Append(')');
-                break;
-            case CssSimpleBlock block:
-                sb.Append(block.StartToken switch
-                {
-                    CssTokenType.LeftParen => '(',
-                    CssTokenType.LeftSquare => '[',
-                    CssTokenType.LeftBrace => '{',
-                    _ => '(',
-                });
-                foreach (var v in block.Values)
-                {
-                    AppendComponentValueText(sb, v);
-                }
-
-                sb.Append(block.StartToken switch
-                {
-                    CssTokenType.LeftParen => ')',
-                    CssTokenType.LeftSquare => ']',
-                    CssTokenType.LeftBrace => '}',
-                    _ => ')',
-                });
-                break;
-        }
-    }
-
-    private static void AppendTokenText(System.Text.StringBuilder sb, CssToken token)
-    {
-        switch (token.Type)
-        {
-            case CssTokenType.Ident: sb.Append(token.Value); break;
-            case CssTokenType.Hash: sb.Append('#').Append(token.Value); break;
-            case CssTokenType.String: sb.Append('"').Append(token.Value).Append('"'); break;
-            case CssTokenType.Number: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
-            case CssTokenType.Percentage: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%'); break;
-            case CssTokenType.Dimension: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(token.Unit); break;
-            case CssTokenType.Delim: sb.Append(token.Delimiter); break;
-            case CssTokenType.Whitespace: sb.Append(' '); break;
-            case CssTokenType.Colon: sb.Append(':'); break;
-            case CssTokenType.Semicolon: sb.Append(';'); break;
-            case CssTokenType.Comma: sb.Append(','); break;
-            case CssTokenType.Url: sb.Append("url(").Append(token.Value).Append(')'); break;
-        }
-    }
-
-    private static string SelectorListToText(SelectorList list)
-        => string.Join(", ", list.Selectors.Select(ComplexSelectorToText));
-
-    private static string ComplexSelectorToText(ComplexSelector selector)
-    {
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < selector.Parts.Count; i++)
-        {
-            var part = selector.Parts[i];
-            if (i > 0)
-            {
-                sb.Append(part.CombinatorFromPrevious switch
-                {
-                    SelectorCombinator.Descendant => " ",
-                    SelectorCombinator.Child => " > ",
-                    SelectorCombinator.NextSibling => " + ",
-                    SelectorCombinator.SubsequentSibling => " ~ ",
-                    _ => " ",
-                });
-            }
-            sb.Append(CompoundToText(part.Compound));
-        }
-        return sb.ToString();
-    }
-
-    private static string CompoundToText(CompoundSelector compound)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            switch (simple)
-            {
-                case TypeSelector t: sb.Append(t.LocalName); break;
-                case UniversalSelector: sb.Append('*'); break;
-                case IdSelector i: sb.Append('#').Append(i.Id); break;
-                case ClassSelector c: sb.Append('.').Append(c.ClassName); break;
-                case AttributeSelector a:
-                    sb.Append('[').Append(a.AnyNamespace ? "*|" : string.Empty).Append(a.WrittenName);
-                    if (a.Operator != AttributeOperator.Exists)
-                    {
-                        sb.Append(a.Operator switch
-                        {
-                            AttributeOperator.Equals => "=",
-                            AttributeOperator.Includes => "~=",
-                            AttributeOperator.DashMatch => "|=",
-                            AttributeOperator.Prefix => "^=",
-                            AttributeOperator.Suffix => "$=",
-                            AttributeOperator.Substring => "*=",
-                            _ => "=",
-                        });
-                        sb.Append('"').Append(a.Value).Append('"');
-                    }
-                    sb.Append(']');
-                    break;
-                case PseudoClassSelector pc:
-                    sb.Append(':').Append(pc.Name);
-                    if (pc.Argument is SelectorList sl)
-                    {
-                        sb.Append('(').Append(SelectorListToText(sl)).Append(')');
-                    }
-                    else if (pc.Argument is NthPattern np)
-                    {
-                        sb.Append('(').Append(np.A).Append('n').Append('+').Append(np.B).Append(')');
-                    }
-                    else if (pc.Argument is string s)
-                    {
-                        sb.Append('(').Append(s).Append(')');
-                    }
-
-                    break;
-                case PseudoElementSelector pe:
-                    sb.Append("::").Append(pe.Name);
-                    break;
-            }
-        }
-        return sb.ToString();
-    }
-
+    // CSS Namespaces 3 §3: the @namespace rules at the top of a sheet. A later
+    // rule for the same prefix replaces an earlier one.
     /// <summary>
     /// SVG 2 §6.6: a presentation attribute is an author-level declaration with
     /// zero specificity that every author style sheet overrides. A value that
@@ -2801,6 +3146,12 @@ public sealed class StyleEngine
                 continue;
             }
 
+            // SVG 2 §6.6: a presentation attribute's length may omit its unit, meaning user units.
+            if (name == "font-size" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            {
+                value += "px";
+            }
+
             var declarations = new CssParser(string.Concat(name, ":", value)).ParseDeclarationList();
             if (declarations is not [{ Important: false } declaration] || !declaration.Name.Equals(name, StringComparison.Ordinal))
             {
@@ -2817,7 +3168,8 @@ public sealed class StyleEngine
                 ref order,
                 layerIndex: PresentationAttributeLayerIndex,
                 layerPath: null,
-                OwnTreeContextRank);
+                OwnTreeContextRank,
+                UnscopedProximity);
         }
     }
 
@@ -2852,7 +3204,23 @@ public sealed class StyleEngine
     // Below every layer index and the unlayered index, so any author rule wins.
     private const int PresentationAttributeLayerIndex = int.MinValue;
 
-    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color", "transform"];
+    private static readonly string[] s_svgPresentationAttributes =
+    [
+        "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+        "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
+        "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
+        "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
+        "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
+    ];
+
+    private static readonly System.Collections.Frozen.FrozenSet<string> s_svgPresentationAttributeNames =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(s_svgPresentationAttributes, StringComparer.Ordinal);
+
+    /// <summary>Whether attribute <paramref name="name"/> of <paramref name="element"/> is a
+    /// presentation attribute, which the cascade reads as a declaration whatever the selectors
+    /// name.</summary>
+    internal static bool IsPresentationAttribute(Element element, string name)
+        => element.Namespace == SvgNamespace && s_svgPresentationAttributeNames.Contains(name);
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,
@@ -2864,7 +3232,8 @@ public sealed class StyleEngine
         ref int order,
         int layerIndex,
         string? layerPath,
-        int contextRank)
+        int contextRank,
+        int scopeProximity)
     {
         foreach (var declaration in declarations)
         {
@@ -2882,6 +3251,7 @@ public sealed class StyleEngine
                     layerPath)
                 {
                     ContextRank = contextRank,
+                    ScopeProximity = scopeProximity,
                 };
                 if (!customCandidates.TryGetValue(declaration.Name, out var list))
                 {
@@ -2910,6 +3280,7 @@ public sealed class StyleEngine
                     layerPath)
                 {
                     ContextRank = contextRank,
+                    ScopeProximity = scopeProximity,
                 };
                 if (!candidates.TryGetValue(parsed.Id, out var list))
                 {
@@ -2959,7 +3330,100 @@ public sealed class StyleEngine
         }
     }
 
+    /// <summary>
+    /// The computed value of <paramref name="dependent"/> with its references
+    /// substituted from <paramref name="customProperties"/>, the custom
+    /// properties of <paramref name="element"/> for one animation frame. The
+    /// value computes as the cascade computed it, against the font-size
+    /// context of <paramref name="style"/> and <paramref name="lengthContext"/>,
+    /// the element's length context for the frame. <paramref name="parentValue"/>
+    /// is the parent's value for the frame, which <c>inherit</c> takes.
+    /// </summary>
+    internal static CssValue ComputeFrameValue(
+        VarDependent dependent,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        Element element,
+        ComputedStyle style,
+        CssResolutionContext lengthContext,
+        CssValue? parentValue)
+    {
+        var property = dependent.Property;
+
+        // CSS Variables 1 §3.2: invalid at computed-value time acts as unset.
+        var value = ArbitrarySubstitution.ResolveForFrame(dependent.Value, customProperties, element) ?? UnsetKeyword;
+
+        // CSS Cascade 5 §7.3.3, §7.3.4: the declaration rolled back to
+        // substitutes the frame's custom properties too.
+        var rollback = dependent.Rollback;
+        while (value is CssKeyword { Name: "revert" or "revert-layer" } revert)
+        {
+            if (rollback.Previous(layerOnly: revert.Name == "revert-layer") is not { } previous)
+            {
+                value = UnsetKeyword;
+                break;
+            }
+
+            rollback = previous;
+            value = previous.Value is CssPendingSubstitution pending
+                ? ArbitrarySubstitution.ResolveForFrame(pending, customProperties, element) ?? UnsetKeyword
+                : previous.Value;
+        }
+
+        switch (value)
+        {
+            case CssKeyword { Name: "initial" }:
+                return PropertyRegistry.InitialValue(property);
+            case CssKeyword { Name: "inherit" }:
+            case CssKeyword { Name: "unset" } when PropertyRegistry.Inherits(property):
+                return parentValue ?? PropertyRegistry.InitialValue(property);
+            case CssKeyword { Name: "unset" }:
+                return PropertyRegistry.InitialValue(property);
+        }
+
+        switch (property)
+        {
+            case PropertyId.FontSize:
+                return new CssLength(ResolveFontSizeValue(value, style.FontSizeContext.FontSizePx, style.FontSizeContext), CssLengthUnit.Px);
+            case PropertyId.LineHeight:
+                return CssCalcResolver.Resolve(value, lengthContext with { LineHeightPx = style.FontSizeContext.LineHeightPx });
+            case PropertyId.FontWeight:
+                var inheritedWeight = parentValue is CssNumber weight ? weight.Value : FontWeightValue.Normal;
+                return FontWeightValue.Compute(value, inheritedWeight) is { } computedWeight ? new CssNumber(computedWeight) : value;
+        }
+
+        value = CssCalcResolver.Resolve(value, lengthContext);
+        return Array.IndexOf(TransformListProperties, property) >= 0
+            ? TransformParser.ToComputedValue(property, value) ?? PropertyRegistry.InitialValue(property)
+            : value;
+    }
+
+    private static VarDependents? CollectVarDependents(
+        List<VarDependent>? properties,
+        List<PropertyId>? inherited,
+        Dictionary<string, IReadOnlyList<CssComponentValue>> declaredCustomProperties)
+    {
+        var declaresReference = false;
+        foreach (var value in declaredCustomProperties.Values)
+        {
+            if (CssValueParser.ContainsSubstitutionFunction(value))
+            {
+                declaresReference = true;
+                break;
+            }
+        }
+
+        return properties is null && inherited is null && !declaresReference
+            ? null
+            : new VarDependents(
+                (IReadOnlyList<VarDependent>?)properties ?? [],
+                (IReadOnlyList<PropertyId>?)inherited ?? [],
+                declaresReference ? declaredCustomProperties : null);
+    }
+
     private static readonly CssKeyword UnsetKeyword = new("unset");
+
+    // Shared by every element that declares no custom property; never written.
+    private static readonly Dictionary<string, IReadOnlyList<CssComponentValue>> s_noDeclaredCustomProperties = new(StringComparer.Ordinal);
 
     private static readonly IReadOnlyList<CssComponentValue> UnsetTokens =
         [new CssTokenValue(new CssToken(CssTokenType.Ident, "unset"))];
@@ -3090,12 +3554,21 @@ public sealed class StyleEngine
     // CSS Logical Properties 1 §2-§4 / CSS Writing Modes §6: resolve the
     // flow-relative → physical mapping for a given `writing-mode` + `direction`.
     // For horizontal-tb + ltr this reproduces the classic LTR table exactly.
-    private static Dictionary<PropertyId, PropertyId> BuildLogicalToPhysical(string writingMode, string direction)
+    // One map per orientation, built on first use and read by every element after.
+    private static readonly KeyValuePair<PropertyId, PropertyId>[]?[] s_logicalToPhysical = new KeyValuePair<PropertyId, PropertyId>[8][];
+
+    private static KeyValuePair<PropertyId, PropertyId>[] LogicalToPhysical(string writingMode, string direction)
     {
         var vertical = writingMode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase)
             || writingMode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase);
         var rl = writingMode is "vertical-rl" or "sideways-rl";
         var ltr = !direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
+        var slot = (vertical ? 4 : 0) | (rl ? 2 : 0) | (ltr ? 1 : 0);
+        return s_logicalToPhysical[slot] ??= [.. BuildLogicalToPhysical(vertical, rl, ltr)];
+    }
+
+    private static Dictionary<PropertyId, PropertyId> BuildLogicalToPhysical(bool vertical, bool rl, bool ltr)
+    {
 
         // Block axis: horizontal-tb → top/bottom; vertical-rl → right/left; vertical-lr → left/right.
         int blockStart, blockEnd;
@@ -3207,7 +3680,7 @@ public sealed class StyleEngine
 
     private static void MergeLogicalIntoPhysical(
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
-        Dictionary<PropertyId, PropertyId> logicalToPhysical)
+        KeyValuePair<PropertyId, PropertyId>[] logicalToPhysical)
     {
         foreach (var (logical, physical) in logicalToPhysical)
         {
@@ -3222,11 +3695,34 @@ public sealed class StyleEngine
             }
 
             physicalList.AddRange(logicalList);
-            allCandidates.Remove(logical);
+            logicalList.Clear();
         }
     }
 
-    private sealed record CascadedValue(
+    /// <summary>A winning declaration and the declarations it beat, which a
+    /// frame rolls back through when its <c>var()</c> substitutes <c>revert</c>.</summary>
+    internal sealed class Rollback
+    {
+        private readonly CascadedValue _declaration;
+        private readonly List<CascadedValue> _competing;
+
+        internal Rollback(CascadedValue declaration, List<CascadedValue> competing)
+        {
+            _declaration = declaration;
+            _competing = competing;
+        }
+
+        /// <summary>The declared value, before substitution.</summary>
+        public CssValue Value => _declaration.Value;
+
+        /// <summary>The declaration that wins once this one's origin, or with
+        /// <paramref name="layerOnly"/> its cascade layer, is removed; null
+        /// when none is left, where the keyword acts as <c>unset</c>.</summary>
+        public Rollback? Previous(bool layerOnly)
+            => RollBack(_competing, _declaration, layerOnly) is { } previous ? new Rollback(previous, _competing) : null;
+    }
+
+    internal sealed record CascadedValue(
         CssValue Value,
         bool Important,
         StyleOrigin Origin,
@@ -3239,6 +3735,10 @@ public sealed class StyleEngine
         /// <summary>The nesting of the declaration's tree context among the
         /// contexts that style the element: a larger value is further in.</summary>
         public required int ContextRank { get; init; }
+
+        /// <summary>CSS Cascade 6 §6.3: generations from the element up to the
+        /// scoping root of the declaration's rule; a smaller value wins.</summary>
+        public required int ScopeProximity { get; init; }
 
         public bool SharesLayerWith(CascadedValue other)
             => ContextRank == other.ContextRank && Inline == other.Inline
@@ -3277,6 +3777,11 @@ public sealed class StyleEngine
                 return specificity > 0;
             }
 
+            if (ScopeProximity != other.ScopeProximity)
+            {
+                return ScopeProximity < other.ScopeProximity;
+            }
+
             return Order > other.Order;
         }
 
@@ -3294,6 +3799,8 @@ public sealed class StyleEngine
         string? LayerPath = null) : ICascadeCandidate<CustomPropertyValue>
     {
         public required int ContextRank { get; init; }
+
+        public required int ScopeProximity { get; init; }
 
         public bool SharesLayerWith(CustomPropertyValue other)
             => ContextRank == other.ContextRank && Inline == other.Inline
@@ -3329,6 +3836,11 @@ public sealed class StyleEngine
                 return specificity > 0;
             }
 
+            if (ScopeProximity != other.ScopeProximity)
+            {
+                return ScopeProximity < other.ScopeProximity;
+            }
+
             return Order > other.Order;
         }
     }
@@ -3344,10 +3856,15 @@ public sealed class StyleEngine
         bool SharesLayerWith(T other);
     }
 
-    // Tree context ranks of the declarations that style one element: its own
-    // tree, and for a host the shadow tree it hosts, which is nested inside.
+    // Tree context ranks of the declarations that style one element, in
+    // shadow-including tree order: the trees of the hosts whose ::part() rules
+    // reach it rank below its own tree, the trees of the slots it is assigned
+    // to above, and the shadow tree it hosts above those.
     private const int OwnTreeContextRank = 0;
-    private const int HostedTreeContextRank = 1;
+    private const int HostedTreeContextRank = 1 << 16;
+
+    // CSS Cascade 6 §6.3: an unscoped declaration has infinite proximity.
+    private const int UnscopedProximity = int.MaxValue;
 
     private static int OriginRank(StyleOrigin origin, bool important)
         => (origin, important) switch

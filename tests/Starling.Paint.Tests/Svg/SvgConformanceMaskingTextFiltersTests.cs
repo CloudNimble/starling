@@ -48,6 +48,28 @@ public sealed class SvgConformanceMaskingTextFiltersTests
         SvgRaster.At(img, 10, 10).A.Should().Be(0, "even-odd clip leaves the inner hole unpainted");
     }
 
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#element-attrdef-clippath-clippathunits", "14.3.5")]
+    [SpecFact]
+    [DataRow("<clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>", 30, 70)]
+    [DataRow("<clipPath id='a'><rect width='60' height='20'/></clipPath><clipPath id='c' clip-path='url(#a)'><rect x='40' width='60' height='20'/></clipPath>", 50, 30)]
+    [DataRow("<clipPath id='a'><rect width='60' height='20'/></clipPath><clipPath id='c'><rect x='40' width='60' height='20' clip-path='url(#a)'/></clipPath>", 50, 70)]
+    [DataRow("<rect id='r' width='30' height='20'/><clipPath id='c'><use href='#r' x='40'/></clipPath>", 50, 30)]
+    [DataRow("<clipPath id='c'></clipPath>", -1, 50)]
+    public void ClipPath_units_nesting_and_use_shape_the_region(string defs, int inside, int outside)
+    {
+        using var img = SvgRaster.Decode(
+            "<svg width='100' height='20' viewBox='0 0 100 20'>" +
+            $"<defs>{defs}</defs>" +
+            "<rect x='20' width='60' height='20' fill='red' clip-path='url(#c)'/></svg>");
+
+        if (inside >= 0)
+        {
+            SvgRaster.IsRed(SvgRaster.At(img, inside, 10)).Should().BeTrue();
+        }
+
+        SvgRaster.At(img, outside, 10).A.Should().Be(0);
+    }
+
     [Spec("svg11", U, section: "masking.html#MaskElement")]
     [SpecFact]
     public void Mask_modulates_alpha_by_luminance()

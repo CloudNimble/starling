@@ -10,18 +10,68 @@ public enum NavigatorCompatibility
     WebKit,
 }
 
-public sealed class WindowNavigator(string? userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
+/// <summary>The navigator members that the user agent string decides, as the browser it names reports them.
+/// One parse of the string sets them all, so they cannot disagree with it or each other.</summary>
+internal sealed record NavigatorIdentity(NavigatorCompatibility Compatibility, string Platform, string AppVersion, string Oscpu)
+{
+    public static NavigatorIdentity Parse(string userAgent)
+    {
+        var compatibility = userAgent.Contains("Chrome/", StringComparison.Ordinal) ? NavigatorCompatibility.Chrome
+            : userAgent.Contains("AppleWebKit/", StringComparison.Ordinal) ? NavigatorCompatibility.WebKit : NavigatorCompatibility.Gecko;
+        var open = userAgent.IndexOf('(', StringComparison.Ordinal);
+        var close = open < 0 ? -1 : userAgent.IndexOf(')', open);
+        var comment = close < 0 ? "" : userAgent[(open + 1)..close];
+        var tokens = comment.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var system = tokens is [var first, ..] ? first : "";
+        var platform = system switch
+        {
+            "Macintosh" => "MacIntel",
+            "iPhone" or "iPad" => system,
+            _ when system.StartsWith("Windows", StringComparison.Ordinal) => "Win32",
+            _ => Array.Find(tokens, static t => t.StartsWith("Linux ", StringComparison.Ordinal)) ?? (system == "Linux" ? "Linux" : ""),
+        };
+
+        // HTML appVersion: Chrome and WebKit report the string after "Mozilla/"; Firefox reports only its window system.
+        string appVersion;
+        if (compatibility != NavigatorCompatibility.Gecko && userAgent.StartsWith("Mozilla/", StringComparison.Ordinal))
+        {
+            appVersion = userAgent["Mozilla/".Length..];
+        }
+        else
+        {
+            appVersion = system switch
+            {
+                "Macintosh" or "X11" or "Android" => $"5.0 ({system})",
+                _ when system.StartsWith("Windows", StringComparison.Ordinal) => "5.0 (Windows)",
+                _ => "5.0",
+            };
+        }
+
+        // Firefox's oscpu is the comment without its window system and rv: tokens.
+        var oscpuTokens = tokens.Where(t => t is not ("Macintosh" or "X11") && !t.StartsWith("rv:", StringComparison.Ordinal));
+        return new NavigatorIdentity(compatibility, platform, appVersion, string.Join("; ", oscpuTokens));
+    }
+}
+
+public sealed class WindowNavigator(string userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
     LockManager locks, StorageManager storage)
 {
-    public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
+    private readonly NavigatorIdentity _identity = NavigatorIdentity.Parse(userAgent);
 
-    public NavigatorCompatibility Compatibility => UserAgent.Contains("Chrome/", StringComparison.Ordinal) ? NavigatorCompatibility.Chrome
-        : UserAgent.Contains("AppleWebKit/", StringComparison.Ordinal) ? NavigatorCompatibility.WebKit : NavigatorCompatibility.Gecko;
+    public string UserAgent { get; } = userAgent;
+
+    public NavigatorCompatibility Compatibility => _identity.Compatibility;
 
     public string AppCodeName => "Mozilla";
     public string AppName => "Netscape";
-    public string AppVersion => "5.0 (Starling)";
-    public string Platform => Environment.OSVersion.Platform.ToString();
+
+    /// <summary>HTML appVersion, as the browser that the user agent string names reports it.</summary>
+    public string AppVersion => _identity.AppVersion;
+
+    /// <summary>HTML platform, as the browser that the user agent string names reports it, such as
+    /// <c>MacIntel</c>, <c>Win32</c> or <c>Linux x86_64</c>. Empty for a system the string does not name.</summary>
+    public string Platform => _identity.Platform;
+
     public string Product => "Gecko";
 
     /// <summary>HTML productSub: "20100101" in Gecko mode, else "20030107".</summary>
@@ -38,8 +88,8 @@ public sealed class WindowNavigator(string? userAgent, IReadOnlyList<string> lan
 
     public string VendorSub => "";
 
-    /// <summary>Gecko mode only. HTML allows the empty string.</summary>
-    public string Oscpu => "";
+    /// <summary>Gecko mode only: the operating system part of the user agent string, as Firefox reports it.</summary>
+    public string Oscpu => _identity.Oscpu;
 
     /// <summary>Gecko mode only.</summary>
     public bool TaintEnabled() => false;

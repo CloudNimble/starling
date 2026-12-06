@@ -290,12 +290,15 @@ public sealed class PageSessionScriptNavigationTests
         late.History.Should().Equal(start, done);
     }
 
-    [SpecFact]
+    // The URL parser strips tabs anywhere in the input, so "java&#9;script:" is a javascript: URL too.
+    [TestMethod]
+    [DataRow("javascript:")]
+    [DataRow("java&#9;script:")]
     [Spec("html", Html + "browsing-the-web.html#navigate-to-a-javascript:-url", "7.4.2.3.3")]
-    public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url()
+    public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url(string scheme)
     {
         using var server = RoutedHttpServer.Start();
-        var page = server.Page("/page", "<title>before</title><a id=run href=\"javascript:void(document.title='ran%20it')\">Run</a>");
+        var page = server.Page("/page", $"<title>before</title><a id=run href=\"{scheme}void(document.title='ran%20it')\">Run</a>");
         await using var session = new PageSession();
         (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
 
@@ -655,6 +658,28 @@ public sealed class PageSessionScriptNavigationTests
 
         state.Title.Should().Be("push true true");
         state.History.Should().Equal(page, page + "#part");
+        server.Hits("/page").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#scroll-to-fragid")]
+    public async Task A_page_without_script_follows_fragment_links_and_host_fragments_in_place()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <a id=down href="#part">down</a>
+            <p id=part style="margin-top: 2000px">part</p>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var linked = (await session.ClickAsync("#down")).Value;
+        var top = (await session.NavigateAsync(page + "#")).Value;
+
+        linked.History.Should().Equal(page, page + "#part");
+        linked.ScrollY.Should().BeGreaterThan(1000);
+        top.History.Should().Equal(page, page + "#part", page + "#");
+        top.ScrollY.Should().Be(0);
         server.Hits("/page").Should().Be(1);
     }
 

@@ -15,7 +15,7 @@ public sealed class CssomPageRule : CssomGroupingRule
     private string _selectorText;
 
     internal CssomPageRule(AtRule source, string selectorText)
-        : base(source.Rules, CssomRuleContext.PageRule)
+        : base(source.Rules, CssomRuleContext.PageRule, SelectorParseContext.Default)
     {
         _source = source;
         _selectorText = selectorText;
@@ -129,7 +129,7 @@ public sealed class CssomPageDescriptors : CssStyleDeclaration
     internal CssomPageDescriptors(IReadOnlyList<CssDeclaration> declarations, Action changed, CssomPageRule rule)
     {
         _rule = rule;
-        _block = new CssomDeclarationBlock(declarations) { Changed = changed };
+        _block = new CssomDeclarationBlock(declarations, DeclarationContext.Page) { Changed = changed };
     }
 
     internal IReadOnlyList<CssDeclaration> Declarations => _block.Declarations;

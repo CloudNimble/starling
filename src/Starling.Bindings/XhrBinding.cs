@@ -408,13 +408,7 @@ internal static partial class WebXhrBindings
         document.ContentType = type.Essence;
         WindowBinding.SetParsedDocumentUrl(document, request.ResponseURL is "" ? "about:blank" : request.ResponseURL);
         EnvironmentOrigins.Set(document, EnvironmentOrigins.Of(realm, x.Document));
-        var wrapper = DomWrappers.Wrap(realm, document);
-        if (realm.DocumentPrototype is { } documentPrototype)
-        {
-            wrapper.SetPrototypeOf(documentPrototype);
-        }
-
-        return JsValue.Object(wrapper);
+        return JsValue.Object(DomWrappers.Wrap(realm, document));
     }
 
     /// <summary>The fetch that <c>send()</c> starts: a CORS-mode request whose
@@ -504,7 +498,7 @@ internal static partial class WebXhrBindings
                 result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
             }
 
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
                 if (request.Aborted || !ReferenceEquals(x.Cts, cts))
                 {

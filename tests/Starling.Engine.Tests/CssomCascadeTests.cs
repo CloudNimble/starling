@@ -516,7 +516,7 @@ public sealed class CssomCascadeTests
             </script></body></html>
             """);
 
-        page.Document.GetElementById("out")!.TextContent.Should().Be("10px 20px 30px 40px 50px auto 45px auto");
+        page.Document.GetElementById("out")!.TextContent.Should().Be("10px 20px 30px 40px 50px 284px 45px 284px", "an auto width resolves to the used width of the block");
     }
 
     [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#the-csscounterstylerule-interface", section: "9")]
@@ -597,6 +597,30 @@ public sealed class CssomCascadeTests
             File.Delete(red);
             File.Delete(green);
         }
+    }
+
+    [Spec("css-cascade-6", "https://drafts.csswg.org/css-cascade-6/#scope-atrule", section: "2.5.1")]
+    [SpecFact]
+    public async Task Scope_rules_paint_inside_their_root_and_stop_at_a_limit()
+    {
+        // The second <style> has no prelude, so its parent #b is the root.
+        const string Html = """
+            <!doctype html><html><head><style>
+                body { margin: 0 } div { height: 50px; background: rgb(0, 0, 255) }
+                @scope (#a) to (.limit) { div { background: rgb(0, 128, 0) } }
+            </style></head>
+            <body><section id="a"><div></div><div class="limit"></div></section>
+            <section id="b"><style>@scope { div { background: rgb(255, 0, 0) } }</style><div></div></section>
+            <div></div></body></html>
+            """;
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, Html);
+        using var frame = engine.RenderFrame(page, nowMs: 0);
+
+        PixelAt(frame, 20, 25).Should().Be((0, 128, 0));
+        PixelAt(frame, 20, 75).Should().Be((0, 0, 255), "the limit is outside the scope");
+        PixelAt(frame, 20, 125).Should().Be((255, 0, 0));
+        PixelAt(frame, 20, 175).Should().Be((0, 0, 255), "the div after #b is outside its implicit scope");
     }
 
     private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)

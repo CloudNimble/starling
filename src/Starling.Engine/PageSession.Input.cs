@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Layout.Box;
 
 namespace Starling.Engine;
@@ -12,8 +13,8 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
-            Relayout();
+            _input.Focus(First(selector), FocusTrigger.Keyboard);
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -37,11 +38,11 @@ public sealed partial class PageSession
                 var character = text.Substring(index, length);
                 index += length;
                 var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
-                var receiver = PressKey(document, character, shift);
+                var receiver = _input.PressKey(character, shift);
                 missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
-            Relayout();
+            RelayoutIfNeeded();
             return missing is null ? State() : throw missing;
         }, ct);
 
@@ -50,7 +51,8 @@ public sealed partial class PageSession
     /// <c>ArrowLeft</c>, with the given modifiers held. <c>keydown</c> and <c>keyup</c> target the focused element,
     /// or the body when none has focus. They carry the <c>code</c>, <c>keyCode</c> and <c>location</c> of the US
     /// keyboard key. Unless the page cancels them, the key runs the browser default actions that
-    /// <see cref="HtmlKeyboard"/> lists.
+    /// <see cref="HtmlKeyboard"/> lists. Control or Meta with C, X or V copies, cuts or pastes through
+    /// <see cref="Clipboard"/>.
     /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
@@ -59,27 +61,14 @@ public sealed partial class PageSession
             ArgumentException.ThrowIfNullOrEmpty(key);
             var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
                 | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
-            _ = PressKey(RequirePage().Document, key, modifiers);
-            Relayout();
+            _ = _input.PressKey(key, modifiers);
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
-    // keydown and keyup go through the page's scripting so keydown grants user activation. Each targets the
-    // element focused when it fires, since keydown listeners and defaults can move focus. Returns the element
-    // focused after keydown's listeners, which receives a typed character.
-    private Element? PressKey(Document document, string key, EventModifiers modifiers)
-    {
-        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
-        var downTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(downTarget, down);
-        var receiver = document.FocusedElement;
-        HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
-        var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
-        var upTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(upTarget, up);
-        HtmlKeyboard.KeyUp(document, upTarget, up);
-        return receiver;
-    }
+    /// <summary>The session's clipboard, which copy, cut, paste and <c>navigator.clipboard</c> use. It lives in
+    /// memory and is never the operating system clipboard. A host may seed or read it.</summary>
+    public SessionClipboard Clipboard => _engine.Clipboard;
 
     private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {
@@ -92,6 +81,7 @@ public sealed partial class PageSession
     // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
     private void FixUpFocus()
     {
+        _input.FixUpPicker();
         var page = RequirePage();
         if (page.Document.FocusedElement is not { } focused)
         {
@@ -104,7 +94,7 @@ public sealed partial class PageSession
             _focusRendered = known = (page, focused, HasBox(page.Root, focused));
         }
 
-        HtmlFocus.FixUp(page.Document, known.Rendered);
+        _input.FixUpFocus(known.Rendered);
 
         static bool HasBox(Box box, Element element)
         {
@@ -125,18 +115,7 @@ public sealed partial class PageSession
         }
     }
 
-    private void Dispatch(EventTarget target, Event evt)
-    {
-        evt.IsTrusted = true;
-        if (RequirePage().Scripting is { } scripting)
-        {
-            scripting.DispatchEvent(target, evt);
-        }
-        else
-        {
-            target.DispatchEvent(evt);
-        }
-    }
+    private void Dispatch(EventTarget target, Event evt) => _input.Dispatch(target, evt);
 
     private static void ValidatePoint(double x, double y)
     {

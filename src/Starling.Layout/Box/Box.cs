@@ -28,7 +28,7 @@ public abstract class Box
     }
 
     public BoxKind Kind { get; }
-    public ComputedStyle? Style { get; }
+    public ComputedStyle? Style { get; internal set; }
     public Element? Element { get; }
     public Box? Parent { get; internal set; }
     public List<Box> Children { get; } = [];
@@ -41,6 +41,14 @@ public abstract class Box
     /// reads it; layout does not.
     /// </summary>
     public LayerHint Hints { get; internal set; }
+
+    /// <summary>True for a box of an element in the document's top layer, or of its <c>::backdrop</c>. Such a box
+    /// is a child of the root box and paints above everything else, in top-layer order.</summary>
+    public bool InTopLayer { get; internal set; }
+
+    /// <summary>The element whose <c>::backdrop</c> this box is, or null. A hit on the backdrop is a hit on that
+    /// element.</summary>
+    public Element? BackdropOf { get; internal set; }
 
     /// <summary>
     /// True for a piece of an inline box split around a block-level child
@@ -178,6 +186,13 @@ public abstract class Box
     /// the width of its value. Set when the box lays out; null for other boxes.
     /// </summary>
     internal double? TextControlWidth;
+
+    /// <summary>The height of the lines a textarea's value or placeholder takes, from its last layout.</summary>
+    internal double? TextControlHeight;
+
+    /// <summary>The laid-out value of a <c>&lt;textarea&gt;</c>, or null for other boxes and
+    /// before layout.</summary>
+    public TextControlLayout? TextControl { get; internal set; }
 
     /// <summary>
     /// The constraint space and consumed height of this box's last

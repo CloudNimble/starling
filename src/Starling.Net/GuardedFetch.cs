@@ -26,12 +26,18 @@ public sealed record SubresourceBody(byte[] Bytes, string? ContentType, bool Cor
 
 /// <summary>A frame's document response.</summary>
 /// <param name="Bytes">The body, at most <see cref="GuardedFetch.MaxResponseBytes"/> long.</param>
-/// <param name="ContentType">The Content-Type header, or the type that a file's extension implies.</param>
-/// <param name="XFrameOptions">The values of the <c>X-Frame-Options</c> headers. Empty for a file.</param>
+/// <param name="Status">The HTTP status, or null for a response that did not come over HTTP, such as a file.</param>
+/// <param name="Headers">The response headers. A file has only the <c>Content-Type</c> its extension implies, if any.</param>
 /// <param name="Url">The URL after redirects. The document takes its URL and origin from it.</param>
-/// <param name="Policies">The policies that the final response's CSP headers deliver. Empty for a file.</param>
-public sealed record DocumentBody(
-    byte[] Bytes, string ContentType, IReadOnlyList<string> XFrameOptions, StarlingUrl Url, ImmutableArray<ContentSecurityPolicy> Policies);
+public sealed record DocumentBody(byte[] Bytes, int? Status, HttpHeaders Headers, StarlingUrl Url)
+{
+    /// <summary>The values of the <c>X-Frame-Options</c> headers.</summary>
+    public IReadOnlyList<string> XFrameOptions => Headers.GetAll("X-Frame-Options");
+
+    /// <summary>The policies that the response's CSP headers deliver.</summary>
+    public ImmutableArray<ContentSecurityPolicy> Policies { get; } = CspList.PoliciesOf(Headers);
+
+}
 
 /// <summary>
 /// The one fetch path for what a document loads: its style sheets, scripts,
@@ -113,13 +119,17 @@ public static class GuardedFetch
     /// <summary>Fetches the document of a frame in <paramref name="client"/>'s document.
     /// A response displays whatever its status. Every failure, a refused redirect
     /// included, is the same error.</summary>
-    /// <param name="http">The client for an HTTP(S) or <c>blob:</c> URL, or null when the page has none.</param>
+    /// <param name="http">The client for an HTTP(S), <c>blob:</c> or <c>data:</c> URL, or null when the page has none.</param>
     /// <param name="url">The frame's URL.</param>
+    /// <param name="blobEntry">The entry <paramref name="url"/>, a <c>blob:</c> URL, named when the frame's
+    /// container parsed it, or null to resolve it at fetch time.</param>
+    /// <param name="post">The form data an HTTP(S) request sends by POST, or null for a GET.</param>
     /// <param name="client">The document that contains the frame, whose policies check every hop.</param>
     /// <param name="destination">The frame's request destination: <c>iframe</c> or <c>frame</c>.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<DocumentBody, string>> FetchDocumentAsync(
-        StarlingHttpClient? http, StarlingUrl url, FetchClient client, RequestDestination destination, CancellationToken ct)
+        StarlingHttpClient? http, StarlingUrl url, BlobUrlEntry? blobEntry, DocumentPost? post, FetchClient client, RequestDestination destination,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
@@ -134,10 +144,10 @@ public static class GuardedFetch
             var file = await client.LocalFiles.EmbedAsync(url, MaxResponseBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Result<DocumentBody, string>.Err(file.Error)
-                : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, TypeFromExtension(url.ToFileSystemPath()), [], url, []));
+                : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, null, FileHeaders(url), url));
         }
 
-        if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
+        if (!url.IsHttp && !url.IsHttps && !url.IsBlob && !url.IsData)
         {
             return Result<DocumentBody, string>.Err($"A frame does not fetch a {url.Scheme}: URL.");
         }
@@ -148,17 +158,23 @@ public static class GuardedFetch
         }
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include, metadata);
+            RequestMode.Navigate, RequestCredentials.Include, metadata) with
+        { BlobUrlEntry = blobEntry };
+        if (post is not null && (url.IsHttp || url.IsHttps))
+        {
+            request.Headers.Set("Content-Type", post.ContentType);
+            request = request with { Method = "POST", Body = post.Body };
+        }
+
         var response = await http.FetchDocumentAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
             return Result<DocumentBody, string>.Err(response.Error.Message);
         }
 
-        var headers = response.Value.Headers;
+        var fetchedUrl = response.Value.Url;
         return Result<DocumentBody, string>.Ok(new DocumentBody(
-            response.Value.Body, headers.GetFirst("Content-Type") ?? "text/html", headers.GetAll("X-Frame-Options"), response.Value.Url,
-            CspList.PoliciesOf(headers)));
+            response.Value.Body, fetchedUrl.IsHttp || fetchedUrl.IsHttps ? response.Value.Status : null, response.Value.Headers, fetchedUrl));
     }
 
     /// <summary>Reads the regular file at <paramref name="path"/>, following links.
@@ -251,10 +267,14 @@ public static class GuardedFetch
         };
     }
 
-    private static string TypeFromExtension(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    private static HttpHeaders FileHeaders(StarlingUrl url)
     {
-        ".xml" => "application/xml",
-        ".xhtml" or ".xht" => "application/xhtml+xml",
-        _ => "text/html",
-    };
+        var headers = new HttpHeaders();
+        if (LocalFileGuard.ContentTypeOf(url) is { } type)
+        {
+            headers.Set("Content-Type", type);
+        }
+
+        return headers;
+    }
 }

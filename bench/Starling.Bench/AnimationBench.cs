@@ -8,6 +8,7 @@ using Starling.Layout.Incremental;
 using Starling.Paint;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -66,7 +67,7 @@ public class AnimationBench
         var css = Kind == AnimKind.Transform ? Fixtures.TransformAnimCss : Fixtures.LayoutAnimCss;
         _doc = HtmlParser.Parse(Fixtures.AnimatedBoxesHtml(Boxes));
         _doc.RecordLayoutMutations = true;
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         _measurer = new ImageSharpTextMeasurer(FontResolver.Default);
         _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);

@@ -13,7 +13,7 @@ namespace Starling.Layout.Inline;
 /// <see cref="TextFragment"/> entries on each <see cref="TextBox"/> describing
 /// where each piece appears on its parent's line.
 /// </summary>
-internal sealed class InlineLayout
+internal sealed partial class InlineLayout
 {
     private readonly ITextMeasurer _measurer;
     private readonly Size? _viewport;
@@ -1055,7 +1055,15 @@ internal sealed class InlineLayout
         // (css-contain-2 §3.2), so its contents are laid out at that width.
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(box);
 
-        if (Block.BlockLayout.IsFlexContainer(box.Style))
+        if (IsTextarea(box.Element))
+        {
+            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            box.TextControlWidth = TextareaContentWidth(box);
+            contentWidth = ClampAtomicWidth(box, explicitInner ?? box.TextControlWidth.Value, availableWidth);
+            LayoutTextareaValue(box, contentWidth);
+            contentHeight = TextareaContentHeight(box);
+        }
+        else if (Block.BlockLayout.IsFlexContainer(box.Style))
         {
             // display:inline-flex — an atomic inline whose contents lay out as
             // a flex container, shrunk-to-fit: its structural max-content
@@ -1278,6 +1286,10 @@ internal sealed class InlineLayout
         var lineHeight = ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style));
         var (lineTop, lineBaseline) = ControlTextLine(box, contentHeight);
         Place(box);
+        if (box.Element is { } control && HtmlFormControls.IsTextControl(control))
+        {
+            RecordInputLine(box, control, lineTop, lineHeight);
+        }
 
         void Place(Box.Box parent)
         {
@@ -1310,10 +1322,10 @@ internal sealed class InlineLayout
                 : lineHeight
             : lineHeight;
 
-    /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c>,
-    /// <c>&lt;select&gt;</c> and <c>&lt;textarea&gt;</c>.</summary>
+    /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c> and
+    /// <c>&lt;select&gt;</c>.</summary>
     private static bool IsSingleLineFormControl(InlineBox box)
-        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" or "textarea" };
+        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" };
 
     /// <summary>
     /// Measure and place the inline-block's direct text children, returning
@@ -1327,44 +1339,65 @@ internal sealed class InlineLayout
         double width = 0;
         double height = 0;
 
-        var textControl = box.Element is { } control && HtmlFormControls.IsTextControl(control);
+        // A blockified control wraps its value in an anonymous block.
+        var textControl = (box.Element ?? box.Parent?.Element) is { } control && HtmlFormControls.IsTextControl(control);
         foreach (var child in box.Children)
         {
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
-                if (textControl && !tb.IsPlaceholder)
+                if (ControlRunFragment(tb, box.Style, textControl, width, fontSize, spec, baseline) is { } fragment)
                 {
-                    // A text control's value keeps every character, one fragment character per value
-                    // character, so caret and selection offsets index the fragment directly.
-                    var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(tb.Text), tb.Style ?? box.Style);
-                    if (value.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    var shaped = _measurer.Shape(value, fontSize, spec);
-                    tb.Fragments.Add(new TextFragment(value, width, 0, shaped.Advance, fontSize, baseline, shaped));
-                    width += shaped.Advance;
+                    tb.Fragments.Add(fragment);
+                    width += fragment.Width;
                     height = Math.Max(height, fontSize);
-                    continue;
                 }
-
-                var text = TextTransforms.Apply(NormalizeWhitespace(tb.Text), tb.Style ?? box.Style);
-                if (text.Length == 0)
-                {
-                    continue;
-                }
-
-                var fragWidth = _measurer.MeasureWidth(text, fontSize, spec);
-                tb.Fragments.Add(new TextFragment(text, width, 0, fragWidth, fontSize, baseline));
-                width += fragWidth;
-                height = Math.Max(height, fontSize);
             }
         }
 
-        // <input size=N> asks for N average character widths (HTML §15.5.15).
+        // [Spec] HTML §15.5.15: <input size=N> asks for N average character widths. A text field's
+        // width does not grow with its value, which scrolls inside it, as in Chrome and Firefox.
+        if (IsTextEntryInput(box.Element))
+        {
+            var entryWidth = InputContentWidth(box);
+            if (SizesToContent(box))
+            {
+                box.TextControlWidth = entryWidth;
+            }
+
+            return entryWidth;
+        }
+
         return Math.Max(width, InputContentWidth(box));
+    }
+
+    /// <summary>The one fragment of a single-line text control's value run at pen position
+    /// <paramref name="x"/>, or null for an empty value. It keeps every character, one fragment
+    /// character per shown character, so caret and selection offsets index it directly.</summary>
+    // The one fragment of a control's text run: its value, keeping every character, or its placeholder
+    // or label, with collapsed white space.
+    private TextFragment? ControlRunFragment(TextBox run, ComputedStyle? controlStyle, bool textControl, double x, double fontSize,
+        FontSpec spec, double baseline)
+    {
+        if (textControl && !run.IsPlaceholder)
+        {
+            return ControlValueFragment(run, controlStyle, x, fontSize, spec, baseline);
+        }
+
+        var text = TextTransforms.Apply(NormalizeWhitespace(run.Text), run.Style ?? controlStyle);
+        return text.Length == 0 ? null : new TextFragment(text, x, 0, _measurer.MeasureWidth(text, fontSize, spec), fontSize, baseline);
+    }
+
+    private TextFragment? ControlValueFragment(TextBox run, ComputedStyle? controlStyle, double x, double fontSize, FontSpec spec, double baseline)
+    {
+        var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(run.Text), run.Style ?? controlStyle);
+        if (value.Length == 0)
+        {
+            return null;
+        }
+
+        var shaped = _measurer.Shape(value, fontSize, spec);
+        return new TextFragment(value, x, 0, shaped.Advance, fontSize, baseline, shaped);
     }
 
     /// <summary>
@@ -1440,6 +1473,11 @@ internal sealed class InlineLayout
         if (cols == 0)
         {
             return 0;
+        }
+
+        if (SizesToContent(box) && box.Element is { } control && HtmlFormControls.IsTextControl(control))
+        {
+            return ContentSizedInputWidth(box);
         }
 
         // Blink sizes a text field from the font's average character width
@@ -1720,6 +1758,24 @@ internal sealed class InlineLayout
         // block's definite height and is auto without one.
         var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
+        // §10.4 min/max constraints. When the constrained axis was derived
+        // from the other axis (auto), keep aspect ratio while clamping; when
+        // it was authored explicitly, clamp only that axis.
+        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+        if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
+        {
+            maxW = null;
+        }
+
+        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
+
+        // Percentage min/max-height resolve against the containing block's
+        // height; when it is auto they behave as their initial values.
+        var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
+            ? null
+            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
+
         double w, h;
         if (specW.HasValue && specH.HasValue)
         {
@@ -1728,12 +1784,14 @@ internal sealed class InlineLayout
         }
         else if (specW.HasValue)
         {
-            w = specW.Value;
+            // CSS 2.1 §10.4: the auto axis follows the specified axis after
+            // that axis meets its own min and max.
+            w = Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, specW.Value));
             h = hasRatio ? w / ratio : ih;
         }
         else if (specH.HasValue)
         {
-            h = specH.Value;
+            h = Math.Max(minH, Math.Min(maxH ?? double.PositiveInfinity, specH.Value));
             w = hasRatio ? h * ratio : iw;
         }
         else if (image.Natural == NaturalDimensions.RatioOnly)
@@ -1752,24 +1810,6 @@ internal sealed class InlineLayout
             w = iw;
             h = cssRatioOverrides ? w / ratio : ih;
         }
-
-        // §10.4 min/max constraints. When the constrained axis was derived
-        // from the other axis (auto), keep aspect ratio while clamping; when
-        // it was authored explicitly, clamp only that axis.
-        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
-        if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
-        {
-            maxW = null;
-        }
-
-        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
-
-        // Percentage min/max-height resolve against the containing block's
-        // height; when it is auto they behave as their initial values.
-        var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
-            ? null
-            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
-        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
 
         if (!specW.HasValue && !specH.HasValue && hasRatio && w > 0 && h > 0)
         {

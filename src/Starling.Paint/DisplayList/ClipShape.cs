@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Numerics;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Dom;
 using Starling.Layout;
 
 namespace Starling.Paint.DisplayList;
@@ -53,48 +55,119 @@ public abstract record ClipShape
         }
     }
 
-    /// <summary>A closed polygon filled by the nonzero rule, as the backend fills it.</summary>
-    public sealed record Polygon(IReadOnlyList<(double X, double Y)> Points) : ClipShape
+    /// <summary>
+    /// Closed contours filled by the nonzero rule, or by the even-odd rule
+    /// when <paramref name="EvenOdd"/> is true. An open contour closes back
+    /// to its first point.
+    /// </summary>
+    public sealed record Polygon(IReadOnlyList<IReadOnlyList<(double X, double Y)>> Contours, bool EvenOdd) : ClipShape
     {
         public override Rect BoundingBox
         {
             get
             {
                 double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
-                foreach (var (x, y) in Points)
+                foreach (var contour in Contours)
                 {
-                    left = Math.Min(left, x);
-                    top = Math.Min(top, y);
-                    right = Math.Max(right, x);
-                    bottom = Math.Max(bottom, y);
+                    foreach (var (x, y) in contour)
+                    {
+                        left = Math.Min(left, x);
+                        top = Math.Min(top, y);
+                        right = Math.Max(right, x);
+                        bottom = Math.Max(bottom, y);
+                    }
                 }
 
-                return new Rect(left, top, right - left, bottom - top);
+                return left > right ? default : new Rect(left, top, right - left, bottom - top);
             }
         }
 
         public override bool Contains(double x, double y)
         {
-            var winding = 0;
-            for (var i = 0; i < Points.Count; i++)
+            int winding = 0, crossings = 0;
+            foreach (var points in Contours)
             {
-                var (x0, y0) = Points[i];
-                var (x1, y1) = Points[(i + 1) % Points.Count];
-                var side = ((x1 - x0) * (y - y0)) - ((x - x0) * (y1 - y0));
-                if (y0 <= y)
+                for (var i = 0; i < points.Count; i++)
                 {
-                    if (y1 > y && side > 0)
+                    var (x0, y0) = points[i];
+                    var (x1, y1) = points[(i + 1) % points.Count];
+                    var side = ((x1 - x0) * (y - y0)) - ((x - x0) * (y1 - y0));
+                    if (y0 <= y)
                     {
-                        winding++;
+                        if (y1 > y && side > 0)
+                        {
+                            winding++;
+                            crossings++;
+                        }
                     }
-                }
-                else if (y1 <= y && side < 0)
-                {
-                    winding--;
+                    else if (y1 <= y && side < 0)
+                    {
+                        winding--;
+                        crossings++;
+                    }
                 }
             }
 
-            return winding != 0;
+            return EvenOdd ? (crossings & 1) == 1 : winding != 0;
+        }
+    }
+
+    /// <summary>The region inside any of <paramref name="Parts"/>.</summary>
+    public sealed record Union(IReadOnlyList<ClipShape> Parts) : ClipShape
+    {
+        public override bool Contains(double x, double y)
+        {
+            foreach (var part in Parts)
+            {
+                if (part.Contains(x, y))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public override Rect BoundingBox
+        {
+            get
+            {
+                double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+                foreach (var part in Parts)
+                {
+                    if (part is Empty)
+                    {
+                        continue;
+                    }
+
+                    var b = part.BoundingBox;
+                    left = Math.Min(left, b.X);
+                    top = Math.Min(top, b.Y);
+                    right = Math.Max(right, b.Right);
+                    bottom = Math.Max(bottom, b.Bottom);
+                }
+
+                return left > right ? default : new Rect(left, top, right - left, bottom - top);
+            }
+        }
+    }
+
+    /// <summary>The region inside both <paramref name="First"/> and <paramref name="Second"/>.</summary>
+    public sealed record Intersection(ClipShape First, ClipShape Second) : ClipShape
+    {
+        public override bool Contains(double x, double y) => First.Contains(x, y) && Second.Contains(x, y);
+
+        public override Rect BoundingBox
+        {
+            get
+            {
+                var (a, b) = (First.BoundingBox, Second.BoundingBox);
+                var left = Math.Max(a.X, b.X);
+                var top = Math.Max(a.Y, b.Y);
+                var right = Math.Min(a.Right, b.Right);
+                var bottom = Math.Min(a.Bottom, b.Bottom);
+                return right <= left || bottom <= top ? default : new Rect(left, top, right - left, bottom - top);
+            }
         }
     }
 
@@ -128,15 +201,19 @@ public abstract record ClipShape
     }
 
     /// <summary>
-    /// The <c>clip-path</c> of <paramref name="style"/> as it applies to a box
-    /// with border box <paramref name="borderBox"/>, or null when it is
-    /// <c>none</c> or a <c>url()</c> reference, which neither paint nor hit
-    /// testing resolves.
+    /// The <c>clip-path</c> of <paramref name="style"/> as it applies to the
+    /// box of <paramref name="element"/> with border box
+    /// <paramref name="borderBox"/>, or null when nothing clips: the value is
+    /// <c>none</c>, or a <c>url()</c> that names no <c>&lt;clipPath&gt;</c>
+    /// in the element's document.
     /// </summary>
-    public static ClipShape? FromStyle(ComputedStyle? style, Rect borderBox, Edges margin, Edges border, Edges padding)
-        => style?.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false, IsUrl: false } clip
-            ? Resolve(clip, ReferenceBox(clip.GeometryBox, borderBox, margin, border, padding))
-            : null;
+    public static ClipShape? FromStyle(ComputedStyle? style, Element? element, Rect borderBox, Edges margin, Edges border, Edges padding)
+        => style?.Get(PropertyId.ClipPath) switch
+        {
+            CssClipPath { IsUrl: true } url => ClipPathReference.Resolve(element, url.UrlFragmentId, borderBox),
+            CssClipPath { IsNone: false } clip => Resolve(clip, ReferenceBox(clip.GeometryBox, borderBox, margin, border, padding)),
+            _ => null,
+        };
 
     /// <summary>
     /// CSS Masking 1 §7.1: the reference box a geometry-box keyword selects.
@@ -180,15 +257,27 @@ public abstract record ClipShape
             CssEllipseShape ellipse => EllipseShape(ellipse, bx, by, bw, bh),
             CssInsetShape inset => InsetShape(inset, bx, by, bw, bh),
             CssPolygonShape polygon => PolygonShape(polygon, bx, by, bw, bh),
+            CssPathShape path => Svg.SvgRenderer.PathDataRegion(
+                path.Data, path.FillRule == CssFillRule.EvenOdd, Matrix3x2.CreateTranslation((float)bx, (float)by)),
             _ => null,
         };
     }
 
-    // A calc() value resolves to zero.
     private static double Resolve(CssLengthPercentage lp, double basis)
-        => lp.IsPercentage ? basis * lp.Percentage / 100d
-            : lp.Length is { } l ? Starling.Layout.Block.BlockLayout.ToPx(l)
-            : 0d;
+    {
+        if (lp.IsPercentage)
+        {
+            return basis * lp.Percentage / 100d;
+        }
+
+        if (lp.Length is { } l)
+        {
+            return Starling.Layout.Block.BlockLayout.ToPx(l);
+        }
+
+        var context = CssResolutionContext.Default with { PercentageBasisPx = basis };
+        return CssCalcResolver.Resolve(lp.Calc!, context) is CssLength { Unit: CssLengthUnit.Px } px ? px.Value : 0d;
+    }
 
     private static ClipShape Circle(CssCircleShape circle, double bx, double by, double bw, double bh)
     {
@@ -268,6 +357,6 @@ public abstract record ClipShape
             points[i] = (bx + Resolve(v.X, bw), by + Resolve(v.Y, bh));
         }
 
-        return new Polygon(points);
+        return new Polygon([points], polygon.FillRule == CssFillRule.EvenOdd);
     }
 }

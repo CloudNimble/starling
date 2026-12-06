@@ -99,7 +99,6 @@ public class MouseEvent : UiEvent
     private double _screenY;
     private short _button;
     private EventModifiers _modifiers;
-    private EventTarget? _relatedTarget;
 
     public MouseEvent(string type, EventInit init = default) : base(type, init) { }
 
@@ -124,7 +123,7 @@ public class MouseEvent : UiEvent
     public bool ShiftKey { get => (_modifiers & EventModifiers.Shift) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Shift, value); }
     public bool AltKey { get => (_modifiers & EventModifiers.Alt) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Alt, value); }
     public bool MetaKey { get => (_modifiers & EventModifiers.Meta) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Meta, value); }
-    public EventTarget? RelatedTarget { get => _relatedTarget; init => _relatedTarget = value; }
+    public EventTarget? RelatedTarget { get => RelatedTargetValue; init => RelatedTargetValue = value; }
 
     public bool GetModifierState(string keyArg) => EventModifierKeys.IsActive(_modifiers, keyArg);
 
@@ -145,7 +144,7 @@ public class MouseEvent : UiEvent
         _clientY = clientY;
         _modifiers = EventModifierKeys.FromKeys(ctrlKey, altKey, shiftKey, metaKey);
         _button = button;
-        _relatedTarget = relatedTarget;
+        RelatedTargetValue = relatedTarget;
     }
 }
 
@@ -219,6 +218,34 @@ public class InputEvent : UiEvent
 
     /// <summary>Input Events §3.1 <c>getTargetRanges()</c>.</summary>
     public IReadOnlyList<StaticRange> GetTargetRanges() => TargetRanges;
+
+    /// <summary>Input Events §3.1: the content an <c>insertFromPaste</c>, <c>insertFromDrop</c> or
+    /// <c>insertReplacementText</c> edit of an editing host inserts, or null.</summary>
+    public DataTransferStore? DataTransfer { get; init; }
+}
+
+/// <summary>HTML drag data store mode. A store that script creates is read/write.</summary>
+public enum DataTransferMode
+{
+    /// <summary>Items may be read and changed.</summary>
+    ReadWrite = 0,
+
+    /// <summary>Items may be read, not changed: a paste event's store.</summary>
+    ReadOnly = 1,
+
+    /// <summary>The store has no associated data any more: its event has finished dispatching. Reads
+    /// find nothing and changes do nothing.</summary>
+    Disabled = 2,
+}
+
+/// <summary>An HTML drag data store, as events hold it: its mode and its string items. The script-facing
+/// <c>DataTransfer</c>, which adds file items, implements it above the DOM.</summary>
+public abstract class DataTransferStore
+{
+    public abstract DataTransferMode Mode { get; }
+
+    /// <summary>The string items in order, or none once the store is disabled.</summary>
+    public abstract IReadOnlyList<(string Format, string Data)> TextItems();
 }
 
 /// <summary>CompositionEvent — [UI Events §3.9](https://w3c.github.io/uievents/#interface-compositionevent).</summary>
@@ -247,7 +274,7 @@ public class CompositionEvent : UiEvent
 public class FocusEvent : UiEvent
 {
     public FocusEvent(string type, EventInit init = default) : base(type, init) { }
-    public EventTarget? RelatedTarget { get; init; }
+    public EventTarget? RelatedTarget { get => RelatedTargetValue; init => RelatedTargetValue = value; }
 }
 
 /// <summary>SubmitEvent (HTML §4.10.21.3). <see cref="Submitter"/> is null when the form

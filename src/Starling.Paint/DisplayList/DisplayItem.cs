@@ -270,70 +270,70 @@ public readonly record struct CornerRadii(
         BottomRightX <= 0 && BottomRightY <= 0 &&
         BottomLeftX <= 0 && BottomLeftY <= 0;
 
-        /// <summary>
-        /// Reads the four <c>border-*-radius</c> longhands off the style, resolves
-        /// each to CSS px against the box dimensions, and clamps them so adjacent
-        /// radii never overlap (CSS Backgrounds 3 §5.1: if the sum of two radii on a
-        /// side exceeds that side's length, all radii are scaled down by the same
-        /// factor). Returns <see cref="CornerRadii.None"/> when every corner is
-        /// square.
-        /// </summary>
-        public static CornerRadii FromStyle(ComputedStyle style, double width, double height)
+    /// <summary>
+    /// Reads the four <c>border-*-radius</c> longhands off the style, resolves
+    /// each to CSS px against the box dimensions, and clamps them so adjacent
+    /// radii never overlap (CSS Backgrounds 3 §5.1: if the sum of two radii on a
+    /// side exceeds that side's length, all radii are scaled down by the same
+    /// factor). Returns <see cref="CornerRadii.None"/> when every corner is
+    /// square.
+    /// </summary>
+    public static CornerRadii FromStyle(ComputedStyle style, double width, double height)
+    {
+        var tl = ResolveRadius(style.Get(PropertyId.BorderTopLeftRadius), width, height);
+        var tr = ResolveRadius(style.Get(PropertyId.BorderTopRightRadius), width, height);
+        var br = ResolveRadius(style.Get(PropertyId.BorderBottomRightRadius), width, height);
+        var bl = ResolveRadius(style.Get(PropertyId.BorderBottomLeftRadius), width, height);
+        if (tl <= 0 && tr <= 0 && br <= 0 && bl <= 0)
         {
-            var tl = ResolveRadius(style.Get(PropertyId.BorderTopLeftRadius), width, height);
-            var tr = ResolveRadius(style.Get(PropertyId.BorderTopRightRadius), width, height);
-            var br = ResolveRadius(style.Get(PropertyId.BorderBottomRightRadius), width, height);
-            var bl = ResolveRadius(style.Get(PropertyId.BorderBottomLeftRadius), width, height);
-            if (tl <= 0 && tr <= 0 && br <= 0 && bl <= 0)
-            {
-                return CornerRadii.None;
-            }
-
-            // §5.1 overlap clamp — scale every corner by the smallest side ratio.
-            var scale = 1d;
-            if (tl + tr > 0)
-            {
-                scale = Math.Min(scale, SafeRatio(width, tl + tr));
-            }
-
-            if (bl + br > 0)
-            {
-                scale = Math.Min(scale, SafeRatio(width, bl + br));
-            }
-
-            if (tl + bl > 0)
-            {
-                scale = Math.Min(scale, SafeRatio(height, tl + bl));
-            }
-
-            if (tr + br > 0)
-            {
-                scale = Math.Min(scale, SafeRatio(height, tr + br));
-            }
-
-            if (scale < 1d)
-            {
-                tl *= scale; tr *= scale; br *= scale; bl *= scale;
-            }
-
-            return CornerRadii.Uniform(tl, tr, br, bl);
+            return CornerRadii.None;
         }
 
-        private static double SafeRatio(double available, double requested)
-            => requested <= 0 ? 1d : Math.Min(1d, available / requested);
+        // §5.1 overlap clamp — scale every corner by the smallest side ratio.
+        var scale = 1d;
+        if (tl + tr > 0)
+        {
+            scale = Math.Min(scale, SafeRatio(width, tl + tr));
+        }
 
-        private static double ResolveRadius(CssValue? value, double width, double height)
-            => value switch
-            {
-                CssLength len => Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len)),
-                // §5: a percentage radius is relative to the box's width for the
-                // horizontal component; we use the smaller dimension as a single
-                // circular approximation (rx == ry) which matches the common case.
-                CssPercentage pct => Math.Max(0, Math.Min(width, height) * pct.Value / 100d),
-                CssNumber n => Math.Max(0, n.Value),
-                CssValueList list when list.Values.Count > 0 => ResolveRadius(list.Values[0], width, height),
-                _ => 0,
-            };
+        if (bl + br > 0)
+        {
+            scale = Math.Min(scale, SafeRatio(width, bl + br));
+        }
+
+        if (tl + bl > 0)
+        {
+            scale = Math.Min(scale, SafeRatio(height, tl + bl));
+        }
+
+        if (tr + br > 0)
+        {
+            scale = Math.Min(scale, SafeRatio(height, tr + br));
+        }
+
+        if (scale < 1d)
+        {
+            tl *= scale; tr *= scale; br *= scale; bl *= scale;
+        }
+
+        return CornerRadii.Uniform(tl, tr, br, bl);
+    }
+
+    private static double SafeRatio(double available, double requested)
+        => requested <= 0 ? 1d : Math.Min(1d, available / requested);
+
+    private static double ResolveRadius(CssValue? value, double width, double height)
+        => value switch
+        {
+            CssLength len => Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len)),
+            // §5: a percentage radius is relative to the box's width for the
+            // horizontal component; we use the smaller dimension as a single
+            // circular approximation (rx == ry) which matches the common case.
+            CssPercentage pct => Math.Max(0, Math.Min(width, height) * pct.Value / 100d),
+            CssNumber n => Math.Max(0, n.Value),
+            CssValueList list when list.Values.Count > 0 => ResolveRadius(list.Values[0], width, height),
+            _ => 0,
+        };
 }
 
 /// <summary>
@@ -555,20 +555,11 @@ public sealed record PopMask : DisplayItem
 // ---------------------------------------------------------------------------
 
 /// <summary>
-/// Pushes a CSS basic-shape clip onto the backend clip stack. All display
-/// items between this push and the matching <see cref="PopClipPath"/> are
-/// clipped to the resolved shape. Unlike <see cref="PushClip"/> (which is
-/// always a rect/rounded-rect), this item carries a typed
-/// <see cref="CssClipPath"/> value whose shape is resolved at paint time
-/// against the element's reference box
-/// (<see cref="ReferenceBox"/> = the border-box in page coordinates).
-/// <para>
-/// <c>clip-path: url(#id)</c> is deferred — callers emit this item only for
-/// the basic-shape and geometry-box cases. A url reference is a clean no-op
-/// (no item emitted).
-/// </para>
+/// Pushes a <c>clip-path</c> region, in page px, onto the backend clip
+/// stack. Every item until the matching <see cref="PopClipPath"/> is clipped
+/// to <see cref="Shape"/>, the same region hit testing uses.
 /// </summary>
-public sealed record PushClipPath(Rect ReferenceBox, CssClipPath ClipPath) : DisplayItem;
+public sealed record PushClipPath(ClipShape Shape) : DisplayItem;
 
 /// <summary>Pops the most recent <see cref="PushClipPath"/> off the clip stack.</summary>
 public sealed record PopClipPath : DisplayItem

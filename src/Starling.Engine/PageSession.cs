@@ -29,7 +29,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
-    private SessionHistory _history = new();
+    private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
@@ -38,6 +38,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private object? _loadingDocument;
     private object? _activeDocument;
     private bool _disposed;
+    private readonly PageInput _input;
     private long _frameTimeMs;
     // What the current call's last navigation did with its response; null until a call loads one.
     private NavigationResult? _lastNavigation;
@@ -64,11 +65,16 @@ public sealed partial class PageSession : IAsyncDisposable
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
         _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
+        _input = new PageInput(RequirePage, HitTarget, () =>
+        {
+            RelayoutIfNeeded();
+            return RequirePage();
+        }, () => _frameTimeMs, SetHoverTarget, ControlScrollX, _engine.Clipboard);
     }
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
     /// navigating, such as one that reloads itself from an inline script, stops here.</summary>
-    public const int MaxPageNavigationsPerCall = 20;
+    public const int MaxPageNavigationsPerCall = PageNavigations.MaxPerCall;
 
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
         => NavigatingAsync(() => NavigateToAsync(url, ct), ct);
@@ -129,7 +135,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _options = _options with { Unfocused = !focused };
             if (_page is { } page)
             {
-                HtmlFocus.SetSystemFocus(page.Document, focused);
+                HtmlFocus.SetSystemFocus(page.Document, focused, _input.Dispatch);
                 RelayoutIfNeeded();
             }
 
@@ -168,18 +174,17 @@ public sealed partial class PageSession : IAsyncDisposable
             }
             _frameTimeMs = time;
             var page = RequirePage();
-            page.Scripting?.PumpFrame(_frameTimeMs);
-            var scrollState = page.ScrollState;
-            page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
-            // Animation and transition listeners run here and may change the page, so tick before comparing.
-            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
+            var scripting = Live(page);
+            scripting.PumpFrame(_frameTimeMs, page.Viewport.Height);
+            // Animation and transition listeners run here and may change the page, so tick before comparing. The
+            // page's event loop moved the animation clock.
+            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: false);
             RelayoutIfNeeded();
             FixUpFocus();
             RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
-            if (_lastPointerHit is { } hit && hit.ScrollVersion != scrollState.OffsetVersion
-                && UpdateHoverTarget(hit.X, hit.Y))
+            if (RehoverIfMoved())
             {
                 RelayoutIfNeeded();
             }
@@ -195,8 +200,12 @@ public sealed partial class PageSession : IAsyncDisposable
             HtmlFormControls.IsFormControl(el) ? HtmlFormControls.Value(el) : null)).ToArray(), ct);
 
     public Task<string> GetComputedStyleAsync(string selector, PropertyId property, CancellationToken ct = default)
-        => ReadAsync(() => Starling.Css.Cascade.ComputedStyle.ToCssText(
-            RequirePage().Style.Compute(First(selector)).Get(property)), ct);
+        => ReadAsync(() =>
+        {
+            // A sheet the host changed reaches the style engine only through a layout.
+            RelayoutIfNeeded();
+            return Starling.Css.Cascade.ComputedStyle.ToCssText(RequirePage().Style.Compute(First(selector)).Get(property));
+        }, ct);
 
     public Task<AccessibilityNode> GetAccessibilityTreeAsync(CancellationToken ct = default)
         => ReadAsync(() => AccessibilityTreeBuilder.Build(RequirePage().Root, RequirePage().Document), ct);
@@ -209,9 +218,10 @@ public sealed partial class PageSession : IAsyncDisposable
 
     /// <summary>
     /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
-    /// page has started so far has finished, and the inserted scripts being
-    /// fetched have arrived. The next <see cref="AdvanceAsync"/> runs those
-    /// scripts and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
+    /// page has started so far has finished, the inserted scripts being
+    /// fetched have arrived, and each <c>fetch</c>, XMLHttpRequest and response
+    /// body read has queued its completion. The next <see cref="AdvanceAsync"/>
+    /// runs those scripts, completions and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {
@@ -226,7 +236,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
         }
-        if (RequirePage().Scripting?.TryTraverseHistory(delta) ?? _history.TryTraverseSameDocument(delta))
+        if (Live(RequirePage()).TryTraverseHistory(delta))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -240,7 +250,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
         // document, even from browser UI, and fires navigate there.
-        if (_page?.Scripting is { } scripting && scripting.TryNavigateToFragment(url))
+        if (_page is { } page && Live(page).TryNavigateToFragment(url))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -249,14 +259,24 @@ public sealed partial class PageSession : IAsyncDisposable
         // HTML "navigate to a javascript: URL": the script runs in the current document's next task, never fetched.
         if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(_page?.Scripting is { } current && current.TryNavigateToJavaScriptUrl(url)
+            return Task.FromResult(_page is { } current && Live(current).TryNavigateToJavaScriptUrl(url)
                 ? Result<PageState, RenderError>.Ok(State())
-                : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page that runs script.")));
+                : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page.")));
         }
 
         var pending = _history.Fork();
         pending.Navigate(url, new DocumentRequest.Host());
         return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
+    }
+
+    /// <summary>The most session history entries the session keeps, <see cref="SessionHistory.DefaultMaxEntries"/>
+    /// unless set. A navigation past the limit drops the oldest entry, so <c>history.length</c> stays at the limit
+    /// and back cannot reach the dropped entries.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+    public int MaxHistoryEntries
+    {
+        get => _history.MaxEntries;
+        init => _history = new SessionHistory(value);
     }
 
     /// <summary>When true, the session loads no navigation to another document that the page starts, including link
@@ -267,75 +287,15 @@ public sealed partial class PageSession : IAsyncDisposable
     // Load a navigation the page asked for. The page has fired navigate already.
     private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
     {
-        if (RefusedNavigation(request) is { } refusal)
+        var plan = PageNavigations.Plan(request, _history, RefusePageNavigations);
+        if (plan.IsErr)
         {
             // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
             _page?.Scripting?.NavigationFailed();
-            return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(refusal)));
+            return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(plan.Error)));
         }
 
-        switch (request)
-        {
-            case DocumentNavigationRequest.Load load:
-                var pending = _history.Fork();
-                var initiator = load.Initiator;
-                var documentRequest = new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
-                {
-                    Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
-                    Creator = initiator.Creator,
-                    Blob = load.Blob,
-                };
-                _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
-                return LoadAsync(pending, DocumentContent.Fetched.Instance, initiator.UserActivation, ct);
-            case DocumentNavigationRequest.Reload reload:
-                return LoadAsync(_history.Fork(), DocumentContent.Fetched.Instance, reload.UserActivation, ct);
-            case DocumentNavigationRequest.Traverse traverse:
-                var target = _history.Fork();
-                target.Go(traverse.Delta);
-                return LoadAsync(target, DocumentContent.Fetched.Instance, traverse.UserActivation, ct);
-            case DocumentNavigationRequest.JavaScriptResult result:
-                // HTML "evaluate a javascript: URL": the result replaces the entry, which keeps its request.
-                var replaced = _history.Fork();
-                replaced.Replace(replaced.Reload(), replaced.CurrentEntry.Request);
-                return LoadAsync(replaced, new DocumentContent.JavaScriptResult(result.Html, result.Creator), userActivation: false, ct);
-            default:
-                throw new InvalidOperationException($"Unknown navigation request {request}.");
-        }
-    }
-
-    private string? RefusedNavigation(DocumentNavigationRequest request)
-    {
-        if (RefusePageNavigations)
-        {
-            return "The host refuses navigations that the page starts.";
-        }
-
-        return request switch
-        {
-            DocumentNavigationRequest.Load load => RefusedUrl(load.Url),
-            DocumentNavigationRequest.Traverse traverse when _history.EntryAt(traverse.Delta) is null
-                => "No history entry in that direction.",
-            _ => null,
-        };
-    }
-
-    // A page may load only the document schemes the engine fetches, and only a file: page may load a file: URL.
-    // Like browsers, the session does not let a page put a data: URL in the top-level document, where it could
-    // pose as another site.
-    private string? RefusedUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
-        {
-            return $"The page navigated to '{url}', which is not an absolute URL.";
-        }
-
-        var fromFile = Uri.TryCreate(_history.Current, UriKind.Absolute, out var current) && current.IsFile;
-        return target.Scheme switch
-        {
-            "http" or "https" or "about" or "blob" => null,
-            "file" when fromFile => null,
-            _ => $"The page navigated to a {target.Scheme}: URL, which the session does not load from this page.",
-        };
+        return LoadAsync(plan.Value.Pending, plan.Value.Content, plan.Value.UserActivation, ct);
     }
 
     // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
@@ -369,13 +329,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     outgoing?.Scripting?.Dispose();
                     return pending;
                 },
-                NavigationRequested = request =>
-                {
-                    if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
-                    {
-                        _scriptNavigation = request;
-                    }
-                },
+                NavigationRequested = NavigationRequestsOf(document),
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
@@ -399,6 +353,7 @@ public sealed partial class PageSession : IAsyncDisposable
             loaded = ((DocumentLoad.Page)result.Value).Laid;
             ct.ThrowIfCancellationRequested();
             var old = _page;
+            ForgetShownDocument();
             _page = loaded;
             loaded = null;
             _history = pending;
@@ -406,10 +361,18 @@ public sealed partial class PageSession : IAsyncDisposable
             outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
-            ResetPointer();
-            _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
+            StartScriptlessNavigation();
+            _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
             AdoptScriptLayout();
             old?.Dispose();
+            // The load's layout samples no focus styles. A page that focuses an element while it loads,
+            // such as a form with autofocus, lays out with them now, so its first frame shows them and
+            // its first key lays out only the focused control's text.
+            if (_page.Document.FocusedElement is not null)
+            {
+                Relayout();
+            }
+
             _lastNavigation = new NavigationResult.Displayed();
             return Result<PageState, RenderError>.Ok(State());
         }
@@ -439,10 +402,47 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
+    // HTML "destroy a document": nothing the session keeps between calls may refer to the outgoing document, its
+    // nodes or its layout, or the session would keep them for as long as it lives. Every navigation that replaces
+    // the document comes through here.
+    private void ForgetShownDocument()
+    {
+        if (_page is { } shown)
+        {
+            HtmlSelectPicker.Close(shown.Document);
+        }
+
+        _animationTree = false;
+        _displayList.Clear();
+        _hitIndex.Clear();
+        _retainedFrame = null;
+        _animatedInk.Clear();
+        _nextAnimatedInk.Clear();
+        _renderedInputs = null;
+        _styledInputs = null;
+        _repaintControls.Clear();
+        _caretBlink = null;
+        _controlScroll = null;
+        _focusRendered = null;
+        _composition = null;
+        _title = null;
+        ResetPointer();
+    }
+
+    // The new document's window keeps this for its life, so it captures only the document's token, never the
+    // load and its outgoing page.
+    private Action<DocumentNavigationRequest> NavigationRequestsOf(object document) => request =>
+    {
+        if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
+        {
+            _scriptNavigation = request;
+        }
+    };
+
     private PageState State()
     {
         var scroll = _page?.ScrollState.Root;
-        return new PageState(_history.Current, _page?.Document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent,
+        return new PageState(_history.Current, _page is { } page ? Title(page.Document) : null,
             _options.Viewport, scroll?.OffsetX ?? 0, scroll?.OffsetY ?? 0,
             _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward)
         {
@@ -451,7 +451,26 @@ public sealed partial class PageSession : IAsyncDisposable
         };
     }
 
+    // Every call returns a state, and a document without a title element would be walked whole each time.
+    private (Document Document, int MutationVersion, string? Title)? _title;
+
+    private string? Title(Document document)
+    {
+        if (_title is { } kept && ReferenceEquals(kept.Document, document) && kept.MutationVersion == document.MutationVersion)
+        {
+            return kept.Title;
+        }
+
+        var title = document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent;
+        _title = (document, document.MutationVersion, title);
+        return title;
+    }
+
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
+
+    // Every page a session loads stays live.
+    private static PageScripting Live(LaidOutPage page) =>
+        page.Scripting ?? throw new InvalidOperationException("A page session page has no live context.");
 
     private void RelayoutIfNeeded()
     {
@@ -462,13 +481,26 @@ public sealed partial class PageSession : IAsyncDisposable
             return;
         }
 
-        if (_styledInputs is { } previous && current.AnimationTimeMs is null
-            && current == (previous with { Hovered = current.Hovered })
-            && TryRepaintHover(page, previous.Hovered) && TryRepaintHover(page, current.Hovered))
+        // A frame of running animations lays out again only what they move.
+        if (_styledInputs is { AnimationTimeMs: not null } animating && current.AnimationTimeMs is not null
+            && current == (animating with { AnimationTimeMs = current.AnimationTimeMs }))
         {
+            LayoutAnimationFrame();
             _styledInputs = current;
             return;
         }
+
+        // A write to a text control's value changes only the control's inner text.
+        if (_styledInputs is { } laidOut && current == (laidOut with { DomVersion = current.DomVersion })
+            && page.Document.LayoutVersionOutsideControlValues == _layoutVersionOutsideControlValues
+            && _engine.TryRelayoutControlValues(page, page.Root))
+        {
+            _repaintControls.UnionWith(page.Document.ControlValueWrites);
+            page.Document.ClearControlValueWrites();
+            _styledInputs = current;
+            return;
+        }
+
         Relayout();
     }
 
@@ -484,21 +516,50 @@ public sealed partial class PageSession : IAsyncDisposable
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
-        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
+        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: false);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);
+        _animationTree = false;
+
+        // A relayout that keeps the box tree keeps the paint order recorded from it; the frame marks what changed.
+        if (!ReferenceEquals(root, old.Root))
+        {
+            _displayList.Clear();
+        }
+
         AdoptScriptLayout();
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
         _hoverStyleTarget = _page.Style.HoverStyleTarget(_page.Style.InteractionContext?.HoveredElement);
         _styledInputs = CurrentLayoutInputs(_page);
+        _layoutVersionOutsideControlValues = _page.Document.LayoutVersionOutsideControlValues;
+        _page.Document.ClearControlValueWrites();
+    }
+
+    // True while the page's tree is the retained tree of animation frames,
+    // whose boxes hold styles that the frame's animations overlay at paint.
+    private bool _animationTree;
+
+    private void LayoutAnimationFrame()
+    {
+        var old = RequirePage();
+        var page = _engine.LayoutAnimationFrame(old, _frameTimeMs);
+        _animationTree = true;
+        if (ReferenceEquals(page, old))
+        {
+            return;
+        }
+
+        _page = page;
+        AdoptScriptLayout();
+        old.Dispose();
     }
 
     private void AdoptScriptLayout()
     {
         var page = RequirePage();
-        _hoverPaintStyles.Clear();
+        page.Document.TrackControlValueWrites();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
         _engine.AdoptScriptLayout(page, () => _frameTimeMs);
@@ -507,16 +568,36 @@ public sealed partial class PageSession : IAsyncDisposable
     private IEnumerable<Element> Query(string selector)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(selector);
-        var list = SelectorParser.ParseSelectorList(selector);
-        if (list.Selectors.Count == 0)
+        SelectorList list;
+        try
         {
-            throw new ArgumentException("Invalid selector.", nameof(selector));
+            list = SelectorParser.ParseSelectorList(selector);
         }
+        catch (FormatException ex)
+        {
+            throw new ArgumentException($"Invalid selector: {ex.Message}", nameof(selector), ex);
+        }
+
         return RequirePage().Document.DescendantElements().Where(el => SelectorMatcher.Matches(list, el));
     }
 
     private Element First(string selector)
         => Query(selector).FirstOrDefault() ?? throw new InvalidOperationException($"No element matches '{selector}'.");
+
+    /// <summary>The page as the next frame paints it, laid out again first if an input changed.</summary>
+    internal Task<LaidOutPage> LaidOutPageAsync(CancellationToken ct = default)
+        => ReadAsync(() =>
+        {
+            RelayoutIfNeeded();
+            return RequirePage();
+        }, ct);
+
+    /// <summary>The page as it is, without laying it out again.</summary>
+    internal Task<LaidOutPage> PageAsync(CancellationToken ct = default) => ReadAsync(RequirePage, ct);
+
+    /// <summary>The cascade work of the page's style engine so far.</summary>
+    internal Task<Starling.Css.Cascade.StyleWorkCounts> StyleWorkCountsAsync(CancellationToken ct = default)
+        => ReadAsync(() => RequirePage().Style.WorkCounts, ct);
 
     /// <summary>The page's frame windows at all depths, and the frames whose documents it paints.</summary>
     internal Task<(int Windows, int Painted)> CountFramesAsync(CancellationToken ct = default)
@@ -611,6 +692,7 @@ public sealed partial class PageSession : IAsyncDisposable
             }
             finally
             {
+                ForgetShownDocument();
                 _page = null;
                 _http.Dispose();
                 _diagnostics.Dispose();

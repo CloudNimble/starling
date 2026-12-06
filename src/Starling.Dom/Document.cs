@@ -56,7 +56,41 @@ public sealed class Document : Node
     /// Script geometry reads lay out again when it has moved.</summary>
     public int LayoutInvalidationVersion { get; private set; }
 
-    internal void BumpLayoutInvalidationVersion() => LayoutInvalidationVersion++;
+    internal void BumpLayoutInvalidationVersion()
+    {
+        LayoutInvalidationVersion++;
+        if (_controlValueWrite is null)
+        {
+            LayoutVersionOutsideControlValues++;
+        }
+        else
+        {
+            _controlValueWrites?.Add(_controlValueWrite);
+        }
+    }
+
+    /// <summary>Advances with <see cref="LayoutInvalidationVersion"/>, except for a write to a form
+    /// control's value. While it holds still, a layout is stale at most in the values of the controls
+    /// in <see cref="ControlValueWrites"/>.</summary>
+    public int LayoutVersionOutsideControlValues { get; private set; }
+
+    private Element? _controlValueWrite;
+    private HashSet<Element>? _controlValueWrites;
+
+    /// <summary>The form controls whose value changed since <see cref="ClearControlValueWrites"/>.
+    /// Empty until <see cref="TrackControlValueWrites"/> turns tracking on.</summary>
+    public IReadOnlyCollection<Element> ControlValueWrites => (IReadOnlyCollection<Element>?)_controlValueWrites ?? [];
+
+    /// <summary>Starts collecting <see cref="ControlValueWrites"/>, for a host that lays out a changed
+    /// value alone.</summary>
+    public void TrackControlValueWrites() => _controlValueWrites ??= new HashSet<Element>(ReferenceEqualityComparer.Instance);
+
+    public void ClearControlValueWrites() => _controlValueWrites?.Clear();
+
+    // Marks the layout invalidations of a write to control's value. Writes do not nest.
+    internal void BeginControlValueWrite(Element control) => _controlValueWrite = control;
+
+    internal void EndControlValueWrite() => _controlValueWrite = null;
 
     /// <summary>Advances on every mutation that can change a rendered frame. The same mutations
     /// advance <see cref="LayoutInvalidationVersion"/>.</summary>
@@ -93,6 +127,36 @@ public sealed class Document : Node
         BumpMutationVersion();
         BumpLayoutInvalidationVersion();
         RecordLayoutMutation(this, LayoutChangeKind.StyleSheetsChanged);
+    }
+
+    private readonly List<Element> _topLayer = [];
+
+    /// <summary>[CSS Position 4] The top layer: the modal dialogs and open popovers, which render above the rest
+    /// of the document, in the order they entered it.</summary>
+    public IReadOnlyList<Element> TopLayer => _topLayer;
+
+    /// <summary>Adds <paramref name="element"/> to the end of the top layer, moving it there if it is already in
+    /// it.</summary>
+    internal void AddToTopLayer(Element element)
+    {
+        _topLayer.Remove(element);
+        _topLayer.Add(element);
+        TopLayerChanged();
+    }
+
+    internal void RemoveFromTopLayer(Element element)
+    {
+        if (_topLayer.Remove(element))
+        {
+            TopLayerChanged();
+        }
+    }
+
+    private void TopLayerChanged()
+    {
+        BumpMutationVersion();
+        BumpLayoutInvalidationVersion();
+        RecordLayoutMutation(this, LayoutChangeKind.TopLayerChanged);
     }
 
     // ---- Per-frame layout-mutation batch (incremental layout) ----------------
@@ -175,7 +239,7 @@ public sealed class Document : Node
         var name = attribute.Name;
         NoteStyleChange(
             element,
-            attribute.Namespace is null && name != "id" ? new AttributeChange(element, name, oldValue) : null);
+            attribute.Namespace is null ? new AttributeChange(element, name, oldValue) : null);
     }
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
@@ -448,8 +512,35 @@ public sealed class Document : Node
             {
                 var old = field;
                 field = value;
-                old?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
-                value?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+                NoteFocusChange(old);
+                NoteFocusChange(value);
+                HtmlSelectPicker.FocusLeft(this, old);
+            }
+        }
+    }
+
+    // The hosts of the shadow trees around a focused element match :focus too.
+    private static void NoteFocusChange(Element? element)
+    {
+        for (var current = element; current is not null; current = (current.GetRootNode(default) as ShadowRoot)?.Host)
+        {
+            current.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+        }
+    }
+
+    /// <summary>HTML "target element": the element that matches <c>:target</c>, or null. The "scroll to the
+    /// fragment" steps set it from the document's URL.</summary>
+    public Element? TargetElement
+    {
+        get;
+        set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                var old = field;
+                field = value;
+                old?.NoteStatePseudoClassChange(ElementStatePseudoClass.Target);
+                value?.NoteStatePseudoClassChange(ElementStatePseudoClass.Target);
             }
         }
     }
@@ -535,6 +626,19 @@ public sealed class Document : Node
     /// <c>href</c>, <c>rel</c> or <c>disabled</c> changes.</summary>
     internal Action<Element, string>? ResourceAttributeChanged { get; set; }
 
+    /// <summary>The host's iframe and frame steps, or null when no host loads this document's frames.</summary>
+    internal HtmlIFrameElements.Steps? FrameSteps { get; set; }
+
+    /// <summary>HTML "prepare the script element" for a connected script whose <c>src</c> is set, or null when no
+    /// host runs this document's scripts.</summary>
+    internal Action<Element>? ScriptSrcSet { get; set; }
+
+    /// <summary>The host's refresh pragma for a refresh meta element that becomes connected, or null.</summary>
+    internal Action<Element>? MetaRefreshInserted { get; set; }
+
+    /// <summary>[HTML] The document's "will declaratively refresh" flag: a refresh has started, so no other does.</summary>
+    internal bool WillDeclarativelyRefresh { get; set; }
+
     // HTML §8.1.8.1 event handler content attributes (on*) set while no script
     // realm handles them. The realm takes them once it attaches, so the parser
     // records an attribute and does no other work for it.
@@ -587,10 +691,12 @@ public sealed class Document : Node
     /// MutationRecords.</summary>
     internal Action<Node, Func<string>>? CharacterDataMutated { get; set; }
 
-    /// <summary>HTML iframe "removing steps": called once for each <c>iframe</c>
+    /// <summary>HTML iframe "removing steps": raised once for each <c>iframe</c>
     /// or <c>frame</c> element that leaves this document's tree, after it is
-    /// disconnected. Null when no frame of this document has a browsing context.</summary>
-    public Action<Element>? FrameElementRemoved { get; set; }
+    /// disconnected.</summary>
+    public event Action<Element>? FrameElementRemoved;
+
+    internal Action<Element>? FrameElementRemovedHandlers => FrameElementRemoved;
 
     /// <summary>The custom element registry and reaction queues of this
     /// document's realm. Null for a document without a browsing context.</summary>
@@ -661,10 +767,10 @@ public sealed class Document : Node
             BumpLayoutInvalidationVersion();
             if (enable)
             {
-                // The document element's focusable area is the viewport, which leaves no
-                // element focused.
+                // The focusing steps for the document element: its focusable area is the viewport,
+                // so the focused element gets blur and focusout.
                 Selection.Collapse(this, 0);
-                FocusedElement = null;
+                HtmlFocus.FocusViewport(this, EventDispatch.Direct);
             }
         }
     }
@@ -1107,19 +1213,58 @@ public sealed class Document : Node
         }
     }
 
+    // One live collection per argument while a caller holds it, as browsers return the same object for
+    // the same argument, so repeated calls between mutations reuse one walk. The references are weak
+    // because a collection's last walk holds the elements it found, even after they leave the document.
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _tagCollections;
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _classCollections;
+    private Dictionary<string, WeakReference<LiveElementCollection>>? _nameCollections;
+
+    private static LiveElementCollection Collection(ref Dictionary<string, WeakReference<LiveElementCollection>>? cache, string key,
+        Func<LiveElementCollection> create)
+    {
+        cache ??= new(StringComparer.Ordinal);
+        if (cache.TryGetValue(key, out var held) && held.TryGetTarget(out var collection))
+        {
+            return collection;
+        }
+
+        foreach (var (name, reference) in cache)
+        {
+            if (!reference.TryGetTarget(out _))
+            {
+                cache.Remove(name);
+            }
+        }
+
+        collection = create();
+        cache[key] = new WeakReference<LiveElementCollection>(collection);
+        return collection;
+    }
+
     public IReadOnlyList<Element> GetElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return new LiveElementCollection(this, element =>
-            name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return Collection(ref _tagCollections, name, () => new LiveElementCollection(this, element =>
+            name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase)));
     }
 
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new LiveElementCollection(this, element =>
-            classes.Length > 0 && classes.All(element.ClassList.Contains));
+        return Collection(ref _classCollections, names, () =>
+        {
+            var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return new LiveElementCollection(this, element => classes.Length > 0 && classes.All(element.ClassList.Contains));
+        });
+    }
+
+    /// <summary>HTML §3.1.5 <c>getElementsByName</c>: the elements whose <c>name</c> attribute is
+    /// <paramref name="name"/>, live.</summary>
+    internal IReadOnlyList<Element> ElementsNamed(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return Collection(ref _nameCollections, name, () => new LiveElementCollection(this, element => element.GetAttribute("name") == name));
     }
 
     public IReadOnlyList<Element> GetElementsByTagNameNS(string? @namespace, string localName)

@@ -115,21 +115,16 @@ public sealed class PseudoElement4Tests
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-pseudo-4/#pseudo-element-syntax"/>
-    /// <para>§2: <c>:selection</c> (single colon) is NOT a legacy pseudo-element;
-    /// it must parse as a pseudo-class, not a pseudo-element.</para>
+    /// <para>§2: <c>:selection</c> (single colon) is not a legacy pseudo-element,
+    /// so it reads as a pseudo-class that does not exist and the selector is invalid.</para>
     /// </summary>
     [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#pseudo-element-syntax", section: "2")]
     [SpecFact]
-    public void Single_colon_selection_is_pseudo_class_not_pseudo_element()
+    public void Single_colon_selection_is_an_unknown_pseudo_class()
     {
-        // :selection is not in the CSS2 legacy list; it is NOT treated as a pseudo-element.
-        var selector = SelectorParser.ParseSelectorList("p:selection").Selectors.Single();
-        // TargetPseudoElement should be null (selector has no pseudo-element target).
-        selector.TargetPseudoElement.Should().BeNull();
-        // The compound should contain a PseudoClassSelector named "selection".
-        selector.RightmostCompound.SimpleSelectors
-            .OfType<PseudoClassSelector>()
-            .Should().ContainSingle(pc => pc.Name == "selection");
+        var parse = () => SelectorParser.ParseSelectorList("p:selection");
+        parse.Should().Throw<FormatException>();
+        SelectorParser.ParseSelectorList("p::selection").Selectors.Single().TargetPseudoElement.Should().Be(PseudoElement.Selection);
     }
 
     // -------------------------------------------------------------------------
@@ -301,19 +296,20 @@ public sealed class PseudoElement4Tests
     // -------------------------------------------------------------------------
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-pseudo-4/#pseudo-element-syntax"/>
-    /// <para>§2: the spec requires parsers to tolerate unknown pseudo-elements
-    /// (treat as invalid but do not crash). The implementation maps them to
-    /// <see cref="PseudoElement.Unknown"/>.</para>
+    /// <para>§2: an unknown pseudo-element makes the selector invalid. The
+    /// Compatibility Standard §4 keeps an unknown <c>::-webkit-</c> one valid,
+    /// as <see cref="PseudoElement.Unknown"/>, which matches nothing.</para>
     /// </summary>
     [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#pseudo-element-syntax", section: "2")]
+    [Spec("compat", "https://compat.spec.whatwg.org/#css-simple-pseudo-element-selectors", section: "4")]
     [SpecFact]
-    public void Unknown_pseudo_element_maps_to_Unknown_kind()
+    public void Unknown_pseudo_element_is_invalid_unless_webkit_prefixed()
     {
-        var selector = SelectorParser.ParseSelectorList("p::vendor-extension").Selectors.Single();
+        var parse = () => SelectorParser.ParseSelectorList("p::vendor-extension");
+        parse.Should().Throw<FormatException>();
+        var selector = SelectorParser.ParseSelectorList("p::-webkit-vendor-extension").Selectors.Single();
         selector.TargetPseudoElement.Should().Be(PseudoElement.Unknown);
-        var pe = selector.RightmostCompound.SimpleSelectors
-            .OfType<PseudoElementSelector>().Single();
-        pe.Name.Should().Be("vendor-extension");
+        selector.RightmostCompound.SimpleSelectors.OfType<PseudoElementSelector>().Single().Name.Should().Be("-webkit-vendor-extension");
     }
 
     // -------------------------------------------------------------------------

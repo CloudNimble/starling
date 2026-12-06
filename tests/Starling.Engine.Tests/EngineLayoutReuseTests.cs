@@ -1,3 +1,4 @@
+using Starling.Common;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
@@ -233,7 +234,12 @@ public sealed class EngineLayoutReuseTests
             using var probe = new RenderProbe();
             var engine = new StarlingEngine(loggerFactory: NullLoggerFactory.Instance);
             var url = new Uri(tempHtml).AbsoluteUri;
-            var result = await engine.RenderAsync(url, DefaultOptions, tempPng, CancellationToken.None);
+            Result<RenderOutcome, RenderError> result;
+            using (probe.StartRender())
+            {
+                result = await engine.RenderAsync(url, DefaultOptions, tempPng, CancellationToken.None);
+            }
+
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             return (result.Value, probe.Snapshot());
         }
@@ -258,11 +264,16 @@ public sealed class EngineLayoutReuseTests
 
     /// <summary>
     /// Captures <c>paint.layout</c> spans via <see cref="ActivityListener"/> and
-    /// named counters via <see cref="MeterListener"/> for the duration of one render.
+    /// named counters via <see cref="MeterListener"/> for one render. The
+    /// listeners see every render in the process, so only spans and
+    /// measurements inside the trace that <see cref="StartRender"/> opens count.
     /// Concurrent because the paint backend may bump counters from canvas worker threads.
     /// </summary>
     private sealed class RenderProbe : IDisposable
     {
+        private const string ProbeSourceName = "Starling.Engine.Tests.RenderProbe";
+        private static readonly ActivitySource ProbeSource = new(ProbeSourceName);
+        private ActivityTraceId _trace;
         private int _layoutSpanCount;
         private readonly ConcurrentDictionary<string, double> _counters = new();
         private readonly ActivityListener _al;
@@ -272,11 +283,11 @@ public sealed class EngineLayoutReuseTests
         {
             _al = new ActivityListener
             {
-                ShouldListenTo = src => src.Name == StarlingTelemetry.SourceName,
+                ShouldListenTo = src => src.Name is StarlingTelemetry.SourceName or ProbeSourceName,
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
                 ActivityStarted = a =>
                 {
-                    if (a.OperationName == "paint.layout")
+                    if (a.OperationName == "paint.layout" && a.TraceId == _trace)
                     {
                         Interlocked.Increment(ref _layoutSpanCount);
                     }
@@ -292,11 +303,27 @@ public sealed class EngineLayoutReuseTests
                     lst.EnableMeasurementEvents(inst);
                 }
             };
-            _ml.SetMeasurementEventCallback<double>((inst, m, _, _) =>
-                _counters.AddOrUpdate(inst.Name, m, (_, prev) => prev + m));
-            _ml.SetMeasurementEventCallback<long>((inst, m, _, _) =>
-                _counters.AddOrUpdate(inst.Name, m, (_, prev) => prev + m));
+            _ml.SetMeasurementEventCallback<double>((inst, m, _, _) => Add(inst.Name, m));
+            _ml.SetMeasurementEventCallback<long>((inst, m, _, _) => Add(inst.Name, m));
             _ml.Start();
+        }
+
+        /// <summary>Opens the trace whose spans and measurements this probe counts.</summary>
+        public Activity StartRender()
+        {
+            var root = ProbeSource.StartActivity("render")!;
+            _trace = root.TraceId;
+            return root;
+        }
+
+        // A measurement carries no trace of its own; the span current on the
+        // thread that records it places it in a render.
+        private void Add(string name, double value)
+        {
+            if (Activity.Current?.TraceId == _trace)
+            {
+                _counters.AddOrUpdate(name, value, (_, prev) => prev + value);
+            }
         }
 
         /// <summary>Number of <c>paint.layout</c> spans seen — i.e. how many

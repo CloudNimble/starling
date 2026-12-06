@@ -8,6 +8,7 @@ using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using StyleEngine = Starling.Css.Cascade.StyleEngine;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
@@ -306,7 +307,7 @@ public sealed class FilterPaintTests
     private static PaintList Build(string html)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 400));
         return new DisplayListBuilder().Build(root);
@@ -436,7 +437,7 @@ public sealed class FilterPaintTests
             + $"<div style='position:absolute;left:50px;top:10px;width:100px;height:80px;backdrop-filter:blur(6px);{headerStyle}'></div>"
             + extra
             + "</div></body>";
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(HtmlParser.Parse(html), new LayoutSize(200, 100));
         return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), scale);
     }
@@ -506,7 +507,7 @@ public sealed class FilterPaintTests
             + "<div style='position:relative;height:100px;opacity:0.99'>"
             + "<div style='position:absolute;left:50px;top:10px;width:100px;height:80px;backdrop-filter:blur(6px)'></div>"
             + "</div></body>";
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(HtmlParser.Parse(html), new LayoutSize(200, 100));
         using var bmp = new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), 1f);
 

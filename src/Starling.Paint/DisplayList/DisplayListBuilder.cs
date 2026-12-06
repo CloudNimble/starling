@@ -180,8 +180,10 @@ public sealed partial class DisplayListBuilder
         }
         if (viewport is { } vp)
         {
-            _viewportX = vp.X;
-            _viewportY = vp.Y;
+            // A region repaint culls to less than the viewport, and fixed boxes still anchor to the viewport.
+            var origin = canvasRect ?? vp;
+            _viewportX = origin.X;
+            _viewportY = origin.Y;
             _hasViewport = true;
         }
         else
@@ -310,6 +312,14 @@ public sealed partial class DisplayListBuilder
         // coordinates. A matrix that stays affine on the box's plane is a
         // vector transform bracket; a perspective map needs a warped layer.
         var transformInputs = _transformInputs;
+        var patches = _patches is { } recorder && recorder.Records(box) ? recorder : null;
+        if (patches is not null && (_threeD is not null || BoxTransform.IsBackFaceHidden(box, transformInputs)
+            || BoxTransform.EstablishesThreeDContext(box, transformInputs)))
+        {
+            patches.Refuse();
+            patches = null;
+        }
+
         if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
             return false;
@@ -356,8 +366,11 @@ public sealed partial class DisplayListBuilder
         // descendants as one group, after `filter`, so it rides the same
         // bracket as a trailing opacity() function.
         var opacity = EffectiveOpacity(box, styleOverride);
+        var stackingContext = patches is not null
+            && StackingOrder.IsStackingContext(box, EffectiveStyle(box, styleOverride) ?? box.Style!, zIndex: null);
         if (opacity <= 0)
         {
+            patches?.Record(new InvisibleSlot(box, frameX, frameY, stackingContext));
             return false;
         }
 
@@ -379,6 +392,7 @@ public sealed partial class DisplayListBuilder
 
         if (planeMatrix is { } planeMap)
         {
+            patches?.Refuse();
             // Culling maps bounds to the page through a 2D matrix, which a
             // perspective map does not have, so the plane's subtree paints in
             // its own untransformed coordinates without a viewport cull. The
@@ -431,6 +445,10 @@ public sealed partial class DisplayListBuilder
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
 
+            // A patched frame moves the subtree without building it again, so
+            // nothing in it is culled against this frame's matrix.
+            var subtreeCull = patches is null ? cull : null;
+
             // A transform or filter is a containing block for every
             // positioned descendant, so none escapes the clips around it. An
             // opacity or blend group is not: its clips move inside the group,
@@ -438,7 +456,7 @@ public sealed partial class DisplayListBuilder
             if (transformed || clips is null || HasNonOpacityFilter(filterFns))
             {
                 open = SwitchClips(list, open, clips);
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: null, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: null, styleOverride, images);
             }
             else
             {
@@ -446,7 +464,7 @@ public sealed partial class DisplayListBuilder
                 open = SwitchClips(list, open, outside);
                 SwitchClips(scratch, outside, inside);
                 var opened = scratch.Items.Count;
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: inside, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: inside, styleOverride, images);
                 if (scratch.Items.Count == opened)
                 {
                     scratch.TruncateTo(0);
@@ -460,11 +478,18 @@ public sealed partial class DisplayListBuilder
             var group = blendMode != BlendMode.Normal
                 || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
             _unisolatedBlendGroups = blendsBefore;
-            if (scratch.Items.Count > 0)
+            if (scratch.Items.Count == 0)
             {
-                if (transformed)
+                patches?.Record(new EmptySlot(box, frameX, frameY, stackingContext));
+            }
+            else
+            {
+                var pushTransform = transformed ? new PushTransform(transformMatrix!.Value) : null;
+                var pushFilter = filterFns is not null ? new PushFilter(borderBox, filterFns) : null;
+                patches?.Record(new BracketSlot(box, frameX, frameY, stackingContext, pushTransform, pushFilter, HasNonOpacityFilter(filterFns)));
+                if (pushTransform is not null)
                 {
-                    list.Add(new PushTransform(transformMatrix!.Value));
+                    list.Add(pushTransform);
                 }
 
                 if (group)
@@ -472,9 +497,9 @@ public sealed partial class DisplayListBuilder
                     list.Add(new PushBlendGroup(borderBox, blendMode));
                 }
 
-                if (filterFns is not null)
+                if (pushFilter is not null)
                 {
-                    list.Add(new PushFilter(borderBox, filterFns));
+                    list.Add(pushFilter);
                 }
 
                 foreach (var item in scratch.Items)
@@ -506,6 +531,7 @@ public sealed partial class DisplayListBuilder
             return scratch.Items.Count > 0;
         }
 
+        patches?.Record(new PlainSlot(box, frameX, frameY, stackingContext));
         var mark = list.Items.Count;
         var openBefore = open;
         open = SwitchClips(list, open, clips);
@@ -741,6 +767,18 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private void PaintStackingContextChildren(Box box, DisplayList list, PaintState content, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
+        var retained = RetainedFor(content);
+        if (retained is not null && !_recording)
+        {
+            if (retained.TryGet(box, content, openClips, out var kept))
+            {
+                ReplayStackingContextChildren(kept, list, openClips, styleOverride, images);
+                return;
+            }
+
+            retained = null;
+        }
+
         var steps = new List<PaintStep<PaintState>>();
         StackingOrder.Collect(
             box,
@@ -749,14 +787,17 @@ public sealed partial class DisplayListBuilder
             (b, state) => EnterChildren(b, state, styleOverride),
             steps);
 
+        var records = retained is null ? null : new RetainedPaintOrder.Step[steps.Count];
         var open = openClips;
-        foreach (var step in steps)
+        for (var index = 0; index < steps.Count; index++)
         {
+            var step = steps[index];
             _abort.ThrowIfCancellationRequested();
             var mark = list.Items.Count;
             var openBefore = open;
             var state = Escape(step.Box, step.State);
-            if (openClips is not null && !IsWithin(state.Clips, openClips))
+            var escapes = openClips is not null && !IsWithin(state.Clips, openClips);
+            if (escapes)
             {
                 _escapedOpenClips = true;
             }
@@ -764,13 +805,28 @@ public sealed partial class DisplayListBuilder
             bool painted;
             if (step.Kind is PaintStepKind.StackingContext)
             {
+                if (records is not null)
+                {
+                    records[index] = new RetainedPaintOrder.Step(step.Kind, step.Box, state, escapes);
+                }
+
                 painted = Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, ref open, styleOverride, images);
             }
             else
             {
                 open = SwitchClips(list, open, state.Clips);
                 var start = list.Items.Count;
-                PaintOwnContent(step.Box, list, state, styleOverride, images);
+                if (records is not null)
+                {
+                    var record = new RetainedPaintOrder.Step(step.Kind, step.Box, state, escapes);
+                    records[index] = record;
+                    PaintRecordedOwnContent(record, list, state, styleOverride, images);
+                }
+                else
+                {
+                    PaintOwnContent(step.Box, list, state, styleOverride, images);
+                }
+
                 painted = list.Items.Count > start;
             }
 
@@ -783,6 +839,10 @@ public sealed partial class DisplayListBuilder
         }
 
         SwitchClips(list, open, openClips);
+        if (records is not null)
+        {
+            retained!.Record(box, new RetainedPaintOrder.Context(content, openClips, records));
+        }
     }
 
     /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
@@ -883,14 +943,15 @@ public sealed partial class DisplayListBuilder
             return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), state.Current);
+        var (shape, shapeRadii) = OverflowClipShape.Of(box, style, frameX, frameY);
+        var clipRect = TransformedAabb(shape, state.Current);
         var cull = state.Cull is { } c ? IntersectRect(c, clipRect) : clipRect;
         Rect? clipBounds = null;
         var clipRadii = CornerRadii.None;
-        if (box.Frame.Width > 0 && box.Frame.Height > 0)
+        if (shape.Width > 0 && shape.Height > 0)
         {
-            clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-            clipRadii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
+            clipBounds = shape;
+            clipRadii = shapeRadii;
         }
 
         (double X, double Y) scroll = default;
@@ -967,14 +1028,14 @@ public sealed partial class DisplayListBuilder
 
     /// <summary>Where a box's content paints: the origin of its content box, the
     /// active transform and cull rect, and the clips of non-context ancestors.</summary>
-    private readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
+    internal readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
 
     /// <summary>The overflow clip and scroll offset of <see cref="Box"/>, which
     /// its descendants paint inside unless they escape it. <see cref="Parent"/>
     /// is the chain that applies to <see cref="Box"/>, and <see cref="CullBefore"/>
     /// the cull rect before this clip tightened it. A frame without a box only
     /// translates, at the boundary of an <see cref="Isolate"/> split.</summary>
-    private sealed class ClipFrame(Box? box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
+    internal sealed class ClipFrame(Box? box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
     {
         public Box? Box { get; } = box;
 
@@ -1003,9 +1064,16 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private static void Emit(DisplayList list, DisplayItem item, Rect bounds, Matrix2D current, Rect? cull)
     {
-        if (cull is { } c && !Intersects(TransformedAabb(bounds, current), c))
+        if (cull is { } c)
         {
-            return;
+            var aabb = TransformedAabb(bounds, current);
+            list.Ink?.Include(aabb);
+            if (!Intersects(aabb, c))
+            {
+                return;
+            }
+
+            list.Ink?.CountEmitted();
         }
 
         list.Add(item);
@@ -1190,16 +1258,17 @@ public sealed partial class DisplayListBuilder
 
         // CSS Masking 1 §7 — clip-path clips the ENTIRE element rendering
         // (background + border + content + descendants), unlike overflow which
-        // clips only descendants. Detect a non-none, non-url clip-path here and,
-        // when present, wrap all interior paint in PushClipPath/PopClipPath.
+        // clips only descendants. When it resolves to a region, wrap all
+        // interior paint in PushClipPath/PopClipPath.
         // box-shadows are NOT clipped by clip-path (they are outside the element).
         // CSS Masking 1 §5: clip-path clips the box and its descendants
         // whatever the box's own visibility.
-        CssClipPath? clipPathValue = null;
+        ClipShape? clipPathValue = null;
         if ((paintsBox || (!selfVisible && box.Kind is BoxKind.BlockContainer))
             && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
         {
-            clipPathValue = TryResolveClipPath(clipCheckStyle);
+            clipPathValue = ClipShape.FromStyle(
+                clipCheckStyle, box.Element, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding);
         }
 
         // When there is a mask, innerList is a scratch list that collects all
@@ -1284,9 +1353,6 @@ public sealed partial class DisplayListBuilder
         // The bracket that lands in the list sits between the split chains.
         void FlushBrackets()
         {
-            var refBox = clipPathValue is null
-                ? default
-                : ClipShape.ReferenceBox(clipPathValue.GeometryBox, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding);
             if (inside is not null)
             {
                 SwitchClips(activeList, inside, outside);
@@ -1295,12 +1361,12 @@ public sealed partial class DisplayListBuilder
             if (maskGeometry is null)
             {
                 SwitchClips(list, openClips, outside ?? openClips);
-                FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+                FlushClipPathBracket(innerList, activeList, clipPathValue);
                 SwitchClips(list, outside ?? openClips, openClips);
                 return;
             }
 
-            FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+            FlushClipPathBracket(innerList, activeList, clipPathValue);
             SwitchClips(list, openClips, outside ?? openClips);
             FlushMaskBracket(list, innerList, maskGeometry);
             SwitchClips(list, outside ?? openClips, openClips);
@@ -1308,32 +1374,6 @@ public sealed partial class DisplayListBuilder
     }
 
     // ---- CSS Masking 1 §7 — clip-path helpers --------------------------------
-
-    /// <summary>
-    /// Returns the <see cref="CssClipPath"/> for the box when it is a non-none,
-    /// non-url basic shape (or geometry-box-only) value. Returns null when
-    /// clip-path is none, unset, or a url() reference (which is deferred).
-    /// </summary>
-    private static CssClipPath? TryResolveClipPath(ComputedStyle style)
-    {
-        var v = style.Get(PropertyId.ClipPath);
-        if (v is not CssClipPath clip)
-        {
-            return null;
-        }
-
-        if (clip.IsNone)
-        {
-            return null;
-        }
-
-        if (clip.IsUrl)
-        {
-            return null; // url(#id) requires SVG DOM resolution — deferred
-        }
-
-        return clip;
-    }
 
     /// <summary>
     /// When <paramref name="clipPath"/> is non-null, wraps the items accumulated
@@ -1345,8 +1385,7 @@ public sealed partial class DisplayListBuilder
     private static void FlushClipPathBracket(
         DisplayList target,
         DisplayList activeList,
-        CssClipPath? clipPath,
-        Rect referenceBox)
+        ClipShape? clipPath)
     {
         if (clipPath is null || ReferenceEquals(target, activeList))
         {
@@ -1358,7 +1397,7 @@ public sealed partial class DisplayListBuilder
             return; // nothing to clip
         }
 
-        target.Add(new PushClipPath(referenceBox, clipPath));
+        target.Add(new PushClipPath(clipPath));
         foreach (var item in activeList.Items)
         {
             target.Add(item);
@@ -2310,6 +2349,11 @@ public sealed partial class DisplayListBuilder
 
         if (name == "select")
         {
+            if (HtmlFormControls.IsListBox(element))
+            {
+                return;
+            }
+
             // Chevron-down, right-aligned in the border box and vertically
             // centred: inset 5px from the right border edge, ~8px wide. Skip
             // degenerate boxes where the chevron would not fit.
@@ -2515,12 +2559,33 @@ public sealed partial class DisplayListBuilder
             }
         }
 
+        // Everything a fragment draws lies within its line box and glyph box grown by one font size
+        // and its shadows, so a fragment whose grown box misses the cull rect draws nothing. Skipping it
+        // here keeps a frame of a long text run from building items for every line.
+        var reach = fontSize;
+        foreach (var layer in shadow.Layers)
+        {
+            reach = Math.Max(reach, fontSize + Math.Max(Math.Abs(layer.OffsetX), Math.Abs(layer.OffsetY)) + Math.Max(0, layer.Blur));
+        }
+
         for (var index = 0; index < text.Fragments.Count; index++)
         {
             var frag = text.Fragments[index];
             if (frag.Text.Length == 0)
             {
                 continue;
+            }
+
+            if (cull is { } visible)
+            {
+                var top = Math.Min(frag.Y, frag.Y + frag.Baseline - fontSize);
+                var bottom = Math.Max(frag.Y + frag.Height, frag.Y + frag.Baseline + (fontSize * 0.3));
+                var reachBox = TransformedAabb(new Rect(x + frag.X - reach, y + top - reach, frag.Width + (2 * reach), bottom - top + (2 * reach)), current);
+                list.Ink?.Include(reachBox);
+                if (!Intersects(reachBox, visible))
+                {
+                    continue;
+                }
             }
 
             var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);
@@ -2783,49 +2848,7 @@ public sealed partial class DisplayListBuilder
                 && style.Get(PropertyId.Display) is CssKeyword { Name: not "inline" });
 
     private static TextDecorationLines ResolveDecorationLines(ComputedStyle? style)
-    {
-        if (style is null)
-        {
-            return TextDecorationLines.None;
-        }
-        // The `text-decoration` shorthand expands to text-decoration-line; keep
-        // the legacy `text-decoration` carrier as a fallback for authors that
-        // set the longhand-less shorthand value directly.
-        var lines = LinesFromValue(style.Get(PropertyId.TextDecorationLine));
-        if (lines == TextDecorationLines.None)
-        {
-            lines = LinesFromValue(style.Get(PropertyId.TextDecoration));
-        }
-
-        return lines;
-    }
-
-    private static TextDecorationLines LinesFromValue(CssValue? value)
-    {
-        var result = TextDecorationLines.None;
-        switch (value)
-        {
-            case CssKeyword k:
-                result |= LineFromKeyword(k.Name);
-                break;
-            case CssValueList list:
-                foreach (var item in list.Values.OfType<CssKeyword>())
-                {
-                    result |= LineFromKeyword(item.Name);
-                }
-
-                break;
-        }
-        return result;
-    }
-
-    private static TextDecorationLines LineFromKeyword(string name) => name.ToLowerInvariant() switch
-    {
-        "underline" => TextDecorationLines.Underline,
-        "overline" => TextDecorationLines.Overline,
-        "line-through" => TextDecorationLines.LineThrough,
-        _ => TextDecorationLines.None,
-    };
+        => style is null ? TextDecorationLines.None : (TextDecorationLines)style.DecorationLines;
 
     private static TextDecorationStyleKind ResolveDecorationStyle(ComputedStyle? style)
         => (style?.Get(PropertyId.TextDecorationStyle) as CssKeyword)?.Name.ToLowerInvariant() switch
@@ -2899,6 +2922,18 @@ public sealed partial class DisplayListBuilder
         }
 
         return ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color));
+    }
+
+    /// <summary>
+    /// How far, in CSS px of the element's own space, the <c>filter</c> of <paramref name="style"/>
+    /// paints past the content it filters: blur tails and drop shadows. 0 for no filter.
+    /// </summary>
+    public static double FilterReach(ComputedStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        return ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color)) is { } filters
+            ? FilterFunction.HaloPadding(filters)
+            : 0;
     }
 
     private static double EffectiveOpacity(Box box, Func<Box, ComputedStyle?>? styleOverride)

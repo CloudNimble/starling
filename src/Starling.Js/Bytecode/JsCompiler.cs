@@ -876,14 +876,14 @@ public sealed partial class JsCompiler
                 {
                     new(Parse.JsParser.EvalLexicallyDeclaredNames(p), StringComparer.Ordinal),
                 };
-                foreach (var s in p.Body)
+                foreach (var s in NodeLists.Each(p.Body))
                 {
                     CollectAnnexBFnNames(s, abNames, topLevel: true, abPath, _annexBBlocked);
                 }
 
                 RemoveCallerBlockScopedNames(abNames);
                 _annexBCandidates = new HashSet<string>(abNames, StringComparer.Ordinal);
-                foreach (var vn in abNames)
+                foreach (var vn in NodeLists.Each(abNames))
                 {
                     _b.EmitU16(Opcode.DeclareEvalVar, _b.AddConstant(vn));
                 }
@@ -937,7 +937,7 @@ public sealed partial class JsCompiler
         // for function declarations).
         HoistFunctionDeclarations(p.Body);
 
-        foreach (var s in p.Body)
+        foreach (var s in NodeLists.Each(p.Body))
         {
             if (s is FunctionDeclaration)
             {
@@ -969,13 +969,13 @@ public sealed partial class JsCompiler
         var constNames = new List<string>();
         if (!_directEvalLocalLexicals)
         {
-            foreach (var s in p.Body)
+            foreach (var s in NodeLists.Each(p.Body))
             {
                 switch (s)
                 {
                     case VariableDeclaration vd when vd.Kind is "let" or "const":
                         var into = vd.Kind == "const" ? constNames : letNames;
-                        foreach (var d in vd.Declarations)
+                        foreach (var d in NodeLists.Each(vd.Declarations))
                         {
                             CollectBoundNames(d.Id, into);
                         }
@@ -989,7 +989,7 @@ public sealed partial class JsCompiler
         }
 
         var funcNames = new List<string>();
-        foreach (var s in p.Body)
+        foreach (var s in NodeLists.Each(p.Body))
         {
             var stmt = s;
             while (stmt is LabeledStatement lab)
@@ -1021,14 +1021,14 @@ public sealed partial class JsCompiler
             var blockFns = new List<string>();
             var abLexPath = new List<HashSet<string>> { new(letNames, StringComparer.Ordinal) };
             abLexPath[0].UnionWith(constNames);
-            foreach (var s in p.Body)
+            foreach (var s in NodeLists.Each(p.Body))
             {
                 CollectAnnexBFnNames(s, blockFns, topLevel: true, abLexPath, _annexBBlocked);
             }
 
             RemoveCallerBlockScopedNames(blockFns);
             _annexBCandidates = new HashSet<string>(blockFns, StringComparer.Ordinal);
-            foreach (var n in blockFns)
+            foreach (var n in NodeLists.Each(blockFns))
             {
                 if (!funcNames.Contains(n) && !varNames.Contains(n)
                     && !letNames.Contains(n) && !constNames.Contains(n)
@@ -1072,7 +1072,7 @@ public sealed partial class JsCompiler
                 into.Add(id.Name);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -1087,7 +1087,7 @@ public sealed partial class JsCompiler
 
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     CollectBoundNames(prop.Target, into);
                 }
@@ -1122,19 +1122,19 @@ public sealed partial class JsCompiler
 
         // §B.3.2.1 step ii — a name in parameterNames is never a candidate.
         var paramNames = new List<string>();
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             CollectBoundNames(p, paramNames);
         }
 
         var names = new List<string>();
         var lexPath = new List<HashSet<string>>();
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             CollectAnnexBFnNames(s, names, topLevel: true, lexPath, _annexBBlocked);
         }
 
-        foreach (var name in names)
+        foreach (var name in NodeLists.Each(names))
         {
             // A function-scope LEXICAL of the same name suppresses the copy
             // entirely; `arguments` is never a candidate.
@@ -1241,7 +1241,7 @@ public sealed partial class JsCompiler
                 {
                     // The whole case list shares ONE block scope.
                     var all = new List<Statement>();
-                    foreach (var c in sw.Cases)
+                    foreach (var c in NodeLists.Each(sw.Cases))
                     {
                         all.AddRange(c.Consequent);
                     }
@@ -1290,7 +1290,7 @@ public sealed partial class JsCompiler
             // nested scope: `{ function f(){} { function f(){} } }` — replacing
             // the inner one with `var f` is an early error, so it is no candidate.
             HashSet<string>? withFns = null;
-            foreach (var x in body)
+            foreach (var x in NodeLists.Each(body))
             {
                 if (Parse.JsParser.Unlabel(x) is FunctionDeclaration cfd)
                 {
@@ -1298,7 +1298,7 @@ public sealed partial class JsCompiler
                 }
             }
 
-            foreach (var x in body)
+            foreach (var x in NodeLists.Each(body))
             {
                 lexPath.Add(withFns is null || Parse.JsParser.Unlabel(x) is FunctionDeclaration ? lex : withFns);
                 CollectAnnexBFnNames(x, into, topLevel: false, lexPath, blocked);
@@ -1312,13 +1312,13 @@ public sealed partial class JsCompiler
         static HashSet<string> ContainerLexicals(IReadOnlyList<Statement> body)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var x in body)
+            foreach (var x in NodeLists.Each(body))
             {
                 switch (x)
                 {
                     case VariableDeclaration vd when vd.Kind is "let" or "const":
                         var names = new List<string>();
-                        foreach (var d in vd.Declarations)
+                        foreach (var d in NodeLists.Each(vd.Declarations))
                         {
                             CollectBoundNames(d.Id, names);
                         }
@@ -1342,7 +1342,7 @@ public sealed partial class JsCompiler
             }
 
             var names = new List<string>();
-            foreach (var d in vd.Declarations)
+            foreach (var d in NodeLists.Each(vd.Declarations))
             {
                 CollectBoundNames(d.Id, names);
             }
@@ -1371,7 +1371,7 @@ public sealed partial class JsCompiler
         // script top, declarations are late-bound globals so order is moot, but
         // registering uniformly is harmless.)
         var hoisted = new List<(FunctionDeclaration Fd, int? Slot)>();
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             // §B.3.1 — a sloppy labelled function declaration binds like an unlabelled one.
             if (Parse.JsParser.Unlabel(s) is not FunctionDeclaration fd)
@@ -1409,7 +1409,7 @@ public sealed partial class JsCompiler
         // PASS 2 — compile each body + construct the closure + store. All
         // sibling names are registered now, so cross-references (forward and
         // backward) resolve to the right slot/upvalue.
-        foreach (var (fd, slot) in hoisted)
+        foreach (var (fd, slot) in NodeLists.Each(hoisted))
         {
             // Push the function value (LoadFunction or upvalues + MakeClosure),
             // then store under the function's name (global at script top, else
@@ -1579,12 +1579,12 @@ public sealed partial class JsCompiler
     /// resulting function value on the top of the stack.</summary>
     private void EmitFunctionConstructor(
         string name, FunctionCode body, int arity, IReadOnlyList<UpvalueRef> upvalues,
-        Runtime.JsFunctionKind kind, string? sourceText, bool isMethod)
+        Runtime.JsFunctionKind kind, ReadOnlyMemory<char> sourceText, bool isMethod)
     {
         var fn = new Runtime.JsFunction(name, body, arity, Array.Empty<JsValue>())
         {
             Kind = kind,
-            SourceText = sourceText,
+            Source = sourceText,
             IsMethodDefinition = isMethod,
         };
         var fnIdx = _b.AddConstant(fn);
@@ -1606,7 +1606,7 @@ public sealed partial class JsCompiler
         // InitCellLocal / PromoteParamCell), so a plain LoadLocal pushes the
         // cell. Parent upvalues are dereferenced by the default LoadUpvalue, so
         // we need LoadUpvalueCell to push the cell intact.
-        foreach (var u in upvalues)
+        foreach (var u in NodeLists.Each(upvalues))
         {
             if (u.IsLocalCapture)
             {
@@ -1629,7 +1629,7 @@ public sealed partial class JsCompiler
     private static int CountSimpleParams(IReadOnlyList<Expression> ps)
     {
         var n = 0;
-        foreach (var p in ps)
+        foreach (var p in NodeLists.Each(ps))
         {
             if (p is SpreadElement)
             {
@@ -1709,31 +1709,32 @@ public sealed partial class JsCompiler
     /// slots; the body's own var declarations follow.</summary>
     private void EmitFunctionBody(FunctionDeclaration fd)
     {
+        var body = StatementsOf(fd.Body);
         // Reserve a local slot per simple-identifier parameter so the
         // callee sees args in slots 0..N-1.
         // wp:M3-81 — a function declaration is never an arrow, so its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         BindFunctionParameters(fd.Params, markInitializer: true, selfName: null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(fd.Params, fd.Body.Body);
+        SeparateBodyVarsFromParameters(fd.Params, body);
         // Captured `var` bindings must exist as locals before we compile any
         // nested function body that might resolve them as upvalues. Pre-allocate
         // slots for every captured var in this function's body, and emit
         // InitCellLocal so the slot already holds a Cell when an inner closure is
         // constructed.
-        PreallocateCapturedVarBindings(fd.Body.Body);
-        HoistVarDeclarations(fd.Body.Body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
         // Temporal Dead Zone — instantiate top-level let/const before we decide
         // whether to synthesize `arguments`, so a real lexical binding named
         // `arguments` wins over the implicit object.
-        HoistLexicalDeclarations(fd.Body.Body);
+        HoistLexicalDeclarations(body);
         // Function declarations inside a function body are hoisted to the top
         // of the function per §13.2.1 and §14.1.18. Register lexical names first
         // so hoisted function bodies capture same-scope class/let/const names.
-        HoistFunctionDeclarations(fd.Body.Body);
+        HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(fd.Body.Body, fd.Params);
+        HoistAnnexBBlockFunctions(body, fd.Params);
         // wp:M3-20 — synthesize the `arguments` object if the body reads it.
-        MaybeBindArguments(fd.Params, fd.Body.Body);
+        MaybeBindArguments(fd.Params, body);
         // §10.2.1.1 — box `this` if a nested arrow reads it.
         MaybeBindLexicalThis();
         // §10.2.1.3 — for generator/async/async-generator bodies the parameter-
@@ -1742,7 +1743,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(fd.Async, fd.Generator);
         _currentIsAsyncGenerator = fd.Async && fd.Generator;
         _tailCallsAllowed = !fd.Async && !fd.Generator;
-        foreach (var inner in fd.Body.Body)
+        foreach (var inner in NodeLists.Each(body))
         {
             EmitStatement(inner);
         }
@@ -1779,7 +1780,7 @@ public sealed partial class JsCompiler
     /// </remarks>
     private void PreallocateCapturedVarBindings(IReadOnlyList<Statement> body)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             PreallocateCapturedInStatement(s);
         }
@@ -1787,7 +1788,7 @@ public sealed partial class JsCompiler
 
     private void HoistVarDeclarations(IReadOnlyList<Statement> body)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             HoistVarDeclarationsInStatement(s);
         }
@@ -1806,7 +1807,7 @@ public sealed partial class JsCompiler
             case VariableDeclaration vd:
                 if (vd.Kind == "var")
                 {
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         HoistVarPattern(d.Id);
                     }
@@ -1814,7 +1815,7 @@ public sealed partial class JsCompiler
 
                 return;
             case BlockStatement b:
-                foreach (var inner in b.Body)
+                foreach (var inner in NodeLists.Each(b.Body))
                 {
                     HoistVarDeclarationsInStatement(inner);
                 }
@@ -1829,7 +1830,7 @@ public sealed partial class JsCompiler
             case ForStatement f:
                 if (f.Init is VariableDeclaration fvd && fvd.Kind == "var")
                 {
-                    foreach (var d in fvd.Declarations)
+                    foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
                         HoistVarPattern(d.Id);
                     }
@@ -1840,7 +1841,7 @@ public sealed partial class JsCompiler
             case ForInStatement fi:
                 if (fi.Left is VariableDeclaration fivd && fivd.Kind == "var")
                 {
-                    foreach (var d in fivd.Declarations)
+                    foreach (var d in NodeLists.Each(fivd.Declarations))
                     {
                         HoistVarPattern(d.Id);
                     }
@@ -1851,7 +1852,7 @@ public sealed partial class JsCompiler
             case ForOfStatement fo:
                 if (fo.Left is VariableDeclaration fovd && fovd.Kind == "var")
                 {
-                    foreach (var d in fovd.Declarations)
+                    foreach (var d in NodeLists.Each(fovd.Declarations))
                     {
                         HoistVarPattern(d.Id);
                     }
@@ -1860,9 +1861,9 @@ public sealed partial class JsCompiler
                 HoistVarDeclarationsInStatement(fo.Body);
                 return;
             case SwitchStatement sw:
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
-                    foreach (var inner in c.Consequent)
+                    foreach (var inner in NodeLists.Each(c.Consequent))
                     {
                         HoistVarDeclarationsInStatement(inner);
                     }
@@ -1873,7 +1874,7 @@ public sealed partial class JsCompiler
                 HoistVarDeclarationsInStatement(tr.Block);
                 if (tr.Handler is not null)
                 {
-                    foreach (var inner in tr.Handler.Body.Body)
+                    foreach (var inner in NodeLists.Each(tr.Handler.Body.Body))
                     {
                         HoistVarDeclarationsInStatement(inner);
                     }
@@ -1924,7 +1925,7 @@ public sealed partial class JsCompiler
             case AssignmentExpression { Op: JsTokenKind.Eq } a: HoistVarPattern(a.Target); return;
             case AssignmentPattern a: HoistVarPattern(a.Target); return;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -1934,7 +1935,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     HoistVarPattern(prop.Target);
                 }
@@ -1946,7 +1947,7 @@ public sealed partial class JsCompiler
 
                 return;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is null)
                     {
@@ -1957,7 +1958,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Value is SpreadElement sp)
                     {
@@ -2002,7 +2003,7 @@ public sealed partial class JsCompiler
                         return;
                     }
 
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         PreallocateCapturedInPattern(d.Id, lexical);
                     }
@@ -2031,7 +2032,7 @@ public sealed partial class JsCompiler
             case ForStatement f:
                 if (f.Init is VariableDeclaration { Kind: "var" } fvd)
                 {
-                    foreach (var d in fvd.Declarations)
+                    foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
                         PreallocateCapturedInPattern(d.Id, lexical: false);
                     }
@@ -2042,7 +2043,7 @@ public sealed partial class JsCompiler
             case ForInStatement fi:
                 if (fi.Left is VariableDeclaration { Kind: "var" } vdi)
                 {
-                    foreach (var d in vdi.Declarations)
+                    foreach (var d in NodeLists.Each(vdi.Declarations))
                     {
                         PreallocateCapturedInPattern(d.Id, lexical: false);
                     }
@@ -2053,7 +2054,7 @@ public sealed partial class JsCompiler
             case ForOfStatement fo:
                 if (fo.Left is VariableDeclaration { Kind: "var" } vdo)
                 {
-                    foreach (var d in vdo.Declarations)
+                    foreach (var d in NodeLists.Each(vdo.Declarations))
                     {
                         PreallocateCapturedInPattern(d.Id, lexical: false);
                     }
@@ -2062,11 +2063,11 @@ public sealed partial class JsCompiler
                 PreallocateCapturedInStatement(fo.Body);
                 return;
             case SwitchStatement sw:
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     // A case block and a catch block are lexical scopes, like a
                     // BlockStatement: their let/const get a cell at scope entry.
-                    foreach (var s2 in c.Consequent)
+                    foreach (var s2 in NodeLists.Each(c.Consequent))
                     {
                         PreallocateCapturedInStatement(s2, inBlock: true);
                     }
@@ -2077,7 +2078,7 @@ public sealed partial class JsCompiler
                 PreallocateCapturedInStatement(tr.Block);
                 if (tr.Handler is not null)
                 {
-                    foreach (var s2 in tr.Handler.Body.Body)
+                    foreach (var s2 in NodeLists.Each(tr.Handler.Body.Body))
                     {
                         PreallocateCapturedInStatement(s2, inBlock: true);
                     }
@@ -2131,7 +2132,7 @@ public sealed partial class JsCompiler
             case AssignmentExpression a when a.Op == JsTokenKind.Eq: PreallocateCapturedInPattern(a.Target, lexical); return;
             case AssignmentPattern a: PreallocateCapturedInPattern(a.Target, lexical); return;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -2141,7 +2142,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     PreallocateCapturedInPattern(prop.Target, lexical);
                 }
@@ -2153,7 +2154,7 @@ public sealed partial class JsCompiler
 
                 return;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is null)
                     {
@@ -2164,7 +2165,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Value is SpreadElement sp)
                     {
@@ -2195,12 +2196,12 @@ public sealed partial class JsCompiler
     /// the normal innermost-out resolution).</summary>
     private void HoistLexicalDeclarations(IReadOnlyList<Statement> body)
     {
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             switch (s)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         HoistLexicalPattern(d.Id);
                     }
@@ -2232,7 +2233,7 @@ public sealed partial class JsCompiler
             case AssignmentExpression { Op: JsTokenKind.Eq } a: MarkConstNames(a.Target); return;
             case AssignmentPattern a: MarkConstNames(a.Target); return;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -2242,7 +2243,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     MarkConstNames(prop.Target);
                 }
@@ -2254,7 +2255,7 @@ public sealed partial class JsCompiler
 
                 return;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is null)
                     {
@@ -2265,7 +2266,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     MarkConstNames(prop.Value is SpreadElement sp ? sp.Argument : prop.Value);
                 }
@@ -2285,7 +2286,7 @@ public sealed partial class JsCompiler
             case AssignmentExpression { Op: JsTokenKind.Eq } a: HoistLexicalPattern(a.Target); return;
             case AssignmentPattern a: HoistLexicalPattern(a.Target); return;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -2295,7 +2296,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     HoistLexicalPattern(prop.Target);
                 }
@@ -2307,7 +2308,7 @@ public sealed partial class JsCompiler
 
                 return;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is null)
                     {
@@ -2318,7 +2319,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     HoistLexicalPattern(prop.Value is SpreadElement sp ? sp.Argument : prop.Value);
                 }
@@ -2407,7 +2408,7 @@ public sealed partial class JsCompiler
                 // walking the body so the textual position emits nothing and
                 // same-block references resolve through the block scope.
                 HoistFunctionDeclarations(bs.Body);
-                foreach (var inner in bs.Body)
+                foreach (var inner in NodeLists.Each(bs.Body))
                 {
                     EmitStatement(inner);
                 }
@@ -2631,7 +2632,7 @@ public sealed partial class JsCompiler
             HoistLexicalDeclarations(handler.Body.Body);
             // §14.15.3: the catch block's completion replaces the try block's.
             EmitCompletionReset();
-            foreach (var inner in handler.Body.Body)
+            foreach (var inner in NodeLists.Each(handler.Body.Body))
             {
                 EmitStatement(inner);
             }
@@ -2793,7 +2794,7 @@ public sealed partial class JsCompiler
                 var frame = new LoopFrame { TryDepthAtEntry = _tryDepth, ContinueTryDepth = _tryDepth, IsSwitch = true, Label = ls.Label };
                 _loops.Push(frame);
                 EmitStatement(ls.Body);
-                foreach (var p in frame.BreakPatches)
+                foreach (var p in NodeLists.Each(frame.BreakPatches))
                 {
                     _b.PatchJump(p);
                 }
@@ -2909,7 +2910,7 @@ public sealed partial class JsCompiler
                 _b.PatchJump(jDefault);
             }
 
-            foreach (var stmt in sw.Cases[i].Consequent)
+            foreach (var stmt in NodeLists.Each(sw.Cases[i].Consequent))
             {
                 EmitStatement(stmt);
             }
@@ -2927,7 +2928,7 @@ public sealed partial class JsCompiler
         }
 
         // Patch all break jumps to the current position (switch end).
-        foreach (var p in frame.BreakPatches)
+        foreach (var p in NodeLists.Each(frame.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -2956,7 +2957,7 @@ public sealed partial class JsCompiler
         // marking does not block the one legal write.
         if (vd.Kind == "const" && lexical)
         {
-            foreach (var d in vd.Declarations)
+            foreach (var d in NodeLists.Each(vd.Declarations))
             {
                 MarkConstNames(d.Id);
             }
@@ -2967,7 +2968,7 @@ public sealed partial class JsCompiler
         // initializer transitions it out via InitGlobalLex.
         var globalLexical = (vd.Kind is "let" or "const") && IsGlobalLexicalScope;
 
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             if (globalLexical)
             {
@@ -3192,7 +3193,7 @@ public sealed partial class JsCompiler
         var jzWhile = _b.EmitJump(Opcode.JumpIfFalse);
         EmitStatement(w.Body);
         // continue → loopStart.
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, loopStart);
         }
@@ -3201,7 +3202,7 @@ public sealed partial class JsCompiler
         PatchBackwardJump(jBack, loopStart);
         _b.PatchJump(jzWhile);
         // break-target lands here.
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -3222,7 +3223,7 @@ public sealed partial class JsCompiler
         EmitStatement(dw.Body);
         // continue → test.
         var testPos = _b.Position;
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, testPos);
         }
@@ -3231,7 +3232,7 @@ public sealed partial class JsCompiler
         var jBack = _b.EmitJump(Opcode.JumpIfTrue);
         PatchBackwardJump(jBack, loopStart);
         // break-target.
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -3297,7 +3298,7 @@ public sealed partial class JsCompiler
         // in iteration 1's body see an iteration-local binding.
         if (perIterSlots is not null)
         {
-            foreach (var slot in perIterSlots)
+            foreach (var slot in NodeLists.Each(perIterSlots))
             {
                 _b.EmitSlot(Opcode.RefreshLetBinding, slot);
             }
@@ -3324,7 +3325,7 @@ public sealed partial class JsCompiler
         // `continue` from inside the body still gets per-iteration semantics
         // for the next round).
         var updatePos = _b.Position;
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, updatePos);
         }
@@ -3335,7 +3336,7 @@ public sealed partial class JsCompiler
         // operates on that fresh cell.
         if (perIterSlots is not null)
         {
-            foreach (var slot in perIterSlots)
+            foreach (var slot in NodeLists.Each(perIterSlots))
             {
                 _b.EmitSlot(Opcode.RefreshLetBinding, slot);
             }
@@ -3351,7 +3352,7 @@ public sealed partial class JsCompiler
             _b.PatchJump(jExit);
         }
         // break-target.
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -3377,7 +3378,7 @@ public sealed partial class JsCompiler
         var slots = ReserveForOfLetSlots(vd, perIterationCells);
         var prev = _inLexicalDeclInit;
         _inLexicalDeclInit = true;
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             if (d.Init is null)
             {
@@ -3412,12 +3413,12 @@ public sealed partial class JsCompiler
         }
 
         var names = new List<string>();
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             CollectBoundNames(d.Id, names);
         }
 
-        foreach (var name in names)
+        foreach (var name in NodeLists.Each(names))
         {
             if (IsNameCaptured(name))
             {
@@ -3438,12 +3439,12 @@ public sealed partial class JsCompiler
     {
         var slots = new List<int>(vd.Declarations.Count);
         var names = new List<string>();
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             CollectBoundNames(d.Id, names);
         }
 
-        foreach (var name in names)
+        foreach (var name in NodeLists.Each(names))
         {
             // Always a loop-local slot, even at script top: the binding must
             // not reach the global object (§14.7.4.2, §14.7.5.5).
@@ -3504,7 +3505,7 @@ public sealed partial class JsCompiler
         if (fo.Left is VariableDeclaration { Kind: "let" or "const" } tdzOf)
         {
             PushScope();
-            foreach (var d in tdzOf.Declarations)
+            foreach (var d in NodeLists.Each(tdzOf.Declarations))
             {
                 HoistLexicalPattern(d.Id);
             }
@@ -3612,7 +3613,7 @@ public sealed partial class JsCompiler
             // the iteration's value is stored into them.
             if (perIterSlots is not null)
             {
-                foreach (var slot in perIterSlots)
+                foreach (var slot in NodeLists.Each(perIterSlots))
                 {
                     _b.EmitSlot(Opcode.RefreshLetBinding, slot);
                 }
@@ -3636,7 +3637,7 @@ public sealed partial class JsCompiler
         // return/throw) instead re-route at EndFinally and never reach that
         // jump.
         var continueTarget = _b.Position;
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, continueTarget);
         }
@@ -3661,7 +3662,7 @@ public sealed partial class JsCompiler
         _b.Emit(Opcode.Pop);
         // break-target: a break to THIS loop crosses the synthetic finally
         // (BranchThroughFinally), runs the close, then lands here.
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -3694,7 +3695,7 @@ public sealed partial class JsCompiler
 
         if (perIterSlots is not null)
         {
-            foreach (var slot in perIterSlots)
+            foreach (var slot in NodeLists.Each(perIterSlots))
             {
                 _b.EmitSlot(Opcode.RefreshLetBinding, slot);
             }
@@ -3703,7 +3704,7 @@ public sealed partial class JsCompiler
         _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("value"));
         EmitForOfBinding(fo.Left);
         EmitStatement(fo.Body);
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, loopStart);
         }
@@ -3711,7 +3712,7 @@ public sealed partial class JsCompiler
         var jBack = _b.EmitJump(Opcode.Jump);
         PatchBackwardJump(jBack, loopStart);
 
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -3763,7 +3764,7 @@ public sealed partial class JsCompiler
         if (fi.Left is VariableDeclaration { Kind: "let" or "const" } tdzIn)
         {
             PushScope();
-            foreach (var d in tdzIn.Declarations)
+            foreach (var d in NodeLists.Each(tdzIn.Declarations))
             {
                 HoistLexicalPattern(d.Id);
             }
@@ -3847,7 +3848,7 @@ public sealed partial class JsCompiler
         // the iteration's key is stored into them.
         if (perIterSlots is not null)
         {
-            foreach (var slot in perIterSlots)
+            foreach (var slot in NodeLists.Each(perIterSlots))
             {
                 _b.EmitSlot(Opcode.RefreshLetBinding, slot);
             }
@@ -3864,7 +3865,7 @@ public sealed partial class JsCompiler
         // continue → increment.
         var incPos = _b.Position;
         _b.PatchJump(jSkip);
-        foreach (var p in loop.ContinuePatches)
+        foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
             PatchBackwardJump(p, incPos);
         }
@@ -3877,7 +3878,7 @@ public sealed partial class JsCompiler
         PatchBackwardJump(jBack, loopStart);
 
         _b.PatchJump(jExit);
-        foreach (var p in loop.BreakPatches)
+        foreach (var p in NodeLists.Each(loop.BreakPatches))
         {
             _b.PatchJump(p);
         }
@@ -4084,7 +4085,7 @@ public sealed partial class JsCompiler
                 return;
             case SequenceExpression { Expressions.Count: > 0 } seq:
                 Parse.NestingGuard.Ensure(e);
-                foreach (var item in seq.Expressions)
+                foreach (var item in NodeLists.Each(seq.Expressions))
                 {
                     EmitDiscardedExpression(item);
                 }
@@ -4398,7 +4399,7 @@ public sealed partial class JsCompiler
         }
 
         // args 1.. — the substitution values, in source order.
-        foreach (var sub in quasi.Expressions)
+        foreach (var sub in NodeLists.Each(quasi.Expressions))
         {
             EmitExpression(sub);
             if (argsAsArray)
@@ -4425,12 +4426,13 @@ public sealed partial class JsCompiler
     /// </summary>
     private void EmitArrowFunction(ArrowFunctionExpression arrow)
     {
-        BlockStatement body = arrow.Body switch
+        FunctionBody body = arrow.Body switch
         {
-            BlockStatement b => b,
-            Expression expr => new BlockStatement(
+            BlockStatement b => new ParsedFunctionBody(b),
+            PreParsedFunctionBody preParsed => preParsed,
+            Expression expr => new ParsedFunctionBody(new BlockStatement(
                 [new ReturnStatement(expr, arrow.Start, arrow.End)],
-                arrow.Start, arrow.End),
+                arrow.Start, arrow.End)),
             _ => throw new InvalidOperationException("arrow body must be block or expression"),
         };
         var fe = BuildFunctionExpressionShim(null, arrow.Params, body, arrow.Start, arrow.End,
@@ -4440,9 +4442,9 @@ public sealed partial class JsCompiler
     }
 
     private static FunctionExpression BuildFunctionExpressionShim(
-        Identifier? name, IReadOnlyList<Expression> @params, BlockStatement body,
+        Identifier? name, IReadOnlyList<Expression> @params, FunctionBody body,
         Starling.Js.Lex.JsPosition start, Starling.Js.Lex.JsPosition end,
-        bool isAsync = false, bool isGenerator = false, bool strict = false, string? sourceText = null)
+        bool isAsync = false, bool isGenerator = false, bool strict = false, ReadOnlyMemory<char> sourceText = default)
         => new(name, @params, body, Generator: isGenerator, start, end,
             Async: isAsync, Strict: strict, SourceText: sourceText);
 
@@ -5210,7 +5212,7 @@ public sealed partial class JsCompiler
             if (_chainExitJumps is { Count: > 0 } exits)
             {
                 var done = _b.EmitJump(Opcode.Jump);
-                foreach (var j in exits)
+                foreach (var j in NodeLists.Each(exits))
                 {
                     _b.PatchJump(j);
                 }
@@ -5920,7 +5922,7 @@ public sealed partial class JsCompiler
         {
             if (rootsChain)
             {
-                foreach (var j in _chainExitJumps!)
+                foreach (var j in NodeLists.Each(_chainExitJumps!))
                 {
                     _b.PatchJump(j);
                 }
@@ -6009,7 +6011,7 @@ public sealed partial class JsCompiler
         {
             if (rootsChain)
             {
-                foreach (var j in _chainExitJumps!)
+                foreach (var j in NodeLists.Each(_chainExitJumps!))
                 {
                     _b.PatchJump(j);
                 }
@@ -6027,7 +6029,7 @@ public sealed partial class JsCompiler
     private void EmitCallCore(CallExpression call)
     {
         var hasSpread = false;
-        foreach (var arg in call.Arguments)
+        foreach (var arg in NodeLists.Each(call.Arguments))
         {
             if (arg is SpreadElement) { hasSpread = true; break; }
         }
@@ -6061,7 +6063,7 @@ public sealed partial class JsCompiler
                 _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
-            foreach (var arg in call.Arguments)
+            foreach (var arg in NodeLists.Each(call.Arguments))
             {
                 EmitExpression(arg);
             }
@@ -6128,7 +6130,7 @@ public sealed partial class JsCompiler
             if (rootsCalleeChain)
             {
                 var done = _b.EmitJump(Opcode.Jump);
-                foreach (var jump in _chainExitJumps!)
+                foreach (var jump in NodeLists.Each(_chainExitJumps!))
                 {
                     _b.PatchJump(jump);
                 }
@@ -6163,7 +6165,7 @@ public sealed partial class JsCompiler
                 _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
-            foreach (var arg in call.Arguments)
+            foreach (var arg in NodeLists.Each(call.Arguments))
             {
                 EmitNonChainSubexpression(arg);
             }
@@ -6195,7 +6197,7 @@ public sealed partial class JsCompiler
                 _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
-            foreach (var arg in call.Arguments)
+            foreach (var arg in NodeLists.Each(call.Arguments))
             {
                 EmitNonChainSubexpression(arg);
             }
@@ -6243,7 +6245,7 @@ public sealed partial class JsCompiler
                 return;
             }
 
-            foreach (var arg in call.Arguments)
+            foreach (var arg in NodeLists.Each(call.Arguments))
             {
                 EmitNonChainSubexpression(arg);
             }
@@ -6276,7 +6278,7 @@ public sealed partial class JsCompiler
             _b.Emit(ApplyOpcode(call, method: false));
             return;
         }
-        foreach (var arg in call.Arguments)
+        foreach (var arg in NodeLists.Each(call.Arguments))
         {
             EmitNonChainSubexpression(arg);
         }
@@ -6322,7 +6324,7 @@ public sealed partial class JsCompiler
                 }
             }
 
-            foreach (var name in c._upvalueByName.Keys.ToArray())
+            foreach (var name in NodeLists.Each(c._upvalueByName.Keys.ToArray()))
             {
                 if (seen.Add(name) && !TryResolveLocal(name, out _))
                 {
@@ -6431,7 +6433,7 @@ public sealed partial class JsCompiler
         // §13.3.8.1 ArgumentListEvaluation builds a List, so each argument is
         // created in the array, never assigned to it.
         _b.Emit(Opcode.NewArray);
-        foreach (var arg in args)
+        foreach (var arg in NodeLists.Each(args))
         {
             if (arg is SpreadElement sp)
             {
@@ -6448,8 +6450,8 @@ public sealed partial class JsCompiler
 
     private void EmitFunctionExpression(FunctionExpression fe, bool isArrow = false)
     {
-        var scope = DescribeScopeFor(fe.Params, fe.Body.Body, isArrow);
-        var code = CodeFor(new DeferredExpression(scope, fe, isArrow), fe, fe.Params, fe.Body.Body);
+        var scope = DescribeScopeFor(fe.Params, fe.Body, isArrow);
+        var code = CodeFor(new DeferredExpression(scope, fe, isArrow), fe, fe.Params, fe.Body);
         // Per ES2024 §15.2 NamedEvaluation, anonymous FunctionExpression
         // produces `name === ""` (not "<anonymous>"); B2-2's Function intrinsic
         // surfaces this through the new-instance `name` slot.
@@ -6463,7 +6465,8 @@ public sealed partial class JsCompiler
     /// <c>with</c> depth.</summary>
     private void EmitFunctionExpressionBody(FunctionExpression fe, bool isArrow)
     {
-        RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
+        var body = StatementsOf(fe.Body);
+        RunCaptureAnalysisForFunction(fe.Params, body);
         // §15.2.5 — only a named function *expression* has a self-name binding;
         // a method definition (§15.4.4 DefineMethod) and an arrow have none.
         var selfName = !isArrow && !fe.IsMethod ? fe.Name?.Name : null;
@@ -6471,33 +6474,33 @@ public sealed partial class JsCompiler
         // initializer context for the eval ContainsArguments rule; an arrow's own
         // parameter list is not (arrows have no own `arguments` binding).
         BindFunctionParameters(fe.Params, markInitializer: !isArrow,
-            selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
+            selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, body)
                 ? selfName : null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
+        SeparateBodyVarsFromParameters(fe.Params, body);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
         // resolves it to the parent's cell slot rather than LoadGlobal/Store-
         // Global. Mirrors EmitProgram and the class-method body paths.
-        PreallocateCapturedVarBindings(fe.Body.Body);
-        HoistVarDeclarations(fe.Body.Body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
         // TDZ — instantiate top-level let/const of the body before compiling
         // hoisted function bodies, so those bodies capture same-scope class and
         // let/const names instead of resolving outer/global bindings.
-        HoistLexicalDeclarations(fe.Body.Body);
+        HoistLexicalDeclarations(body);
         // Function declarations nested in a function *expression* / arrow body
         // are function-scoped and hoisted to the top of the body (§14.1.18),
         // exactly as in EmitFunctionBody for function declarations. Without this
         // an inner `function f(){…}` inside an IIFE/expression is never bound, so
         // references to it compile to (undefined) globals — breaking all
         // IIFE/webpack/bundler code.
-        HoistFunctionDeclarations(fe.Body.Body);
+        HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(fe.Body.Body, fe.Params);
+        HoistAnnexBBlockFunctions(body, fe.Params);
         // wp:M3-20 — arrows have no own `arguments` (they inherit lexically),
         // so only ordinary function expressions synthesize one.
         if (!isArrow)
         {
-            MaybeBindArguments(fe.Params, fe.Body.Body);
+            MaybeBindArguments(fe.Params, body);
         }
         // wp:M3-21 — §15.2.5. A NON-arrow named function *expression* binds its
         // own name inside the body to the function instance (for recursion /
@@ -6521,7 +6524,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(fe.Async, fe.Generator);
         _currentIsAsyncGenerator = fe.Async && fe.Generator;
         _tailCallsAllowed = !fe.Async && !fe.Generator;
-        foreach (var s in fe.Body.Body)
+        foreach (var s in NodeLists.Each(body))
         {
             EmitStatement(s);
         }
@@ -6633,7 +6636,7 @@ public sealed partial class JsCompiler
     private void EmitObjectLiteral(ObjectExpression oe)
     {
         _b.Emit(Opcode.NewObject); // [obj]
-        foreach (var prop in oe.Properties)
+        foreach (var prop in NodeLists.Each(oe.Properties))
         {
             // Spread: copy enumerable own properties from the source onto obj.
             // The parser tags spreads with a SpreadElement value and an empty
@@ -6922,7 +6925,7 @@ public sealed partial class JsCompiler
         var blockFns = new List<string>();
         var lexPath = new List<HashSet<string>>();
         var blocked = new HashSet<FunctionDeclaration>();
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             CollectAnnexBFnNames(s, blockFns, topLevel: true, lexPath, blocked);
         }
@@ -6959,7 +6962,7 @@ public sealed partial class JsCompiler
         _paramSlots = argSlots;
         _paramsAreSimple = parameters.All(p => p is Identifier);
         var parameterNames = new List<string>();
-        foreach (var param in parameters)
+        foreach (var param in NodeLists.Each(parameters))
         {
             CollectBoundNames(param is SpreadElement spread ? spread.Argument : param, parameterNames);
         }
@@ -7028,7 +7031,7 @@ public sealed partial class JsCompiler
         var paramTdz = parameters.Any(HasParamDefault);
         if (paramTdz)
         {
-            foreach (var param in parameters)
+            foreach (var param in NodeLists.Each(parameters))
             {
                 var target = param is SpreadElement sp ? sp.Argument : param;
                 if (target is Identifier)
@@ -7039,7 +7042,7 @@ public sealed partial class JsCompiler
                 DeclarePatternBindings(target, forceBlockLocal: true);
                 var names = new List<string>();
                 CollectBoundNames(target, names);
-                foreach (var n in names)
+                foreach (var n in NodeLists.Each(names))
                 {
                     MarkLexical(n);
                     if (_scopes[^1].TryGetValue(n, out var declared))
@@ -7119,7 +7122,7 @@ public sealed partial class JsCompiler
         }
 
         var paramNames = new List<string>();
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             CollectBoundNames(p is SpreadElement sp ? sp.Argument : p, paramNames);
         }
@@ -7130,7 +7133,7 @@ public sealed partial class JsCompiler
         }
 
         var bodyNames = CaptureAnalysis.CollectFunctionScopeNames(Array.Empty<Expression>(), body);
-        foreach (var name in paramNames)
+        foreach (var name in NodeLists.Each(paramNames))
         {
             if (!bodyNames.Contains(name) || !_scopes[^1].TryGetValue(name, out var paramSlot))
             {
@@ -7159,7 +7162,7 @@ public sealed partial class JsCompiler
     /// declaring <c>arguments</c> in a sibling default would collide with.</summary>
     private static bool ParamsBindArguments(IReadOnlyList<Expression> parameters)
     {
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             if (ParamBindsArguments(p))
             {
@@ -7182,7 +7185,7 @@ public sealed partial class JsCompiler
             case SpreadElement sp: return ParamBindsArguments(sp.Argument);
             case RestElement re: return ParamBindsArguments(re.Argument);
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -7204,7 +7207,7 @@ public sealed partial class JsCompiler
                 }
                 return false;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (ParamBindsArguments(prop.Target))
                     {
@@ -7237,7 +7240,7 @@ public sealed partial class JsCompiler
             case SpreadElement sp: return HasParamDefault(sp.Argument);
             case RestElement re: return HasParamDefault(re.Argument);
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -7259,7 +7262,7 @@ public sealed partial class JsCompiler
                 }
                 return false;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Default is not null || HasParamDefault(prop.Target))
                     {
@@ -7269,7 +7272,7 @@ public sealed partial class JsCompiler
 
                 return obj.Rest is not null && HasParamDefault(obj.Rest.Argument);
             case ArrayExpression aex:
-                foreach (var el in aex.Elements)
+                foreach (var el in NodeLists.Each(aex.Elements))
                 {
                     if (HasParamDefault(el))
                     {
@@ -7279,7 +7282,7 @@ public sealed partial class JsCompiler
 
                 return false;
             case ObjectExpression oex:
-                foreach (var prop in oex.Properties)
+                foreach (var prop in NodeLists.Each(oex.Properties))
                 {
                     if (HasParamDefault(prop.Value))
                     {
@@ -7370,7 +7373,7 @@ public sealed partial class JsCompiler
                 DeclarePatternBindings(a.Target, functionScoped, forceBlockLocal);
                 return;
             case ArrayPattern arr:
-                foreach (var element in arr.Elements)
+                foreach (var element in NodeLists.Each(arr.Elements))
                 {
                     switch (element)
                     {
@@ -7384,7 +7387,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     DeclarePatternBindings(prop.Target, functionScoped, forceBlockLocal);
                 }
@@ -7396,7 +7399,7 @@ public sealed partial class JsCompiler
 
                 return;
             case ArrayExpression arr:
-                foreach (var element in arr.Elements)
+                foreach (var element in NodeLists.Each(arr.Elements))
                 {
                     if (element is null)
                     {
@@ -7407,7 +7410,7 @@ public sealed partial class JsCompiler
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Value is SpreadElement spread)
                     {
@@ -7720,7 +7723,7 @@ public sealed partial class JsCompiler
     private void EmitArrayPattern(ArrayExpression arr, bool isDeclaration)
     {
         var elems = new List<ArrayElem>(arr.Elements.Count);
-        foreach (var element in arr.Elements)
+        foreach (var element in NodeLists.Each(arr.Elements))
         {
             switch (element)
             {
@@ -7747,7 +7750,7 @@ public sealed partial class JsCompiler
     private void EmitArrayPattern(ArrayPattern arr, bool isDeclaration)
     {
         var elems = new List<ArrayElem>(arr.Elements.Count);
-        foreach (var element in arr.Elements)
+        foreach (var element in NodeLists.Each(arr.Elements))
         {
             switch (element)
             {
@@ -7791,7 +7794,7 @@ public sealed partial class JsCompiler
         _tryDepth++;
         try
         {
-            foreach (var elem in elems)
+            foreach (var elem in NodeLists.Each(elems))
             {
                 switch (elem.Kind)
                 {
@@ -7981,7 +7984,7 @@ public sealed partial class JsCompiler
         var srcSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, srcSlot);
         var exclusions = new List<RestExclusion>();
-        foreach (var prop in obj.Properties)
+        foreach (var prop in NodeLists.Each(obj.Properties))
         {
             if (prop.Value is SpreadElement spread)
             {
@@ -8006,7 +8009,7 @@ public sealed partial class JsCompiler
         var srcSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, srcSlot);
         var exclusions = new List<RestExclusion>();
-        foreach (var prop in obj.Properties)
+        foreach (var prop in NodeLists.Each(obj.Properties))
         {
             EmitObjectPatternProperty(srcSlot, prop.Key, prop.Computed, prop.Target, prop.Default, exclusions, isDeclaration);
         }
@@ -8085,7 +8088,7 @@ public sealed partial class JsCompiler
             ? EmitMemberReference(target)
             : null;
         _b.EmitSlot(Opcode.LoadLocal, srcSlot);
-        foreach (var ex in exclusions)
+        foreach (var ex in NodeLists.Each(exclusions))
         {
             if (ex.Kind == RestExclusionKind.Constant)
             {
@@ -8115,7 +8118,7 @@ public sealed partial class JsCompiler
         // non-writable prototype index cannot interfere), an elision leaves
         // the index empty, and a spread appends what its iterator yields.
         _b.Emit(Opcode.NewArray);
-        foreach (var element in ae.Elements)
+        foreach (var element in NodeLists.Each(ae.Elements))
         {
             switch (element)
             {
@@ -8146,7 +8149,7 @@ public sealed partial class JsCompiler
     {
         EmitExpression(ne.Callee);
         var hasSpread = false;
-        foreach (var arg in ne.Arguments)
+        foreach (var arg in NodeLists.Each(ne.Arguments))
         {
             if (arg is SpreadElement) { hasSpread = true; break; }
         }
@@ -8158,7 +8161,7 @@ public sealed partial class JsCompiler
             _b.Emit(Opcode.NewApply);
             return;
         }
-        foreach (var arg in ne.Arguments)
+        foreach (var arg in NodeLists.Each(ne.Arguments))
         {
             EmitExpression(arg);
         }

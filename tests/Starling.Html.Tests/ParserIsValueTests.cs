@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Common;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Spec;
 
@@ -24,9 +26,9 @@ public sealed class ParserIsValueTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/xhtml.html#parsing-xhtml-documents", "13.3")]
     public void The_xml_frame_parser_sets_the_is_value_from_the_is_attribute()
     {
-        var document = FrameDocumentParser.Parse(
-            """<html xmlns="http://www.w3.org/1999/xhtml"><body><button is="x-button" id="b">b</button></body></html>"""u8,
-            "application/xhtml+xml", SandboxingFlagSet.None);
+        var document = NavigatedDocuments.Create(new NavigationContent.Xml(new DecodedHtml(
+            """<html xmlns="http://www.w3.org/1999/xhtml"><body><button is="x-button" id="b">b</button></body></html>""", "UTF-8"),
+            "application/xhtml+xml"), "http://example.test/", scriptingEnabled: true);
 
         Element(document, "b").IsValue.Should().Be("x-button");
     }

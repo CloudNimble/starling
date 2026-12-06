@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Animations;
-using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -18,7 +17,24 @@ public abstract class AnimationEffect
     public WebAnimation? Animation { get; internal set; }
 
     /// <summary>The timing calculations at the animation's current time.</summary>
-    public ComputedEffectTiming ComputedTiming => Timing.Compute(Animation?.CurrentTime, Animation?.PlaybackRate ?? 1);
+    public ComputedEffectTiming ComputedTiming
+    {
+        get
+        {
+            // Sampling reads this once per property and per frame target, at one time.
+            var key = (Timing, Animation?.CurrentTime, Animation?.PlaybackRate ?? 1);
+            if (_computed is { } cached && cached.Key == key)
+            {
+                return cached.Value;
+            }
+
+            var value = key.Timing.Compute(key.Item2, key.Item3);
+            _computed = (key, value);
+            return value;
+        }
+    }
+
+    private ((EffectTiming Timing, double?, double) Key, ComputedEffectTiming Value)? _computed;
 
     /// <summary><c>updateTiming()</c>. Returns an error message for script to
     /// report as a <c>TypeError</c>, or null when the timing changed.</summary>
@@ -150,10 +166,24 @@ public class KeyframeEffect : AnimationEffect
     }
 
     /// <summary>The longhands that any keyframe sets.</summary>
-    public IEnumerable<PropertyId> TargetProperties()
+    public IReadOnlyList<AnimatedProperty> TargetProperties() => Targets().Properties;
+
+    /// <summary>True when a keyframe sets a custom property.</summary>
+    public bool SetsCustomProperty => Targets().SetsCustomProperty;
+
+    // Keyframes are replaced, never changed in place, so the list instance
+    // identifies the properties it sets.
+    private TargetSet Targets()
     {
-        var seen = new HashSet<PropertyId>();
-        foreach (var frame in Keyframes)
+        var keyframes = Keyframes;
+        if (_targets is { } cached && ReferenceEquals(cached.Source, keyframes))
+        {
+            return cached;
+        }
+
+        var properties = new List<AnimatedProperty>();
+        var seen = new HashSet<AnimatedProperty>();
+        foreach (var frame in keyframes)
         {
             foreach (var property in frame.Properties)
             {
@@ -161,12 +191,19 @@ public class KeyframeEffect : AnimationEffect
                 {
                     if (seen.Add(longhand.Property))
                     {
-                        yield return longhand.Property;
+                        properties.Add(longhand.Property);
                     }
                 }
             }
         }
+
+        _targets = new TargetSet(keyframes, properties, properties.Exists(static p => p is AnimatedProperty.Custom));
+        return _targets;
     }
+
+    private TargetSet? _targets;
+
+    private sealed record TargetSet(IReadOnlyList<EffectKeyframe> Source, IReadOnlyList<AnimatedProperty> Properties, bool SetsCustomProperty);
 
     /// <summary>
     /// Web Animations 1 §5.3.4 "the effect value of a keyframe effect" for
@@ -177,7 +214,7 @@ public class KeyframeEffect : AnimationEffect
     /// <paramref name="resolve"/> substitutes references in keyframe values;
     /// a null result drops that keyframe's value.
     /// </summary>
-    public CssValue? Sample(PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? Sample(AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         if (ComputedTiming.Progress is not { } progress)
         {
@@ -187,11 +224,32 @@ public class KeyframeEffect : AnimationEffect
         return SampleAt(property, progress, underlying, resolve);
     }
 
-    internal CssValue? SampleAt(PropertyId property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    internal CssValue? SampleAt(AnimatedProperty property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
-        var frames = new List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>();
-        foreach (var frame in Keyframes)
+        // A frame samples every animated element; a reentrant sample takes its own list.
+        var frames = t_frames ?? [];
+        t_frames = null;
+        try
         {
+            return SampleAt(property, progress, underlying, resolve, frames);
+        }
+        finally
+        {
+            frames.Clear();
+            t_frames = frames;
+        }
+    }
+
+    [ThreadStatic]
+    private static List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>? t_frames;
+
+    private CssValue? SampleAt(AnimatedProperty property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve,
+        List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)> frames)
+    {
+        var keyframes = Keyframes;
+        for (var i = 0; i < keyframes.Count; i++)
+        {
+            var frame = keyframes[i];
             if (FindValue(frame, property, resolve) is { } value)
             {
                 frames.Add((frame.ComputedOffset, frame.Easing, frame.Composite ?? Composite, value));
@@ -287,7 +345,7 @@ public class KeyframeEffect : AnimationEffect
         return count;
     }
 
-    private static CssValue Composited(PropertyId property, CompositeOperation operation, CssValue? underlying, CssValue value)
+    private static CssValue Composited(AnimatedProperty property, CompositeOperation operation, CssValue? underlying, CssValue value)
     {
         if (underlying is null)
         {
@@ -302,16 +360,18 @@ public class KeyframeEffect : AnimationEffect
         };
     }
 
-    private static CssValue? FindValue(EffectKeyframe frame, PropertyId property, Func<CssValue, CssValue?>? resolve)
+    private static CssValue? FindValue(EffectKeyframe frame, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
     {
         CssValue? found = null;
-        foreach (var keyframeProperty in frame.Properties)
+        var properties = frame.Properties;
+        for (var i = 0; i < properties.Count; i++)
         {
-            foreach (var longhand in keyframeProperty.Longhands)
+            var longhands = properties[i].Longhands;
+            for (var j = 0; j < longhands.Count; j++)
             {
-                if (longhand.Property == property)
+                if (longhands[j].Property.Equals(property))
                 {
-                    found = longhand.Value;
+                    found = longhands[j].Value;
                 }
             }
         }

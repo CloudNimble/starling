@@ -6,6 +6,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -26,6 +27,12 @@ public sealed class ImageReplacedSizingTests
 
     private sealed class FixedImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly double _w;
         private readonly double _h;
         private readonly DecodedImage _image;
@@ -47,7 +54,7 @@ public sealed class ImageReplacedSizingTests
     private static BlockBox Layout(string html, double intrinsicW, double intrinsicH, Size viewport)
     {
         var resolver = new FixedImageResolver(intrinsicW, intrinsicH);
-        var engine = new LayoutEngine(new StyleEngine(), images: resolver);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: resolver);
         return engine.LayoutDocument(HtmlParser.Parse(html), viewport);
     }
 
@@ -274,6 +281,25 @@ public sealed class ImageReplacedSizingTests
         img.Frame.Height.Should().BeApproximately(100, 0.5);
     }
 
+    // Expected sizes were measured in Chromium.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images", section: "15.4.3")]
+    [DataRow("""style="height:auto" """, 400d, 200d)]
+    [DataRow("""style="width:auto; height:auto" """, 200d, 100d)]
+    [DataRow("", 400d, 400d)]
+    public void Img_width_and_height_attributes_are_hints_that_yield_to_the_natural_ratio(string style, double width, double height)
+    {
+        // The attributes map to `width`, `height` and `aspect-ratio: auto w / h`,
+        // so a loaded image keeps its natural ratio wherever CSS leaves an axis auto.
+        var root = Layout(
+            $"""<body style="margin:0"><img src="x.png" width="400" height="400" {style}></body>""",
+            intrinsicW: 200, intrinsicH: 100, new Size(800, 600));
+
+        var img = FindImage(root);
+        img.Frame.Width.Should().BeApproximately(width, 0.5);
+        img.Frame.Height.Should().BeApproximately(height, 0.5);
+    }
+
     [TestMethod]
     public void Absolutely_positioned_image_height_auto_follows_intrinsic_ratio()
     {
@@ -350,7 +376,7 @@ public sealed class ImageReplacedSizingTests
     {
         // Without a poster or video data the element has no natural size or
         // ratio, so each auto axis takes the 300x150 default object size.
-        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
         var root = engine.LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0">{video}</body>"""), new Size(800, 600));
 
@@ -358,6 +384,39 @@ public sealed class ImageReplacedSizingTests
         box.Element!.LocalName.Should().Be("video");
         box.Frame.Width.Should().BeApproximately(width, 0.5);
         box.Frame.Height.Should().BeApproximately(height, 0.5);
+    }
+
+    // Expected sizes for <audio controls> were measured in Chromium.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    [DataRow("""<audio controls>Fallback</audio>""", 300d, 54d)]
+    [DataRow("""<audio controls style="width:120px"></audio>""", 120d, 54d)]
+    [DataRow("""<audio controls style="display:block;height:30px"></audio>""", 300d, 30d)]
+    public void Audio_with_controls_is_replaced_by_its_control_bar(string audio, double width, double height)
+    {
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0">{audio}</body>"""), new Size(800, 600));
+
+        var box = FindImage(root);
+        box.Element!.LocalName.Should().Be("audio");
+        box.Frame.Width.Should().BeApproximately(width, 0.5);
+        box.Frame.Height.Should().BeApproximately(height, 0.5);
+        box.Children.Should().BeEmpty();
+        FindBox(root, b => b is TextBox t && t.Text.Contains("Fallback", StringComparison.Ordinal)).Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    public void Audio_without_controls_generates_no_box_whatever_the_author_display()
+    {
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse("""<body style="margin:0"><audio style="display:block !important;width:100px;height:40px">Fallback</audio></body>"""),
+            new Size(800, 600));
+
+        FindBox(root, b => b.Element?.LocalName == "audio").Should().BeNull();
+        FindBox(root, b => b is TextBox t && t.Text.Contains("Fallback", StringComparison.Ordinal)).Should().BeNull();
     }
 
     [SpecFact]
@@ -425,7 +484,7 @@ public sealed class ImageReplacedSizingTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
     public void Video_source_track_and_fallback_children_are_not_rendered()
     {
-        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
         var root = engine.LayoutDocument(
             HtmlParser.Parse("""<body><video><source src="x.mp4"><track src="x.vtt">Fallback text</video></body>"""),
             new Size(800, 600));
@@ -488,7 +547,7 @@ public sealed class ImageReplacedSizingTests
     public void Iframe_without_a_document_raster_is_a_replaced_box(string attributes, double width, double height)
     {
         // Chrome: 300x150 by default, and each attribute sets its own axis.
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0"><iframe {attributes} style="display:block; border:0"></iframe></body>"""),
             new Size(800, 600));
 
@@ -507,7 +566,7 @@ public sealed class ImageReplacedSizingTests
         // Chrome: a block-level image that fails to load is a block box of
         // its CSS size, else its width and height attributes.
         var markup = attributes.Contains("style", StringComparison.Ordinal) ? attributes : attributes + " style=\"display:block\"";
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0"><div id="p"><img src="nope.png" {markup}></div></body>"""),
             new Size(800, 600));
 

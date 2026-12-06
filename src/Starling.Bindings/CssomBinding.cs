@@ -66,14 +66,19 @@ internal static partial class CssomBindings
         return IdlInterfaces.Wrap(realm, sheet).AsObject;
     }
 
-    // CSSOM §6.1.2 constructor steps. baseURL is converted and ignored:
-    // Starling resolves no URLs in constructed sheets.
+    // CSSOM §6.1.2 constructor steps: baseURL parses against the document's
+    // base URL, and a sheet without one resolves against the document's.
     private static partial Func<CssomStyleSheet> ConstructCSSStyleSheet(JsRealm realm, JsValue[] args)
     {
         var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "CSSStyleSheetInit");
+        var document = WindowBinding.AssociatedDocument(realm);
+        Starling.Url.Url? sheetBase = null;
         if (IdlMarshal.DictionaryMember(realm, options, "baseURL") is { IsNullish: false } baseUrl)
         {
-            IdlMarshal.ToDomString(realm, baseUrl);
+            var text = IdlMarshal.ToDomString(realm, baseUrl);
+            sheetBase = Starling.Url.UrlParser.Parse(text, document.BaseUrl) is { IsOk: true } parsed
+                ? parsed.Value
+                : throw DomExceptionBinding.Throw(realm, "NotAllowedError", $"'{text}' is not a valid base URL.");
         }
 
         var disabled = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "disabled"));
@@ -83,8 +88,7 @@ internal static partial class CssomBindings
             var value when IdlInterfaces.Unwrap<CssomMediaList>(value) is { } list => list.MediaText,
             var value => IdlMarshal.ToDomString(realm, value),
         };
-        var document = WindowBinding.AssociatedDocument(realm);
-        return () => CssomStyleSheet.Construct(document, media, disabled);
+        return () => CssomStyleSheet.Construct(document, media, disabled, sheetBase);
     }
 
     private static partial JsValue StyleSheetOwnerNode(JsRealm realm, IStyleSheet self, JsObject wrapper) =>
@@ -132,15 +136,26 @@ internal static partial class CssomBindings
     /// property (CSSOM §6.7.1).</summary>
     internal static void InstallWithStyleAttributes(JsRealm realm)
     {
+        InstallDeferringStyleAttributes(realm);
+        IdlInterfaces.RunDeferredMembers(realm, "CSSStyleProperties");
+    }
+
+    /// <summary>Installs the group. The style attributes, an accessor per name of each property, install when script first
+    /// reaches CSSStyleProperties.prototype, so a window whose script never does skips them.</summary>
+    internal static void InstallDeferringStyleAttributes(JsRealm realm)
+    {
         Install(realm);
 
         // CSSStyleRule.styleMap returns a StylePropertyMap of the Typed OM group.
         TypedOmBindings.Install(realm);
-        if (!IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
+        if (IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
         {
-            return;
+            IdlInterfaces.DeferMembers(realm, "CSSStyleProperties", () => InstallStyleAttributes(realm));
         }
+    }
 
+    private static void InstallStyleAttributes(JsRealm realm)
+    {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "CSSStyleProperties");
         foreach (var (attribute, property) in CssStyleProperties.Attributes)
         {

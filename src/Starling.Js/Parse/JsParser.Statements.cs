@@ -439,7 +439,7 @@ public ref partial struct JsParser
                     }
                 }
 
-                foreach (var d in ud.Declarations)
+                foreach (var d in NodeLists.Each(ud.Declarations))
                 {
                     if (d.Init is null)
                     {
@@ -717,7 +717,7 @@ public ref partial struct JsParser
         var names = new List<(string Name, JsPosition Pos)>();
         CollectPatternNames(param, names);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (name, pos) in names)
+        foreach (var (name, pos) in NodeLists.Each(names))
         {
             if (!seen.Add(name))
             {
@@ -734,7 +734,7 @@ public ref partial struct JsParser
             switch (stmt)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var n in BoundNamesOf(vd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         lexical.Add(n.Name);
                     }
@@ -751,7 +751,7 @@ public ref partial struct JsParser
                     break;
             }
         }
-        foreach (var (name, pos) in names)
+        foreach (var (name, pos) in NodeLists.Each(names))
         {
             if (lexical.Contains(name))
             {
@@ -919,7 +919,7 @@ public ref partial struct JsParser
         // §14.12.1 — the whole CaseBlock is one lexical scope: concatenate
         // every clause's StatementList and apply the Block early errors.
         var caseBody = new List<Statement>();
-        foreach (var c in cases)
+        foreach (var c in NodeLists.Each(cases))
         {
             caseBody.AddRange(c.Consequent);
         }
@@ -947,7 +947,7 @@ public ref partial struct JsParser
     /// binding and a binding pattern each need an initializer.</summary>
     private static void RequireInitializers(VariableDeclaration decl, string kind)
     {
-        foreach (var d in decl.Declarations)
+        foreach (var d in NodeLists.Each(decl.Declarations))
         {
             if (d.Init is null && (kind == "const" || d.Id is not Identifier))
             {
@@ -1004,7 +1004,7 @@ public ref partial struct JsParser
         if (kind is "let" or "const")
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var n in BoundNamesOf(result))
+            foreach (var n in NodeLists.Each(BoundNamesOf(result)))
             {
                 if (!seen.Add(n.Name))
                 {
@@ -1029,6 +1029,7 @@ public ref partial struct JsParser
 
     private FunctionExpression ParseFunctionExpressionInner(JsPosition start, bool isAsync)
     {
+        var runsNow = ExpectRunsNow(_previousKind);
         Advance(); // 'function'
         var generator = Match(JsTokenKind.Star);
         var savedStrict = _strict;
@@ -1054,7 +1055,7 @@ public ref partial struct JsParser
                         "'await' may not be used as the name of an async function", tok.Start);
                 }
 
-                fnName = new Identifier(tok.Lexeme, tok.Start, tok.End);
+                fnName = new Identifier(Name(tok), tok.Start, tok.End);
             }
             // §15.2.1 / §12.7.1 — a non-generator FunctionExpression's
             // BindingIdentifier uses the [~Yield] context regardless of the
@@ -1067,7 +1068,7 @@ public ref partial struct JsParser
             else if (!generator && Check(JsTokenKind.Yield))
             {
                 var tok = Advance();
-                fnName = new Identifier(tok.Lexeme, tok.Start, tok.End);
+                fnName = new Identifier(Name(tok), tok.Start, tok.End);
             }
             // §15 — a function establishes a fresh await/yield context for its
             // own parameters and body (an async/generator turns the keyword on;
@@ -1079,7 +1080,8 @@ public ref partial struct JsParser
             Expect(JsTokenKind.LParen, "( expected after function expression");
             var parameters = ParseParameterList();
             Expect(JsTokenKind.RParen, "expected ')'");
-            var (body, strict) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow);
+            var strict = parsed.Strict;
             // §15.2.1 — the function-name and parameter early errors use the
             // function's OWN strictness (the body may have flipped to strict).
             CheckUseStrictSimpleParams(parameters, start);
@@ -1089,7 +1091,8 @@ public ref partial struct JsParser
             }
 
             ValidateParameters(parameters, strict);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            var body = FinishBody(parameters, parsed, start, expression: true);
             return new FunctionExpression(fnName, parameters, body, generator, start, body.End,
                 Async: isAsync, Strict: strict, SourceText: SourceSlice(start, body.End));
         }
@@ -1119,7 +1122,7 @@ public ref partial struct JsParser
                 "'await' may not be used as a binding identifier in an await context", nameTok.Start);
         }
 
-        var name = new Identifier(nameTok.Lexeme, nameTok.Start, nameTok.End);
+        var name = new Identifier(Name(nameTok), nameTok.Start, nameTok.End);
         var savedStrict = _strict;
         var (savedAsync, savedGen) = (_inAsync, _inGenerator);
         var savedModuleAwait = _moduleTopAwait;
@@ -1137,7 +1140,8 @@ public ref partial struct JsParser
             Expect(JsTokenKind.LParen, "( expected after function name");
             var parameters = ParseParameterList();
             Expect(JsTokenKind.RParen, "expected ')'");
-            var (body, strict) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow: false);
+            var strict = parsed.Strict;
             // §15.2.1 — name + parameter early errors use the function's own
             // strictness (a "use strict" body directive applies to both).
             CheckUseStrictSimpleParams(parameters, start);
@@ -1147,7 +1151,8 @@ public ref partial struct JsParser
             }
 
             ValidateParameters(parameters, strict);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            var body = FinishBody(parameters, parsed, start, expression: false);
             return new FunctionDeclaration(name, parameters, body, generator, start, body.End,
                 Async: isAsync, Strict: strict, SourceText: SourceSlice(start, body.End));
         }

@@ -24,7 +24,7 @@ public sealed partial class StarlingEngine
     /// page paints at. Frames paint at it so they are not upscaled.
     /// </summary>
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
-        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth, pixels);
+        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options.WithoutLoadHooks(), rasterScale, http, depth, pixels);
 
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 
@@ -45,11 +45,16 @@ public sealed partial class StarlingEngine
         private readonly FrameSurfaceHost _host;
         private readonly Dictionary<Element, LiveFrame> _frames = new(ReferenceEqualityComparer.Instance);
         private readonly Lock _lock = new();
+        private readonly Action<Element> _frameRemoved;
         private Document? _document;
+
+        // A live collection refreshes only after a DOM mutation, so an unchanged frame does not walk the document.
+        private (Document Document, IReadOnlyList<Element> Iframes)? _iframes;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         {
+            _frameRemoved = Release;
             _engine = engine;
             _pixels = pixels;
             _options = options;
@@ -161,11 +166,28 @@ public sealed partial class StarlingEngine
                 if (_document is { } previous)
                 {
                     FrameSurfaces.Detach(previous, _host);
+                    previous.FrameElementRemoved -= _frameRemoved;
                 }
 
                 _document = document;
                 FrameSurfaces.Attach(document, _host);
+                document.FrameElementRemoved += _frameRemoved;
             }
+        }
+
+        // HTML "destroy a child navigable": a removed frame's document and its resources go with it.
+        private void Release(Element element)
+        {
+            LiveFrame? frame;
+            lock (_lock)
+            {
+                if (!_frames.Remove(element, out frame))
+                {
+                    return;
+                }
+            }
+
+            frame.Dispose();
         }
 
         // The frame state of the document the frame element shows now. A navigated
@@ -231,8 +253,14 @@ public sealed partial class StarlingEngine
                 return 0;
             }
 
+            if (_iframes is not { } cached || !ReferenceEquals(cached.Document, document))
+            {
+                cached = (document, document.GetElementsByTagName("iframe"));
+                _iframes = cached;
+            }
+
             var version = new HashCode();
-            foreach (var element in document.GetElementsByTagName("iframe"))
+            foreach (var element in cached.Iframes)
             {
                 version.Add(Frame(element)?.ContentVersion ?? 0);
             }
@@ -254,6 +282,7 @@ public sealed partial class StarlingEngine
                 if (_document is { } document)
                 {
                     FrameSurfaces.Detach(document, _host);
+                    document.FrameElementRemoved -= _frameRemoved;
                 }
 
                 foreach (var frame in _frames.Values)

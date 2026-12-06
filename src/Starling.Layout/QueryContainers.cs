@@ -52,36 +52,35 @@ internal static class QueryContainers
     /// content, so the sizes form layers that settle in one order and a verified
     /// start returns the sizes a layout without one converges on.</para>
     /// <para>With <paramref name="retainStyles"/>, the first pass also starts from
-    /// the styles the last such layout computed when the only writes since then
-    /// set inline <c>style</c> attributes, <paramref name="style"/> has the same
-    /// rule inputs, and no selector reads the <c>style</c> attribute. An inline
-    /// style reaches no other element's selector matching then, so only the
-    /// written elements and the elements that inherit from them restyle.</para>
+    /// the styles the last such layout computed. The document's style change
+    /// log, the sheets that changed and the interaction state then decide which
+    /// elements restyle; the selectors confine most changes to a few elements.
+    /// When the log is incomplete, or the media, fonts or property registrations
+    /// changed, every element matches again, and a style that comes out equal
+    /// keeps its object.</para>
     /// </remarks>
     public static BlockBox Layout(
-        Document document, StyleEngine style, bool retainStyles, Func<CascadeCache, BlockBox> layoutPass)
+        Document document, StyleEngine style, bool retainStyles, Func<StylePass, PassLayout> layoutPass)
     {
         s_converged.TryGetValue(document, out var previous);
         var used = previous?.Sizes;
         var cache = new CascadeCache();
         var reads = NewReads();
+        IReadOnlyList<StyleChange>? retainedChanges = null;
         // The passes below change the kept cache in place, so the stored styles
         // stay valid only if this layout converges and stores them again.
-        if (retainStyles
-            && DrainStyleChanges(document, out var changes)
-            && changes.All(change => change is InlineStyleChange)
-            && previous?.Styles is { } kept
-            && style.HasRuleInputs(kept.Inputs)
-            && !style.ReferencedAttributeNames.Contains("style"))
+        if (retainStyles && previous?.Styles is { } kept)
         {
+            var complete = DrainStyleChanges(document, out var changes);
             cache = kept.Cache;
             reads = kept.Reads;
-            foreach (var change in changes)
-            {
-                RemoveSubtree(cache, ((InlineStyleChange)change).Element);
-            }
-
-            cache.ClearShared();
+            style.InvalidateSince(cache, document, kept.Inputs, complete, changes);
+            retainedChanges = complete ? changes : null;
+        }
+        else if (retainStyles)
+        {
+            // The log records from its first drain on.
+            DrainStyleChanges(document, out _);
         }
 
         style.ContainerSizeReads = reads;
@@ -89,9 +88,16 @@ internal static class QueryContainers
         var converged = false;
         try
         {
-            var root = layoutPass(cache);
+            var (root, geometryKept) = layoutPass(new StylePass(cache, retainedChanges));
             for (var pass = 1; pass < MaxPasses; pass++)
             {
+                // Sizes measured from the same geometry are the sizes used.
+                if (geometryKept && used is not null)
+                {
+                    converged = true;
+                    break;
+                }
+
                 var measured = Measure(root);
                 if (measured.Count == 0 && used is null)
                 {
@@ -114,15 +120,15 @@ internal static class QueryContainers
                 }
 
                 style.ContainerSizeReads = reads;
-                root = layoutPass(cache);
+                (root, geometryKept) = layoutPass(new StylePass(cache, RetainedChanges: null));
             }
 
             if (converged)
             {
                 s_converged.AddOrUpdate(document, new Converged(used ?? [])
                 {
-                    Styles = retainStyles && style.CaptureRuleInputs() is { } inputs
-                        ? new RetainedStyles(inputs, cache, KeptReads(cache, reads))
+                    Styles = retainStyles
+                        ? new RetainedStyles(style.CaptureRuleInputs(), cache, KeptReads(cache, reads))
                         : null,
                 });
             }
@@ -138,6 +144,19 @@ internal static class QueryContainers
             style.ContainerSizeReads = null;
         }
     }
+
+    /// <summary>The styles one pass of <see cref="Layout"/> builds boxes
+    /// from. <paramref name="RetainedChanges"/> lists the document changes
+    /// since the layout that last kept <paramref name="Cache"/>, which marks
+    /// only what they reach; it is null when the pass restyles more, such as
+    /// the first pass of a document, a pass after the change log restarted,
+    /// or a later pass for new container sizes.</summary>
+    public sealed record StylePass(CascadeCache Cache, IReadOnlyList<StyleChange>? RetainedChanges);
+
+    /// <summary>The root one pass of <see cref="Layout"/> laid out. <paramref name="GeometryKept"/>
+    /// is true when no box moved or resized since the document's last converged
+    /// layout, so the query container sizes that layout measured still hold.</summary>
+    public readonly record struct PassLayout(BlockBox Root, bool GeometryKept);
 
     /// <summary>Drains <paramref name="document"/>'s style change log, as
     /// <see cref="Document.TryDrainStyleChanges"/> does. The log restarts,
@@ -238,6 +257,11 @@ internal static class QueryContainers
         ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> reads)
     {
         var kept = NewReads();
+        if (reads.IsEmpty)
+        {
+            return kept;
+        }
+
         foreach (var (_, computed) in cache.ElementEntries)
         {
             if (reads.TryGetValue(computed, out var read))

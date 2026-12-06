@@ -186,6 +186,40 @@ public sealed class ImageSharpBackendTests
             "identity-transform text must produce visible glyphs; an empty canvas would mean the prepared-text path is broken");
     }
 
+    [TestMethod]
+    public void Text_pixels_do_not_depend_on_which_runs_were_drawn_before()
+    {
+        static DrawText Hello(double x, double baselineY) => new()
+        {
+            Text = "hello",
+            X = x,
+            BaselineY = baselineY,
+            FontSize = 17,
+            Color = new CssColor(20, 20, 20, 255),
+            Font = FontSpec.Default,
+        };
+
+        var first = new PaintList();
+        first.Add(Hello(10.3, 30));
+        first.Add(Hello(110.6, 70));
+        var reversed = new PaintList();
+        reversed.Add(Hello(110.6, 70));
+        reversed.Add(Hello(10.3, 30));
+        var elsewhere = new PaintList();
+        elsewhere.Add(Hello(40.85, 50.4));
+
+        using var fresh = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var expected = fresh.Render(first, new LayoutSize(220, 90));
+        using var warmed = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using (warmed.Render(elsewhere, new LayoutSize(220, 90)))
+        {
+        }
+
+        using var afterOthers = warmed.Render(reversed, new LayoutSize(220, 90));
+
+        BitmapPixels.PixelsEqual(afterOthers, expected).Should().BeTrue();
+    }
+
     /// <summary>
     /// A variable font paints at the weight the display item carries. The text
     /// is stems only, and the bundled Geist has a wght axis from 100 to 900.
@@ -338,6 +372,49 @@ public sealed class ImageSharpBackendTests
         {
             BitmapPixels.CountNonWhite(bmp!).Should().BeGreaterThan(0, "a blurred shadow must leave softened pixels");
         }
+    }
+
+    /// <summary>
+    /// A blur spreads the shadow's ink without adding or losing any, at any
+    /// radius (CSS Text Decoration 3 §4).
+    /// </summary>
+    [TestMethod]
+    [DataRow(3.0)]
+    [DataRow(20.0)]
+    public void Blurred_text_shadow_keeps_the_ink_of_the_sharp_shadow(double blur)
+    {
+        static double Ink(double blur)
+        {
+            var list = new PaintList();
+            list.Add(new DrawTextShadow
+            {
+                Text = "Shadow",
+                X = 120,
+                BaselineY = 160,
+                FontSize = 64,
+                Color = new CssColor(0, 0, 0, 255),
+                OffsetX = 0,
+                OffsetY = 0,
+                Blur = blur,
+                Font = FontSpec.Default,
+            });
+
+            using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+            using var bmp = backend.Render(list, new LayoutSize(560, 280));
+            var ink = 0d;
+            for (var y = 0; y < bmp.Height; y++)
+            {
+                for (var x = 0; x < bmp.Width; x++)
+                {
+                    ink += 255 - bmp.GetPixel(x, y).G;
+                }
+            }
+
+            return ink;
+        }
+
+        var sharp = Ink(0);
+        Ink(blur).Should().BeApproximately(sharp, sharp * 0.03);
     }
 
     /// <summary>

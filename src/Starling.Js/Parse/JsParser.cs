@@ -146,6 +146,47 @@ public ref partial struct JsParser
     /// (<see cref="_moduleTopAwait"/>).</summary>
     private bool AwaitIsKeyword => _inAsync || _moduleTopAwait;
 
+
+    /// <summary>When true, the parser pre-parses each function body that is
+    /// not expected to run during the load. The tree then holds a
+    /// <see cref="PreParsedFunctionBody"/> for that body.</summary>
+    public bool PreParseFunctions { get; init; }
+
+    /// <summary>Where the function bodies parsed again at a first call are
+    /// charged when they are kept in the tree; null to keep none.</summary>
+    internal ParsedSourceCache.BodyBudget? BodyBudget { get; init; }
+
+    /// <summary>The bytes the parse allocated for function bodies it did not
+    /// keep. A tree retains about the bytes its parse allocated less these.</summary>
+    internal long DiscardedBytes { get; private set; }
+
+    /// <summary>Pre-parsed bodies not yet inside another pre-parsed body, in
+    /// source order.</summary>
+    private List<PreParsedFunctionBody>? _preParsed;
+
+    /// <summary>While parsing a body again, the bodies nested in it that are
+    /// already pre-parsed, in source order, and the next one to meet.</summary>
+    private PreParsedFunctionBody[]? _knownInner;
+
+    private int _nextKnownInner;
+
+    /// <summary>The code being parsed is expected to run during the load: the
+    /// top level, or the body of a function expected to be called at once.</summary>
+    private bool _runsNow = true;
+
+    /// <summary>Nesting depth of argument lists within the current function body.</summary>
+    private int _callArgumentDepth;
+
+    /// <summary>The kind of the token before <see cref="_current"/>.</summary>
+    private JsTokenKind _previousKind;
+
+    /// <summary>The nodes added to <see cref="_parenthesized"/> and
+    /// <see cref="_spreadFollowedByComma"/> in order, so a pre-parsed body can
+    /// take its own out again. No check reads them once the body ends.</summary>
+    private List<Expression>? _parenthesizedLog;
+
+    private List<Expression>? _spreadLog;
+
     /// <summary>wp:M3-71 — §13.3.7.1 — depth of enclosing method/accessor/
     /// constructor/class-field-initializer scopes, i.e. scopes that have a
     /// <c>[[HomeObject]]</c> so a SuperProperty (<c>super.x</c> / <c>super[x]</c>)
@@ -169,14 +210,40 @@ public ref partial struct JsParser
     public JsParser(JsLexer lex)
     {
         _lex = lex;
+        _names = new HashSet<string>(StringComparer.Ordinal);
+        _nameLookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
         _current = _lex.Next();
     }
 
-    private string SourceSlice(JsPosition start, JsPosition end)
+    // A source repeats a few thousand names across hundreds of thousands of
+    // references; the tree holds one string per name.
+    private readonly HashSet<string> _names;
+    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
+
+    /// <summary>The token's text as a string shared by every token with the same text in this parse.</summary>
+    private string Name(in JsToken token) => Intern(token.LexemeSpan);
+
+    /// <summary>The value of a string literal token, shared like <see cref="Name"/>.</summary>
+    private string StringValue(in JsToken token) => Intern(token.StringValueSpan);
+
+    private string Intern(ReadOnlySpan<char> text)
+    {
+        if (_nameLookup.TryGetValue(text, out var name))
+        {
+            return name;
+        }
+
+        name = text.ToString();
+        _names.Add(name);
+        return name;
+    }
+
+    // A slice, not a copy: nested functions would otherwise copy the same text once per level.
+    private ReadOnlyMemory<char> SourceSlice(JsPosition start, JsPosition end)
     {
         var startOffset = Math.Clamp(start.Offset, 0, _lex.Source.Length);
         var endOffset = Math.Clamp(end.Offset, startOffset, _lex.Source.Length);
-        return _lex.Source[startOffset..endOffset].ToString();
+        return _lex.SourceMemory[startOffset..endOffset];
     }
 
     /// <summary>A lexer error is an early <c>SyntaxError</c> per §12 — surface
@@ -235,6 +302,7 @@ public ref partial struct JsParser
     private JsToken Advance()
     {
         var prev = _current;
+        _previousKind = prev.Kind;
         _current = _lex.Next();
         return prev;
     }
@@ -257,6 +325,7 @@ public ref partial struct JsParser
     private Expression ParseAssignment()
     {
         NestingGuard.Ensure(_current.Start);
+        var precededBy = _previousKind;
         // B1b-2c — `yield` / `yield expr` / `yield* expr`. §14.4 restricts the
         // YieldExpression to generator bodies; OUTSIDE a generator `yield` is
         // an ordinary IdentifierReference (sloppy) or a reserved word (strict —
@@ -322,16 +391,16 @@ public ref partial struct JsParser
                             "'await' may not be used as a binding identifier in an async context", paramTok.Start);
                     }
 
-                    var param = new Identifier(paramTok.Lexeme, paramTok.Start, paramTok.End);
+                    var param = new Identifier(Name(paramTok), paramTok.Start, paramTok.End);
                     Expect(JsTokenKind.Arrow, "expected '=>' in async arrow function");
-                    return ParseArrowBody(new List<Expression> { param }, asyncTok.Start, async: true);
+                    return ParseArrowBody(new List<Expression> { param }, asyncTok.Start, async: true, precededBy: precededBy);
                 }
                 // Not an arrow — treat 'async' as identifier and reparse.
                 // Fall through: we already consumed the 'async' token, so
                 // produce an Identifier for it and let the rest of the
                 // expression continue from _current.
                 var ident = new Identifier("async", asyncTok.Start, asyncTok.End);
-                return ContinueAssignment(ident);
+                return ContinueAssignment(ident, precededBy);
             }
             // `async (` — could be `async (…) => …` or `async(arg)` call.
             // §12.7.2 — no LineTerminator is permitted between the `async`
@@ -391,7 +460,7 @@ public ref partial struct JsParser
                     }
 
                     Expect(JsTokenKind.Arrow, "expected '=>' after async arrow params");
-                    return ParseArrowBody(ps, asyncTok.Start, async: true);
+                    return ParseArrowBody(ps, asyncTok.Start, async: true, precededBy: precededBy);
                 }
             }
             // `async function …` — async function expression. Route it through
@@ -402,7 +471,7 @@ public ref partial struct JsParser
             if (asyncPeek.Kind == JsTokenKind.Function && !asyncPeek.PrecededByLineTerminator)
             {
                 var asyncTok = Advance(); // async
-                return ContinueAssignment(ParseFunctionExpression(asyncTok.Start, isAsync: true));
+                return ContinueAssignment(ParseFunctionExpression(asyncTok.Start, isAsync: true), precededBy);
             }
         }
         // Arrow function fast path: a bare identifier followed by '=>' is the
@@ -419,7 +488,7 @@ public ref partial struct JsParser
                     "'await' may not be used as a binding identifier in an async context", paramTok.Start);
             }
 
-            var param = new Identifier(paramTok.Lexeme, paramTok.Start, paramTok.End);
+            var param = new Identifier(Name(paramTok), paramTok.Start, paramTok.End);
             // §15.3 — no LineTerminator is permitted before the `=>` of an arrow
             // (the production has a [no LineTerminator here] restriction). With
             // one, ASI would have ended the statement (`x \n => {}` is an error).
@@ -430,7 +499,7 @@ public ref partial struct JsParser
             }
 
             Expect(JsTokenKind.Arrow, "expected '=>' in arrow function");
-            return ParseArrowBody(new List<Expression> { param }, paramTok.Start);
+            return ParseArrowBody(new List<Expression> { param }, paramTok.Start, precededBy: precededBy);
         }
         // Empty-param arrow: `() =>`. Two-token lookahead.
         if (_current.Kind == JsTokenKind.LParen && _lex.Peek().Kind == JsTokenKind.RParen)
@@ -445,7 +514,7 @@ public ref partial struct JsParser
             }
 
             Expect(JsTokenKind.Arrow, "expected '=>' after '()' in arrow function");
-            return ParseArrowBody(Array.Empty<Expression>(), start);
+            return ParseArrowBody(Array.Empty<Expression>(), start, precededBy: precededBy);
         }
 
         // Parenthesized-params arrow with a rest element, e.g. `(...a) => …` or
@@ -497,7 +566,7 @@ public ref partial struct JsParser
             }
 
             Expect(JsTokenKind.Arrow, "expected '=>' after arrow params");
-            return ParseArrowBody(ps, start);
+            return ParseArrowBody(ps, start, precededBy: precededBy);
         }
 
         var left = ParseConditional();
@@ -515,7 +584,7 @@ public ref partial struct JsParser
 
             Advance();
             var paramList = LiftArrowParams(left);
-            return ParseArrowBody(paramList, left.Start);
+            return ParseArrowBody(paramList, left.Start, precededBy: precededBy);
         }
         if (IsAssignmentOp(_current.Kind))
         {
@@ -535,7 +604,10 @@ public ref partial struct JsParser
         return left;
     }
 
-    private ArrowFunctionExpression ParseArrowBody(IReadOnlyList<Expression> @params, JsPosition start, bool async = false)
+    /// <summary>Parse an arrow's body after its parameters and <c>=&gt;</c>.
+    /// <paramref name="precededBy"/> is the kind of the token before the arrow.</summary>
+    private ArrowFunctionExpression ParseArrowBody(IReadOnlyList<Expression> @params, JsPosition start,
+        JsTokenKind precededBy, bool async = false)
     {
         var savedStrict = _strict;
         var (savedAsync, savedGen) = (_inAsync, _inGenerator);
@@ -556,12 +628,18 @@ public ref partial struct JsParser
             _moduleTopAwait = false;
             if (Check(JsTokenKind.LBrace))
             {
-                var (block, strict) = ParseFunctionBody(arrow: true);
+                var parsed = ParseFunctionBody(arrow: true, ExpectRunsNow(precededBy));
+                var strict = parsed.Strict;
                 // §15.3.1 — arrow parameter early errors use the arrow's own
                 // strictness; arrow param lists are always checked for dups.
                 CheckUseStrictSimpleParams(@params, start);
                 ValidateParameters(@params, strict, forceDuplicateCheck: true);
-                CheckParamsVsLexicalBody(@params, block);
+                CheckParamsVsLexicalBody(@params, parsed.Body);
+                AstNode block = FinishBody(@params, parsed, start, expression: true) switch
+                {
+                    ParsedFunctionBody statements => statements.Block,
+                    var preParsed => preParsed,
+                };
                 return new ArrowFunctionExpression(@params, block, IsExpression: false,
                     Async: async, start, block.End, Strict: strict,
                     SourceText: SourceSlice(start, block.End));
@@ -588,7 +666,7 @@ public ref partial struct JsParser
 
     /// <summary>Continue ParseAssignment after consuming an unexpected lead
     /// token that turned out not to be the start of an async arrow.</summary>
-    private Expression ContinueAssignment(Expression seed)
+    private Expression ContinueAssignment(Expression seed, JsTokenKind precededBy)
     {
         // Use the seed as the LHS for the rest of the expression. Because
         // the lead was a bare identifier, the remaining grammar is at most
@@ -599,7 +677,7 @@ public ref partial struct JsParser
         {
             Advance();
             var paramList = LiftArrowParams(left);
-            return ParseArrowBody(paramList, left.Start);
+            return ParseArrowBody(paramList, left.Start, precededBy: precededBy);
         }
         // Cycle through conditional / logical etc. Easiest: re-enter the
         // chain by walking from this LHS through the operator ladder. We
@@ -652,7 +730,7 @@ public ref partial struct JsParser
         switch (expr)
         {
             case SequenceExpression seq:
-                foreach (var e in seq.Expressions)
+                foreach (var e in NodeLists.Each(seq.Expressions))
                 {
                     list.Add(ReinterpretBindingParameter(e));
                 }
@@ -949,40 +1027,15 @@ public ref partial struct JsParser
                 }
             case JsTokenKind.Identifier when _current.TextEquals("await") && !_current.ContainsEscape:
                 {
-                    // B1b-2c — await expression. Treat as a unary prefix in any
-                    // context; the runtime errors if used outside an async fn.
-                    // (Spec restricts to async contexts; we accept liberally.)
-                    // Guard against "await" used as a plain identifier (e.g. as
-                    // a property name or assignment target) — those flow through
-                    // ParsePrimary which advances the token first.
-                    // §13.3.10.1 / §16.2.1.6.2 — but in an await context (async
-                    // function OR Module top level) `await` is always the keyword and
-                    // may never be used as an identifier reference / assignment target,
-                    // so the fall-through is only permitted outside an await context.
-                    // An escaped `await` is never the keyword (handled by the
-                    // ContainsEscape guard above → falls through to ParsePrimary,
-                    // which yields a SyntaxError in await contexts).
-                    // A following token that cannot start a UnaryExpression
-                    // (`await instanceof F`, `await in o`, `await ? a : b`) also
-                    // marks `await` as an identifier.
-                    var next = _lex.Peek().Kind;
-                    if (!AwaitIsKeyword && next is JsTokenKind.Eq or JsTokenKind.Comma
-                        or JsTokenKind.Semicolon or JsTokenKind.RParen
-                        or JsTokenKind.RBrace or JsTokenKind.RBracket
-                        or JsTokenKind.Dot or JsTokenKind.Arrow
-                        or JsTokenKind.LParen or JsTokenKind.EndOfFile
-                        or JsTokenKind.In or JsTokenKind.Instanceof
-                        or JsTokenKind.Question or JsTokenKind.QuestionDot or JsTokenKind.Colon
-                        or JsTokenKind.Lt or JsTokenKind.Gt or JsTokenKind.LtEq or JsTokenKind.GtEq
-                        or JsTokenKind.EqEq or JsTokenKind.BangEq or JsTokenKind.EqEqEq or JsTokenKind.BangEqEq
-                        or JsTokenKind.Star or JsTokenKind.Percent or JsTokenKind.StarStar
-                        or JsTokenKind.LtLt or JsTokenKind.GtGt or JsTokenKind.GtGtGt
-                        or JsTokenKind.Amp or JsTokenKind.Pipe or JsTokenKind.Caret
-                        or JsTokenKind.AmpAmp or JsTokenKind.PipePipe or JsTokenKind.QuestionQuestion
-                        || (!AwaitIsKeyword && IsAssignmentOp(next))
-                        || (_inFieldInitializer && !AwaitIsKeyword))
+                    // An escaped `await` is never the keyword; it reaches
+                    // ParsePrimary, which rejects it in await contexts.
+                    // [Spec] §13.1.1 / §15.8 — outside an await context of a
+                    // script, `await` is an IdentifierReference, so `await x`
+                    // fails to parse like any other identifier followed by an
+                    // expression. A class static block and module code report
+                    // their own errors below.
+                    if (!AwaitIsKeyword && !_inStaticBlock && !_module)
                     {
-                        // `await` used as identifier (legacy). Fall through.
                         return ParseUpdate();
                     }
                     // §15.8.1 — an async function's FormalParameters may not contain
@@ -1001,9 +1054,7 @@ public ref partial struct JsParser
                     }
                     // §16.2.1.6.2 — in module code, `await` is always reserved: an
                     // `await UnaryExpression` outside an await context (i.e. in a
-                    // non-async function nested in the module) is an early SyntaxError,
-                    // not the liberal "accept and defer to runtime" form classic
-                    // scripts use.
+                    // non-async function nested in the module) is an early SyntaxError.
                     if (_module && !AwaitIsKeyword)
                     {
                         throw new JsParseException(
@@ -1142,7 +1193,7 @@ public ref partial struct JsParser
             {
                 var prop = ExpectIdentifierName("expected property name after '.'");
                 node = new MemberExpression(node,
-                    new Identifier(prop.Lexeme, prop.Start, prop.End),
+                    new Identifier(Name(prop), prop.Start, prop.End),
                     Computed: false, Optional: false, node.Start, prop.End);
             }
             else if (Match(JsTokenKind.LBracket))
@@ -1185,7 +1236,7 @@ public ref partial struct JsParser
                 }
                 var prop = ExpectIdentifierName("expected property name after '.'");
                 node = new MemberExpression(node,
-                    new Identifier(prop.Lexeme, prop.Start, prop.End),
+                    new Identifier(Name(prop), prop.Start, prop.End),
                     Computed: false, Optional: false, node.Start, prop.End);
             }
             else if (Match(JsTokenKind.LBracket))
@@ -1227,7 +1278,7 @@ public ref partial struct JsParser
                 {
                     var prop = ExpectIdentifierName("expected property name after '?.'");
                     node = new MemberExpression(node,
-                        new Identifier(prop.Lexeme, prop.Start, prop.End),
+                        new Identifier(Name(prop), prop.Start, prop.End),
                         Computed: false, Optional: true, node.Start, prop.End);
                 }
             }
@@ -1345,6 +1396,21 @@ public ref partial struct JsParser
             return args;
         }
 
+        _callArgumentDepth++;
+        try
+        {
+            ParseArguments(args);
+        }
+        finally
+        {
+            _callArgumentDepth--;
+        }
+
+        return args;
+    }
+
+    private void ParseArguments(List<Expression> args)
+    {
         while (true)
         {
             if (Check(JsTokenKind.Ellipsis))
@@ -1369,7 +1435,6 @@ public ref partial struct JsParser
                 break;
             }
         }
-        return args;
     }
 
     // -----------------------------------------------------------------------
@@ -1417,7 +1482,7 @@ public ref partial struct JsParser
             case JsTokenKind.StringLiteral:
                 CheckLegacyOctalLiteral(t);
                 Advance();
-                return new StringLiteral((string)t.Value!, t.Start, t.End);
+                return new StringLiteral(StringValue(t), t.Start, t.End);
             case JsTokenKind.RegExpLiteral:
                 {
                     Advance();
@@ -1447,7 +1512,7 @@ public ref partial struct JsParser
                 // interface, package, private, protected, public, yield) may
                 // not be IdentifierReferences in strict code (`public = 42`,
                 // `for (let in o)`).
-                if (_strict && IsStrictReservedWord(t.Lexeme))
+                if (_strict && IsStrictReservedWord(t.LexemeSpan))
                 {
                     throw new JsParseException(
                         $"'{t.Lexeme}' is a reserved word and may not be used as an identifier reference in strict code", t.Start);
@@ -1475,7 +1540,7 @@ public ref partial struct JsParser
                 }
 
                 Advance();
-                return new Identifier(t.Lexeme, t.Start, t.End);
+                return new Identifier(Name(t), t.Start, t.End);
             case JsTokenKind.Yield:
                 // §12.7.1 — `yield` is a reserved word inside a generator body
                 // (it can only appear as the YieldExpression handled by
@@ -1496,7 +1561,7 @@ public ref partial struct JsParser
                 }
 
                 Advance();
-                return new Identifier(t.Lexeme, t.Start, t.End);
+                return new Identifier(Name(t), t.Start, t.End);
             case JsTokenKind.LParen:
                 Advance();
                 // §13.2 — a ParenthesizedExpression is Expression[+In], so a
@@ -1515,7 +1580,7 @@ public ref partial struct JsParser
                         while (Match(JsTokenKind.Comma));
                         Expect(JsTokenKind.RParen, "expected ')' to close grouping");
                         var seq = new SequenceExpression(parts, parts[0].Start, parts[^1].End);
-                        _parenthesized.Add(seq);
+                        MarkParenthesized(seq);
                         seq.IsParenthesized = true;
                         return seq;
                     }
@@ -1526,7 +1591,7 @@ public ref partial struct JsParser
                 // §13.6 — record that this expression was parenthesized so a
                 // grouped unary base of `**` (e.g. `(-1) ** 2`) is accepted while
                 // a bare one (`-1 ** 2`) is rejected as an early error.
-                _parenthesized.Add(inner);
+                MarkParenthesized(inner);
                 inner.IsParenthesized = true;
                 return inner;
             case JsTokenKind.LBracket:
@@ -1714,7 +1779,7 @@ public ref partial struct JsParser
                 // destructuring reinterpret pass can reject `[...x,]` / `[...x, y]`.
                 if (spread is not null)
                 {
-                    _spreadFollowedByComma.Add(spread);
+                    MarkSpreadFollowedByComma(spread);
                 }
             }
             var end = _current.End;
@@ -1765,7 +1830,7 @@ public ref partial struct JsParser
         // §13.2.5.1 — a CoverInitializedName (`{ a = 1 }`) is only valid when the
         // object is later reinterpreted as a destructuring pattern. Record it so
         // an unreinterpreted (value) use is rejected at the end of the parse.
-        foreach (var p in props)
+        foreach (var p in NodeLists.Each(props))
         {
             if (p.Shorthand && p.Value is AssignmentExpression { Op: JsTokenKind.Eq })
             {
@@ -1813,7 +1878,7 @@ public ref partial struct JsParser
         if (mAsync || mGenerator)
         {
             var (mkey, mcomputed) = ParsePropertyKey();
-            var (mparams, mbody, mend, mstrict) = ParseMethodTail(isAsync: mAsync, isGenerator: mGenerator);
+            var (mparams, mbody, mend, mstrict) = ParseMethodTail(start, isAsync: mAsync, isGenerator: mGenerator);
             var mname = mkey is Identifier mki && !mcomputed ? mki : null;
             var mfn = MakeFnExpression(mname, mparams, mbody, start, mend, mGenerator, mAsync, mstrict);
             return new ObjectProperty(mkey, mfn,
@@ -1838,7 +1903,7 @@ public ref partial struct JsParser
                 var kind = _current.TextEquals("get") ? MethodKind.Get : MethodKind.Set;
                 Advance(); // consume 'get' / 'set'
                 var (akey, acomputed) = ParsePropertyKey();
-                var (parameters, body, endPos, astrict) = ParseMethodTail();
+                var (parameters, body, endPos, astrict) = ParseMethodTail(start);
                 // §15.4.1 well-formedness: getter takes 0 params, setter exactly
                 // one non-rest param.
                 CheckAccessorParams(kind, parameters, start);
@@ -1858,7 +1923,7 @@ public ref partial struct JsParser
         // Method shorthand: { foo() { … }, [bar](x) { … } }
         if (Check(JsTokenKind.LParen))
         {
-            var (parameters, body, endPos, mstrict) = ParseMethodTail();
+            var (parameters, body, endPos, mstrict) = ParseMethodTail(start);
             var methodName = key is Identifier ki && !computed ? ki : null;
             var method = MakeFnExpression(methodName, parameters, body, start, endPos, strict: mstrict);
             return new ObjectProperty(key, method,
@@ -1929,7 +1994,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.StringLiteral)
         {
             var t = Advance();
-            return (new StringLiteral((string)t.Value!, t.Start, t.End), false);
+            return (new StringLiteral(StringValue(t), t.Start, t.End), false);
         }
         if (_current.Kind == JsTokenKind.NumericLiteral)
         {
@@ -1945,7 +2010,7 @@ public ref partial struct JsParser
             || IsReservedNameAllowedAsPropertyName(_current.Kind))
         {
             var t = Advance();
-            return (new Identifier(t.Lexeme, t.Start, t.End), false);
+            return (new Identifier(Name(t), t.Start, t.End), false);
         }
         throw new JsParseException(
             $"expected property name, got {_current.Kind}", _current.Start);
@@ -1963,7 +2028,7 @@ public ref partial struct JsParser
         || IsReservedNameAllowedAsPropertyName(kind);
 
     private FunctionExpression MakeFnExpression(
-        Identifier? name, IReadOnlyList<Expression> @params, BlockStatement body,
+        Identifier? name, IReadOnlyList<Expression> @params, FunctionBody body,
         JsPosition start, JsPosition end,
         bool generator = false, bool async = false, bool strict = false)
         => new(name, @params, body, generator, start, end, Async: async, Strict: strict,
@@ -1986,10 +2051,12 @@ public ref partial struct JsParser
     /// <summary>Parse the <c>(params) { body }</c> portion of an object-literal
     /// method shorthand, having already consumed the property key.
     /// Delegates to <see cref="ParseParameterList"/> so that a trailing
-    /// <c>...rest</c> element is accepted (wp:M3-27).</summary>
-    private (List<Expression> Params, BlockStatement Body, JsPosition End, bool Strict) ParseMethodTail(
-        bool isAsync = false, bool isGenerator = false)
+    /// <c>...rest</c> element is accepted (wp:M3-27). <paramref name="start"/>
+    /// is where the property starts.</summary>
+    private (List<Expression> Params, FunctionBody Body, JsPosition End, bool Strict) ParseMethodTail(
+        JsPosition start, bool isAsync = false, bool isGenerator = false)
     {
+        var runsNow = _runsNow && _callArgumentDepth > 0;
         var savedStrict = _strict;
         var (savedAsync, savedGen) = (_inAsync, _inGenerator);
         var savedModuleAwait = _moduleTopAwait;
@@ -2009,12 +2076,14 @@ public ref partial struct JsParser
             var parameters = ParseParameterList();
             Expect(JsTokenKind.RParen, "expected ')' after method parameters");
             var bodyStart = _current.Start;
-            var (body, strict) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow);
+            var strict = parsed.Strict;
             CheckUseStrictSimpleParams(parameters, bodyStart);
             // §15.4.1 — a MethodDefinition has UniqueFormalParameters: duplicate
             // parameter names are always an error (no Annex B sloppy exception).
             ValidateParameters(parameters, strict, forceDuplicateCheck: true);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            var body = FinishBody(parameters, parsed, start, expression: false);
             return (parameters, body, body.End, strict);
         }
         finally
@@ -2114,7 +2183,7 @@ public ref partial struct JsParser
         // `({ let })` under "use strict").
         if (_strict
             && keyToken.Kind == JsTokenKind.Identifier
-            && IsStrictReservedWord(keyToken.Lexeme))
+            && IsStrictReservedWord(keyToken.LexemeSpan))
         {
             throw new JsParseException(
                 $"'{keyToken.Lexeme}' is a reserved word and cannot be used as a shorthand property in strict mode", keyToken.Start);

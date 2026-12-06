@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Position;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests.Position;
 
 /// <summary>
@@ -98,7 +99,7 @@ public sealed class StickyLayoutTests
     [TestMethod]
     public void Sticky_element_stays_in_flow_so_next_sibling_follows_its_natural_position()
     {
-        var engine = new LayoutEngine(new StyleEngine());
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()));
         var root = engine.LayoutDocument(HtmlParser.Parse("""
             <body><div id="parent" style="width:400px; height:400px">
               <div id="a" style="width:100px; height:50px; position:sticky; top:200px"></div>

@@ -7,91 +7,81 @@ using Starling.Paint.DisplayList;
 namespace Starling.Paint.Svg;
 
 /// <summary>
-/// The resolved presentation state that cascades down the SVG element tree:
-/// fill / stroke paints, stroke width, fill rule, and the three opacity
-/// channels. A child clones its parent's state and overrides only the
-/// properties it declares (presentation attributes, the <c>style="…"</c>
-/// attribute, and matched <c>&lt;style&gt;</c> class rules).
+/// The resolved presentation state that cascades down the SVG render tree:
+/// fill and stroke paints, the stroke parameters, the fill rule, and the
+/// opacity channels. A node's style is its parent's with the node's
+/// <see cref="SvgStyleDelta"/> applied. A resolved style is never changed
+/// once a node caches it.
 /// </summary>
 internal sealed class SvgStyle
 {
     /// <summary>Fill paint, or null when <c>fill="none"</c>.</summary>
-    public Color? Fill { get; set; } = Color.Black; // SVG default fill is black.
+    public Color? Fill { get; set; } = Color.Black;
 
-    /// <summary>
-    /// Paint-server id from <c>fill="url(#id)"</c> (a <c>&lt;pattern&gt;</c> /
-    /// gradient reference), or null for a plain color fill. When set it takes
-    /// precedence over <see cref="Fill"/>.
-    /// </summary>
+    /// <summary>The paint server id from <c>fill="url(#id)"</c>; it takes
+    /// precedence over <see cref="Fill"/>.</summary>
     public string? FillRef { get; set; }
 
-    /// <summary>
-    /// Fallback color from <c>fill="url(#id) &lt;color&gt;"</c>, used when
-    /// <see cref="FillRef"/> cannot be resolved.
-    /// </summary>
+    /// <summary>The fallback from <c>fill="url(#id) &lt;color&gt;"</c>, used
+    /// when <see cref="FillRef"/> names no paint server.</summary>
     public Color? FillFallback { get; set; }
 
     /// <summary>Stroke paint, or null when there is no stroke.</summary>
     public Color? Stroke { get; set; }
 
-    /// <summary>
-    /// Paint-server id from <c>stroke="url(#id)"</c>, analogous to
-    /// <see cref="FillRef"/> for the stroke paint.
-    /// </summary>
+    /// <summary>The paint server id from <c>stroke="url(#id)"</c>.</summary>
     public string? StrokeRef { get; set; }
 
+    /// <summary>In user units.</summary>
     public float StrokeWidth { get; set; } = 1f;
 
     public bool FillEvenOdd { get; set; }
 
     public float Opacity { get; set; } = 1f;
+
     public float FillOpacity { get; set; } = 1f;
+
     public float StrokeOpacity { get; set; } = 1f;
 
-    /// <summary>
-    /// Group-level opacity for <c>&lt;g opacity="…"&gt;</c>. Distinct from
-    /// <see cref="Opacity"/> (which folds into each child's alpha directly).
-    /// When rendering a group, a value less than 1 triggers offscreen
-    /// compositing so overlapping children don't double-blend.
-    /// </summary>
+    /// <summary>The <c>opacity</c> a group composites its children at.</summary>
     public float GroupOpacity { get; set; } = 1f;
 
-    /// <summary>
-    /// Stroke dash array lengths. null or empty means solid stroke.
-    /// Values are in user units; the pen builder scales them by stroke width.
-    /// </summary>
+    /// <summary>Dash lengths in user units, even in count; null strokes solid.</summary>
     public float[]? StrokeDashArray { get; set; }
 
-    /// <summary>Stroke dash offset (user units).</summary>
+    /// <summary>In user units.</summary>
     public float StrokeDashOffset { get; set; }
 
     public LineCap StrokeLineCap { get; set; } = LineCap.Butt;
+
     public LineJoin StrokeLineJoin { get; set; } = LineJoin.Miter;
+
     public double StrokeMiterLimit { get; set; } = 4.0;
 
     /// <summary>The inherited <c>currentColor</c> (CSS <c>color</c>).</summary>
     public Color CurrentColor { get; set; } = Color.Black;
 
-    /// <summary><c>display:none</c> removes the element and its subtree. Not
-    /// inherited — it is resolved per element and reset on <see cref="Clone"/>.</summary>
+    /// <summary><c>display: none</c>, which removes the subtree. Not inherited.</summary>
     public bool DisplayNone { get; set; }
 
-    /// <summary><c>visibility</c>: false hides this element's own geometry but,
-    /// unlike <see cref="DisplayNone"/>, still lets a descendant re-show itself
-    /// with <c>visibility:visible</c>. Inherited.</summary>
+    /// <summary><c>visibility</c>: false hides the element's own geometry. Inherited.</summary>
     public bool Visible { get; set; } = true;
 
-    /// <summary><c>paint-order</c>: when true the stroke is painted before the
-    /// fill (i.e. <c>paint-order:stroke</c>). Inherited.</summary>
+    /// <summary><c>paint-order</c> that starts with <c>stroke</c>. Inherited.</summary>
     public bool PaintOrderStrokeFirst { get; set; }
 
-    /// <summary><c>mix-blend-mode</c> of this element and its subtree. Not inherited.</summary>
+    /// <summary>[Spec] SVG 2 §13.6 <c>vector-effect: non-scaling-stroke</c>:
+    /// the stroke width is in the host's units. Not inherited.</summary>
+    public bool NonScalingStroke { get; set; }
+
+    /// <summary><c>mix-blend-mode</c> of the element and its subtree. Not inherited.</summary>
     public BlendMode BlendMode { get; set; } = BlendMode.Normal;
 
-    /// <summary>Marker references (ids) for <c>marker-start/-mid/-end</c>, or
-    /// null. Markers apply to path/line/polyline/polygon. Inherited.</summary>
+    /// <summary>Marker ids for <c>marker-start</c>, <c>-mid</c> and <c>-end</c>. Inherited.</summary>
     public string? MarkerStart { get; set; }
+
     public string? MarkerMid { get; set; }
+
     public string? MarkerEnd { get; set; }
 
     public SvgStyle Clone() => new()
@@ -113,7 +103,6 @@ internal sealed class SvgStyle
         StrokeLineJoin = StrokeLineJoin,
         StrokeMiterLimit = StrokeMiterLimit,
         CurrentColor = CurrentColor,
-        // DisplayNone is deliberately NOT inherited (per-element).
         Visible = Visible,
         PaintOrderStrokeFirst = PaintOrderStrokeFirst,
         MarkerStart = MarkerStart,
@@ -121,17 +110,19 @@ internal sealed class SvgStyle
         MarkerEnd = MarkerEnd,
     };
 
-    /// <summary>
-    /// Effective fill color folding fill-opacity and the group opacity into the
-    /// alpha channel, or null when there is no fill paint or it is fully
-    /// transparent.
-    /// </summary>
+    /// <summary>The fill color with fill-opacity and opacity folded into its
+    /// alpha, or null when there is no fill or it is fully transparent.</summary>
     public Color? EffectiveFill()
         => Apply(Fill, FillOpacity * Opacity);
 
-    /// <summary>Effective stroke color, or null when there is no stroke.</summary>
+    /// <summary>The stroke color with its opacities folded in, or null.</summary>
     public Color? EffectiveStroke()
         => Apply(Stroke, StrokeOpacity * Opacity);
+
+    /// <summary>How far the painted stroke reaches past the outline, in user
+    /// units: a miter join reaches miterlimit half stroke widths, and caps and
+    /// other joins reach less.</summary>
+    public float StrokeReach => (float)Math.Max(4, StrokeMiterLimit) * StrokeWidth / 2f;
 
     private static Color? Apply(Color? c, float alphaScale)
     {
@@ -150,103 +141,148 @@ internal sealed class SvgStyle
         px.A = (byte)Math.Clamp((int)Math.Round(a * 255f), 0, 255);
         return Color.FromPixel(px);
     }
+}
+
+/// <summary>A paint as declared: <c>none</c>, a color, <c>currentColor</c>,
+/// or a paint server reference with an optional fallback.</summary>
+internal abstract record SvgPaintValue
+{
+    private SvgPaintValue()
+    {
+    }
+
+    public sealed record None : SvgPaintValue
+    {
+        public static readonly None Instance = new();
+    }
+
+    public sealed record Solid(Color Color) : SvgPaintValue;
+
+    public sealed record Current : SvgPaintValue
+    {
+        public static readonly Current Instance = new();
+    }
+
+    /// <summary><c>url(#id)</c>; <paramref name="Fallback"/> is null, <see cref="None"/>,
+    /// <see cref="Solid"/> or <see cref="Current"/>.</summary>
+    public sealed record Server(string Id, SvgPaintValue? Fallback) : SvgPaintValue;
+
+    /// <summary>The paint of <paramref name="value"/>, or null when it is not one.</summary>
+    public static SvgPaintValue? Parse(string value)
+    {
+        if (SvgStyleDelta.TryFuncIri(value, out var id, out var fallbackText))
+        {
+            return new Server(id, fallbackText is null ? null : Parse(fallbackText) switch
+            {
+                Server => null,
+                var other => other,
+            });
+        }
+
+        if (value.Trim().Equals("currentColor", StringComparison.OrdinalIgnoreCase))
+        {
+            return Current.Instance;
+        }
+
+        return SvgColor.TryParse(value, Color.Black, out var color, out var none)
+            ? none ? None.Instance : new Solid(color)
+            : null;
+    }
+}
+
+/// <summary>
+/// The presentation properties one SVG element declares, through style sheet
+/// rules, presentation attributes or its <c>style</c> attribute, parsed.
+/// Null fields leave the inherited or initial value.
+/// </summary>
+internal sealed class SvgStyleDelta : IEquatable<SvgStyleDelta>
+{
+    public SvgPaintValue? Color { get; set; }
+
+    public SvgPaintValue? Fill { get; set; }
+
+    public SvgPaintValue? Stroke { get; set; }
+
+    public float? StrokeWidth { get; set; }
+
+    public bool? FillEvenOdd { get; set; }
+
+    public float? Opacity { get; set; }
+
+    public float? FillOpacity { get; set; }
+
+    public float? StrokeOpacity { get; set; }
+
+    /// <summary>Set when the element declares a dash array; its value, null for <c>none</c>.</summary>
+    public bool DeclaresDashArray { get; set; }
+
+    public float[]? StrokeDashArray { get; set; }
+
+    public float? StrokeDashOffset { get; set; }
+
+    public LineCap? StrokeLineCap { get; set; }
+
+    public LineJoin? StrokeLineJoin { get; set; }
+
+    public double? StrokeMiterLimit { get; set; }
+
+    public bool? DisplayNone { get; set; }
+
+    public bool? Visible { get; set; }
+
+    public bool? PaintOrderStrokeFirst { get; set; }
+
+    public BlendMode? BlendMode { get; set; }
+
+    /// <summary>Each marker is unset, or declared with an id or null for <c>none</c>.</summary>
+    public (bool Declared, string? Id) MarkerStart { get; set; }
+
+    public (bool Declared, string? Id) MarkerMid { get; set; }
+
+    public (bool Declared, string? Id) MarkerEnd { get; set; }
 
     /// <summary>
-    /// Apply one <c>property:value</c> declaration to this style. Unknown
-    /// properties are ignored. Used for both presentation attributes and the
-    /// parsed contents of <c>style="…"</c> / matched class rules.
+    /// Takes in one <c>property: value</c> declaration. Unknown properties and
+    /// values that do not parse are ignored, so an earlier one still holds.
     /// </summary>
-    public void ApplyDeclaration(string property, string value)
+    public void Declare(string property, string value)
     {
         value = value.Trim();
         switch (property.Trim().ToLowerInvariant())
         {
             case "fill":
-                // `fill="url(#id)"` references a paint server (a <pattern> or
-                // gradient). Capture the id and let DrawShape resolve it. An
-                // optional trailing fallback color is parsed and stored.
-                if (TryFuncIri(value, out var fillId, out var fillFallbackStr))
-                {
-                    FillRef = fillId;
-                    if (fillFallbackStr is not null
-                        && SvgColor.TryParse(fillFallbackStr, CurrentColor, out var fb, out var fbNone))
-                    {
-                        FillFallback = fbNone ? null : fb;
-                    }
-                    else
-                    {
-                        FillFallback = null;
-                    }
-                }
-                else if (SvgColor.TryParse(value, CurrentColor, out var f, out var fNone))
-                {
-                    Fill = fNone ? null : f;
-                    FillRef = null;
-                    FillFallback = null;
-                }
+                Fill = SvgPaintValue.Parse(value) ?? Fill;
                 break;
             case "stroke":
-                if (TryFuncIri(value, out var strokeId, out _))
-                {
-                    StrokeRef = strokeId;
-                }
-                else if (SvgColor.TryParse(value, CurrentColor, out var s, out var sNone))
-                {
-                    Stroke = sNone ? null : s;
-                    StrokeRef = null;
-                }
+                Stroke = SvgPaintValue.Parse(value) is { } stroke ? stroke is SvgPaintValue.Server server ? server with { Fallback = null } : stroke : Stroke;
                 break;
             case "stroke-width":
-                if (TryLength(value, out var sw))
-                {
-                    StrokeWidth = sw;
-                }
-
+                StrokeWidth = TryLength(value, out var sw) ? sw : StrokeWidth;
                 break;
             case "fill-rule":
                 FillEvenOdd = value.Equals("evenodd", StringComparison.OrdinalIgnoreCase);
                 break;
             case "opacity":
-                // `opacity` on a <g> sets the group opacity for compositing.
-                if (TryNumber(value, out var o))
-                {
-                    Opacity = Math.Clamp(o, 0f, 1f);
-                    GroupOpacity = Opacity;
-                }
+                Opacity = TryNumber(value, out var o) ? Math.Clamp(o, 0f, 1f) : Opacity;
                 break;
             case "fill-opacity":
-                if (TryNumber(value, out var fo))
-                {
-                    FillOpacity = Math.Clamp(fo, 0f, 1f);
-                }
-
+                FillOpacity = TryNumber(value, out var fo) ? Math.Clamp(fo, 0f, 1f) : FillOpacity;
                 break;
             case "stroke-opacity":
-                if (TryNumber(value, out var so))
-                {
-                    StrokeOpacity = Math.Clamp(so, 0f, 1f);
-                }
-
+                StrokeOpacity = TryNumber(value, out var so) ? Math.Clamp(so, 0f, 1f) : StrokeOpacity;
                 break;
             case "color":
-                if (SvgColor.TryParse(value, CurrentColor, out var cc, out var ccNone) && !ccNone)
-                {
-                    CurrentColor = cc;
-                }
-
+                Color = SvgPaintValue.Parse(value) is SvgPaintValue.Solid or SvgPaintValue.Current ? SvgPaintValue.Parse(value) : Color;
                 break;
             case "stroke-dasharray":
+                DeclaresDashArray = true;
                 StrokeDashArray = ParseDashArray(value);
                 break;
             case "stroke-dashoffset":
-                if (TryLength(value, out var sdo))
-                {
-                    StrokeDashOffset = sdo;
-                }
-
+                StrokeDashOffset = TryLength(value, out var sdo) ? sdo : StrokeDashOffset;
                 break;
             case "stroke-linecap":
-                StrokeLineCap = value.Trim().ToLowerInvariant() switch
+                StrokeLineCap = value.ToLowerInvariant() switch
                 {
                     "round" => LineCap.Round,
                     "square" => LineCap.Square,
@@ -254,7 +290,7 @@ internal sealed class SvgStyle
                 };
                 break;
             case "stroke-linejoin":
-                StrokeLineJoin = value.Trim().ToLowerInvariant() switch
+                StrokeLineJoin = value.ToLowerInvariant() switch
                 {
                     "round" => LineJoin.Round,
                     "bevel" => LineJoin.Bevel,
@@ -262,20 +298,13 @@ internal sealed class SvgStyle
                 };
                 break;
             case "stroke-miterlimit":
-                if (TryNumber(value, out var ml))
-                {
-                    StrokeMiterLimit = Math.Max(1.0, ml);
-                }
-
+                StrokeMiterLimit = TryNumber(value, out var ml) ? Math.Max(1.0, ml) : StrokeMiterLimit;
                 break;
             case "display":
-                // Any 'none' hides the subtree; every other value (inline, block,
-                // …) shows it. 'display' is not inherited.
                 DisplayNone = value.Equals("none", StringComparison.OrdinalIgnoreCase);
                 break;
             case "visibility":
-                if (value.Equals("hidden", StringComparison.OrdinalIgnoreCase)
-                    || value.Equals("collapse", StringComparison.OrdinalIgnoreCase))
+                if (value.Equals("hidden", StringComparison.OrdinalIgnoreCase) || value.Equals("collapse", StringComparison.OrdinalIgnoreCase))
                 {
                     Visible = false;
                 }
@@ -286,30 +315,145 @@ internal sealed class SvgStyle
 
                 break;
             case "marker-start":
-                MarkerStart = MarkerRef(value);
+                MarkerStart = (true, MarkerRef(value));
                 break;
             case "marker-mid":
-                MarkerMid = MarkerRef(value);
+                MarkerMid = (true, MarkerRef(value));
                 break;
             case "marker-end":
-                MarkerEnd = MarkerRef(value);
+                MarkerEnd = (true, MarkerRef(value));
                 break;
             case "marker":
-                MarkerStart = MarkerMid = MarkerEnd = MarkerRef(value);
+                MarkerStart = MarkerMid = MarkerEnd = (true, MarkerRef(value));
                 break;
             case "mix-blend-mode":
-                BlendMode = BlendModes.FromKeyword(value.Trim().ToLowerInvariant());
+                BlendMode = BlendModes.FromKeyword(value.ToLowerInvariant());
                 break;
             case "paint-order":
-                // The first painted layer decides ordering for our fill/stroke
-                // model: 'stroke …' strokes first, anything else fills first.
-                PaintOrderStrokeFirst = value.TrimStart()
-                    .StartsWith("stroke", StringComparison.OrdinalIgnoreCase);
+                // Only the first painted layer matters to a fill and stroke model.
+                PaintOrderStrokeFirst = value.StartsWith("stroke", StringComparison.OrdinalIgnoreCase);
                 break;
         }
     }
 
-    /// <summary>Parse a marker reference: <c>url(#id)</c> → id, anything else (incl. <c>none</c>) → null.</summary>
+    /// <summary>Takes in each declaration of a <c>style</c> attribute, in order.</summary>
+    public void DeclareAll(string? style)
+    {
+        if (string.IsNullOrWhiteSpace(style))
+        {
+            return;
+        }
+
+        foreach (var decl in style.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = decl.IndexOf(':');
+            if (colon > 0)
+            {
+                Declare(decl[..colon], decl[(colon + 1)..]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The style of an element with these declarations under
+    /// <paramref name="parent"/>. <c>color</c> applies first, so
+    /// <c>currentColor</c> reads the element's own color.
+    /// </summary>
+    public SvgStyle ApplyTo(SvgStyle parent, bool nonScalingStroke)
+    {
+        var style = parent.Clone();
+        if (Color is SvgPaintValue.Solid { Color: var current })
+        {
+            style.CurrentColor = current;
+        }
+
+        switch (Fill)
+        {
+            case SvgPaintValue.None:
+                (style.Fill, style.FillRef, style.FillFallback) = (null, null, null);
+                break;
+            case SvgPaintValue.Solid { Color: var fill }:
+                (style.Fill, style.FillRef, style.FillFallback) = (fill, null, null);
+                break;
+            case SvgPaintValue.Current:
+                (style.Fill, style.FillRef, style.FillFallback) = (style.CurrentColor, null, null);
+                break;
+            case SvgPaintValue.Server { Id: var id, Fallback: var fallback }:
+                style.FillRef = id;
+                style.FillFallback = fallback switch
+                {
+                    SvgPaintValue.Solid { Color: var c } => c,
+                    SvgPaintValue.Current => style.CurrentColor,
+                    _ => null,
+                };
+                break;
+        }
+
+        switch (Stroke)
+        {
+            case SvgPaintValue.None:
+                (style.Stroke, style.StrokeRef) = (null, null);
+                break;
+            case SvgPaintValue.Solid { Color: var stroke }:
+                (style.Stroke, style.StrokeRef) = (stroke, null);
+                break;
+            case SvgPaintValue.Current:
+                (style.Stroke, style.StrokeRef) = (style.CurrentColor, null);
+                break;
+            case SvgPaintValue.Server { Id: var id }:
+                style.StrokeRef = id;
+                break;
+        }
+
+        style.StrokeWidth = StrokeWidth ?? style.StrokeWidth;
+        style.FillEvenOdd = FillEvenOdd ?? style.FillEvenOdd;
+        if (Opacity is { } opacity)
+        {
+            style.Opacity = opacity;
+            style.GroupOpacity = opacity;
+        }
+
+        style.FillOpacity = FillOpacity ?? style.FillOpacity;
+        style.StrokeOpacity = StrokeOpacity ?? style.StrokeOpacity;
+        if (DeclaresDashArray)
+        {
+            style.StrokeDashArray = StrokeDashArray;
+        }
+
+        style.StrokeDashOffset = StrokeDashOffset ?? style.StrokeDashOffset;
+        style.StrokeLineCap = StrokeLineCap ?? style.StrokeLineCap;
+        style.StrokeLineJoin = StrokeLineJoin ?? style.StrokeLineJoin;
+        style.StrokeMiterLimit = StrokeMiterLimit ?? style.StrokeMiterLimit;
+        style.DisplayNone = DisplayNone ?? false;
+        style.Visible = Visible ?? style.Visible;
+        style.PaintOrderStrokeFirst = PaintOrderStrokeFirst ?? style.PaintOrderStrokeFirst;
+        style.BlendMode = BlendMode ?? Starling.Paint.DisplayList.BlendMode.Normal;
+        style.MarkerStart = MarkerStart.Declared ? MarkerStart.Id : style.MarkerStart;
+        style.MarkerMid = MarkerMid.Declared ? MarkerMid.Id : style.MarkerMid;
+        style.MarkerEnd = MarkerEnd.Declared ? MarkerEnd.Id : style.MarkerEnd;
+        style.NonScalingStroke = nonScalingStroke;
+        return style;
+    }
+
+    public bool Equals(SvgStyleDelta? other)
+        => other is not null
+            && Equals(Color, other.Color) && Equals(Fill, other.Fill) && Equals(Stroke, other.Stroke)
+            && StrokeWidth == other.StrokeWidth && FillEvenOdd == other.FillEvenOdd && Opacity == other.Opacity
+            && FillOpacity == other.FillOpacity && StrokeOpacity == other.StrokeOpacity
+            && DeclaresDashArray == other.DeclaresDashArray
+            && (StrokeDashArray ?? []).AsSpan().SequenceEqual(other.StrokeDashArray ?? [])
+            && (StrokeDashArray is null) == (other.StrokeDashArray is null)
+            && StrokeDashOffset == other.StrokeDashOffset && StrokeLineCap == other.StrokeLineCap
+            && StrokeLineJoin == other.StrokeLineJoin && StrokeMiterLimit == other.StrokeMiterLimit
+            && DisplayNone == other.DisplayNone && Visible == other.Visible
+            && PaintOrderStrokeFirst == other.PaintOrderStrokeFirst && BlendMode == other.BlendMode
+            && MarkerStart == other.MarkerStart && MarkerMid == other.MarkerMid && MarkerEnd == other.MarkerEnd;
+
+    public override bool Equals(object? obj) => Equals(obj as SvgStyleDelta);
+
+    public override int GetHashCode() => HashCode.Combine(Fill, Stroke, StrokeWidth, Opacity);
+
+    /// <summary>A marker reference: <c>url(#id)</c> gives the id, anything else null.</summary>
     private static string? MarkerRef(string value)
         => TryFuncIri(value, out var id, out _) ? id : null;
 
@@ -317,11 +461,10 @@ internal sealed class SvgStyle
         => float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 
     /// <summary>
-    /// Parse a CSS funciri <c>url(#id)</c> (optionally quoted) into its fragment
-    /// id. A trailing fallback paint (e.g. <c>url(#p) red</c>) is captured in
-    /// <paramref name="fallback"/>.
+    /// A CSS <c>url(#id)</c>, optionally quoted, as its fragment id. Text after
+    /// the closing parenthesis is the fallback paint.
     /// </summary>
-    private static bool TryFuncIri(string value, out string id, out string? fallback)
+    internal static bool TryFuncIri(string value, out string id, out string? fallback)
     {
         id = string.Empty;
         fallback = null;
@@ -350,7 +493,6 @@ internal sealed class SvgStyle
         }
 
         id = inner;
-        // Anything after the closing ')' is the optional fallback.
         var tail = v[(close + 1)..].Trim();
         if (tail.Length > 0)
         {
@@ -360,11 +502,7 @@ internal sealed class SvgStyle
         return true;
     }
 
-    /// <summary>
-    /// Parse a length that may carry a <c>px</c> suffix (the only unit icons
-    /// use for stroke width in practice); other units are ignored as 0-stripped
-    /// numbers. Percentages are not supported here (rare for stroke-width).
-    /// </summary>
+    // A length with an optional px suffix; other units count as plain numbers.
     private static bool TryLength(string v, out float value)
     {
         v = v.Trim();
@@ -376,14 +514,10 @@ internal sealed class SvgStyle
         return TryNumber(v, out value);
     }
 
-    /// <summary>
-    /// Parse a <c>stroke-dasharray</c> value: a list of lengths separated by
-    /// commas or whitespace. Returns null for <c>"none"</c>.
-    /// SVG 1.1 §11.4: an odd-length list is duplicated to even length.
-    /// </summary>
+    /// <summary>[Spec] SVG 2 §13.5.6: a list of lengths, repeated once when odd
+    /// in count. Null for <c>none</c> or a list with no valid length.</summary>
     private static float[]? ParseDashArray(string v)
     {
-        v = v.Trim();
         if (v.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -396,9 +530,9 @@ internal sealed class SvgStyle
             var t = p.Trim();
             if (t.EndsWith('%'))
             {
-                continue; // skip percentage dash lengths
+                continue;
             }
-            // Strip trailing unit.
+
             int end = t.Length;
             while (end > 0 && char.IsLetter(t[end - 1]))
             {
@@ -410,41 +544,17 @@ internal sealed class SvgStyle
                 vals.Add(f);
             }
         }
+
         if (vals.Count == 0)
         {
             return null;
         }
-        // Duplicate odd-length list.
+
         if (vals.Count % 2 != 0)
         {
-            int n = vals.Count;
-            for (int i = 0; i < n; i++)
-            {
-                vals.Add(vals[i]);
-            }
+            vals.AddRange(vals.ToArray());
         }
+
         return vals.ToArray();
-    }
-
-    /// <summary>
-    /// Parse a <c>style="a:b;c:d"</c> string into this style.
-    /// </summary>
-    public void ApplyStyleString(string? style)
-    {
-        if (string.IsNullOrWhiteSpace(style))
-        {
-            return;
-        }
-
-        foreach (var decl in style.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            int colon = decl.IndexOf(':');
-            if (colon <= 0)
-            {
-                continue;
-            }
-
-            ApplyDeclaration(decl[..colon], decl[(colon + 1)..]);
-        }
     }
 }

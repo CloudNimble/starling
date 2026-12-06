@@ -135,7 +135,7 @@ public static class HtmlDocumentMembers
 
         /// <summary>HTML §16.3.4 <c>all</c>. Every read returns the same collection.</summary>
         public HtmlAllCollection All => AllCollections.GetValue(document, static d => new HtmlAllCollection(d));
-        public IEnumerable<Element> GetElementsByName(string name) => document.DescendantElements().Where(e => e.GetAttribute("name") == name);
+        public IEnumerable<Element> GetElementsByName(string name) => document.ElementsNamed(name);
 
         private IEnumerable<Element> HtmlElements() => document.DescendantElements().Where(e => e.Namespace == Element.HtmlNamespace);
     }

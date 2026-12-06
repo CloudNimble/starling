@@ -84,6 +84,28 @@ public sealed class DocumentWriteTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#scriptEndTag", "13.2.6.4.8")]
+    public async Task The_page_parser_waits_for_a_written_script_while_the_event_loop_runs()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/ping", "");
+        origins.OnA("/release", "");
+        origins.OnA("/lib.js", "order.push('lib');");
+        origins.HoldUntil("/lib.js", releasedBy: "/release");
+        var page = origins.OnA("/page.html", """
+            <!doctype html><body><script>var order = [];
+            fetch('/ping').then(function () { order.push('task'); return fetch('/release'); });
+            document.write('<script src="/lib.js"><\/script>'); order.push('writer');</script>
+            <script>order.push('next'); document.title = order.join(' ');</script></body>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(page);
+
+        loaded.Value.Title.Should().Be("writer task lib next");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-when-the-document-has-finished-parsing", "4.12.1.1")]
     public async Task Written_defer_and_module_scripts_join_the_parser_list_at_the_writer()
     {

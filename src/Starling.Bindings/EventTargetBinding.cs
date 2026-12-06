@@ -89,6 +89,7 @@ public static class EventTargetBinding
             PropertyDescriptor.Data(JsValue.Object(etProto), writable: false, enumerable: false, configurable: false));
         etProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(etCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(etProto, "EventTarget");
         realm.EventTargetConstructor = etCtor;
         realm.GlobalObject.DefineOwnProperty("EventTarget",
             PropertyDescriptor.Data(JsValue.Object(etCtor), writable: true, enumerable: false, configurable: true));
@@ -172,6 +173,7 @@ public static class EventTargetBinding
             PropertyDescriptor.Data(JsValue.Object(evProto), writable: false, enumerable: false, configurable: false));
         evProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(evCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(evProto, "Event");
         // DOM §2.2 — EventPhase constants on both the constructor and prototype.
         foreach (var (name, val) in new[] { ("NONE", 0), ("CAPTURING_PHASE", 1), ("AT_TARGET", 2), ("BUBBLING_PHASE", 3) })
         {
@@ -254,6 +256,7 @@ public static class EventTargetBinding
             PropertyDescriptor.Data(JsValue.Object(customEvProto), writable: false, enumerable: false, configurable: false));
         customEvProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(customEvCtor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(customEvProto, "CustomEvent");
         realm.GlobalObject.DefineOwnProperty("CustomEvent",
             PropertyDescriptor.Data(JsValue.Object(customEvCtor), writable: true, enumerable: false, configurable: true));
 
@@ -323,6 +326,7 @@ public static class EventTargetBinding
         }, isConstructor: true);
         ctor.DefineOwnProperty("prototype", PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor", PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(proto, name);
         realm.GlobalObject.DefineOwnProperty(name, PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
     }
 
@@ -567,8 +571,12 @@ public static class EventTargetBinding
             var vm = realm.ActiveVm ?? new JsVm(GetRuntimeForRealm(realm));
             var jsEvent = JsValue.Object(WrapHostEvent(realm, ev));
             // Legacy `window.event` (HTML §window.event): the event being
-            // dispatched is exposed on the global for the duration of the call.
-            slot.Value = jsEvent;
+            // dispatched is exposed on the global for the duration of the call,
+            // except to a listener inside a shadow tree [DOM inner invoke].
+            if (!ev.InvocationTargetInShadowTree)
+            {
+                slot.Value = jsEvent;
+            }
 
             // DOM §2.7 invoke: if the listener is callable, call it with `this`
             // set to the current target. Otherwise it must be an object with a

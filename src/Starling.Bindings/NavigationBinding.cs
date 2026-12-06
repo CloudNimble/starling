@@ -718,8 +718,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             handling = NavigationType.Replace;
         }
 
-        if (postEntries is null && UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.Fragment is not null
-            && SameExceptFragment(url, current))
+        if (postEntries is null && NavigationTargets.IsFragmentNavigation(url, current))
         {
             NavigateToFragment(url, handling, involvement, sourceElement, navigationState, tracker);
             return NavigationOutcome.Handled;
@@ -731,14 +730,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return NavigationOutcome.Handled;
         }
 
-        if (!IsFetchScheme(url))
+        if (!NavigationTargets.IsFetchScheme(url))
         {
             return state.RequestNavigation is null ? NavigationOutcome.CrossDocument : NavigationOutcome.Handled;
         }
 
-        var proceed = FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
-            navigationState ?? new SerializedValue.Undefined(), null, tracker);
-        if (!proceed)
+        // HTML "navigate": only a page navigation whose source is of this document's origin fires navigate here.
+        if (involvement != UserInvolvement.BrowserUI && initiator.Origin == OwnOrigin
+            && !FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
+                navigationState ?? new SerializedValue.Undefined(), null, tracker))
         {
             return NavigationOutcome.Handled;
         }
@@ -765,14 +765,18 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
-        // A link that would open or name another navigable has no target here; Starling has one top-level window.
-        if (!TargetsThisNavigable(anchor, "target"))
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        switch (ChooseNavigable(NavigationTargets.Of(anchor, "target")))
         {
-            return true;
+            case NavigableChoice.None:
+                return true;
+            case NavigableChoice.Other other:
+                other.Target.Run(() => other.Target.Navigate(
+                    url, Initiator(anchor, involvement), NavigationHistoryBehavior.Auto, involvement, null, null, null, null));
+                return true;
         }
 
         var outcome = NavigationOutcome.Handled;
-        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         Run(() => outcome = Navigate(url, Initiator(anchor, involvement), NavigationHistoryBehavior.Auto, involvement, anchor, null, null, null));
         return outcome == NavigationOutcome.Handled;
     }
@@ -780,8 +784,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// <summary>The navigation of a form submission. Returns false when the host should load another document.</summary>
     public bool SubmitForm(Element form, Element submitter, bool userInvolved)
     {
-        var targetOwner = !ReferenceEquals(submitter, form) && submitter.HasAttribute("formtarget") ? submitter : form;
-        if (!TargetsThisNavigable(targetOwner, ReferenceEquals(targetOwner, form) ? "target" : "formtarget"))
+        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
+        var chosen = ChooseNavigable(NavigationTargets.OfSubmission(form, submitter));
+        if (chosen is NavigableChoice.None)
         {
             return true;
         }
@@ -796,55 +801,69 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
+        if (chosen is NavigableChoice.Other other)
+        {
+            other.Target.Run(() => other.Target.Navigate(
+                target.Url, Initiator(form, involvement), NavigationHistoryBehavior.Auto, involvement, null, target.Post, null, null));
+            return true;
+        }
+
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
-        var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         Run(() => outcome = Navigate(target.Url, Initiator(form, involvement), history, involvement, submitter, target.Post, null, null));
         return outcome == NavigationOutcome.Handled;
     }
 
     /// <summary>HTML "shared declarative refresh steps" for the first <c>&lt;meta http-equiv=refresh&gt;</c> of a
     /// document that has completely loaded. The navigation replaces the current entry once the delay passes on
-    /// the page's timer clock.</summary>
-    public void StartDeclarativeRefresh()
+    /// the page's timer clock. <paramref name="delayMs"/> overrides the delay for a document whose refresh started
+    /// waiting before this realm existed; null takes the meta element's.</summary>
+    public void StartDeclarativeRefresh(long? delayMs)
     {
-        Element? meta = null;
-        foreach (var element in Document.DescendantElements())
-        {
-            if (element.LocalName == "meta" && element.GetAttribute("content") is not null
-                && string.Equals(element.GetAttribute("http-equiv")?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase))
-            {
-                meta = element;
-                break;
-            }
-        }
-
-        if (meta is null || DeclarativeRefresh.Parse(meta.GetAttribute("content")!) is not { } refresh)
+        // A refresh that began before this realm existed has set the document's flag already.
+        if (DeclarativeRefresh.Of(Document) is not { } refresh || (delayMs is null && !HtmlMetaElements.TryBeginRefresh(Document)))
         {
             return;
         }
 
+        ScheduleRefresh(refresh, delayMs);
+    }
+
+    /// <summary>HTML refresh pragma for a <c>&lt;meta http-equiv=refresh&gt;</c> connected after the document
+    /// completely loaded: its delay counts from now. One connected while the document loads waits for the load.</summary>
+    internal void StartInsertedRefresh(Element meta)
+    {
+        if (CompletelyLoaded && DeclarativeRefresh.Parse(meta.GetAttribute("content") ?? "") is { } refresh
+            && HtmlMetaElements.TryBeginRefresh(Document))
+        {
+            ScheduleRefresh(refresh, delayMs: null);
+        }
+    }
+
+    private void ScheduleRefresh(DeclarativeRefresh refresh, long? delayMs)
+    {
         var url = refresh.Url is null ? History.Reload() : Resolve(refresh.Url);
         if (url is null || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        var delayMs = refresh.Seconds >= int.MaxValue / 1000 ? int.MaxValue : (int)refresh.Seconds * 1000;
+        var wait = delayMs ?? (refresh.Seconds >= int.MaxValue / 1000 ? int.MaxValue : refresh.Seconds * 1000);
+        var timeout = (int)Math.Min(wait, int.MaxValue);
         TimersBinding.TrySetTimeout(Realm, () =>
         {
             if (Navigation.IsFullyActive)
             {
                 Run(() => Navigate(url, Initiator(null, UserInvolvement.None), NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
             }
-        }, delayMs);
+        }, timeout);
     }
 
     /// <summary>A browser-UI navigation that only changes the fragment. Returns false for any other URL.</summary>
     public bool NavigateToFragmentFromBrowser(string url)
     {
-        if (UrlParser.Parse(url) is not { IsOk: true } parsed || parsed.Value.Fragment is null || !SameExceptFragment(url, History.Reload()))
+        if (UrlParser.Parse(url) is not { IsOk: true } parsed || !NavigationTargets.IsFragmentNavigation(url, History.Reload()))
         {
             return false;
         }
@@ -990,7 +1009,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var canIntercept = History.CanRewriteUrl(destination.Url) && (destination.SameDocument || type != NavigationType.Traverse);
         var traverseCanBeCanceled = topLevel && destination.SameDocument && involvement != UserInvolvement.BrowserUI;
         var currentUrl = History.Reload();
-        var hashChange = classicState is null && destination.SameDocument && SameExceptFragment(destination.Url, currentUrl)
+        var hashChange = classicState is null && destination.SameDocument && NavigationTargets.SameExceptFragment(destination.Url, currentUrl)
             && Fragment(destination.Url) != Fragment(currentUrl);
         WebFormData? formData = null;
         if (postEntries is not null)
@@ -1101,6 +1120,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var oldUrl = History.Reload();
         History.Commit(url, new SerializedValue.Null(), state, handling == NavigationType.Replace);
         UpdateEntriesForSameDocument(from, handling);
+        if (WindowBinding.LayoutHostForRealm(Realm) is { } layout)
+        {
+            NavigationTargets.ScrollToFragment(Document, url, layout);
+        }
+        else
+        {
+            Document.TargetElement = NavigationTargets.SelectIndicatedPart(Document, url) is IndicatedPart.Target { Element: var target } ? target : null;
+        }
+
         HistoryBindings.FirePopState(Realm, History);
         FireHashChangeIfNeeded(oldUrl, url);
     }
@@ -1122,6 +1150,10 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             return;
         }
+
+        Document.TargetElement = NavigationTargets.SelectIndicatedPart(Document, History.Reload()) is IndicatedPart.Target { Element: var indicated }
+            ? indicated
+            : null;
 
         UpdateEntriesForSameDocument(from, NavigationType.Traverse);
         HistoryBindings.FirePopState(Realm, History);
@@ -1330,24 +1362,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
-        Element? autofocus = null;
-        foreach (var element in Document.DescendantElements())
+        // The focusing steps run for the autofocus delegate, else the body, else the document element. An
+        // element with no focusable area leaves focus on the viewport.
+        // The focusing steps do not scroll, unlike focus().
+        var target = HtmlFocus.AutofocusDelegate(Document) ?? Document.HtmlBody ?? Document.DocumentElement;
+        if (target is not null && HtmlFocus.FocusableArea(target) is not null)
         {
-            if (element.HasAttribute("autofocus"))
-            {
-                autofocus = element;
-                break;
-            }
-        }
-
-        // Focusing the body element, which is not focusable, focuses the viewport instead.
-        if (autofocus is not null && HtmlFocus.IsFocusable(autofocus))
-        {
-            autofocus.Focus(default);
+            HtmlFocus.FocusFromScript(target, new FocusOptions(PreventScroll: true, FocusVisible: null));
         }
         else
         {
-            HtmlFocus.FocusViewport(Document);
+            HtmlFocus.FocusViewport(Document, EventDispatch.Direct);
         }
     }
 
@@ -1361,35 +1386,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
-        if (IndicatedPart() is { } target)
+        // The target element follows the indicated part; without an element the document scrolls to its top.
+        if (NavigationTargets.SelectIndicatedPart(Document, History.Reload()) is IndicatedPart.Target { Element: var target })
         {
+            Document.TargetElement = target;
             NodeBindings.ScrollIntoView(Realm, target, []);
         }
         else
         {
+            Document.TargetElement = null;
             WindowBinding.LayoutHostForRealm(Realm)?.SetRootScrollOffset(0, 0);
         }
-    }
-
-    // HTML "find a potential indicated element" for the document's URL.
-    private Element? IndicatedPart()
-    {
-        if (UrlParser.Parse(History.Reload()) is not { IsOk: true } url || string.IsNullOrEmpty(url.Value.Fragment))
-        {
-            return null;
-        }
-
-        var fragment = Uri.UnescapeDataString(url.Value.Fragment);
-        foreach (var element in Document.DescendantElements())
-        {
-            if (element.GetAttribute("id") == fragment
-                || (element.LocalName == "a" && element.GetAttribute("name") == fragment))
-            {
-                return element;
-            }
-        }
-
-        return null;
     }
 
     // ---- Trackers -------------------------------------------------------------------------
@@ -1518,7 +1525,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         // Types check may rewrite the URL, and a javascript: URL is inline script.
         string? checkedUrl = null;
         Run(() => checkedUrl = TrustedTypeSinks.JavaScriptUrl(Realm, url));
-        if (checkedUrl is null || !InlineCsp.AllowsJavaScriptUrl(Document, checkedUrl))
+        if (checkedUrl is null || !InlineCsp.AllowsJavaScriptUrl(Realm, Document, checkedUrl))
         {
             return;
         }
@@ -1560,23 +1567,56 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // HTML "get an element's target" and "the rules for choosing a navigable". An empty target, _self, _top and
     // _parent all name this navigable in a top-level window. A frame window's _top and _parent name other
     // navigables, and _blank or any other name would choose or create another navigable.
-    private bool TargetsThisNavigable(Element element, string attribute)
+    // HTML "get an element's target": the element's attribute, else the first base element's target.
+    // HTML "the rules for choosing a navigable" for target. _blank, and a name no navigable has, would
+    // open a new top-level traversable, which Starling does not have, so they choose none. So does a
+    // navigable this document's sandbox does not allow it to navigate.
+    private NavigableChoice ChooseNavigable(string target)
     {
-        var target = element.GetAttribute(attribute);
-        if (string.IsNullOrEmpty(target))
+        JsRealm? chosen;
+        if (target.Length == 0 || target.Equals("_self", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var candidate in Document.DescendantElements())
-            {
-                if (candidate.LocalName == "base" && candidate.HasAttribute("target"))
-                {
-                    target = candidate.GetAttribute("target");
-                    break;
-                }
-            }
+            return new NavigableChoice.Current();
+        }
+        else if (target.Equals("_parent", StringComparison.OrdinalIgnoreCase))
+        {
+            chosen = IFrameBinding.ParentWindow(Realm) ?? Realm;
+        }
+        else if (target.Equals("_top", StringComparison.OrdinalIgnoreCase))
+        {
+            chosen = WindowProxies.TopOf(Realm);
+        }
+        else if (target.Equals("_blank", StringComparison.OrdinalIgnoreCase))
+        {
+            return new NavigableChoice.None();
+        }
+        else
+        {
+            chosen = IFrameBinding.FindNavigable(Realm, target) ?? IFrameBinding.FindNavigable(WindowProxies.TopOf(Realm), target);
         }
 
-        var name = target?.Trim().ToLowerInvariant() ?? "";
-        return name is "" or "_self" || (topLevel && name is "_top" or "_parent");
+        if (chosen is null)
+        {
+            return new NavigableChoice.None();
+        }
+
+        if (ReferenceEquals(chosen, Realm))
+        {
+            return new NavigableChoice.Current();
+        }
+
+        return DocumentSandboxing.AllowedToNavigate(Realm, chosen) && NavigationBindings.For(WindowBinding.AssociatedDocument(chosen)) is { } context
+            ? new NavigableChoice.Other(context)
+            : new NavigableChoice.None();
+    }
+
+    private abstract record NavigableChoice
+    {
+        public sealed record Current : NavigableChoice;
+
+        public sealed record Other(NavigationContext Target) : NavigableChoice;
+
+        public sealed record None : NavigableChoice;
     }
 
     private AbortSignalObject NewSignal()
@@ -1671,13 +1711,6 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // HTML "navigation must be a replace".
     private bool MustBeReplace(string url) =>
         url.StartsWith("about:blank", StringComparison.Ordinal) || History.Reload() == "about:blank";
-
-    private static bool IsFetchScheme(string url) =>
-        UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.Scheme is "about" or "blob" or "data" or "file" or "http" or "https";
-
-    private static bool SameExceptFragment(string first, string second) =>
-        UrlParser.Parse(first) is { IsOk: true } a && UrlParser.Parse(second) is { IsOk: true } b
-            && (a.Value with { Fragment = null }).ToString() == (b.Value with { Fragment = null }).ToString();
 
     private static string? Fragment(string url) => UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value.Fragment : null;
 }

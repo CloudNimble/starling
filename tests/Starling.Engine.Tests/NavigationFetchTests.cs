@@ -256,10 +256,13 @@ public sealed class NavigationFetchTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
-    public async Task An_error_status_renders_its_body()
+    [DataRow("404 Not Found", 404)]
+    [DataRow("500 Internal Server Error", 500)]
+    [DataRow("503 Service Unavailable", 503)]
+    public async Task An_error_status_renders_its_body(string status, int code)
     {
         using var site = await RecordingSite.StartAsync();
-        site.Respond("/missing", "404 Not Found", "text/html", "<title>Not here</title><p id=why>gone</p>");
+        site.Respond("/missing", status, "text/html", "<title>Not here</title><p id=why>gone</p>");
         await using var session = new PageSession();
 
         var result = await session.NavigateAsync(site.Url("/missing"));
@@ -267,18 +270,44 @@ public sealed class NavigationFetchTests
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("Not here");
         result.Value.Url.Should().Be(site.Url("/missing"));
-        result.Value.HttpStatus.Should().Be(404);
+        result.Value.HttpStatus.Should().Be(code);
         result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
         (await session.QueryAsync("#why")).Single().Text.Should().Be("gone");
     }
 
     [SpecFact]
-    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
-    public async Task A_no_content_response_keeps_the_current_document()
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#rules-for-identifying-an-unknown-mime-type", "7.1")]
+    [DataRow("text/html")]
+    [DataRow(null)]
+    public async Task An_empty_error_response_shows_an_empty_document_and_reports_its_status(string? contentType)
     {
         using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
-        site.Respond("/empty", "204 No Content", null, "");
+        site.Respond("/broken", "500 Internal Server Error", contentType, "");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+
+        var result = await session.NavigateAsync(site.Url("/broken"));
+
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        result.Value.Url.Should().Be(site.Url("/broken"));
+        result.Value.Title.Should().BeNullOrEmpty();
+        result.Value.HttpStatus.Should().Be(500);
+        result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
+        result.Value.History.Should().Equal(site.Url("/a"), site.Url("/broken"));
+        (await session.QueryAsync("body")).Single().Text.Should().BeEmpty();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
+    [DataRow("204 No Content", 204)]
+    [DataRow("205 Reset Content", 205)]
+    public async Task A_no_content_response_keeps_the_current_document(string status, int code)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/a", "<title>A</title>");
+        site.Respond("/empty", status, null, "");
         await using var session = new PageSession();
         await session.NavigateAsync(site.Url("/a"));
 
@@ -289,7 +318,7 @@ public sealed class NavigationFetchTests
         result.Value.Url.Should().Be(site.Url("/a"));
         result.Value.History.Should().Equal(site.Url("/a"));
         result.Value.HttpStatus.Should().Be(200);
-        result.Value.Navigation.Should().Be(new NavigationResult.NoContent(204));
+        result.Value.Navigation.Should().Be(new NavigationResult.NoContent(code));
     }
 
     [SpecFact]
@@ -395,6 +424,90 @@ public sealed class NavigationFetchTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-media", "7.5.4")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#matching-an-audio-or-video-type-pattern", "6.2")]
+    [DataRow("video/mp4", "", "video", 300d, 150d)]
+    [DataRow("video/webm", "", "video", 300d, 150d)]
+    [DataRow("audio/mpeg", "", "audio", 300d, 54d)]
+    [DataRow("audio/ogg; codecs=opus", "", "audio", 300d, 54d)]
+    [DataRow(null, "1A45DFA3010000000000001F4286810142F781014282847765626D4287", "video", 300d, 150d)]
+    [DataRow(null, "494433030000", "audio", 300d, 54d)]
+    public async Task An_audio_or_video_response_shows_a_media_document(string? contentType, string bodyHex, string element, double width, double height)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex));
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/clip"));
+
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        result.Value.Url.Should().Be(site.Url("/clip"));
+        result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
+        var media = (await session.QueryAsync("body > *")).Single();
+        media.TagName.Should().BeEquivalentTo(element);
+        media.Html.Should().Be($"<{element} src=\"{site.Url("/clip")}\" controls=\"\" autoplay=\"\"></{element}>");
+
+        using var laidOut = (await new StarlingEngine().LayoutPageAsync(site.Url("/clip"), new RenderOptions(new ViewportSize(800, 600), 16), CancellationToken.None)).Value;
+        laidOut.Document.Mode.Should().Be(Dom.QuirksMode.NoQuirks);
+        var box = FindElementBox(laidOut.Root, element)!;
+        box.Frame.Width.Should().Be(width);
+        box.Frame.Height.Should().Be(height);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document", "7.4.6")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#matching-an-audio-or-video-type-pattern", "6.2")]
+    [DataRow("video/x-msvideo", "52494646FFFF000041564920", "", "video/x-msvideo")]
+    [DataRow("audio/midi", "4D546864000000060001", "", "audio/midi")]
+    [DataRow(null, "52494646FFFF000041564920", "", "video/avi")]
+    [DataRow(null, "4D546864000000060001", "", "audio/midi")]
+    [DataRow("video/mp4", "", "Content-Disposition: attachment\r\n", "video/mp4")]
+    public async Task An_unsupported_media_type_or_attachment_is_a_download(string? contentType, string bodyHex, string headers, string mimeType)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/a", "<title>A</title>");
+        site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex), headers);
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+
+        var result = await session.NavigateAsync(site.Url("/clip"));
+
+        result.Value.Title.Should().Be("A");
+        result.Value.Navigation.Should().BeOfType<NavigationResult.Download>().Subject.Response.MimeType.Should().Be(mimeType);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-media", "7.5.4")]
+    public async Task An_image_document_is_in_no_quirks_mode()
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/dot.png", "200 OK", "image/png", Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
+
+        using var laidOut = (await new StarlingEngine().LayoutPageAsync(site.Url("/dot.png"), new RenderOptions(new ViewportSize(800, 600), 16), CancellationToken.None)).Value;
+
+        laidOut.Document.Mode.Should().Be(Dom.QuirksMode.NoQuirks);
+    }
+
+    private static global::Starling.Layout.Box.Box? FindElementBox(global::Starling.Layout.Box.Box box, string localName)
+    {
+        if (box.Element?.LocalName == localName)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (FindElementBox(child, localName) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-xml", "7.5.2")]
     public async Task An_xhtml_response_parses_as_xml()
     {
@@ -418,6 +531,43 @@ public sealed class NavigationFetchTests
         await using var session = new PageSession();
 
         (await session.NavigateAsync(site.Url("/page"))).Value.Title.Should().Be("Sniffed");
+    }
+
+    [SpecFact]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#rules-for-identifying-an-unknown-mime-type", "7.1")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#x-content-type-options-header", "3.5")]
+    [DataRow(null)]
+    [DataRow("text/plain")]
+    public async Task A_nosniff_response_that_looks_like_html_shows_as_text(string? contentType)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/page", "200 OK", contentType, "<html><title>Sniffed</title><b>x</b></html>", "X-Content-Type-Options: nosniff\r\n");
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/page"));
+
+        result.Value.Title.Should().BeNullOrEmpty();
+        (await session.QueryAsync("b")).Should().BeEmpty();
+        (await session.QueryAsync("body > pre")).Single().Text.Should().Be("<html><title>Sniffed</title><b>x</b></html>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-useragent", "8.10.1.1")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#concept-fetch", "4.1")]
+    public async Task Navigator_user_agent_matches_the_user_agent_header_in_pages_and_frames()
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/frame", "<title>frame</title><script>parent.document.title += '|' + navigator.userAgent</script>");
+        site.Html("/", "<title></title><script>document.title = navigator.userAgent + '|' + ('Mozilla/' + navigator.appVersion === navigator.userAgent)</script>"
+            + "<iframe src=/frame></iframe>");
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/"));
+
+        var header = site.Request("/").Header("User-Agent");
+        header.Should().NotBeNullOrEmpty();
+        site.Request("/frame").Header("User-Agent").Should().Be(header);
+        result.Value.Title.Should().Be(header + "|true|" + header);
     }
 
     [SpecFact]

@@ -22,8 +22,37 @@ public static class CssCalcResolver
                 : pct,
             CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
             CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
+            CssClipPath clip => ResolveClipPath(clip, ctx),
             _ => value,
         };
+
+    // Separate from Resolve so the lambda's closure is allocated only for clip paths.
+    private static CssClipPath ResolveClipPath(CssClipPath clip, CssResolutionContext ctx)
+        => clip.MapLengths(lp => Resolve(lp, ctx));
+
+    /// <summary>
+    /// Resolves the lengths of <paramref name="value"/> to px and keeps
+    /// percentages, which have no basis until a reference box is known.
+    /// Returns <paramref name="value"/> when nothing changes.
+    /// </summary>
+    public static CssLengthPercentage Resolve(CssLengthPercentage value, CssResolutionContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(ctx);
+        if (value.Length is { Unit: CssLengthUnit.Px } || value.IsPercentage)
+        {
+            return value;
+        }
+
+        CssValue resolved = value.Calc is { } calc ? Resolve(calc, ctx) : Resolve(value.Length!, ctx);
+        return resolved switch
+        {
+            CssLength l => CssLengthPercentage.FromLength(l),
+            CssPercentage pct => CssLengthPercentage.FromPercentage(pct.Value),
+            CssCalc c => ReferenceEquals(c, value.Calc) ? value : CssLengthPercentage.FromCalc(c),
+            _ => value,
+        };
+    }
 
     // A loop, not a lambda: a lambda's closure would be allocated on every
     // Resolve call, including the many that return the value unchanged.
@@ -73,9 +102,23 @@ public static class CssCalcResolver
                 }
 
                 return false;
+            case CssClipPath clip:
+                return ClipPathUsesUnit(clip, matches);
             default:
                 return false;
         }
+    }
+
+    // Separate from UsesUnit so the lambda's closure is allocated only for clip paths.
+    private static bool ClipPathUsesUnit(CssClipPath clip, Func<CssLengthUnit, bool> matches)
+    {
+        var uses = false;
+        clip.MapLengths(lp =>
+        {
+            uses |= lp.Length is { } l ? matches(l.Unit) : lp.Calc is { } c && UsesUnit(c.Expression, matches);
+            return lp;
+        });
+        return uses;
     }
 
     private static bool UsesUnit(CalcNode node, Func<CssLengthUnit, bool> matches)
@@ -102,6 +145,11 @@ public static class CssCalcResolver
                 return false;
         }
     }
+
+    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font: rem or rlh.</summary>
+    public static bool UsesRootFontUnits(CssValue value) => UsesUnit(value, IsRootFontUnit);
+
+    private static bool IsRootFontUnit(CssLengthUnit unit) => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh;
 
     private static bool IsFontRelativeUnit(CssLengthUnit unit)
         => unit is CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap

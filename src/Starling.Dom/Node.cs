@@ -971,7 +971,7 @@ public abstract class Node : EventTarget
         }
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
-        HtmlFormControls.ChildrenChanged(this);
+        HtmlFormControls.ChildrenChanged(this, child, inserted: true);
         if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { } dialogDocument)
         {
             HtmlDialog.Inserted(inserted, dialogDocument);
@@ -1008,7 +1008,7 @@ public abstract class Node : EventTarget
         // fragment parser is building) connects nothing.
         var customElementHost = document?.CustomElementHost is { HasDefinitions: true } h ? h : null;
         if (document is null
-            || (document.NodeConnected is null && customElementHost is null)
+            || (document.NodeConnected is null && customElementHost is null && document.FrameSteps is null && document.MetaRefreshInserted is null)
             || !inserted.IsConnectedToDocument)
         {
             return;
@@ -1032,15 +1032,32 @@ public abstract class Node : EventTarget
             }
         }
 
-        if (document.NodeConnected is null)
+        if (document.NodeConnected is not null)
         {
-            return;
+            document.NotifyNodeConnected(inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                document.NotifyNodeConnected(descendant);
+            }
         }
 
-        document.NotifyNodeConnected(inserted);
-        foreach (var descendant in inserted.ShadowIncludingDescendants())
+        // A connection hook can start the realm that attaches these steps, so they are read afterwards.
+        if (document.MetaRefreshInserted is { } refresh)
         {
-            document.NotifyNodeConnected(descendant);
+            HtmlMetaElements.Connected(refresh, inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                HtmlMetaElements.Connected(refresh, descendant);
+            }
+        }
+
+        if (document.FrameSteps is { } frames)
+        {
+            HtmlIFrameElements.Connected(frames, inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                HtmlIFrameElements.Connected(frames, descendant);
+            }
         }
     }
 
@@ -1093,7 +1110,7 @@ public abstract class Node : EventTarget
         // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
         // cascade with it, and a style element's sheet follows its children.
         var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleElement(this) || IsStyleElement(parent));
-        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
+        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemovedHandlers : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
         if ((OwnerDocument ?? this as Document) is { } doc)
@@ -1132,7 +1149,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
-        HtmlFormControls.ChildrenChanged(parent);
+        HtmlFormControls.ChildrenChanged(parent, this, inserted: false);
         HtmlImageElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
         {
@@ -1253,7 +1270,7 @@ public abstract class Node : EventTarget
         var oldNext = node.NextSibling;
         node.UnlinkSiblings(oldParent);
         document?.NoteChildRemoved(oldParent, node);
-        HtmlFormControls.ChildrenChanged(oldParent);
+        HtmlFormControls.ChildrenChanged(oldParent, node, inserted: false);
         var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
         oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1271,7 +1288,7 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
-        HtmlFormControls.ChildrenChanged(this);
+        HtmlFormControls.ChildrenChanged(this, node, inserted: true);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: insertedAffectsLayout);
         if (insertedAffectsLayout)

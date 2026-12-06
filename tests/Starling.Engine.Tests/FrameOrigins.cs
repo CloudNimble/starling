@@ -10,6 +10,8 @@ internal sealed class FrameOrigins : IDisposable
 {
     private readonly ConcurrentDictionary<string, (string Headers, string Body)> _first = new();
     private readonly ConcurrentDictionary<string, (string Headers, string Body)> _second = new();
+    private readonly ConcurrentDictionary<string, Task> _holds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _releases = new(StringComparer.Ordinal);
 
     private FrameOrigins(StubHttpServer first, StubHttpServer second)
     {
@@ -38,6 +40,13 @@ internal sealed class FrameOrigins : IDisposable
     /// an empty string when the request had none.</summary>
     public ConcurrentDictionary<string, string> RefererHeaders { get; } = new();
 
+    /// <summary>The value of the <c>Sec-Fetch-Site</c> header of each request by path, or
+    /// an empty string when the request had none.</summary>
+    public ConcurrentDictionary<string, string> SecFetchSiteHeaders { get; } = new();
+
+    /// <summary>The method of the latest request of each path.</summary>
+    public ConcurrentDictionary<string, string> Methods { get; } = new();
+
     public static async Task<FrameOrigins> StartAsync()
     {
         var pages = new FrameOrigins[1];
@@ -53,6 +62,11 @@ internal sealed class FrameOrigins : IDisposable
     /// <summary>Serves <paramref name="html"/> at <paramref name="path"/> on the second origin.</summary>
     public string OnB(string path, string html, string headers = "") => Add(_second, B, path, html, headers);
 
+    /// <summary>Holds the response for <paramref name="path"/> until either
+    /// origin is asked for <paramref name="releasedBy"/>.</summary>
+    public void HoldUntil(string path, string releasedBy) =>
+        _holds[path] = _releases.GetOrAdd(releasedBy, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
     private static string Add(ConcurrentDictionary<string, (string, string)> pages, string origin, string path, string html, string headers)
     {
         pages[path] = (headers, html);
@@ -61,12 +75,20 @@ internal sealed class FrameOrigins : IDisposable
 
     private byte[] Respond(ConcurrentDictionary<string, (string Headers, string Body)> pages, string request)
     {
-        var path = request.Split("\r\n")[0].Split(' ')[1];
+        var requestLine = request.Split("\r\n")[0].Split(' ');
+        var path = requestLine[1];
         Requests.Enqueue(path);
+        Methods[path] = requestLine[0];
         OriginHeaders[path] = HeaderValue(request, "Origin");
         RefererHeaders[path] = HeaderValue(request, "Referer");
+        SecFetchSiteHeaders[path] = HeaderValue(request, "Sec-Fetch-Site");
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var key = query < 0 ? path : path[..query];
+        _releases.GetOrAdd(key, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        if (_holds.TryGetValue(key, out var hold) && !hold.Wait(TimeSpan.FromSeconds(30)))
+        {
+            return Encoding.ASCII.GetBytes("HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
         if (!pages.TryGetValue(key, out var page))
         {
             return Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

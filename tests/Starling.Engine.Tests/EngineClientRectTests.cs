@@ -138,6 +138,101 @@ public sealed class EngineClientRectTests
         title.Should().Be("whole.n=3 aa.n=1 aa.left=8 aa.narrower=true bb.after=true bb.top=true height<20=true wholeBox.height<60=true");
     }
 
+    // As in Chrome: one zero-width rect at the boundary, on the next line when
+    // the boundary follows the space that wraps a line, and no rect when the
+    // boundary is between element children.
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_in_text_returns_one_zero_width_rect_at_the_offset()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:8px}#d{width:100px;font:16px/20px sans-serif}</style>
+            <div id=d>aaaa bbbb cccc dddd eeee ffff</div>
+            <div id=sp style="font:16px/20px sans-serif">a   b</div>
+            <div id=g><b>x</b><i>y</i></div><div id=e></div>
+            <script>
+            var t = $('d').firstChild;
+            function eq(a, b) { return Math.abs(a - b) < 0.01; }
+            function span(node, s, e) { var g = document.createRange(); g.setStart(node, s); g.setEnd(node, e); return g; }
+            function at(node, o) {
+                var g = span(node, o, o), l = g.getClientRects();
+                return l.length === 1 && l[0].width === 0 && r(l[0]) === r(g.getBoundingClientRect()) ? l[0] : { left: NaN, top: NaN, height: NaN };
+            }
+            function on(c, x, line) { return eq(c.left, x) && eq(c.top, line.top) && eq(c.height, line.height); }
+            var lines = span(t, 0, t.data.length).getClientRects(), aa = span(t, 0, 2).getBoundingClientRect();
+            var sp = $('sp').firstChild, a = span(sp, 0, 1).getBoundingClientRect(), b = span(sp, 4, 5).getBoundingClientRect();
+            var sel = getSelection();
+            sel.collapse(t, 2);
+            var selected = sel.getRangeAt(0).getClientRects();
+            function none(node, o) { var g = span(node, o, o); return g.getClientRects().length + '/' + r(g.getBoundingClientRect()); }
+            document.title = [
+                'lines=' + lines.length,
+                'c0=' + on(at(t, 0), lines[0].left, aa), 'c2=' + on(at(t, 2), aa.right, aa),
+                'c9=' + on(at(t, 9), lines[0].right, lines[0]), 'c10=' + on(at(t, 10), lines[1].left, lines[1]),
+                'end=' + on(at(t, t.data.length), lines[2].right, lines[2]),
+                'sp1=' + eq(at(sp, 1).left, a.right), 'sp2=' + eq(at(sp, 2).left, b.left), 'sp3=' + eq(at(sp, 3).left, b.left),
+                'sel=' + (selected.length === 1 && r(selected[0]) === r(at(t, 2))),
+                'elem=' + none($('g'), 1), 'empty=' + none($('e'), 0),
+            ].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("lines=3 c0=true c2=true c9=true c10=true end=true sp1=true sp2=true sp3=true sel=true elem=0/0,0,0,0 empty=0/0,0,0,0");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_in_right_to_left_text_sits_on_the_edge_between_its_characters()
+    {
+        // Each boundary is located against the engine's own character rects,
+        // so the check holds for either visual order of the characters.
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:8px}</style>
+            <div id=d dir=rtl style="width:200px;font:16px/20px sans-serif">&#x05D0;&#x05D1;&#x05D2;</div>
+            <script>
+            var t = $('d').firstChild;
+            function eq(a, b) { return Math.abs(a - b) < 0.01; }
+            function span(s, e) { var g = document.createRange(); g.setStart(t, s); g.setEnd(t, e); return g.getBoundingClientRect(); }
+            function shared(x, y) { return eq(x.right, y.left) ? x.right : eq(x.left, y.right) ? x.left : NaN; }
+            function outer(x, y) { return eq(x.right, y.left) ? x.left : eq(x.left, y.right) ? x.right : NaN; }
+            var a = span(0, 1), b = span(1, 2), c = span(2, 3), c1 = span(1, 1);
+            document.title = [
+                'c0=' + eq(span(0, 0).left, outer(a, b)), 'c1=' + eq(c1.left, shared(a, b)),
+                'c2=' + eq(span(2, 2).left, shared(b, c)), 'c3=' + eq(span(3, 3).left, outer(c, b)),
+                'width=' + c1.width, 'top=' + (c1.top === a.top && c1.height === a.height),
+            ].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("c0=true c1=true c2=true c3=true width=0 top=true");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_rect_follows_transformed_and_scrolled_ancestors()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:16px/20px sans-serif}</style>
+            <div id=sc style="overflow:auto;width:200px;height:50px;margin-top:10px">
+              <div style="height:100px"></div>
+              <div style="transform:translate(30px,5px) scale(2);transform-origin:0 0"><span id=s>abcd</span></div>
+            </div>
+            <script>
+            $('sc').scrollTop = 60;
+            var t = $('s').firstChild;
+            function span(s, e) { var g = document.createRange(); g.setStart(t, s); g.setEnd(t, e); return g.getBoundingClientRect(); }
+            var ab = span(0, 2), c = span(2, 2), c0 = span(0, 0);
+            document.title = [
+                'x=' + (f(c.left) === f(ab.right)), 'top=' + f(c.top) + '/' + f(ab.top), 'height=' + (f(c.height) === f(ab.height)),
+                'scaled=' + (ab.height > 30), 'c0=' + f(c0.left), 'width=' + c.width,
+            ].join(' ');
+            </script>
+            """, width: 400, height: 300);
+
+        // The line box starts at 10 + 100 - 60 + 5 = 55; the content area sits inside it.
+        title.Should().MatchRegex(@"^x=true top=(?<t>5\d(\.\d+)?)/\k<t> height=true scaled=true c0=30 width=0$");
+    }
+
     [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx", "10")]
     public async Task MouseEvent_offsetX_and_offsetY_use_the_scrolled_target_position()
@@ -450,6 +545,23 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    public async Task Overflow_clip_adds_its_content_to_scrollable_overflow_up_to_its_clip_edge()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .sc{overflow:auto;width:100px;height:100px} .c{width:90px;height:50px}</style>
+            <div id=margin class=sc><div class=c style="overflow:clip;overflow-clip-margin:20px"><div style="width:400px;height:400px"></div></div></div>
+            <div id=axis class=sc><div class=c style="overflow-x:clip"><div style="width:400px;height:400px"></div></div></div>
+            <script>
+            function size(id) { var e = $(id); return e.scrollWidth + 'x' + e.scrollHeight; }
+            document.title = 'margin=' + size('margin') + ' axis=' + size('axis');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("margin=110x100 axis=100x400");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-area", "4")]
     public async Task Scrollable_overflow_counts_reachable_sides_and_boxes_in_the_containing_block_chain()
@@ -479,6 +591,74 @@ public sealed class EngineClientRectTests
         // reached in a left-to-right, top-to-bottom box, so only the 70px the
         // child reaches past the right and bottom edges counts.
         title.Should().Be("escape=100x100 outer=540x100 doc=2040 own=540x100 start=170x170 min=0,0 max=70,70");
+    }
+
+    [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-wrap-property", "5.2")]
+    public async Task Wrap_reverse_stacks_lines_from_the_cross_end_and_swaps_cross_alignment()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .f{display:flex;flex-wrap:wrap-reverse;align-content:flex-start;align-items:flex-start} .f>div{flex:none}</style>
+            <div id=row class=f style="width:300px;height:200px">
+              <div id=a style="width:100px;height:30px"></div><div id=b style="width:100px;height:50px;align-self:flex-end"></div>
+              <div id=c style="width:100px;height:30px;margin-top:auto"></div><div id=d style="width:100px;height:50px;margin-bottom:5px"></div>
+            </div>
+            <div id=col class=f style="flex-direction:column;width:300px;height:100px">
+              <div id=e style="width:40px;height:50px"></div><div id=g style="width:50px;height:50px;align-self:flex-end"></div>
+              <div id=h style="width:50px;height:50px"></div>
+            </div>
+            <div id=sc class=f style="overflow:auto;width:100px;height:50px">
+              <div style="width:100px;height:40px"></div><div id=s2 style="width:100px;height:40px"></div>
+            </div>
+            <script>
+            function at(id, base) { var r = $(id).getBoundingClientRect(), o = $(base).getBoundingClientRect(); return id + '=' + (r.left - o.left) + ',' + (r.top - o.top); }
+            var sc = $('sc');
+            var range = sc.scrollHeight + ',' + sc.scrollTop;
+            sc.scrollTop = -1000;
+            document.title = [at('a', 'row'), at('b', 'row'), at('c', 'row'), at('d', 'row'),
+              at('e', 'col'), at('g', 'col'), at('h', 'col'), 'sc=' + range + ',' + sc.scrollTop + ',' + (Math.round($('s2').getBoundingClientRect().top - sc.getBoundingClientRect().top))].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        // Row: the first line sits at the bottom, 50px tall; flex-start is the
+        // line's bottom edge and flex-end its top, and margin-top:auto still
+        // pushes down. The second line stacks above it. Column: the first
+        // line is the rightmost 50px; flex-start is its right edge.
+        title.Should().Be("a=0,170 b=100,150 c=200,170 d=0,95"
+            + " e=260,0 g=250,50 h=200,0 sc=80,0,-30,0");
+    }
+
+    [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#baseline-participation", "8.3")]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#positional-values", "4.3")]
+    public async Task Wrap_reverse_keeps_baselines_shared_and_start_end_on_physical_sides()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:20px/20px sans-serif} .f{display:flex;flex-wrap:wrap-reverse;width:300px;height:100px} .f>div{flex:none;width:50px}</style>
+            <div id=base class=f style="align-items:baseline">
+              <div><span id=t1>x</span></div><div style="padding-top:20px"><span id=t2>x</span></div>
+            </div>
+            <div id=se class=f style="align-items:start;align-content:end">
+              <div id=s style="height:30px"></div><div id=e style="height:10px;align-self:end"></div>
+            </div>
+            <div id=sc class=f style="flex-direction:column;overflow:auto;width:50px;height:40px">
+              <div style="height:40px"></div><div id=c2 style="height:40px"></div>
+            </div>
+            <script>
+            function yOf(id, base) { return $(id).getBoundingClientRect().top - $(base).getBoundingClientRect().top; }
+            var sc = $('sc');
+            var range = sc.scrollWidth + ',' + sc.scrollLeft;
+            sc.scrollLeft = -1000;
+            document.title = ['t1=' + yOf('t1', 'base'), 't2=' + yOf('t2', 'base'), 's=' + yOf('s', 'se'), 'e=' + yOf('e', 'se'),
+              'sc=' + range + ',' + sc.scrollLeft + ',' + Math.round($('c2').getBoundingClientRect().left - sc.getBoundingClientRect().left)].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        // Baseline items stay on one baseline and sit flush with the line's
+        // bottom, its cross-start. start and end keep their physical sides:
+        // the single 100px line is the whole container, s is at its top and e
+        // at its bottom.
+        title.Should().Be("t1=78 t2=78 s=0 e=90 sc=100,0,-50,0");
     }
 
     [SpecFact]

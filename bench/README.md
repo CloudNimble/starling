@@ -8,6 +8,7 @@ Release builds.
 ```bash
 dotnet run -c Release --project bench/Starling.Bench -- --list flat
 dotnet run -c Release --project bench/Starling.Bench -- --filter '*PaintBench*'
+dotnet run -c Release --project bench/Starling.Bench -- --filter '*InteractionRestyleBench*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoopBench*'
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
@@ -32,6 +33,30 @@ property reads that resolve four prototypes above the receiver.
 times its parse, the compile of its top-level code from a tree compiled
 before, and its run. Its `startup` mode prints the same in one process, where
 the first pass is cold, and the size of the bundle's parsed-source cache entry.
+`InteractionRestyleBench` brings every style of a generated list page up to
+date after one change, at 1,000 and 10,000 items, through the retained cascade
+cache a live page keeps. The changes are a hover move, a class toggle on one
+item and on `<body>`, an attribute write that an attribute selector reads, one
+inserted item, and a class change that a `:has()` argument reads.
+`FirstCascade` styles the page from an empty cache.
+The `firstcascade` mode styles a page from an empty cascade cache 15 times
+and prints the median time, the allocation per cascade, and how many elements
+cascaded or shared a style. Its pages are the same list at 1,000 and 10,000
+items and the github, xcom-nasa and nginx.org snapshots. Pass a page name to
+run one page, and `--types` to print the types the cascades allocate most.
+
+```bash
+dotnet run -c Release --project bench/Starling.Bench -- firstcascade
+dotnet run -c Release --project bench/Starling.Bench -- firstcascade github --types
+```
+
+`CustomPropertyAnimationBench` times one frame of 1,000 elements: tick, layout
+and the retained display list, patched in place or built again from each box's
+sampled style. `Tick`, `TickAndLayout` and `StaticDisplayList` time the parts,
+so their differences give the clock, layout and paint shares. `Angle` animates a
+registered `<angle>` that each element's `transform` reads, `InheritedColor`
+animates a root `<color>` that every element reads through `color`, and
+`Transform` animates `transform` itself as the reference.
 `WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
 declared, inherited and named globals, `typeof` of a missing name, and the
 unforgeable `window`, `document`, `location` and `top`. The HTML suite
@@ -50,8 +75,61 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- startup 2097152 
 ```
 
 Pages: `plain` (no script), `blocking`, `defer`, `module`, and `three`, which
-has three blocking bundles. Run each page in its own process to see its cold
-first load.
+has three blocking bundles. `fresh` loads a different bundle on each pass, so
+every pass misses the parsed-source cache. `small` does the same with a script
+of about 5 KB. Run each page in its own process to see its cold first load.
+Each pass prints the bytes allocated and the garbage collection pause, and each
+run ends with the peak working set.
+
+`interaction` drives a `PageSession` over a list page of 1,000 and 10,000
+items and renders a frame after each input. It prints the mean time and
+allocation per input for a hover move, a class toggle on one item, a class
+toggle on `<body>`, and a frame with no input, which is the paint share.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
+```
+
+Pass a size, a comma-separated list of actions and an input count to time
+only those, for example under a profiler:
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction 10000 hover 300
+```
+
+`firstpaint` opens the github, xcom-nasa, nginx.org and words snapshots
+from `file:` URLs and prints the time and allocation from the start of
+navigation to the first frame. The first pass is cold; the warm figure is the
+median of the later passes, each in a new `PageSession`. Run it from inside the
+repository. Pass a page name and a pass count to run one page.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- firstpaint
+dotnet run -c Release --project bench/Starling.PageLoadBench -- firstpaint nginx 21
+```
+
+`relayout` relays out a page of 250, 500, 1,000 and 2,000 direct `<body>`
+children through `BrowserSession.RelayoutCurrent`. It prints the mean time per
+relayout at a new viewport width, after removing or inserting one child, and
+after replacing half the children, which shows whether many changes under one
+parent cost time in proportion to the children.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- relayout
+```
+
+`pageopen` opens a small page through one `PageSession` again and again after
+50 warm-up opens. It prints the median, 10th and 90th percentile time per open,
+and the median and 10th percentile time to create the page's script session.
+`plain` has no script and gets no session. `script` has one small inline
+script. `upgraded` opens `plain` and then runs a host `javascript:` URL, which
+creates the session late. Pass a count of opens and one case to run only that
+case.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- pageopen 200
+dotnet run -c Release --project bench/Starling.PageLoadBench -- pageopen 200 script
+```
 
 The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
 

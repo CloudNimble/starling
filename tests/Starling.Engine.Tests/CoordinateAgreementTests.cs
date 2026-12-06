@@ -210,6 +210,71 @@ public sealed class CoordinateAgreementTests
         }
     }
 
+    [SpecFact]
+    [Spec("css-shapes-1", "https://drafts.csswg.org/css-shapes-1/#basic-shape-functions", "4")]
+    [Spec("css-masking-1", "https://drafts.fxtf.org/css-masking-1/#the-clip-path", "5.1")]
+    [DataRow("path('M 0 0 L 100 0 L 0 100 Z')", 20, 20, true)]
+    [DataRow("path('M 0 0 L 100 0 L 0 100 Z')", 80, 80, false)]
+    [DataRow("path(evenodd, 'M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z')", 50, 50, false)]
+    [DataRow("path(evenodd, 'M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z')", 10, 50, true)]
+    [DataRow("path('M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z')", 50, 50, true)]
+    [DataRow("path('M 50 0 A 50 50 0 1 1 50 100 A 50 50 0 1 1 50 0 Z')", 50, 50, true)]
+    [DataRow("path('M 50 0 A 50 50 0 1 1 50 100 A 50 50 0 1 1 50 0 Z')", 8, 8, false)]
+    [DataRow("polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%)", 50, 50, false)]
+    [DataRow("polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%)", 50, 50, true)]
+    [DataRow("inset(calc(10% + 10px))", 15, 50, false)]
+    [DataRow("inset(calc(10% + 10px))", 25, 50, true)]
+    [DataRow("rect(10px 90px 90px 10px)", 5, 50, false)]
+    [DataRow("rect(10px 90px 90px 10px)", 50, 50, true)]
+    [DataRow("xywh(0 0 50% 100% round 10px)", 75, 50, false)]
+    [DataRow("xywh(0 0 50% 100% round 10px)", 25, 50, true)]
+    public async Task Clip_path_shapes_paint_and_hit_test_the_same_region(string clipPath, int x, int y, bool inside)
+    {
+        using var files = new Pages();
+        var url = files.Write("shape.html", $$"""
+            <style>html{background:#ffffff}body{margin:0;height:300px}</style>
+            <div id=shape style="width:100px;height:100px;background:#ff0000;clip-path:{{clipPath}}"></div>
+            """ + Probe);
+        await using var session = await LoadAsync(url);
+
+        using var frame = await session.RenderAsync();
+        (frame.GetPixel(x, y) == Red).Should().Be(inside);
+        (await ClickTitleAsync(session, x, y))!.Split('|')[1].Should().Be(inside ? "shape" : "");
+    }
+
+    [SpecFact]
+    [Spec("css-masking-1", "https://drafts.fxtf.org/css-masking-1/#ClipPathElement", "14.3.5")]
+    [DataRow("<clipPath id=c><rect x=10 y=10 width=30 height=30 /></clipPath>", 20, 20, true)]
+    [DataRow("<clipPath id=c><rect x=10 y=10 width=30 height=30 /></clipPath>", 60, 60, false)]
+    [DataRow("<clipPath id=c clipPathUnits=objectBoundingBox><circle cx=.5 cy=.5 r=.25 /></clipPath>", 50, 50, true)]
+    [DataRow("<clipPath id=c clipPathUnits=objectBoundingBox><circle cx=.5 cy=.5 r=.25 /></clipPath>", 15, 15, false)]
+    [DataRow("<clipPath id=c transform='translate(50 0)'><rect width=50 height=100 /></clipPath>", 75, 50, true)]
+    [DataRow("<clipPath id=c transform='translate(50 0)'><rect width=50 height=100 /></clipPath>", 25, 50, false)]
+    [DataRow("<clipPath id=c><rect width=50 height=100 transform='translate(50 0)' /></clipPath>", 25, 50, false)]
+    [DataRow("<clipPath id=c><rect width=20 height=100 /><rect x=80 width=20 height=100 /></clipPath>", 90, 50, true)]
+    [DataRow("<clipPath id=c><rect width=20 height=100 /><rect x=80 width=20 height=100 /></clipPath>", 50, 50, false)]
+    [DataRow("<clipPath id=c clip-path='url(#d)'><rect width=100 height=50 /></clipPath><clipPath id=d><rect width=50 height=100 /></clipPath>", 25, 25, true)]
+    [DataRow("<clipPath id=c clip-path='url(#d)'><rect width=100 height=50 /></clipPath><clipPath id=d><rect width=50 height=100 /></clipPath>", 75, 25, false)]
+    [DataRow("<clipPath id=c><path clip-rule=evenodd d='M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z' /></clipPath>", 50, 50, false)]
+    [DataRow("<clipPath id=c><path clip-rule=evenodd d='M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z' /></clipPath>", 10, 50, true)]
+    [DataRow("<clipPath id=c><rect width=100 height=100 style='display:none' /><rect width=10 height=10 /></clipPath>", 50, 50, false)]
+    [DataRow("<clipPath id=c></clipPath>", 50, 50, false)]
+    [DataRow("<mask id=c><rect width=10 height=10 /></mask>", 50, 50, true)]
+    public async Task Clip_path_references_to_svg_clip_paths_paint_and_hit_test_the_same_region(string defs, int x, int y, bool inside)
+    {
+        using var files = new Pages();
+        var url = files.Write("reference.html", $$"""
+            <style>html{background:#ffffff}body{margin:0;height:300px}</style>
+            <div id=shape style="width:100px;height:100px;background:#ff0000;clip-path:url(#c)"></div>
+            <svg width=0 height=0 style="position:absolute"><defs>{{defs}}</defs></svg>
+            """ + Probe);
+        await using var session = await LoadAsync(url);
+
+        using var frame = await session.RenderAsync();
+        (frame.GetPixel(x, y) == Red).Should().Be(inside);
+        (await ClickTitleAsync(session, x, y))!.Split('|')[1].Should().Be(inside ? "shape" : "");
+    }
+
     private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
 
     /// <summary>The pixel of <paramref name="color"/> nearest the centroid of

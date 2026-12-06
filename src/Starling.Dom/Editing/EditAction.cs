@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
+
 namespace Starling.Dom.Editing;
 
 /// <summary>An editing operation on the selection of an editing host. Each case names its
@@ -14,6 +16,9 @@ public abstract record EditAction
 
     /// <summary>The <c>data</c> of the operation's input events, or null.</summary>
     public virtual string? Data => null;
+
+    /// <summary>The <c>dataTransfer</c> of the operation's input events, or null.</summary>
+    public virtual DataTransferStore? Transfer => null;
 
     /// <summary>Replaces the selection with text.</summary>
     public sealed record InsertText(string Text) : EditAction
@@ -51,6 +56,30 @@ public abstract record EditAction
     public sealed record InsertFragment(DocumentFragment Fragment) : EditAction
     {
         public override string InputType => "insertHTML";
+    }
+
+    /// <summary>Replaces the selection with pasted text. Its input events have null <c>data</c> and carry
+    /// the pasted content in <paramref name="Pasted"/>, as Input Events specifies for an editing host.</summary>
+    public sealed record PasteText(string Text, DataTransferStore Pasted) : EditAction
+    {
+        public override string InputType => "insertFromPaste";
+
+        public override DataTransferStore? Transfer => Pasted;
+    }
+
+    /// <summary>Replaces the selection with pasted markup, already sanitized. Its input events carry the
+    /// pasted content in <paramref name="Pasted"/>.</summary>
+    public sealed record PasteFragment(DocumentFragment Fragment, DataTransferStore Pasted) : EditAction
+    {
+        public override string InputType => "insertFromPaste";
+
+        public override DataTransferStore? Transfer => Pasted;
+    }
+
+    /// <summary>Deletes the selection that a cut put on the clipboard.</summary>
+    public sealed record Cut : EditAction
+    {
+        public override string InputType => "deleteByCut";
     }
 
     /// <summary>Applies an inline format to the selection, or removes it when the whole selection

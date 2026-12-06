@@ -11,6 +11,7 @@ using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Svg;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -72,7 +73,7 @@ public sealed class BorderImagePaintTests
               <rect x="2" width="1" height="2" fill="#00ff00"/>
               <rect x="3" width="1" height="2" fill="#ff8000"/>
             </svg>
-            """);
+            """, currentColor: null, budget: null);
         using var bmp = Render("""<div style="width:60px; height:60px; border:20px solid; border-image:url(grid.png) 1 stretch"></div>""", 100, 100, svg);
 
         bmp.GetPixel(48, 10).Should().Be(TopA);
@@ -256,8 +257,8 @@ public sealed class BorderImagePaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         IImageResolver? images = grid is null ? null : new Resolver(grid);
         var engine = images is null
-            ? new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
-            : new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images);
+            ? new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
+            : new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);

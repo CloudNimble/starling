@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssShadow1;
 
@@ -31,7 +32,7 @@ public sealed class ShadowScopingTests
         Serializable = false,
     };
 
-    private static StyleEngine NoUa() => new(includeUserAgentStyleSheet: false);
+    private static StyleEngine NoUa() => new(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
 
     private static StyleSheet Sheet(string css) => CssParser.ParseStyleSheet(css);
 
@@ -114,7 +115,7 @@ public sealed class ShadowScopingTests
         var div = Append(root, "div");
         var span = Append(root, "span");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet("span { margin-left: 4px; }", StyleOrigin.User));
 
         engine.Compute(style).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
@@ -362,7 +363,7 @@ public sealed class ShadowScopingTests
         var boxed = Append(root, "slot");
         boxed.SetAttribute("class", "boxed");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(Sheet(".boxed { display: block; }"), root);
 
         engine.Compute(slot).Get(PropertyId.Display).Should().Be(new CssKeyword("contents"));
@@ -370,7 +371,7 @@ public sealed class ShadowScopingTests
     }
 
     [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#host-selector", section: "3.2.3")]
-    [PendingFact("The selector matcher does not match :host() with an argument or :host-context()")]
+    [SpecFact]
     public void Host_function_and_host_context_match_the_host_from_inside_its_shadow_tree()
     {
         var (_, body) = MakeDocument();
@@ -380,15 +381,25 @@ public sealed class ShadowScopingTests
         var root = host.AttachShadow(Open);
 
         var engine = NoUa();
-        engine.AddStyleSheet(Sheet(":host(.c) { margin-left: 6px; } :host-context(.theme) { margin-top: 3px; } :host(.other) { margin-right: 9px; }"), root);
+        var inner = Append(root, "p");
+        engine.AddStyleSheet(Sheet("""
+            :host(.c) { margin-left: 6px; } :host-context(.theme) { margin-top: 3px; } :host(.other) { margin-right: 9px; }
+            :host(div.c) p { margin-left: 4px; } :host-context(body.theme) p { margin-top: 2px; } :host(.c) { padding-left: 1px; }
+            div:host(.c) { padding-left: 9px; } :host-context(.other) { margin-bottom: 5px; }
+            """), root);
 
-        engine.Compute(host).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
-        engine.Compute(host).GetLength(PropertyId.MarginTop).Value.Should().Be(3);
-        engine.Compute(host).GetLength(PropertyId.MarginRight).Value.Should().Be(0);
+        var style = engine.Compute(host);
+        style.GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        style.GetLength(PropertyId.MarginTop).Value.Should().Be(3);
+        style.GetLength(PropertyId.MarginRight).Value.Should().Be(0);
+        style.GetLength(PropertyId.MarginBottom).Value.Should().Be(0);
+        style.GetLength(PropertyId.PaddingLeft).Value.Should().Be(1, "the host is featureless to a type selector beside :host()");
+        engine.Compute(inner).GetLength(PropertyId.MarginLeft).Value.Should().Be(4);
+        engine.Compute(inner).GetLength(PropertyId.MarginTop).Value.Should().Be(2);
     }
 
     [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#slotted-pseudo", section: "3.2.4")]
-    [PendingFact("The cascade does not collect ::slotted() rules for assigned elements")]
+    [SpecFact]
     public void Slotted_selects_the_elements_assigned_to_a_slot()
     {
         var (_, body) = MakeDocument();
@@ -406,7 +417,7 @@ public sealed class ShadowScopingTests
     }
 
     [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#part", section: "5.4")]
-    [PendingFact("The cascade does not match ::part() from the tree that holds the host")]
+    [SpecFact]
     public void Part_selects_a_named_shadow_element_from_the_host_tree()
     {
         var (_, body) = MakeDocument();
@@ -421,5 +432,180 @@ public sealed class ShadowScopingTests
 
         engine.Compute(part).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
         engine.Compute(plain).GetLength(PropertyId.MarginLeft).Value.Should().Be(0);
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#slotted-pseudo", section: "3.2.4")]
+    [SpecFact]
+    public void Slotted_does_not_select_fallback_content_or_unassigned_children()
+    {
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div");
+        var assigned = Append(host, "p");
+        assigned.SetAttribute("slot", "s");
+        var unassigned = Append(host, "p");
+        unassigned.SetAttribute("slot", "missing");
+        var root = host.AttachShadow(Open);
+        var named = Append(root, "slot");
+        named.SetAttribute("name", "s");
+        var empty = Append(root, "slot");
+        empty.SetAttribute("name", "t");
+        var fallback = Append(empty, "p");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("::slotted(*) { margin-left: 6px; } slot[name=t]::slotted(p) { margin-top: 2px; }"), root);
+
+        engine.Compute(assigned).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        engine.Compute(unassigned).GetLength(PropertyId.MarginLeft).Value.Should().Be(0);
+        engine.Compute(fallback).GetLength(PropertyId.MarginLeft).Value.Should().Be(0);
+        engine.Compute(fallback).GetLength(PropertyId.MarginTop).Value.Should().Be(0);
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#slotted-pseudo", section: "3.2.4")]
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#cascade-context", section: "6.1")]
+    [SpecFact]
+    public void Slotted_rules_take_their_specificity_and_lose_normal_declarations_to_the_outer_tree()
+    {
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div");
+        var p = Append(host, "p");
+        p.SetAttribute("class", "c");
+        var root = host.AttachShadow(Open);
+        Append(root, "slot");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("p { margin-left: 1px; margin-top: 1px !important; }"));
+        engine.AddStyleSheet(Sheet("""
+            ::slotted(p.c) { margin-right: 4px; padding-left: 4px; }
+            ::slotted(p) { margin-right: 3px; margin-left: 6px; margin-top: 6px !important; }
+            slot::slotted(p) { padding-left: 5px; }
+            """), root);
+
+        var style = engine.Compute(p);
+        style.GetLength(PropertyId.MarginRight).Value.Should().Be(4, "::slotted(p.c) is more specific than ::slotted(p)");
+        style.GetLength(PropertyId.PaddingLeft).Value.Should().Be(4, "::slotted(p.c) outweighs slot::slotted(p)");
+        style.GetLength(PropertyId.MarginLeft).Value.Should().Be(1, "the outer tree wins for normal declarations");
+        style.GetLength(PropertyId.MarginTop).Value.Should().Be(6, "the inner tree wins for important declarations");
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#slotted-pseudo", section: "3.2.4")]
+    [SpecFact]
+    public void Slotted_selects_elements_assigned_through_nested_slots()
+    {
+        // <div>#shadow(<section>#shadow(<slot/>)<slot/></section>)<p/></div>
+        var (_, body) = MakeDocument();
+        var outerHost = Append(body, "div");
+        var p = Append(outerHost, "p");
+        var outerRoot = outerHost.AttachShadow(Open);
+        var innerHost = Append(outerRoot, "section");
+        var outerSlot = Append(innerHost, "slot");
+        var innerRoot = innerHost.AttachShadow(Open);
+        Append(innerRoot, "slot");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("::slotted(p) { margin-left: 3px; margin-top: 3px; }"), outerRoot);
+        engine.AddStyleSheet(Sheet("::slotted(p) { margin-left: 7px; } ::slotted(slot) { margin-right: 2px; }"), innerRoot);
+
+        engine.Compute(p).GetLength(PropertyId.MarginLeft).Value.Should().Be(3, "the outer slot's tree comes first in shadow-including order");
+        engine.Compute(p).GetLength(PropertyId.MarginTop).Value.Should().Be(3);
+        engine.Compute(outerSlot).GetLength(PropertyId.MarginRight).Value.Should().Be(2);
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#part", section: "5.4")]
+    [SpecFact]
+    public void Part_with_several_names_selects_elements_that_carry_them_all()
+    {
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div", "h");
+        var root = host.AttachShadow(Open);
+        var both = Append(root, "span");
+        both.SetAttribute("part", "tab active");
+        var one = Append(root, "span");
+        one.SetAttribute("part", "tab");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("#h::part(active tab) { margin-left: 6px; } #h::part(tab) { margin-top: 2px; } span::part(tab) { margin-right: 9px; }"));
+
+        engine.Compute(both).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        engine.Compute(one).GetLength(PropertyId.MarginLeft).Value.Should().Be(0);
+        engine.Compute(one).GetLength(PropertyId.MarginTop).Value.Should().Be(2);
+        engine.Compute(one).GetLength(PropertyId.MarginRight).Value.Should().Be(0, "the originating element is the host");
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#exportparts-attr", section: "5.2")]
+    [SpecFact]
+    public void Exportparts_forwards_and_renames_the_parts_of_a_nested_shadow_tree()
+    {
+        // <div id=h>#shadow(<section exportparts="inner:outer, kept">#shadow(<span part=inner/><em part=kept/><b part=hidden/>)</section>)</div>
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div", "h");
+        var root = host.AttachShadow(Open);
+        var nested = Append(root, "section");
+        nested.SetAttribute("exportparts", "inner:outer, kept");
+        var nestedRoot = nested.AttachShadow(Open);
+        var span = Append(nestedRoot, "span");
+        span.SetAttribute("part", "inner");
+        var em = Append(nestedRoot, "em");
+        em.SetAttribute("part", "kept");
+        var hidden = Append(nestedRoot, "b");
+        hidden.SetAttribute("part", "hidden");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("#h::part(outer) { margin-left: 6px; } #h::part(inner) { margin-top: 6px; } #h::part(kept) { margin-right: 6px; } #h::part(hidden) { margin-bottom: 6px; }"));
+        engine.AddStyleSheet(Sheet("section::part(inner) { padding-left: 2px; } :host::part(outer) { padding-top: 3px; }"), root);
+
+        engine.Compute(span).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        engine.Compute(span).GetLength(PropertyId.MarginTop).Value.Should().Be(0, "the outer tree knows the part by its new name only");
+        engine.Compute(span).GetLength(PropertyId.PaddingLeft).Value.Should().Be(2);
+        engine.Compute(span).GetLength(PropertyId.PaddingTop).Value.Should().Be(3, ":host::part() selects the host's own part map");
+        engine.Compute(em).GetLength(PropertyId.MarginRight).Value.Should().Be(6);
+        engine.Compute(hidden).GetLength(PropertyId.MarginBottom).Value.Should().Be(0);
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#part", section: "5.4")]
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#cascade-context", section: "6.1")]
+    [SpecFact]
+    public void Part_rules_win_normal_declarations_and_lose_important_ones_to_the_shadow_tree()
+    {
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div");
+        var root = host.AttachShadow(Open);
+        var part = Append(root, "span");
+        part.SetAttribute("part", "label");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("div::part(label) { margin-left: 6px; margin-top: 6px !important; }"));
+        engine.AddStyleSheet(Sheet("#x, span { margin-left: 2px; margin-top: 2px !important; }"), root);
+
+        engine.Compute(part).GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        engine.Compute(part).GetLength(PropertyId.MarginTop).Value.Should().Be(2);
+    }
+
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#part", section: "5.4")]
+    [SpecFact]
+    public void Pseudo_classes_after_part_test_the_part_and_structural_ones_are_invalid()
+    {
+        var (_, body) = MakeDocument();
+        var host = Append(body, "div");
+        var root = host.AttachShadow(Open);
+        var part = Append(root, "button");
+        part.SetAttribute("part", "label");
+
+        var engine = NoUa();
+        engine.AddStyleSheet(Sheet("""
+            div::part(label):hover { margin-left: 6px; }
+            div::part(label):focus { margin-top: 6px; }
+            div::part(label):first-child { margin-right: 6px; }
+            div:hover::part(label) { margin-bottom: 4px; }
+            """));
+
+        var plain = engine.Compute(part, new Starling.Css.Selectors.SelectorMatchContext());
+        plain.GetLength(PropertyId.MarginLeft).Value.Should().Be(0);
+        var hovered = engine.Compute(part, new Starling.Css.Selectors.SelectorMatchContext { HoveredElement = part });
+        hovered.GetLength(PropertyId.MarginLeft).Value.Should().Be(6);
+        hovered.GetLength(PropertyId.MarginRight).Value.Should().Be(0);
+        var focused = engine.Compute(part, new Starling.Css.Selectors.SelectorMatchContext { FocusedElement = part });
+        focused.GetLength(PropertyId.MarginTop).Value.Should().Be(6);
+        engine.Compute(part, new Starling.Css.Selectors.SelectorMatchContext { HoveredElement = host })
+            .GetLength(PropertyId.MarginBottom).Value.Should().Be(4);
     }
 }

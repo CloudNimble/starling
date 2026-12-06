@@ -13,6 +13,9 @@ internal sealed class PaintCaches
 
     /// <summary>Blurred box-shadow rasters.</summary>
     public BoxShadowRasterCache BoxShadows { get; init; } = new(BoxShadowRasterCache.DefaultBudgetBytes);
+
+    /// <summary>Glyph outlines and coverage masks.</summary>
+    public GlyphRasterCache Glyphs { get; init; } = new(GlyphRasterCache.DefaultBudgetBytes);
 }
 
 /// <summary>Everything that changes a box-shadow raster: its size, silhouette, blur, spread, radii, color and scale.</summary>

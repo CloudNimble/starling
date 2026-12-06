@@ -338,6 +338,45 @@ public class JsParserEarlyErrorTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-identifiers-static-semantics-early-errors", "13.1.1 Static Semantics: Early Errors")]
+    public void Await_outside_an_await_context_is_an_identifier_in_scripts()
+    {
+        Bad("await x;");
+        Bad("function f() { await x; }");
+        Bad("async function f() { function g() { await 1; } }");
+        Bad("async function f() { return function () { return await x; }; }");
+        Bad("var f = () => await 1;");
+        Ok("var await = 1; await;");
+        Ok("function f() { var await; return await + 1; }");
+        Ok("await\nx;");
+        Ok("async function f() { await x; }");
+        Ok("var f = async () => await 1;");
+        Ok("async function f() { return () => await 1; }");
+        BadModule("function f() { await x; }");
+        BadModule("var await;");
+        OkModule("await x;");
+        Bad("async function f(a = await 1) {}");
+        Bad("async function f() { var await; }");
+        Bad("class C { static { await; } }");
+        Bad("class C { static { await 0; } }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-identifiers-static-semantics-early-errors", "13.1.1 Static Semantics: Early Errors")]
+    public void Yield_outside_a_generator_is_an_identifier_in_sloppy_scripts()
+    {
+        Bad("function f() { yield x; }");
+        Bad("function* g() { function f() { yield 1; } }");
+        Bad("'use strict'; var yield;");
+        Bad("function f() { 'use strict'; yield; }");
+        Bad("function* g() { var yield; }");
+        Bad("function* g(a = yield) {}");
+        Ok("var yield = 1; yield;");
+        Ok("function* g() { yield 1; }");
+        Ok("function* g() { function f() { return yield; } }");
+    }
+
+    [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions-static-semantics-early-errors", "15.7.1 Static Semantics: Early Errors")]
     public void Arrow_body_in_static_block_is_not_an_await_context()
     {

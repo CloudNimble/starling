@@ -12,6 +12,18 @@ public sealed record StyleSheet(
     /// <c>&lt;link&gt;</c> element (HTML §4.2.4, §4.2.6); null for all media.
     /// The cascade evaluates it against the current media context.</summary>
     public string? Media { get; init; }
+
+    /// <summary>The URL the sheet was fetched from, which relative URLs in a
+    /// registered <c>&lt;url&gt;</c> or <c>&lt;image&gt;</c> custom property
+    /// resolve against; null for a sheet in the document, whose URLs resolve
+    /// against the document base URL.</summary>
+    public Starling.Url.Url? BaseUrl { get; init; }
+
+    /// <summary>The element that owns the sheet, such as its
+    /// <c>&lt;style&gt;</c>; null for a sheet without one. CSS Cascade 6
+    /// §2.5.1: its parent element, or the host when its parent is a shadow
+    /// root, is the scoping root of an <c>@scope</c> without a prelude.</summary>
+    public Starling.Dom.Element? OwnerNode { get; init; }
 }
 
 public abstract record CssRule;
@@ -55,11 +67,42 @@ public sealed record CssDeclaration(
 /// §4.1): a custom property value or an <c>@property</c> initial value.
 /// <see cref="Text"/> is the author's text between the colon and the end of the
 /// value, comments included, with leading and trailing white space removed.
+/// A value built by <c>var()</c> substitution builds its text on first read.
 /// </summary>
-public sealed class SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
-    : IReadOnlyList<CssComponentValue>
+public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
 {
-    public string Text { get; } = text;
+    private readonly IReadOnlyList<CssComponentValue> values;
+    private Func<string>? _build;
+    private string? _text;
+
+    public SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
+    {
+        this.values = values;
+        _text = text;
+    }
+
+    internal SourcedComponentValues(IReadOnlyList<CssComponentValue> values, Func<string> text)
+    {
+        this.values = values;
+        _build = text;
+    }
+
+    /// <summary>The base URL of the style sheet that declared the value; null for the document's.</summary>
+    internal Starling.Url.Url? BaseUrl { get; init; }
+
+    public string Text
+    {
+        get
+        {
+            if (_text is null)
+            {
+                _text = _build!();
+                _build = null;
+            }
+
+            return _text;
+        }
+    }
 
     public int Count => values.Count;
 

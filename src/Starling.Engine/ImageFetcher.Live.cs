@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Css.Media;
 using Starling.Css.Parser;

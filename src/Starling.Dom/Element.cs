@@ -152,13 +152,27 @@ public class Element : Node
     /// <summary>Restyles after a change to state that <paramref name="pseudoClass"/> reads.</summary>
     internal void NoteStatePseudoClassChange(ElementStatePseudoClass pseudoClass)
     {
-        OnTreeMutated();
-        if (OwnerDocument is { } document)
+        var valueWrite = pseudoClass == ElementStatePseudoClass.FormValue ? OwnerDocument : null;
+        valueWrite?.BeginControlValueWrite(this);
+        try
         {
-            document.NoteStatePseudoClassChange(this, pseudoClass);
-            document.BumpLayoutInvalidationVersion();
-            document.BumpRenderInvalidationVersion();
-            document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+            OnTreeMutated();
+            if (OwnerDocument is { } document)
+            {
+                document.NoteStatePseudoClassChange(this, pseudoClass);
+                document.BumpLayoutInvalidationVersion();
+                document.BumpRenderInvalidationVersion();
+
+                // An option's selectedness reaches its boxes only through its style.
+                if (pseudoClass != ElementStatePseudoClass.Checked)
+                {
+                    document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+                }
+            }
+        }
+        finally
+        {
+            valueWrite?.EndControlValueWrite();
         }
     }
 
@@ -547,6 +561,7 @@ public class Element : Node
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
             HtmlImageElements.AttributeChanged(this, attribute.LocalName);
             HtmlIFrameElements.AttributeChanged(this, attribute.LocalName);
+            HtmlScriptElements.AttributeChanged(this, attribute);
             // HTML §4.12.1: adding async clears the "force async" flag.
             if (attribute.LocalName == "async" && LocalName == "script" && ReferenceEquals(attribute.OwnerElement, this))
             {
@@ -559,6 +574,10 @@ public class Element : Node
             else if (LocalName == "dialog")
             {
                 HtmlDialog.AttributeChanged(this, attribute.LocalName, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+            }
+            else if (LocalName == "details" && attribute.LocalName == "open")
+            {
+                HtmlDetails.OpenChanged(this, wasOpen: oldValue is not null, isOpen: ReferenceEquals(attribute.OwnerElement, this));
             }
         }
 

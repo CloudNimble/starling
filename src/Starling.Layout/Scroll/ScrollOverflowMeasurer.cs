@@ -1,6 +1,7 @@
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Layout.Scroll;
 
@@ -70,7 +71,7 @@ internal static class ScrollOverflowMeasurer
     /// full rebuilds and the one-shot <c>LayoutEngine</c> path.</summary>
     internal static void Measure(Box.Box root, Size viewport, ScrollStateStore store)
     {
-        RecordRoot(root, viewport, store, trustCaches: false);
+        RecordRoot(root, viewport, store, trustCaches: false, LayoutStyles);
         Visit(root, store, cacheable: true);
     }
 
@@ -86,20 +87,54 @@ internal static class ScrollOverflowMeasurer
     internal static void MeasureScoped(
         Box.Box root, Size viewport, ScrollStateStore store, List<Box.Box> relaidScrollers)
     {
-        RecordRoot(root, viewport, store, trustCaches: true);
+        RecordRoot(root, viewport, store, trustCaches: true, LayoutStyles);
         foreach (var box in relaidScrollers)
         {
             box.ScrollMeasureQueued = false;
             MeasureContainer(box, store, trustCaches: true,
-                cacheableInterior: box.Kind == BoxKind.BlockContainer);
+                cacheableInterior: box.Kind == BoxKind.BlockContainer, LayoutStyles);
         }
     }
+
+    /// <summary>
+    /// Re-measures the document and the nearest scroll container around each
+    /// of <paramref name="moved"/>, whose transforms <paramref name="transforms"/>
+    /// gives for a frame that did not lay them out again. Their ancestors'
+    /// extent caches then hold the frame's transforms.
+    /// </summary>
+    internal static void MeasureMoved(
+        Box.Box root, Size viewport, ScrollStateStore store, IReadOnlyList<Box.Box> moved,
+        Compositor.TransformInputs transforms, HashSet<Box.Box> containers)
+    {
+        containers.Clear();
+        foreach (var box in moved)
+        {
+            InvalidateExtentsToRoot(box);
+            for (var b = box.Parent; b is not null; b = b.Parent)
+            {
+                if (b.Element is not null && (Classify(b) & ScrollBoxFlags.ScrollContainer) != 0)
+                {
+                    containers.Add(b);
+                    break;
+                }
+            }
+        }
+
+        RecordRoot(root, viewport, store, trustCaches: true, transforms);
+        foreach (var container in containers)
+        {
+            MeasureContainer(container, store, trustCaches: true,
+                cacheableInterior: container.Kind == BoxKind.BlockContainer, transforms);
+        }
+    }
+
+    private static Compositor.TransformInputs LayoutStyles => Compositor.TransformInputs.LayoutStyles;
 
     /// <summary>Re-measure one scroll container without touching the extent
     /// caches — for containers the stamp seams cannot see
     /// (<see cref="IsStampReachable"/> false), re-measured every scoped pass.</summary>
     internal static void MeasureContainerUncached(Box.Box box, ScrollStateStore store)
-        => MeasureContainer(box, store, trustCaches: true, cacheableInterior: false);
+        => MeasureContainer(box, store, trustCaches: true, cacheableInterior: false, LayoutStyles);
 
     // ---- Classification (memoized per box) -----------------------------------
 
@@ -192,6 +227,19 @@ internal static class ScrollOverflowMeasurer
 
     // ---- Internals -----------------------------------------------------------
 
+    // Whether the control that holds a value run is a scroll container. A blockified control wraps
+    // its run in anonymous blocks.
+    private static bool ValueScrollsInControl(TextBox run)
+    {
+        var holder = run.Parent;
+        while (holder is { Element: null, Kind: BoxKind.AnonymousBlock })
+        {
+            holder = holder.Parent;
+        }
+
+        return holder is not null && (Classify(holder) & ScrollBoxFlags.ScrollContainer) != 0;
+    }
+
     /// <summary>Full-measure dispatch walk: re-record every scroll container.
     /// <paramref name="cacheable"/> turns false for inline subtrees and stays
     /// false below them (their layout is invisible to the stamp seams).</summary>
@@ -202,7 +250,7 @@ internal static class ScrollOverflowMeasurer
         if (box.Element is not null && (Classify(box) & ScrollBoxFlags.ScrollContainer) != 0)
         {
             MeasureContainer(box, store, trustCaches: false,
-                cacheableInterior: cacheable && box.Kind == BoxKind.BlockContainer);
+                cacheableInterior: cacheable && box.Kind == BoxKind.BlockContainer, LayoutStyles);
         }
 
         foreach (var child in box.Children)
@@ -213,12 +261,13 @@ internal static class ScrollOverflowMeasurer
 
     /// <summary>Document scroller: scrollport = viewport, scrollable overflow
     /// = the page extent (the root border box plus anything poking past it).</summary>
-    private static void RecordRoot(Box.Box root, Size viewport, ScrollStateStore store, bool trustCaches)
+    private static void RecordRoot(
+        Box.Box root, Size viewport, ScrollStateStore store, bool trustCaches, Compositor.TransformInputs transforms)
     {
         double right = 0, bottom = 0;
         if ((Classify(root) & ScrollBoxFlags.FixedPosition) == 0)
         {
-            var (r, b) = SubtreeExtent(root, cacheable: true, trustCaches);
+            var (r, b) = SubtreeExtent(root, cacheable: true, trustCaches, transforms);
 
             // Escapees still pending at the root belong to the initial
             // containing block, whose scrolling area is the document's.
@@ -229,7 +278,7 @@ internal static class ScrollOverflowMeasurer
                 foreach (var escapee in pending)
                 {
                     AddEscapee(escapee, root, root.Border.Left + root.Padding.Left, root.Border.Top + root.Padding.Top,
-                        cacheable: true, trustCaches, ref r, ref b, ref nested);
+                        cacheable: true, trustCaches, transforms, ref r, ref b, ref nested);
                 }
 
                 pending = nested;
@@ -246,7 +295,8 @@ internal static class ScrollOverflowMeasurer
     /// <summary>Record one scroll container's scrollport + scrollable overflow.
     /// Scrollport = padding box = border box minus borders; overlay scrollbars
     /// by decision (zero thickness), so no scrollbar inset.</summary>
-    private static void MeasureContainer(Box.Box box, ScrollStateStore store, bool trustCaches, bool cacheableInterior)
+    private static void MeasureContainer(
+        Box.Box box, ScrollStateStore store, bool trustCaches, bool cacheableInterior, Compositor.TransformInputs transforms)
     {
         var portW = Math.Max(0, box.Frame.Width - box.Border.Horizontal);
         var portH = Math.Max(0, box.Frame.Height - box.Border.Vertical);
@@ -262,7 +312,7 @@ internal static class ScrollOverflowMeasurer
         {
             // An escapee whose containing block is outside the scroller is
             // not part of its scrolling area. SubtreeExtent passes it up.
-            AddChild(box, child, cdx, cdy, cacheableInterior, trustCaches, ref right, ref bottom, ref outside);
+            AddChild(box, child, cdx, cdy, cacheableInterior, trustCaches, transforms, ref right, ref bottom, ref outside);
         }
 
         // Block-end padding joins the scrollable overflow once content
@@ -283,7 +333,7 @@ internal static class ScrollOverflowMeasurer
         var rangeY = ScrollRange.Of(0, bottom - portH);
         if (reverseX || reverseY)
         {
-            var (left, top) = StartExtent(box);
+            var (left, top) = StartExtent(box, transforms);
             rangeX = reverseX ? ScrollRange.Of(left, 0) : rangeX;
             rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
         }
@@ -292,11 +342,10 @@ internal static class ScrollOverflowMeasurer
     }
 
     /// <summary>
-    /// The axis on which a flex container's start side is the right or bottom
-    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>.
-    /// Its overflow past the left or top edge is then reachable with negative
-    /// offsets (CSS Flexbox 1 §5.1). Flex layout does not reverse the lines
-    /// of <c>wrap-reverse</c>, so its cross axis keeps the normal range.
+    /// The axes on which a flex container's start side is the right or bottom
+    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>, and
+    /// the cross axis of <c>wrap-reverse</c>. Its overflow past the left or
+    /// top edge is then reachable with negative offsets (CSS Flexbox 1 §5.1).
     /// </summary>
     private static (bool X, bool Y) ReversedAxes(Box.Box box)
     {
@@ -306,12 +355,11 @@ internal static class ScrollOverflowMeasurer
             return (false, false);
         }
 
-        return style.Get(PropertyId.FlexDirection) switch
-        {
-            CssKeyword { Name: "row-reverse" } => (true, false),
-            CssKeyword { Name: "column-reverse" } => (false, true),
-            _ => (false, false),
-        };
+        var direction = style.Get(PropertyId.FlexDirection) is CssKeyword d ? d.Name : "row";
+        var column = direction is "column" or "column-reverse";
+        var reverseMain = direction is "row-reverse" or "column-reverse";
+        var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" };
+        return column ? (reverseCross, reverseMain) : (reverseMain, reverseCross);
     }
 
     /// <summary>
@@ -319,7 +367,7 @@ internal static class ScrollOverflowMeasurer
     /// relative to its padding box, at most 0. Only reverse flex scrollers
     /// need it, so it is walked on demand rather than cached.
     /// </summary>
-    private static (double Left, double Top) StartExtent(Box.Box box)
+    private static (double Left, double Top) StartExtent(Box.Box box, Compositor.TransformInputs transforms)
     {
         double left = 0, top = 0;
         foreach (var child in box.Children)
@@ -329,7 +377,7 @@ internal static class ScrollOverflowMeasurer
                 continue;
             }
 
-            var (l, t) = ChildStart(child);
+            var (l, t) = ChildStart(child, transforms);
             left = Math.Min(left, box.Padding.Left + child.Frame.X + l);
             top = Math.Min(top, box.Padding.Top + child.Frame.Y + t);
         }
@@ -339,7 +387,7 @@ internal static class ScrollOverflowMeasurer
 
     // The smallest left and top of a subtree relative to its frame origin,
     // after its transform.
-    private static (double Left, double Top) ChildStart(Box.Box box)
+    private static (double Left, double Top) ChildStart(Box.Box box, Compositor.TransformInputs transforms)
     {
         double left, top;
         if (box is TextBox text)
@@ -366,18 +414,18 @@ internal static class ScrollOverflowMeasurer
                     continue;
                 }
 
-                var (l, t) = ChildStart(child);
+                var (l, t) = ChildStart(child, transforms);
                 left = Math.Min(left, box.Border.Left + box.Padding.Left + child.Frame.X + l);
                 top = Math.Min(top, box.Border.Top + box.Padding.Top + child.Frame.Y + t);
             }
         }
 
-        if (Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
+        if (Compositor.BoxTransform.TryGetLocalMatrix(box, transforms) is not { } matrix)
         {
             return (left, top);
         }
 
-        var (right, bottom) = SubtreeExtent(box, cacheable: false, trustCaches: false);
+        var (right, bottom) = SubtreeExtent(box, cacheable: false, trustCaches: false, transforms);
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         for (var corner = 0; corner < 4; corner++)
         {
@@ -410,7 +458,8 @@ internal static class ScrollOverflowMeasurer
     /// painter draws them at frame + fragment offset, so measure the same way.
     /// A fragmentless text run contributes negative infinity, i.e. nothing.
     /// </summary>
-    private static (double Right, double Bottom) SubtreeExtent(Box.Box box, bool cacheable, bool trustCaches)
+    private static (double Right, double Bottom) SubtreeExtent(
+        Box.Box box, bool cacheable, bool trustCaches, Compositor.TransformInputs transforms)
     {
         cacheable = cacheable && box.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock;
         if (cacheable && trustCaches && box.ScrollExtentValid)
@@ -424,7 +473,10 @@ internal static class ScrollOverflowMeasurer
         {
             right = double.NegativeInfinity;
             bottom = double.NegativeInfinity;
-            foreach (var f in text.Fragments)
+            // The painter clips a control's value to the box that holds it. Only a control that is
+            // itself a scroll container, such as a textarea, scrolls to the rest.
+            var fragments = text.IsControlValue && !ValueScrollsInControl(text) ? [] : text.Fragments;
+            foreach (var f in fragments)
             {
                 var fr = f.X + f.Width;
                 var fb = f.Y + f.Height;
@@ -448,6 +500,7 @@ internal static class ScrollOverflowMeasurer
             // hidden/clip) owns its inner overflow: only its border box and
             // the escapees whose containing block is outside it contribute.
             var clips = (Classify(box) & ScrollBoxFlags.ClipsOverflow) != 0;
+            var clipEdge = clips && box.Style is { } clipStyle ? OverflowClipEdge.Of(box, clipStyle, 0, 0) : null;
             double innerRight = 0, innerBottom = 0;
             var cdx = box.Border.Left + box.Padding.Left;
             var cdy = box.Border.Top + box.Padding.Top;
@@ -455,12 +508,20 @@ internal static class ScrollOverflowMeasurer
             {
                 if (clips)
                 {
-                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref innerRight, ref innerBottom, ref escapees);
+                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, transforms, ref innerRight, ref innerBottom, ref escapees);
                 }
                 else
                 {
-                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+                    AddChild(box, child, cdx, cdy, cacheable, trustCaches, transforms, ref right, ref bottom, ref escapees);
                 }
+            }
+
+            // overflow: clip passes on its content's overflow up to its clip
+            // edge, and all of it along an axis that does not clip.
+            if (clipEdge is { } edge)
+            {
+                right = Math.Max(right, edge.ClipsX ? Math.Min(innerRight, edge.Right) : innerRight);
+                bottom = Math.Max(bottom, edge.ClipsY ? Math.Min(innerBottom, edge.Bottom) : innerBottom);
             }
         }
 
@@ -483,7 +544,7 @@ internal static class ScrollOverflowMeasurer
     /// </summary>
     private static void AddChild(
         Box.Box parent, Box.Box child, double cdx, double cdy, bool cacheable, bool trustCaches,
-        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+        Compositor.TransformInputs transforms, ref double right, ref double bottom, ref List<Box.Box>? escapees)
     {
         // A fixed box anchored to the viewport is in no box's scrolling area.
         if ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0 && child.FixedToViewport)
@@ -497,27 +558,27 @@ internal static class ScrollOverflowMeasurer
             return;
         }
 
-        var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches));
+        var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches, transforms), transforms);
         Extend(cdx + child.Frame.X + cr, cdy + child.Frame.Y + cb, ref right, ref bottom);
         if (child.ScrollEscapees is not { } pending)
         {
             return;
         }
 
-        AddEscapees(pending, parent, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+        AddEscapees(pending, parent, cdx, cdy, cacheable, trustCaches, transforms, ref right, ref bottom, ref escapees);
     }
 
     /// <summary>Adds each of <paramref name="pending"/> whose containing block
     /// is <paramref name="block"/>, and passes the rest on in <paramref name="escapees"/>.</summary>
     private static void AddEscapees(
         List<Box.Box> pending, Box.Box block, double cdx, double cdy, bool cacheable, bool trustCaches,
-        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+        Compositor.TransformInputs transforms, ref double right, ref double bottom, ref List<Box.Box>? escapees)
     {
         foreach (var escapee in pending)
         {
             if (ReferenceEquals(escapee.ContainingBlockBox, block))
             {
-                AddEscapee(escapee, block, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+                AddEscapee(escapee, block, cdx, cdy, cacheable, trustCaches, transforms, ref right, ref bottom, ref escapees);
             }
             else
             {
@@ -531,7 +592,7 @@ internal static class ScrollOverflowMeasurer
     /// have no transform, since a transform would make a containing block.</summary>
     private static void AddEscapee(
         Box.Box escapee, Box.Box block, double cdx, double cdy, bool cacheable, bool trustCaches,
-        ref double right, ref double bottom, ref List<Box.Box>? escapees)
+        Compositor.TransformInputs transforms, ref double right, ref double bottom, ref List<Box.Box>? escapees)
     {
         double x = cdx, y = cdy;
         for (var b = escapee.Parent; b is not null && !ReferenceEquals(b, block); b = b.Parent)
@@ -540,11 +601,11 @@ internal static class ScrollOverflowMeasurer
             y += b.Frame.Y + b.Border.Top + b.Padding.Top;
         }
 
-        var (er, eb) = TransformedExtent(escapee, SubtreeExtent(escapee, cacheable, trustCaches));
+        var (er, eb) = TransformedExtent(escapee, SubtreeExtent(escapee, cacheable, trustCaches, transforms), transforms);
         Extend(x + escapee.Frame.X + er, y + escapee.Frame.Y + eb, ref right, ref bottom);
         if (escapee.ScrollEscapees is { } pending)
         {
-            AddEscapees(pending, block, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
+            AddEscapees(pending, block, cdx, cdy, cacheable, trustCaches, transforms, ref right, ref bottom, ref escapees);
         }
     }
 
@@ -567,10 +628,11 @@ internal static class ScrollOverflowMeasurer
     /// behind the viewer has no finite position, so the box then counts
     /// untransformed.
     /// </summary>
-    private static (double Right, double Bottom) TransformedExtent(Box.Box box, (double Right, double Bottom) extent)
+    private static (double Right, double Bottom) TransformedExtent(
+        Box.Box box, (double Right, double Bottom) extent, Compositor.TransformInputs transforms)
     {
         if (double.IsNegativeInfinity(extent.Right)
-            || Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
+            || Compositor.BoxTransform.TryGetLocalMatrix(box, transforms) is not { } matrix)
         {
             return extent;
         }

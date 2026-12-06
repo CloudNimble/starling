@@ -7,6 +7,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Css.Tests;
 
 [TestClass]
@@ -17,7 +18,7 @@ public sealed class StyleEnginePunctedResolutionTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return (el, engine);
     }
@@ -71,7 +72,7 @@ public sealed class StyleEnginePunctedResolutionTests
         container.AppendChild(child);
         doc.AppendChild(container);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 50cqw; }"));
         engine.ContainerSizeLookup = el => el == container ? new QueryContainer(400, 200) : null;
 
@@ -88,7 +89,7 @@ public sealed class StyleEnginePunctedResolutionTests
         container.AppendChild(child);
         doc.AppendChild(container);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { height: 50cqh; }"));
         engine.ContainerSizeLookup = el => el == container ? new QueryContainer(400, 600) : null;
 
@@ -105,7 +106,7 @@ public sealed class StyleEnginePunctedResolutionTests
         container.AppendChild(child);
         doc.AppendChild(container);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 100cqmin; }"));
         engine.ContainerSizeLookup = el => el == container ? new QueryContainer(500, 200) : null;
 
@@ -124,7 +125,7 @@ public sealed class StyleEnginePunctedResolutionTests
         parent.AppendChild(child);
         doc.AppendChild(grandparent);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 50cqw; }"));
         // parent is NOT a container, grandparent IS.
         engine.ContainerSizeLookup = el => el == grandparent ? new QueryContainer(1000, 400) : null;

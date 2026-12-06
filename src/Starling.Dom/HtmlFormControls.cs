@@ -402,6 +402,9 @@ public static partial class HtmlFormControls
             case ("select", "multiple" or "size"):
                 AskForReset(element);
                 break;
+            case ("option" or "optgroup", "disabled"):
+                FormControlState.AdvanceSelectednessEpoch();
+                break;
         }
     }
 
@@ -443,22 +446,251 @@ public static partial class HtmlFormControls
         }
     }
 
-    /// <summary>Runs the select's selectedness algorithm after a child list change.</summary>
-    internal static void ChildrenChanged(Node parent)
+    /// <summary>[HTML] 4.10.7: runs a select's selectedness setting algorithm when <paramref name="child"/>, just
+    /// inserted into or removed from <paramref name="parent"/>, adds options to the select's list of options or takes
+    /// them from it.</summary>
+    internal static void ChildrenChanged(Node parent, Node child, bool inserted)
     {
-        if (parent is not Element { Namespace: Element.HtmlNamespace } element)
+        if (parent is not Element { Namespace: Element.HtmlNamespace } element
+            || ListOwner(element) is not { } select
+            || !ChangesOptions(element, child))
         {
             return;
         }
 
-        if (element.LocalName == "select")
-        {
-            AskForReset(element);
-        }
-        else if (element.LocalName == "optgroup" && element.ParentNode is Element { LocalName: "select" } select)
+        if (!(inserted ? ResetAfterInsertion(select, child) : ResetAfterRemoval(select, child)))
         {
             AskForReset(select);
         }
+    }
+
+    // The select whose list of options holds the children of element: the select itself, or the select of a group.
+    private static Element? ListOwner(Element element)
+        => element.LocalName switch
+        {
+            "select" => element,
+            "optgroup" when element.ParentNode is Element { LocalName: "select", Namespace: Element.HtmlNamespace } select => select,
+            _ => null,
+        };
+
+    // Whether child, a child of parent, is an option of a list of options or a group that holds some.
+    private static bool ChangesOptions(Element parent, Node child)
+    {
+        if (child is not Element { Namespace: Element.HtmlNamespace } element)
+        {
+            return false;
+        }
+
+        if (element.LocalName == "option")
+        {
+            return true;
+        }
+
+        if (element.LocalName != "optgroup" || parent.LocalName != "select")
+        {
+            return false;
+        }
+
+        for (var grandchild = element.FirstElementChild; grandchild is not null; grandchild = grandchild.NextElementSibling)
+        {
+            if (grandchild is { LocalName: "option", Namespace: Element.HtmlNamespace })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The options an inserted or removed child brings to or takes from a list of options.
+    private struct ChangedOptions
+    {
+        public int Selected;
+        public Element? LastSelected;
+        public Element? FirstEnabled;
+
+        public static ChangedOptions Of(Node child)
+        {
+            var result = default(ChangedOptions);
+            if (child is Element { LocalName: "option" } option)
+            {
+                result.Add(option);
+                return result;
+            }
+
+            for (var grandchild = ((Element)child).FirstElementChild; grandchild is not null; grandchild = grandchild.NextElementSibling)
+            {
+                if (grandchild is { LocalName: "option", Namespace: Element.HtmlNamespace })
+                {
+                    result.Add(grandchild);
+                }
+            }
+
+            return result;
+        }
+
+        private void Add(Element option)
+        {
+            if (OptionSelected(option))
+            {
+                Selected++;
+                LastSelected = option;
+            }
+
+            if (FirstEnabled is null && !IsOptionDisabled(option))
+            {
+                FirstEnabled = option;
+            }
+        }
+    }
+
+    // The select's last reset result while no option's selectedness or disabledness changed since. After a reset, a
+    // select without multiple has at most one selected option, and one with a display size of 1 has none only when
+    // no option is enabled.
+    private static SelectReset? CurrentReset(Element select)
+        => select.FormStateIfAny?.LastReset is { } last && last.Epoch == FormControlState.SelectednessEpoch ? last : null;
+
+    private static void RecordReset(Element select, Element? selected)
+        => select.FormState.LastReset = new SelectReset(FormControlState.SelectednessEpoch, selected);
+
+    // The selectedness setting algorithm after an insertion, from the select's last result, without walking its
+    // options. False when no result is current, or when the outcome turns on the tree order of options already there.
+    private static bool ResetAfterInsertion(Element select, Node child)
+    {
+        if (select.HasAttribute("multiple") || CurrentReset(select) is not { } before)
+        {
+            return false;
+        }
+
+        var added = ChangedOptions.Of(child);
+        var kept = before.Selected;
+        switch ((before.Selected is null ? 0 : 1) + added.Selected)
+        {
+            case 0:
+                // No option was enabled, so the first enabled option added is the first of the list.
+                if (DisplaySize(select) == 1 && added.FirstEnabled is { } first)
+                {
+                    first.FormState.SetSelectedness(true, dirty: false);
+                    kept = first;
+                }
+
+                break;
+            case 1:
+                kept = added.LastSelected ?? before.Selected;
+                break;
+            default:
+                if (before.Selected is not null && !FollowsEveryOption(child))
+                {
+                    return false;
+                }
+
+                kept = added.LastSelected!;
+                before.Selected?.FormState.SetSelectedness(false, dirty: false);
+                DeselectAddedBut(child, kept);
+                break;
+        }
+
+        RecordReset(select, kept);
+        return true;
+    }
+
+    // The selectedness setting algorithm after a removal, from the select's last result.
+    private static bool ResetAfterRemoval(Element select, Node child)
+    {
+        if (select.HasAttribute("multiple") || CurrentReset(select) is not { } before)
+        {
+            return false;
+        }
+
+        var removed = ChangedOptions.Of(child);
+        if (removed.Selected == 0)
+        {
+            return true;
+        }
+
+        if (removed.Selected > 1 || before.Selected is null)
+        {
+            return false;
+        }
+
+        Element? kept = null;
+        if (DisplaySize(select) == 1 && FirstEnabledOption(select) is { } first)
+        {
+            first.FormState.SetSelectedness(true, dirty: false);
+            kept = first;
+        }
+
+        RecordReset(select, kept);
+        return true;
+    }
+
+    // Whether no option of the list follows child, which is in the list or holds options of it.
+    private static bool FollowsEveryOption(Node child)
+    {
+        for (Node node = child; node is Element { Namespace: Element.HtmlNamespace } current; node = current.ParentNode!)
+        {
+            for (var next = current.NextElementSibling; next is not null; next = next.NextElementSibling)
+            {
+                if (next is { LocalName: "option" or "optgroup", Namespace: Element.HtmlNamespace })
+                {
+                    return false;
+                }
+            }
+
+            if (current.ParentNode is Element { LocalName: "select" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void DeselectAddedBut(Node child, Element kept)
+    {
+        if (child is Element { LocalName: "option" })
+        {
+            return;
+        }
+
+        for (var option = ((Element)child).FirstElementChild; option is not null; option = option.NextElementSibling)
+        {
+            if (!ReferenceEquals(option, kept) && option is { LocalName: "option", Namespace: Element.HtmlNamespace } && OptionSelected(option))
+            {
+                option.FormState.SetSelectedness(false, dirty: false);
+            }
+        }
+    }
+
+    private static Element? FirstEnabledOption(Element select)
+    {
+        for (var child = select.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.Namespace != Element.HtmlNamespace)
+            {
+                continue;
+            }
+
+            if (child.LocalName == "option" && !IsOptionDisabled(child))
+            {
+                return child;
+            }
+
+            if (child.LocalName != "optgroup")
+            {
+                continue;
+            }
+
+            for (var option = child.FirstElementChild; option is not null; option = option.NextElementSibling)
+            {
+                if (option is { LocalName: "option", Namespace: Element.HtmlNamespace } && !IsOptionDisabled(option))
+                {
+                    return option;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>HTML cloning steps of input, textarea, option and output.</summary>
@@ -647,6 +879,65 @@ public static partial class HtmlFormControls
     }
 
     // ---- entry list and reset -----------------------------------------------------------
+
+    // [Spec] HTML §4.10.11 textarea wrapping transformation: with wrap=hard, line feeds go into the
+    // value so that no line is longer than cols characters. The spec leaves where to break to the
+    // user agent. This breaks after the last space that fits, as soft wrapping does in a monospace
+    // font, or at cols characters when a word is longer than the line.
+    private static string TextareaWrappedValue(Element control)
+    {
+        var value = Value(control);
+        if (!string.Equals(control.GetAttribute("wrap"), "hard", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+
+        var cols = (int)ReflectedAttributes.GetUnsignedLong(control, "cols", 20);
+        if (cols <= 0)
+        {
+            cols = 20;
+        }
+
+        var wrapped = new System.Text.StringBuilder(value.Length + (value.Length / cols));
+        var lineStart = 0;
+        var width = 0;
+        var lastBreak = -1;
+        for (var index = 0; index < value.Length;)
+        {
+            var c = value[index];
+            if (c == '\n')
+            {
+                index++;
+                wrapped.Append(value, lineStart, index - lineStart);
+                lineStart = index;
+                width = 0;
+                lastBreak = -1;
+                continue;
+            }
+
+            // Spaces at the end of a full line hang past it, as pre-wrap lets them.
+            if (width == cols && c != ' ')
+            {
+                var breakAt = lastBreak > lineStart ? lastBreak : index;
+                wrapped.Append(value, lineStart, breakAt - lineStart).Append('\n');
+                lineStart = breakAt;
+                index = breakAt;
+                width = 0;
+                lastBreak = -1;
+                continue;
+            }
+
+            if (c == ' ')
+            {
+                lastBreak = index + 1;
+            }
+
+            width = Math.Min(width + 1, cols);
+            index += char.IsSurrogatePair(value, index) ? 2 : 1;
+        }
+
+        return wrapped.Append(value, lineStart, value.Length - lineStart).ToString();
+    }
 
     /// <summary>The entry list of <paramref name="form"/> with string values. A
     /// file value becomes its file name, as the URL-encoded and plain text
@@ -906,7 +1197,7 @@ public static partial class HtmlFormControls
                 entries.Add(new FormDataEntry.Text(name, Value(control)));
                 return;
             case "textarea":
-                entries.Add(new FormDataEntry.Text(name, Value(control)));
+                entries.Add(new FormDataEntry.Text(name, TextareaWrappedValue(control)));
                 return;
             case "select":
                 foreach (var option in SelectedOptions(control))
@@ -1173,11 +1464,44 @@ public static partial class HtmlFormControls
         return select.HasAttribute("multiple") ? 4 : 1;
     }
 
+    /// <summary>Sets the selectedness of the options of <paramref name="select"/> that the user picked or dropped,
+    /// marking each dirty. Only the options that changed restyle, unless the select is a drop-down, whose label
+    /// shows the selection, or <c>required</c>, whose validity follows it.</summary>
+    internal static void SetSelectednessFromUser(Element select, IReadOnlyList<Element> options, ReadOnlySpan<bool> selected)
+    {
+        var changed = false;
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (OptionSelected(options[i]) == selected[i])
+            {
+                continue;
+            }
+
+            options[i].FormState.SetSelectedness(selected[i], dirty: true);
+            options[i].NoteStatePseudoClassChange(ElementStatePseudoClass.Checked);
+            changed = true;
+        }
+
+        if (changed && (!IsListBox(select) || select.HasAttribute("required")))
+        {
+            select.NoteFormStateChanged();
+        }
+    }
+
+    /// <summary>[HTML] 4.10.7: a select with <c>multiple</c> or a display size above 1 shows a list box, and any
+    /// other select a drop-down box.</summary>
+    public static bool IsListBox(Element select) => select.HasAttribute("multiple") || DisplaySize(select) > 1;
+
     /// <summary>HTML §4.10.7: the selectedness setting algorithm.</summary>
     internal static void AskForReset(Element select)
     {
         if (select.HasAttribute("multiple"))
         {
+            if (select.FormStateIfAny is { } multiple)
+            {
+                multiple.LastReset = null;
+            }
+
             return;
         }
 
@@ -1200,7 +1524,8 @@ public static partial class HtmlFormControls
                 if (!IsOptionDisabled(option))
                 {
                     option.FormState.SetSelectedness(true, dirty: false);
-                    return;
+                    last = option;
+                    break;
                 }
             }
         }
@@ -1208,6 +1533,8 @@ public static partial class HtmlFormControls
         {
             DeselectOthers(select, last);
         }
+
+        RecordReset(select, last);
     }
 
     public static bool IsOptionDisabled(Element option) =>
@@ -1314,6 +1641,11 @@ public static partial class HtmlFormControls
 
     private static string OptionValue(Element option)
         => option.GetAttribute("value") ?? OptionText(option);
+
+    /// <summary>[HTML] 4.10.10: the option's label, its <c>label</c> attribute when that is not empty, else its
+    /// text.</summary>
+    public static string OptionLabel(Element option)
+        => option.GetAttribute("label") is { Length: > 0 } label ? label : OptionText(option);
 
     /// <summary>HTML §4.10.10: the option's text, which skips script elements
     /// and strips and collapses ASCII whitespace.</summary>

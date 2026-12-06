@@ -44,6 +44,68 @@ public sealed class PageSessionFrameScriptTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-module-script-tree", "8.1.4.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
+    public async Task A_frame_module_waiting_for_an_import_leaves_the_page_event_loop_running()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/dep.js", "export const ready = 'module';");
+        origins.OnA("/ping", "");
+        origins.OnA("/release", "");
+        origins.HoldUntil("/ping", releasedBy: "/dep.js");
+        origins.HoldUntil("/dep.js", releasedBy: "/release");
+        origins.OnA("/child.html", """
+            <script type="module">import { ready } from '/dep.js'; parent.note(ready);</script>
+            <script>
+            document.addEventListener('DOMContentLoaded', function () { parent.note('dcl'); });
+            addEventListener('load', function () { parent.note('load'); });
+            </script>
+            """);
+        var parent = origins.OnA("/parent.html", ParentLog + """
+            <script>
+            fetch('/ping').then(function () { note('ping'); return fetch('/release'); });
+            </script>
+            <iframe src="/child.html" onload="note('iframe-load')"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        await session.NavigateAsync(parent);
+        var advanced = await AdvanceTo(session, 0, 2000);
+
+        advanced.Title.Should().Be("ping module dcl load iframe-load");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#scriptEndTag", "13.2.6.4.8")]
+    public async Task A_frame_parser_waiting_for_a_script_leaves_the_page_event_loop_running()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/blocking.js", "parent.note('blocking');");
+        origins.OnA("/deferred.js", "parent.note('deferred');");
+        origins.OnA("/ping", "");
+        origins.OnA("/release", "");
+        origins.HoldUntil("/ping", releasedBy: "/blocking.js");
+        origins.HoldUntil("/blocking.js", releasedBy: "/release");
+        origins.HoldUntil("/deferred.js", releasedBy: "/release");
+        origins.OnA("/child.html", """
+            <script src="/blocking.js"></script>
+            <script defer src="/deferred.js"></script>
+            <script>addEventListener('load', function () { parent.note('load'); });</script>
+            """);
+        var parent = origins.OnA("/parent.html", ParentLog + """
+            <script>
+            fetch('/ping').then(function () { note('ping'); return fetch('/release'); });
+            </script>
+            <iframe src="/child.html" onload="note('iframe-load')"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(parent);
+
+        loaded.Value.Title.Should().Be("ping blocking deferred load iframe-load");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
     public async Task A_frame_document_runs_its_scripts_in_parser_order()

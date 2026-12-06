@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Common;
+using Starling.Dom;
+
+namespace Starling.Html;
+
+/// <summary>HTML "loading a document": builds the document a navigation response becomes, for a
+/// top-level document and a frame alike.</summary>
+public static class NavigatedDocuments
+{
+    /// <summary>Builds the document for <paramref name="content"/> at <paramref name="url"/>.</summary>
+    /// <param name="content">The kind of document and its decoded body.</param>
+    /// <param name="url">The document's URL, which an image or media document's element loads.</param>
+    /// <param name="scriptingEnabled">Whether the document runs script. HTML then parses <c>noscript</c> as raw text.</param>
+    public static Document Create(NavigationContent content, string url, bool scriptingEnabled)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(url);
+        switch (content)
+        {
+            case NavigationContent.Html html:
+                {
+                    var document = HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled);
+                    document.CharacterSet = html.Body.EncodingName;
+                    return document;
+                }
+
+            case NavigationContent.Xml xml:
+                {
+                    var document = FrameDocumentParser.ParseXml(xml.Body.Text);
+                    document.ContentType = xml.ContentType;
+                    document.CharacterSet = xml.Body.EncodingName;
+                    return document;
+                }
+
+            case NavigationContent.Text text:
+                {
+                    // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
+                    var document = HtmlParser.Parse("<pre>", scriptingEnabled);
+                    document.ContentType = text.ContentType;
+                    document.CharacterSet = text.Body.EncodingName;
+                    document.Body!.FirstElementChild!.AppendChild(document.CreateTextNode(text.Body.Text));
+                    return document;
+                }
+
+            case NavigationContent.Image image:
+                return MediaDocument(image.ContentType, "img", url, scriptingEnabled);
+
+            case NavigationContent.Video video:
+                return MediaDocument(video.ContentType, "video", url, scriptingEnabled);
+
+            case NavigationContent.Audio audio:
+                return MediaDocument(audio.ContentType, "audio", url, scriptingEnabled);
+
+            default:
+                throw new InvalidOperationException($"Unknown navigation content {content}.");
+        }
+    }
+
+    // HTML §7.5.4 "load a media document": a no-quirks document whose body holds one element with the
+    // document's URL as its src. Like browsers, a video or audio element gets controls and autoplays.
+    private static Document MediaDocument(string contentType, string localName, string url, bool scriptingEnabled)
+    {
+        var document = HtmlParser.Parse("", scriptingEnabled);
+        document.Mode = QuirksMode.NoQuirks;
+        document.ContentType = contentType;
+        var host = document.CreateElement(localName);
+        host.SetAttribute("src", url);
+        if (localName != "img")
+        {
+            host.SetAttribute("controls", "");
+            host.SetAttribute("autoplay", "");
+        }
+
+        document.Body!.AppendChild(host);
+        return document;
+    }
+}

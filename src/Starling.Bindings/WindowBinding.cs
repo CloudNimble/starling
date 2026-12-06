@@ -85,7 +85,8 @@ public static class WindowBinding
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
             ?? AboutBlankUrl);
-        HtmlIFrameElements.Attach(document, frame => IFrameBinding.OnSrcdocChanged(realm, frame));
+        HtmlIFrameElements.Attach(document, (frame, change) => IFrameBinding.ProcessAttributes(realm, frame, change), IFrameBinding.OnNameChanged);
+        HtmlMetaElements.AttachRefreshSteps(document, meta => NavigationBindings.For(document)?.StartInsertedRefresh(meta));
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -206,7 +207,8 @@ public static class WindowBinding
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         EnvironmentOrigins.Set(document, state.Origin);
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
+        var navigator = new Hosting.WindowNavigator(
+            options.UserAgent ?? options.HttpClient?.UserAgent ?? StarlingHttpClientOptions.DefaultUserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
@@ -313,7 +315,7 @@ public static class WindowBinding
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
         DomParsingBindings.InstallParseHtmlUnsafe(realm);
-        CssomBindings.InstallWithStyleAttributes(realm);
+        CssomBindings.InstallDeferringStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
@@ -356,6 +358,10 @@ public static class WindowBinding
     /// binding should fall back to spec-permitted defaults.</summary>
     internal static ILayoutHost? LayoutHostForRealm(JsRealm realm)
         => RealmToLayoutHost.TryGetValue(realm, out var h) ? h : null;
+
+    /// <summary>The layout host of the realm whose active document is <paramref name="document"/>, or null.</summary>
+    internal static ILayoutHost? LayoutHostForDocument(Document document)
+        => ActiveRealms.TryGetValue(document, out var realm) ? LayoutHostForRealm(realm) : null;
 
     /// <summary>window.scroll()/scrollTo()/scrollBy() — shared element/window
     /// argument parsing lives in <see cref="NodeBindings.ParseScrollArgs"/>.</summary>
@@ -736,13 +742,28 @@ public static class WindowBinding
     }
 
     /// <summary>HTML activation notification for an input event the host is about to
-    /// dispatch. Only activation triggering input events change the state.</summary>
+    /// dispatch. Only activation triggering input events change the state. The window's
+    /// ancestors, and the frames within it of the same origin, are activated too.</summary>
     public static void NotifyUserActivation(JsRuntime runtime, Event inputEvent)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        if (RealmParts.TryGetValue(runtime.Realm, out var parts))
+        var realm = runtime.Realm;
+        if (!RealmParts.TryGetValue(realm, out var parts) || !parts.Host.Navigator.UserActivation.Notify(inputEvent))
         {
-            parts.Host.Navigator.UserActivation.Notify(inputEvent);
+            return;
+        }
+
+        for (var ancestor = IFrameBinding.ParentWindow(realm); ancestor is not null; ancestor = IFrameBinding.ParentWindow(ancestor))
+        {
+            NavigatorFor(ancestor)?.UserActivation.Notify(inputEvent);
+        }
+
+        foreach (var frame in IFrameBinding.DescendantWindows(realm))
+        {
+            if (WindowProxies.SameOrigin(realm, frame))
+            {
+                NavigatorFor(frame)?.UserActivation.Notify(inputEvent);
+            }
         }
     }
 
@@ -765,12 +786,8 @@ public static class WindowBinding
         // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
 
-        // HTML §iframe "process the iframe attributes": iframes that carry a src
-        // straight from the parser never ran the attribute setter, so kick off
-        // their subframe loads now. The fetch is asynchronous and settles through
-        // the parent's microtask queue during the post-DOMContentLoaded pump, so
-        // contentDocument is populated before the window 'load' event that tests
-        // wait on. (Setting src from script still loads via OnSrcSet directly.)
+        // HTML "process the iframe attributes" for frames that were connected before this window attached its
+        // frame steps. A frame that has processed them already is skipped.
         if (doc.DocumentElement is { } root)
         {
             foreach (var el in root.DescendantElements().ToList())
@@ -792,7 +809,7 @@ public static class WindowBinding
         if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
         {
             navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
-            navigation.StartDeclarativeRefresh();
+            navigation.StartDeclarativeRefresh(delayMs: null);
         }
         else
         {

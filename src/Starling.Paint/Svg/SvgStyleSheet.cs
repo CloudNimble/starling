@@ -72,17 +72,17 @@ internal sealed partial class SvgStyleSheet
     }
 
     /// <summary>
-    /// Apply the rules matching <paramref name="elementName"/> and any of its
-    /// classes to <paramref name="style"/>, element rules first then class rules
+    /// Declares the rules matching <paramref name="elementName"/> and any of its
+    /// classes in <paramref name="style"/>, element rules first then class rules
     /// (class wins, matching CSS specificity for this simple subset).
     /// </summary>
-    public void Apply(SvgStyle style, string elementName, string? classAttr)
+    public void Apply(SvgStyleDelta style, string elementName, string? classAttr)
     {
         if (_byElement.TryGetValue(elementName, out var elemDecls))
         {
             foreach (var (p, v) in elemDecls)
             {
-                style.ApplyDeclaration(p, v);
+                style.Declare(p, v);
             }
         }
 
@@ -94,7 +94,7 @@ internal sealed partial class SvgStyleSheet
                 {
                     foreach (var (p, v) in clsDecls)
                     {
-                        style.ApplyDeclaration(p, v);
+                        style.Declare(p, v);
                     }
                 }
             }

@@ -5,7 +5,6 @@ using Starling.Codecs;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
@@ -53,7 +52,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     // The document state and serialization each inline-<svg> image was parsed
     // from. A script can change the subtree after the first layout.
-    private readonly Dictionary<Element, InlineSvgSource> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -152,53 +150,31 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     }
 
     /// <summary>
-    /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
-    /// with its computed painting properties to an SVG document and run the
-    /// managed rasterizer, resolving <c>currentColor</c> against the element's
-    /// computed color. Cached per element and redrawn when a document or style
-    /// sheet change alters the serialization. Fail-soft — a malformed or empty SVG returns false and layout
-    /// falls back to the accessible name.
+    /// The image of an inline <c>&lt;svg&gt;</c>: the document's
+    /// <see cref="InlineSvgScene"/> brings the svg's retained tree up to date
+    /// with the DOM and <paramref name="styleOf"/>, and the image draws again
+    /// only after a change.
     /// </summary>
     public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
-        var document = svg.OwnerDocument;
-        var mutationVersion = document?.MutationVersion ?? 0;
-        var styleSheetVersion = document?.StyleSheetVersion ?? 0;
-        _inlineSvgSources.TryGetValue(svg, out var source);
-        if (_byElement.TryGetValue(svg, out image)
-            && source is { } cached && cached.MutationVersion == mutationVersion && cached.StyleSheetVersion == styleSheetVersion)
+        if (svg.OwnerDocument is not { } document)
         {
-            return true;
-        }
-
-        try
-        {
-            var doc = InlineSvgSerializer.Serialize(svg, styleOf);
-            if (source is not null && image.Source is not null && source.Text == doc)
-            {
-                _inlineSvgSources[svg] = source with { MutationVersion = mutationVersion, StyleSheetVersion = styleSheetVersion };
-                return true;
-            }
-
-            var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color));
-            image = new ResolvedImage(parsed.Natural, parsed);
-            _byElement[svg] = image;
-            _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
-            StarlingTelemetry.Counter("engine.inline_svg", 1);
-            return true;
-        }
-        catch (Exception ex) when (ex is SvgDecodeException or System.Xml.XmlException)
-        {
-            ImageFetcherLog.InlineSvgDecodeFailed(_log, ex.Message);
-            StarlingTelemetry.Counter("engine.inline_svg.failed", 1);
-            _byElement.Remove(svg);
-            _inlineSvgSources.Remove(svg);
             image = default;
             return false;
         }
+
+        var svgImage = InlineSvgScene.For(document).Sync(svg, styleOf, Pixels);
+        image = new ResolvedImage(svgImage.Natural, svgImage);
+        _byElement[svg] = image;
+        return true;
     }
 
-    private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
+    /// <inheritdoc/>
+    public InlineSvgUpdate UpdateInlineSvg(Element svg, IReadOnlyCollection<Element> changed, IReadOnlyCollection<Element> childLists,
+        Func<Element, ComputedStyle> styleOf, Starling.Layout.Size? contentSize)
+        => svg.OwnerDocument is { } document
+            ? InlineSvgScene.For(document).Update(svg, changed, childLists, styleOf, contentSize)
+            : InlineSvgUpdate.Rebuild.Instance;
 
     // The display scale for image-set() when no live page tracks it.
     private double _cssDeviceScale = 1;
@@ -291,7 +267,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, DecodeOrNullAsync(absolute, Js.Hosting.DocumentReferrers.ForElement(img), ct)));
+            pending.Add((img, density, DecodeOrNullAsync(absolute, HtmlImageElements.CorsMode(img), Js.Hosting.DocumentReferrers.ForElement(img), ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -519,8 +495,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
-        => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
+    private Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => DecodeOrNullAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct);
+
+    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => (await FetchAndDecodeAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
 
     /// <summary>
     /// Fetches and decodes <paramref name="url"/> for the fetcher's document, through the Fetch Standard's rules for
@@ -568,7 +547,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // Starling.Paint (ImageSharp.Drawing); everything else goes through
             // NativeImageDecoder, which sniffs PNG/JPEG/WebP/GIF/BMP and decodes
             // via the OS-native codec.
-            var decoded = Decode(body.Bytes);
+            var decoded = Decode(body.Bytes, Pixels);
             if (decoded is DecodedImage raster)
             {
                 Activity.Current?.SetTag("image.w", raster.Width);
@@ -711,12 +690,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         return (response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url);
     }
 
-    /// <summary>Decodes an SVG with the managed rasterizer and any other
-    /// format with the native codecs.</summary>
+    /// <summary>Parses an SVG, whose rasters <paramref name="budget"/> charges,
+    /// and decodes any other format with the native codecs.</summary>
     /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
     /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
-    internal static ImageSource Decode(ReadOnlySpan<byte> bytes) =>
-        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes) : NativeImageDecoder.Decode(bytes);
+    internal static ImageSource Decode(ReadOnlySpan<byte> bytes, PixelBudget? budget) =>
+        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes, currentColor: null, budget) : NativeImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {
@@ -762,8 +741,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
 internal static partial class ImageFetcherLog
 {
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Inline <svg> decode failed: {Message}")]
-    public static partial void InlineSvgDecodeFailed(ILogger logger, string message);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve <img src='{Src}'>")]
     public static partial void CannotResolveImgSrc(ILogger logger, string src);

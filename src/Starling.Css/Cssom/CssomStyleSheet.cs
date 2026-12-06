@@ -14,6 +14,9 @@ public sealed class CssomStyleSheet : IStyleSheet
     private string _text;
     private bool _disabled;
     private StyleSheet? _cascade;
+
+    // The URL the sheet's relative URLs resolve against; null for the document's base URL.
+    private readonly Starling.Url.Url? _baseUrl;
     private string? _ownerMedia;
 
     public CssomStyleSheet(StyleSheet parsed)
@@ -25,6 +28,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     {
         ArgumentNullException.ThrowIfNull(parsed);
         _text = parsed.Source;
+        _baseUrl = parsed.BaseUrl;
         OwnerNode = ownerNode;
         Href = href;
         OriginClean = originClean;
@@ -38,11 +42,36 @@ public sealed class CssomStyleSheet : IStyleSheet
 
         // The parsed sheet keeps its identity until the first edit, so the
         // cascade can reuse its index.
-        _cascade = Media.Length == 0 ? parsed with { Media = null } : parsed with { Media = Media.MediaText };
-        if (_cascade.Media == parsed.Media)
+        // A sheet fetched once for several links shares one index unless an
+        // @scope needs its owner.
+        _cascade = parsed with
+        {
+            Media = Media.Length == 0 ? null : Media.MediaText,
+            OwnerNode = HasScopeRule(parsed.Rules) ? ownerNode : parsed.OwnerNode,
+        };
+        if (_cascade.Media == parsed.Media && _cascade.OwnerNode == parsed.OwnerNode)
         {
             _cascade = parsed;
         }
+    }
+
+    private static bool HasScopeRule(IReadOnlyList<CssRule> rules)
+    {
+        foreach (var rule in rules)
+        {
+            var found = rule switch
+            {
+                AtRule at => at.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) || HasScopeRule(at.Rules),
+                StyleRule style => HasScopeRule(style.NestedRulesOrEmpty),
+                _ => false,
+            };
+            if (found)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The sheet that <paramref name="ownerRule"/> imported from <paramref name="href"/>.</summary>
@@ -55,9 +84,10 @@ public sealed class CssomStyleSheet : IStyleSheet
         Media = ownerRule.Media;
     }
 
-    private CssomStyleSheet(Document constructorDocument, string media, bool disabled)
+    private CssomStyleSheet(Document constructorDocument, string media, bool disabled, Starling.Url.Url? baseUrl)
     {
         _text = string.Empty;
+        _baseUrl = baseUrl;
         ConstructorDocument = constructorDocument;
         _disabled = disabled;
         OriginClean = true;
@@ -71,11 +101,13 @@ public sealed class CssomStyleSheet : IStyleSheet
     public static CssomStyleSheet Construct(Document constructorDocument, bool disabled) =>
         Construct(constructorDocument, string.Empty, disabled);
 
-    /// <summary>A constructed sheet whose media list is <paramref name="media"/>.</summary>
-    public static CssomStyleSheet Construct(Document constructorDocument, string media, bool disabled)
+    /// <summary>A constructed sheet whose media list is <paramref name="media"/>
+    /// and whose URLs resolve against <paramref name="baseUrl"/>, or the
+    /// document's base URL when it is null.</summary>
+    public static CssomStyleSheet Construct(Document constructorDocument, string media, bool disabled, Starling.Url.Url? baseUrl = null)
     {
         ArgumentNullException.ThrowIfNull(constructorDocument);
-        return new(constructorDocument, media ?? string.Empty, disabled);
+        return new(constructorDocument, media ?? string.Empty, disabled, baseUrl);
     }
 
     /// <summary>The <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element of the
@@ -152,6 +184,8 @@ public sealed class CssomStyleSheet : IStyleSheet
         StyleOrigin.Author)
     {
         Media = Media.Length == 0 ? null : Media.MediaText,
+        BaseUrl = _baseUrl,
+        OwnerNode = OwnerNode,
     };
 
     /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws SyntaxError when
@@ -162,7 +196,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     public int InsertRule(string rule, int index)
     {
         ThrowUnlessOriginClean();
-        var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet);
+        var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet, Rules.Selectors);
         if (parsed is CssomImportRule && ConstructorDocument is not null)
         {
             throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");

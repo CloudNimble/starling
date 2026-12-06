@@ -12,12 +12,26 @@ public sealed class ComputedStyle
     // stay alive for a whole layout pass, so this is an array, not a map.
     private readonly CssValue[] _values;
 
+    // An animation frame's few values over a style's array, which the frame
+    // shares rather than copies: a frame samples every animated element.
+    private readonly FrameValue[]? _frame;
+
+    private readonly record struct FrameValue(PropertyId Id, CssValue Value);
+
+    // More frame values than this copy the array, so a read scans few entries.
+    private const int MaxFrameValues = 8;
+
     // Parsed once per style: paint reads the layers of every box each frame.
     private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
 
     // Parsed once per style for the same reason; a style without a border
     // image keeps the sentinel so the check stays one reference compare.
     private object? _borderImage;
+
+    // Parsed once per style: paint reads them for every box and text run each frame.
+    private BackgroundClip? _bottomBackgroundClip;
+    private TextDecorationLine? _decorationLines;
+    private PositionScheme? _positionScheme;
 
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
@@ -35,6 +49,84 @@ public sealed class ComputedStyle
         ZeroAbsentLineWidths(values);
         _values = values;
         CustomProperties = customProperties;
+    }
+
+    private ComputedStyle(
+        (CssValue[] Values, FrameValue[]? Frame) storage,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+    {
+        _values = storage.Values;
+        _frame = storage.Frame;
+        CustomProperties = customProperties;
+    }
+
+    // This style's values with the overrides on top: a frame over the shared
+    // array when they are few and leave the line widths alone, else a copy.
+    private (CssValue[] Values, FrameValue[]? Frame) Merge(IReadOnlyDictionary<PropertyId, CssValue> overrides)
+    {
+        var count = (_frame?.Length ?? 0) + overrides.Count;
+        if (count <= MaxFrameValues && !TouchesLineWidths(overrides))
+        {
+            var frame = new FrameValue[count];
+            var n = 0;
+            if (_frame is not null)
+            {
+                foreach (var entry in _frame)
+                {
+                    if (!overrides.ContainsKey(entry.Id))
+                    {
+                        frame[n++] = entry;
+                    }
+                }
+            }
+
+            if (overrides is Dictionary<PropertyId, CssValue> dictionary)
+            {
+                foreach (var (id, value) in dictionary)
+                {
+                    frame[n++] = new FrameValue(id, value);
+                }
+            }
+            else
+            {
+                foreach (var (id, value) in overrides)
+                {
+                    frame[n++] = new FrameValue(id, value);
+                }
+            }
+
+            return (_values, n == frame.Length ? frame : frame[..n]);
+        }
+
+        var merged = (CssValue[])_values.Clone();
+        if (_frame is not null)
+        {
+            foreach (var entry in _frame)
+            {
+                merged[(int)entry.Id] = entry.Value;
+            }
+        }
+
+        foreach (var (id, value) in overrides)
+        {
+            merged[(int)id] = value;
+        }
+
+        ZeroAbsentLineWidths(merged);
+        return (merged, null);
+    }
+
+    private static bool TouchesLineWidths(IReadOnlyDictionary<PropertyId, CssValue> overrides)
+    {
+        foreach (var (width, style) in LineWidths)
+        {
+            if (overrides.ContainsKey(width) || overrides.ContainsKey(style))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static readonly (PropertyId Width, PropertyId Style)[] LineWidths =
@@ -93,7 +185,40 @@ public sealed class ComputedStyle
     /// <summary>The specified values a frame's font resolves again; null when nothing depends on the font.</summary>
     internal FontDependents? FontDependents { get; init; }
 
-    public CssValue Get(PropertyId property) => _values[(int)property];
+    /// <summary>The declarations a frame's animated custom properties resolve again; null when nothing reads a custom property.</summary>
+    internal VarDependents? VarDependents { get; init; }
+
+    /// <summary>The properties this style took from its parent; null when none.</summary>
+    internal InheritedProperties? Inherited { get; init; }
+
+    /// <summary>The registered custom properties the cascade computed this style with.</summary>
+    internal IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Registrations { get; init; } = NoRegistrations;
+
+    private static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
+        new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(StringComparer.Ordinal);
+
+    public CssValue Get(PropertyId property) => _frame is null ? _values[(int)property] : FrameGet(property);
+
+    /// <summary>True when <paramref name="other"/> computes <paramref name="property"/> to an equal value.
+    /// A value kind that has no deep comparison can report a false difference.</summary>
+    public bool SameValue(PropertyId property, ComputedStyle other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return CssValueEquality.DeepEquals(Get(property), other.Get(property));
+    }
+
+    private CssValue FrameGet(PropertyId property)
+    {
+        foreach (var entry in _frame!)
+        {
+            if (entry.Id == property)
+            {
+                return entry.Value;
+            }
+        }
+
+        return _values[(int)property];
+    }
 
     /// <summary>
     /// Value-equality over the resolved property map — true when every property
@@ -117,7 +242,120 @@ public sealed class ComputedStyle
 
         for (var i = 0; i < _values.Length; i++)
         {
-            if (!CssValueEquality.DeepEquals(_values[i], other._values[i]))
+            if (!CssValueEquality.DeepEquals(Get((PropertyId)i), other.Get((PropertyId)i)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="other"/> holds everything this style
+    /// gives its element and its descendants: every property value, the custom
+    /// properties, and the font and length contexts descendants resolve against.</summary>
+    internal bool SameComputation(ComputedStyle other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return RootFontSizePx.Equals(other.RootFontSizePx)
+            && RootLineHeightPx.Equals(other.RootLineHeightPx)
+            && Equals(LengthContext, other.LengthContext)
+            && Equals(FontSizeContext, other.FontSizeContext)
+            && SameFontDependents(FontDependents, other.FontDependents)
+            && VarDependents.Same(VarDependents, other.VarDependents)
+            && ReferenceEquals(Registrations, other.Registrations)
+            && SameCustomProperties(CustomProperties, other.CustomProperties)
+            && ValuesEqual(other);
+    }
+
+    private static bool SameFontDependents(FontDependents? a, FontDependents? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null
+            || !CssValueEquality.DeepEquals(a.FontSize, b.FontSize)
+            || !CssValueEquality.DeepEquals(a.LineHeight, b.LineHeight)
+            || !a.Inherited.SequenceEqual(b.Inherited)
+            || a.Lengths.Count != b.Lengths.Count
+            || !a.InheritedCustom.SequenceEqual(b.InheritedCustom)
+            || a.CustomLengths.Count != b.CustomLengths.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.CustomLengths.Count; i++)
+        {
+            if (a.CustomLengths[i].Key != b.CustomLengths[i].Key || !SameComponents(a.CustomLengths[i].Value, b.CustomLengths[i].Value))
+            {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < a.Lengths.Count; i++)
+        {
+            if (a.Lengths[i].Key != b.Lengths[i].Key || !CssValueEquality.DeepEquals(a.Lengths[i].Value, b.Lengths[i].Value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameCustomProperties(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> a,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        foreach (var (name, value) in a)
+        {
+            if (!b.TryGetValue(name, out var other) || !SameComponents(value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static bool SameComponents(IReadOnlyList<CssComponentValue> a, IReadOnlyList<CssComponentValue> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            var same = (a[i], b[i]) switch
+            {
+                (CssTokenValue x, CssTokenValue y) => x.Token.Equals(y.Token),
+                (CssSimpleBlock x, CssSimpleBlock y) => x.StartToken == y.StartToken && SameComponents(x.Values, y.Values),
+                (CssFunction x, CssFunction y) => string.Equals(x.Name, y.Name, StringComparison.Ordinal) && SameComponents(x.Values, y.Values),
+                _ => false,
+            };
+            if (!same)
             {
                 return false;
             }
@@ -130,7 +368,7 @@ public sealed class ComputedStyle
     {
         if ((uint)property < (uint)_values.Length)
         {
-            value = _values[(int)property];
+            value = Get(property);
             return true;
         }
         value = default!;
@@ -150,21 +388,29 @@ public sealed class ComputedStyle
             return this;
         }
 
-        var merged = (CssValue[])_values.Clone();
-        foreach (var kv in overrides)
-        {
-            merged[(int)kv.Key] = kv.Value;
-        }
-
-        return new ComputedStyle(merged, CustomProperties)
+        return new ComputedStyle(Merge(overrides), CustomProperties)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeightPx = RootLineHeightPx,
             LengthContext = LengthContext,
             FontSizeContext = FontSizeContext,
             FontDependents = FontDependents?.Without(overrides),
+            VarDependents = VarDependents,
+            Inherited = Inherited?.Without(overrides),
+            Registrations = Registrations,
         };
     }
+
+    /// <summary>
+    /// <see cref="WithOverrides"/> for an animation frame that also gives the
+    /// element <paramref name="customProperties"/>. The font- and
+    /// custom-property-dependent values stay, so the next frame resolves them
+    /// again.
+    /// </summary>
+    internal ComputedStyle WithFrame(
+        IReadOnlyDictionary<PropertyId, CssValue> overrides,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        => WithFrameFont(overrides, LengthContext, FontSizeContext, customProperties);
 
     /// <summary>
     /// <see cref="WithOverrides"/> for a frame whose font differs from the
@@ -173,21 +419,21 @@ public sealed class ComputedStyle
     /// values stay, so the next frame resolves them again.
     /// </summary>
     internal ComputedStyle WithFrameFont(
-        IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext, CssResolutionContext fontSizeContext)
+        IReadOnlyDictionary<PropertyId, CssValue> overrides,
+        CssResolutionContext lengthContext,
+        CssResolutionContext fontSizeContext,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
-        var merged = (CssValue[])_values.Clone();
-        foreach (var kv in overrides)
-        {
-            merged[(int)kv.Key] = kv.Value;
-        }
-
-        return new ComputedStyle(merged, CustomProperties)
+        return new ComputedStyle(Merge(overrides), customProperties)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeightPx = RootLineHeightPx,
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
             FontDependents = FontDependents,
+            VarDependents = VarDependents,
+            Inherited = Inherited,
+            Registrations = Registrations,
         };
     }
 
@@ -210,7 +456,7 @@ public sealed class ComputedStyle
         {
             var id = (PropertyId)i;
             values[i] = PropertyRegistry.Inherits(id)
-                ? _values[i]
+                ? Get(id)
                 : PropertyRegistry.InitialValue(id);
         }
 
@@ -309,16 +555,31 @@ public sealed class ComputedStyle
             return ResolvedTransform(transformBox);
         }
 
+        // [Spec] CSSOM 6.7.2: a color resolves to its used value. currentcolor,
+        // in a color or a shadow, and the auto of caret-color and outline-color
+        // use the color property.
+        var value = Get(property);
+        if (property is PropertyId.CaretColor or PropertyId.OutlineColor && value is CssKeyword { Name: var keyword }
+            && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return ToCssText(Get(PropertyId.Color));
+        }
+
+        if (WithCurrentColor(value, Get(PropertyId.Color)) is var used && !ReferenceEquals(used, value))
+        {
+            return ToCssText(used);
+        }
+
         if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
         {
             return GetPropertyValue(name);
         }
 
-        return Get(property) switch
+        return value switch
         {
             CssKeyword { Name: "auto" } => IsFlexOrGridItem(parentBox) ? "auto" : "0px",
             CssNumber { Value: 0 } => "0px",
-            var value => ToCssText(value),
+            _ => ToCssText(value),
         };
     }
 
@@ -351,6 +612,28 @@ public sealed class ComputedStyle
             Get(PropertyId.BackgroundAttachment),
             Get(PropertyId.BackgroundOrigin),
             Get(PropertyId.BackgroundClip));
+
+    /// <summary>The <c>background-clip</c> of the bottom layer, which also clips the background
+    /// color (CSS Backgrounds 3 §3.10): the clip list repeated to the number of
+    /// <c>background-image</c> entries, <c>none</c> entries included.</summary>
+    public BackgroundClip BottomBackgroundClip => _bottomBackgroundClip ??= CssBackground.BottomClip(
+        Get(PropertyId.BackgroundImage), Get(PropertyId.BackgroundClip));
+
+    /// <summary>The positioning scheme of <c>position</c>; a value it does not name is <c>static</c>.</summary>
+    public PositionScheme PositionScheme => _positionScheme ??= Get(PropertyId.Position) is CssKeyword { Name: var name }
+        ? name.Equals("relative", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Relative
+            : name.Equals("absolute", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Absolute
+            : name.Equals("fixed", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Fixed
+            : name.Equals("sticky", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Sticky
+            : PositionScheme.Static
+        : PositionScheme.Static;
+
+    /// <summary>The lines of <c>text-decoration-line</c>, or of the legacy <c>text-decoration</c>
+    /// value when the longhand names none.</summary>
+    public TextDecorationLine DecorationLines => _decorationLines ??= CssTextDecoration.Lines(Get(PropertyId.TextDecorationLine))
+        is var lines && lines != TextDecorationLine.None
+        ? lines
+        : CssTextDecoration.Lines(Get(PropertyId.TextDecoration));
 
     /// <summary>The border image (CSS Backgrounds 3 §6), or null when
     /// <c>border-image-source</c> is <c>none</c>.</summary>
@@ -426,7 +709,7 @@ public sealed class ComputedStyle
     }
 
     /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
-    /// consecutive tokens that would re-tokenize differently (CSS Syntax §8.1
+    /// consecutive tokens that would re-tokenize differently (CSS Syntax 3 §9
     /// serialization table). A run of white space tokens keeps the first
     /// token's text.</summary>
     private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
@@ -447,7 +730,7 @@ public sealed class ComputedStyle
 
                 continue;
             }
-            if (prev.HasValue && NeedsComment(prev.Value, t))
+            if (prev.HasValue && SubstitutionText.NeedsComment(prev.Value, t))
             {
                 sb.Append("/**/");
             }
@@ -456,179 +739,6 @@ public sealed class ComputedStyle
             prev = t;
         }
         return sb.ToString();
-    }
-
-    /// <summary>CSS Syntax §8.1 serialization table: returns true if a comment
-    /// must be inserted between <paramref name="a"/> and <paramref name="b"/>
-    /// to prevent them from re-tokenizing as a single token.</summary>
-    private static bool NeedsComment(
-        Starling.Css.Tokenizer.CssToken a,
-        Starling.Css.Tokenizer.CssToken b)
-    {
-        var aType = a.Type;
-        var bType = b.Type;
-
-        // ident / at-keyword / hash / dimension start with a name code point.
-        var aIsIdent = aType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.AtKeyword or
-            Starling.Css.Tokenizer.CssTokenType.Hash or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        var bIsIdentStart = bType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.Function or
-            Starling.Css.Tokenizer.CssTokenType.Url or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-
-        // ident followed by: ident, function, url, dimension, number, percentage,
-        // Cdc (-->), or '(' or '-'.
-        if (aIsIdent && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.Delim && (b.Delimiter == '-' || b.Delimiter == '('))
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // number / percentage followed by: ident, function, url, %, dimension,
-        // number, '('.
-        var aIsNum = aType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        if (aIsNum && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '%')
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // hash / delim('#') followed by ident-start tokens.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '#' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '-' delim followed by: ident, function, url, number, percentage, dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '-')
-        {
-            if (bIsIdentStart || bType is
-                Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-
-            if (bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '@' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '@')
-        {
-            if (bIsIdentStart || bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '.' delim followed by number/percentage/dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '.')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '+' delim followed by number/percentage/dimension — "+123" is a signed number.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '+')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '/' delim followed by '*' delim — "/*" starts a CSS block comment.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '/' &&
-            bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '*')
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private static string ComponentValueToText(CssComponentValue value) => value switch
@@ -728,9 +838,44 @@ public sealed class ComputedStyle
         return builder.ToString();
     }
 
+    // value with every currentcolor in it replaced by color; value itself when it holds none.
+    private static CssValue WithCurrentColor(CssValue value, CssValue color)
+    {
+        switch (value)
+        {
+            case CssKeyword { Name: var name } when name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase):
+                return color;
+            case CssValueList list:
+                CssValue[]? items = null;
+                for (var i = 0; i < list.Values.Count; i++)
+                {
+                    if (WithCurrentColor(list.Values[i], color) is var item && !ReferenceEquals(item, list.Values[i]))
+                    {
+                        items ??= [.. list.Values];
+                        items[i] = item;
+                    }
+                }
+
+                return items is null ? value : new CssValueList(items);
+            case CssTextShadow shadow when color is CssColor used && shadow.Layers.Any(static layer => layer.Color is null):
+                return new CssTextShadow([.. shadow.Layers.Select(layer => layer with { Color = layer.Color ?? used })]);
+            default:
+                return value;
+        }
+    }
+
+    // [Spec] CSS Text Decoration 3 5: each layer serializes as its color, then
+    // its offsets and blur. A layer without a color takes currentcolor.
+    private static string TextShadowToCssText(CssTextShadow shadow)
+        => shadow.Layers.Count == 0
+            ? "none"
+            : string.Join(", ", shadow.Layers.Select(static layer => string.Create(CultureInfo.InvariantCulture,
+                $"{(layer.Color is { } color ? color.ToString() : "currentcolor")} {layer.OffsetX}px {layer.OffsetY}px {layer.Blur}px")));
+
     public static string ToCssText(CssValue value)
         => value switch
         {
+            CssTextShadow shadow => TextShadowToCssText(shadow),
             CssKeyword keyword => keyword.Name,
             CssNumber number => number.Value.ToString(CultureInfo.InvariantCulture),
             CssPercentage percentage => percentage.Value.ToString(CultureInfo.InvariantCulture) + "%",
@@ -745,6 +890,8 @@ public sealed class ComputedStyle
                 ? $"var({var.Name})"
                 : $"var({var.Name}, {ToCssText(var.Fallback)})",
             CssPendingSubstitution pending => string.Concat(pending.Values.Select(ComponentValueToText)).Trim(),
+            CssCustomPropertyValue custom => custom.Text,
+            PropertiesValues.RegisteredPropertyValue registered => registered.Text,
             _ => value.ToString() ?? string.Empty,
         };
 }

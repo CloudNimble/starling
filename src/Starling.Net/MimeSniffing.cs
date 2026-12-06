@@ -47,8 +47,19 @@ public static class MimeSniffing
             return image;
         }
 
+        if (IsSupportedMedia(supplied) && IdentifyAudioOrVideo(header) is { } media)
+        {
+            return media;
+        }
+
         return supplied;
     }
+
+    /// <summary>The audio and video types a navigation shows as a media document: the containers that
+    /// Chrome and Firefox both play. Other audio and video types download.</summary>
+    public static bool IsSupportedMedia(MimeTypeRecord type) => type.Essence is
+        "audio/aac" or "audio/flac" or "audio/mp3" or "audio/mp4" or "audio/mpeg" or "audio/ogg" or "audio/wav" or "audio/wave"
+        or "audio/webm" or "audio/x-wav" or "video/mp4" or "video/ogg" or "video/webm" or "application/ogg";
 
     /// <summary>§4.6 "HTML MIME type".</summary>
     public static bool IsHtml(MimeTypeRecord type) => type.Essence == "text/html";
@@ -114,6 +125,11 @@ public static class MimeSniffing
             return image;
         }
 
+        if (IdentifyAudioOrVideo(header) is { } media)
+        {
+            return media;
+        }
+
         if (header is [0x1F, 0x8B, 0x08, ..])
         {
             return Parse("application/x-gzip");
@@ -147,6 +163,179 @@ public static class MimeSniffing
             _ => null,
         };
         return essence is null ? null : Parse(essence);
+    }
+
+    // §6.2 "matching an audio or video type pattern".
+    private static MimeTypeRecord? IdentifyAudioOrVideo(ReadOnlySpan<byte> header)
+    {
+        string? essence = header switch
+        {
+            _ when MatchesMasked(header, "FORM\0\0\0\0AIFF"u8, 0x0F0F) => "audio/aiff",
+            _ when header.StartsWith("ID3"u8) => "audio/mpeg",
+            _ when header.StartsWith("OggS\0"u8) => "application/ogg",
+            _ when header.StartsWith("MThd\0\0\0\u0006"u8) => "audio/midi",
+            _ when MatchesMasked(header, "RIFF\0\0\0\0AVI "u8, 0x0F0F) => "video/avi",
+            _ when MatchesMasked(header, "RIFF\0\0\0\0WAVE"u8, 0x0F0F) => "audio/wave",
+            _ when IsMp4(header) => "video/mp4",
+            _ when IsWebM(header) => "video/webm",
+            _ when IsMp3WithoutId3(header) => "audio/mpeg",
+            _ => null,
+        };
+        return essence is null ? null : Parse(essence);
+    }
+
+    // The table rows compare 12 bytes and ignore bytes 4 to 7, the chunk size. Bit i of
+    // significant marks byte i of the pattern as compared.
+    private static bool MatchesMasked(ReadOnlySpan<byte> header, ReadOnlySpan<byte> pattern, int significant)
+    {
+        if (header.Length < pattern.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < pattern.Length; i++)
+        {
+            if ((significant & (1 << i)) != 0 && header[i] != pattern[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // §6.2.1 "signature for MP4".
+    private static bool IsMp4(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < 12)
+        {
+            return false;
+        }
+
+        var boxSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header);
+        if (header.Length < boxSize || boxSize % 4 != 0 || !header[4..8].SequenceEqual("ftyp"u8))
+        {
+            return false;
+        }
+
+        if (header[8..11].SequenceEqual("mp4"u8))
+        {
+            return true;
+        }
+
+        // The compatible brands follow the major brand and its version.
+        for (var read = 16; read + 3 <= boxSize; read += 4)
+        {
+            if (header.Slice(read, 3).SequenceEqual("mp4"u8))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // §6.2.2 "signature for WebM": an EBML header whose DocType element (0x42 0x82) says "webm".
+    private static bool IsWebM(ReadOnlySpan<byte> header)
+    {
+        if (!header.StartsWith((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3]))
+        {
+            return false;
+        }
+
+        for (var iter = 4; iter < header.Length && iter < 38; iter++)
+        {
+            if (header[iter] != 0x42 || iter + 1 >= header.Length || header[iter + 1] != 0x82)
+            {
+                continue;
+            }
+
+            var at = iter + 2;
+            if (at >= header.Length)
+            {
+                return false;
+            }
+
+            at += VintLength(header[at]);
+            if (at >= header.Length - 4)
+            {
+                return false;
+            }
+
+            // "Matching a padded sequence": zero bytes may precede the pattern.
+            while (at < header.Length && header[at] == 0)
+            {
+                at++;
+            }
+
+            if (header[at..].StartsWith("webm"u8))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // §6.2.2 "parse a vint": the count of leading zero bits, plus one, gives the length.
+    private static int VintLength(byte first)
+    {
+        var length = 1;
+        for (var mask = 0x80; length < 8 && (first & mask) == 0; mask >>= 1)
+        {
+            length++;
+        }
+
+        return length;
+    }
+
+    // §6.2.3 "signature for MP3 without ID3": a Layer III frame header, and another one
+    // where the frame size says the next frame starts.
+    private static bool IsMp3WithoutId3(ReadOnlySpan<byte> header)
+    {
+        if (!MatchesMp3Header(header, 0))
+        {
+            return false;
+        }
+
+        var frameSize = Mp3FrameSize(header);
+        return frameSize >= 4 && frameSize <= header.Length && MatchesMp3Header(header, frameSize);
+    }
+
+    // §6.2.3 "match an mp3 header".
+    private static bool MatchesMp3Header(ReadOnlySpan<byte> header, int s)
+    {
+        if (header.Length - s < 4 || header[s] != 0xFF || (header[s + 1] & 0xE0) != 0xE0)
+        {
+            return false;
+        }
+
+        var layer = (header[s + 1] & 0x06) >> 1;
+        var bitRate = (header[s + 2] & 0xF0) >> 4;
+        var sampleRate = (header[s + 2] & 0x0C) >> 2;
+        return layer != 0 && bitRate != 15 && sampleRate != 3 && 4 - layer == 3;
+    }
+
+    private static readonly int[] Mpeg1Layer3Rates = [0, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000, 160000, 192000, 224000, 256000, 320000];
+    private static readonly int[] Mpeg2Layer3Rates = [0, 8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000, 144000, 160000];
+    private static readonly int[] Mp3SampleRates = [44100, 48000, 32000];
+
+    // §6.2.3 "parse an mp3 frame" and "compute an mp3 frame size". The standard's text pairs
+    // the bit rate tables and the scale with the version bits the other way round. This follows
+    // the MPEG audio header: version 3 is MPEG-1, which has the higher rates and 144 samples per byte.
+    private static int Mp3FrameSize(ReadOnlySpan<byte> header)
+    {
+        var version = (header[1] & 0x18) >> 3;
+        var mpeg1 = version == 3;
+        var bitRate = (mpeg1 ? Mpeg1Layer3Rates : Mpeg2Layer3Rates)[(header[2] & 0xF0) >> 4];
+        var sampleRate = Mp3SampleRates[(header[2] & 0x0C) >> 2] / version switch
+        {
+            2 => 2,
+            0 => 4,
+            _ => 1,
+        };
+        var pad = (header[2] & 0x02) >> 1;
+        return (bitRate * (mpeg1 ? 144 : 72) / sampleRate) + pad;
     }
 
     // §7.2 "distinguishing if a resource is text or binary", steps 2 and 3.

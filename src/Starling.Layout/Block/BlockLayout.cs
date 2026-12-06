@@ -236,6 +236,11 @@ internal sealed class BlockLayout
             return _inline.LayoutBlockTextControl(parent, containerWidth);
         }
 
+        if (parent is not InlineBox && Inline.InlineLayout.IsTextarea(parent.Element))
+        {
+            return _inline.LayoutBlockTextarea(parent, containerWidth);
+        }
+
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
         var floats = isRoot ? new FloatSpace(new FloatContext(), 0, 0) : outer!.Value;
@@ -1226,6 +1231,11 @@ internal sealed class BlockLayout
             _inline.LayoutBlockTextControl(box, available);
             tentative = box.TextControlWidth ?? 0;
         }
+        else if (box is not InlineBox && Inline.InlineLayout.IsTextarea(box.Element))
+        {
+            // HTML §15.5.16: a blockified textarea keeps its cols width.
+            tentative = _inline.TextareaContentWidth(box);
+        }
         else if (box is not InlineBox && box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace })
         {
             // HTML §15.5.4: an auto-width button is fit-content sized, also
@@ -1610,7 +1620,8 @@ internal sealed class BlockLayout
     internal static void CenterButtonContent(Box.Box box, double contentHeight, double usedHeight)
     {
         var dy = (contentHeight - usedHeight) / 2d;
-        var centers = box.Element is { LocalName: "button" or "select", Namespace: Starling.Dom.Element.HtmlNamespace }
+        var centers = box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || (box.Element is { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace } select && !Starling.Dom.HtmlFormControls.IsListBox(select))
             || (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element));
         if (dy <= 0
             || !centers

@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Engine.Tests;
 
@@ -33,7 +34,7 @@ public sealed class StickyHitTestTests
     {
         var doc = HtmlParser.Parse(Page);
         var store = new ScrollStateStore();
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store }
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance) { ScrollState = store }
             .LayoutDocument(doc, new Size(800, 600));
         return (root, doc, store);
     }
@@ -45,7 +46,7 @@ public sealed class StickyHitTestTests
         store.Write(doc.GetElementById("sc")!, 0, 100);
 
         var hit = BoxHitTester.HitTest(root, 100, 10, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.IsHit.Should().BeTrue();
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("st"),
@@ -59,7 +60,7 @@ public sealed class StickyHitTestTests
         store.Write(doc.GetElementById("sc")!, 0, 100);
 
         var hit = BoxHitTester.HitTest(root, 100, 30, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("content"),
             "the header vacated its natural slot; the content that scrolled in owns it");
@@ -71,7 +72,7 @@ public sealed class StickyHitTestTests
         var (root, doc, store) = Layout();
 
         var hit = BoxHitTester.HitTest(root, 100, 50, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("st"));
     }

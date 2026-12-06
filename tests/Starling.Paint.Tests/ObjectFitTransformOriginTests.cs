@@ -10,6 +10,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -326,7 +327,7 @@ public sealed class ObjectFitTransformOriginTests
     private static Starling.Paint.DisplayList.DisplayList BuildList(string html)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 400));
         return new DisplayListBuilder().Build(root);
@@ -463,6 +464,12 @@ public sealed class ObjectFitTransformOriginTests
 
     private sealed class ManualImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly Dictionary<Element, ResolvedImage> _byElement = [];
 
         public void Add(Element element, Image<Rgba32> image)

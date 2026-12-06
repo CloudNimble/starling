@@ -7,6 +7,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Css.WebAnimations;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -147,7 +148,7 @@ public sealed class ListMarkerTests
     [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#marker-pseudo", section: "3.2")]
     public void Marker_animations_run_for_allowed_properties_only()
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style);
         var document = HtmlParser.Parse("<body><ul><li>a</li></ul></body>");
         var item = document.GetElementsByTagName("li")[0];
@@ -176,7 +177,7 @@ public sealed class ListMarkerTests
         => (box is MarkerBox marker ? [marker] : Enumerable.Empty<MarkerBox>()).Concat(box.Children.SelectMany(Markers));
 
     private static BlockBox LayoutList(string position, string type)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
             HtmlParser.Parse(ListPage.Replace("POSITION", position).Replace("TYPE", type)),
             new Size(800, 600));
 

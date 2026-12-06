@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Css.Properties;
+using Starling.Css.Animations;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -199,7 +199,7 @@ public sealed class DocumentAnimations
     /// none sets <paramref name="property"/>. CSS transitions are left out:
     /// they apply at the transition origin.
     /// </summary>
-    public CssValue? Sample(Element element, string? pseudoElement, PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? Sample(Element element, string? pseudoElement, AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
@@ -208,7 +208,8 @@ public sealed class DocumentAnimations
 
         CssValue? result = null;
         var current = underlying;
-        foreach (var animation in AnimationsTargeting(element))
+        // One animation needs no composite-order sort, nor the copy it sorts.
+        foreach (var animation in list.Count == 1 ? list : AnimationsTargeting(element))
         {
             if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
             {
@@ -235,7 +236,7 @@ public sealed class DocumentAnimations
     /// over <paramref name="underlying"/>. A removed <paramref name="last"/>
     /// still contributes. Returns null when no effect in that stack sets it.
     /// </summary>
-    public CssValue? SampleThrough(WebAnimation last, Element element, PropertyId property, CssValue underlying)
+    public CssValue? SampleThrough(WebAnimation last, Element element, AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve = null)
     {
         ArgumentNullException.ThrowIfNull(last);
         var stack = AnimationsTargeting(element).ToList();
@@ -250,7 +251,7 @@ public sealed class DocumentAnimations
         foreach (var animation in stack)
         {
             if (animation is not CssTransition && animation.Effect is KeyframeEffect { PseudoElement: null } effect
-                && effect.Sample(property, current, resolve: null) is { } value)
+                && effect.Sample(property, current, resolve) is { } value)
             {
                 result = current = value;
             }
@@ -264,17 +265,51 @@ public sealed class DocumentAnimations
         return result;
     }
 
+    /// <summary>The tracked animations whose effect targets <paramref name="element"/>, in no set order.</summary>
+    internal IReadOnlyList<WebAnimation> AnimationsOf(Element element)
+        => _byTarget.TryGetValue(element, out var list) ? list : [];
+
+    /// <summary>True when an animation or transition targets <paramref name="element"/> or one of its pseudo-elements.</summary>
+    public bool HasAnimations(Element element) => _byTarget.ContainsKey(element);
+
+    /// <summary>Adds to <paramref name="into"/> the properties that
+    /// <see cref="AnimatedProperties"/> yields, each once, without allocating.</summary>
+    internal void CollectAnimatedProperties(Element element, string? pseudoElement, List<AnimatedProperty> into)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return;
+        }
+
+        foreach (var animation in list)
+        {
+            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
+            {
+                continue;
+            }
+
+            var properties = effect.TargetProperties();
+            for (var i = 0; i < properties.Count; i++)
+            {
+                if (!into.Contains(properties[i]))
+                {
+                    into.Add(properties[i]);
+                }
+            }
+        }
+    }
+
     /// <summary>The longhands that the effects of non-transition animations on
     /// <paramref name="element"/>, or on its <paramref name="pseudoElement"/>
     /// when given, set.</summary>
-    public IEnumerable<PropertyId> AnimatedProperties(Element element, string? pseudoElement)
+    public IEnumerable<AnimatedProperty> AnimatedProperties(Element element, string? pseudoElement)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
             yield break;
         }
 
-        var seen = new HashSet<PropertyId>();
+        var seen = new HashSet<AnimatedProperty>();
         foreach (var animation in list.ToArray())
         {
             if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
@@ -290,6 +325,26 @@ public sealed class DocumentAnimations
                 }
             }
         }
+    }
+
+    /// <summary>True when an animation or transition in effect on
+    /// <paramref name="element"/> itself sets a custom property.</summary>
+    public bool AnimatesCustomProperty(Element element)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return false;
+        }
+
+        foreach (var animation in list)
+        {
+            if (animation.Effect is KeyframeEffect { PseudoElement: null, SetsCustomProperty: true, IsInEffect: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>True when an animation in effect targets a pseudo-element of
@@ -450,7 +505,7 @@ public sealed class DocumentAnimations
         }
 
         replaceable.Sort(CompositeOrder.Instance);
-        var covered = new Dictionary<(Element, string?), HashSet<PropertyId>>();
+        var covered = new Dictionary<(Element, string?), HashSet<AnimatedProperty>>();
         var removed = new List<WebAnimation>();
         for (var i = replaceable.Count - 1; i >= 0; i--)
         {

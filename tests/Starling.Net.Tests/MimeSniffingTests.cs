@@ -43,6 +43,48 @@ public sealed class MimeSniffingTests
     }
 
     [SpecFact]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#matching-an-audio-or-video-type-pattern", "6.2")]
+    [DataRow("464F524D0000123441494646", "audio/aiff")]
+    [DataRow("494433030000", "audio/mpeg")]
+    [DataRow("4F67675300020000", "application/ogg")]
+    [DataRow("4D546864000000060001", "audio/midi")]
+    [DataRow("52494646FFFF000041564920", "video/avi")]
+    [DataRow("524946462400000057415645", "audio/wave")]
+    // An ftyp box of 20 bytes with major brand isom and compatible brand mp42.
+    [DataRow("00000014667479706973736F000000006D703432", "video/mp4")]
+    [DataRow("0000001466747970" + "6D703432000000006973736F", "video/mp4")]
+    // An EBML header whose DocType (0x42 0x82), of length 4, is webm.
+    [DataRow("1A45DFA3010000000000001F4286810142F78101428284776562684287", "application/octet-stream")]
+    [DataRow("1A45DFA3010000000000001F4286810142F781014282847765626D4287", "video/webm")]
+    // Two MPEG-1 Layer III frames at 128 kbit/s and 44.1 kHz: 417 bytes apart.
+    [DataRow("MP3", "audio/mpeg")]
+    public void An_untyped_audio_or_video_body_is_identified_from_its_bytes(string hex, string essence)
+    {
+        var body = hex == "MP3" ? Mp3Frames() : Convert.FromHexString(hex);
+        MimeSniffing.ComputedType(null, noSniff: false, body).Essence.Should().Be(essence);
+        MimeSniffing.ComputedType(null, noSniff: true, body).Essence.Should().Be(essence);
+    }
+
+    [SpecFact]
+    [Spec("mimesniff", ComputedType, "7")]
+    public void A_supported_media_label_takes_the_type_the_bytes_show()
+    {
+        MimeSniffing.ComputedType("audio/mpeg", noSniff: false, Mp3Frames()[..4]).Essence.Should().Be("audio/mpeg");
+        MimeSniffing.ComputedType("video/webm", noSniff: false, Convert.FromHexString("00000014667479706973736F000000006D703432")).Essence.Should().Be("video/mp4");
+        MimeSniffing.ComputedType("video/webm", noSniff: true, Convert.FromHexString("00000014667479706973736F000000006D703432")).Essence.Should().Be("video/webm");
+        MimeSniffing.ComputedType("video/x-msvideo", noSniff: false, Convert.FromHexString("00000014667479706973736F000000006D703432")).Essence.Should().Be("video/x-msvideo");
+    }
+
+    private static byte[] Mp3Frames()
+    {
+        var body = new byte[421];
+        byte[] header = [0xFF, 0xFB, 0x90, 0x00];
+        header.CopyTo(body, 0);
+        header.CopyTo(body, 417);
+        return body;
+    }
+
+    [SpecFact]
     [Spec("mimesniff", ComputedType, "7.1")]
     public void Nosniff_stops_an_untyped_body_from_becoming_html()
     {

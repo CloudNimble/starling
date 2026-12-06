@@ -19,6 +19,10 @@ public sealed class BrowserSession : IDisposable
     private readonly ILoggerFactory _loggerFactory;
     private readonly StarlingHttpClient _http;
     private readonly Lock _commitLock = new();
+    // The load whose document may ask for a navigation: the latest one started, and the one shown once it commits.
+    private object? _loadingDocument;
+    private object? _activeDocument;
+    private DocumentNavigationRequest? _scriptNavigation;
 
     /// <summary>Creates a session with its own history.</summary>
     /// <param name="loggerFactory">Receives engine and page console logs.</param>
@@ -38,12 +42,21 @@ public sealed class BrowserSession : IDisposable
         _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient);
     }
 
-    public SessionHistory History { get; private set; } = new();
+    public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);
+
+    /// <summary>The most session history entries the session keeps, <see cref="SessionHistory.DefaultMaxEntries"/>
+    /// unless set. A navigation past the limit drops the oldest entry.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+    public int MaxHistoryEntries
+    {
+        get => History.MaxEntries;
+        init => History = new SessionHistory(value);
+    }
     public CookieJar Cookies { get; }
 
     private (RenderOptions Options, Action Commit) BeginNavigation(RenderOptions options, DocumentRequest request)
     {
-        var pending = new SessionHistory();
+        var pending = new SessionHistory(History.MaxEntries);
         SessionHistory OpenDocument(string url)
         {
             pending.Navigate(url, request);
@@ -170,7 +183,8 @@ public sealed class BrowserSession : IDisposable
         return await TrackAsync(operation, url, async () =>
         {
             var committed = false;
-            var navigation = BeginNavigation(options, request);
+            var document = BeginDocument();
+            var navigation = BeginNavigation(WithPageNavigations(options, document), request);
             void Commit()
             {
                 if (committed)
@@ -180,6 +194,7 @@ public sealed class BrowserSession : IDisposable
 
                 committed = true;
                 navigation.Commit();
+                CommitDocument(document);
             }
             void OnCommit(LaidOutPage page)
             {
@@ -204,7 +219,9 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, request, traversal) = BeginTraversal(options, static h => h.Back());
+        var document = BeginDocument();
+        var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Back());
+        CommitDocument(document);
         return TrackAsync("back", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
@@ -213,7 +230,9 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, request, traversal) = BeginTraversal(options, static h => h.Forward());
+        var document = BeginDocument();
+        var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Forward());
+        CommitDocument(document);
         return TrackAsync("forward", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
@@ -222,9 +241,162 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
     {
-        var (url, request, traversal) = BeginTraversal(options, static h => h.Reload());
+        var document = BeginDocument();
+        var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Reload());
+        CommitDocument(document);
         return TrackAsync("reload", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
+
+    /// <summary>
+    /// Loads the navigations to another document that <paramref name="current"/>, the page this session showed
+    /// last, asked for: a <c>location</c> change, a link or form its activation followed, a refresh, a history
+    /// traversal or a <c>javascript:</c> URL's string result. Each one commits a history entry as a host
+    /// navigation does, and a document that asks for another navigation while it loads is followed too, at most
+    /// <see cref="PageSession.MaxPageNavigationsPerCall"/> per call. <paramref name="current"/> fires
+    /// <c>beforeunload</c>, and unloads when the new document's response arrives.
+    /// </summary>
+    /// <returns>Null when the page asked for no navigation. Otherwise the last page loaded, which the caller shows
+    /// and later disposes, or the error of the navigation that failed or was refused. A failed navigation keeps
+    /// <paramref name="current"/> live; once a page loaded, the caller disposes <paramref name="current"/>.</returns>
+    public async Task<Result<LaidOutPage, RenderError>?> FollowPageNavigationsAsync(LaidOutPage current, RenderOptions options, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        Result<LaidOutPage, RenderError>? outcome = null;
+        var shown = current;
+        for (var count = 0; TakeScriptNavigation() is { } request; count++)
+        {
+            if (count == PageNavigations.MaxPerCall)
+            {
+                BrowserSessionLog.NavigationLimit(_log, PageNavigations.MaxPerCall);
+                break;
+            }
+
+            var plan = PageNavigations.Plan(request, History, refuseAll: false);
+            if (plan.IsErr)
+            {
+                // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
+                shown.Scripting?.NavigationFailed();
+                outcome = Result<LaidOutPage, RenderError>.Err(new RenderError(plan.Error));
+                BrowserSessionLog.NavigationFailed(_log, "page navigation", plan.Error);
+                continue;
+            }
+
+            var loaded = await LoadPlannedAsync(shown, plan.Value, options, ct).ConfigureAwait(false);
+            if (loaded.IsErr)
+            {
+                outcome = Result<LaidOutPage, RenderError>.Err(loaded.Error);
+                continue;
+            }
+
+            if (!ReferenceEquals(shown, current))
+            {
+                shown.Dispose();
+            }
+
+            shown = loaded.Value;
+            outcome = Result<LaidOutPage, RenderError>.Ok(shown);
+        }
+
+        // A later failure keeps the last page that loaded.
+        return ReferenceEquals(shown, current) ? outcome : Result<LaidOutPage, RenderError>.Ok(shown);
+    }
+
+    // HTML "navigate" to a planned document: beforeunload first, and the outgoing page unloads when the new
+    // document's response arrives.
+    private Task<Result<LaidOutPage, RenderError>> LoadPlannedAsync(LaidOutPage outgoing, PlannedPageLoad plan, RenderOptions options, CancellationToken ct)
+    {
+        var pending = plan.Pending;
+        var url = pending.Reload();
+        return TrackAsync("page navigation", url, async () =>
+        {
+            var document = BeginDocument();
+            var unloaded = false;
+            outgoing.Scripting?.FireBeforeUnload();
+            var loadOptions = WithPageNavigations(options, document) with
+            {
+                HistoryForDocument = _ =>
+                {
+                    unloaded = true;
+                    outgoing.Scripting?.Dispose();
+                    return pending;
+                },
+            };
+            LaidOutPage? firstPaint = null;
+            var result = await _engine.NavigateDocumentAsync(url, pending.CurrentEntry.Request, plan.Content, plan.UserActivation, loadOptions, _http,
+                page => firstPaint = page, ct).ConfigureAwait(false);
+            var page = result.IsOk && result.Value is DocumentLoad.Page loadedPage ? loadedPage.Laid : null;
+            if (firstPaint is not null && !ReferenceEquals(firstPaint, page))
+            {
+                firstPaint.Dispose();
+            }
+
+            if (page is null)
+            {
+                if (!unloaded)
+                {
+                    outgoing.Scripting?.NavigationFailed();
+                }
+
+                return Result<LaidOutPage, RenderError>.Err(result.IsErr ? result.Error : new RenderError($"{url} gave no document to display."));
+            }
+
+            lock (_commitLock)
+            {
+                History = pending;
+            }
+
+            CommitDocument(document);
+            return Result<LaidOutPage, RenderError>.Ok(page);
+        });
+    }
+
+    private object BeginDocument()
+    {
+        var document = new object();
+        lock (_commitLock)
+        {
+            _loadingDocument = document;
+        }
+
+        return document;
+    }
+
+    private void CommitDocument(object document)
+    {
+        lock (_commitLock)
+        {
+            _activeDocument = document;
+            if (ReferenceEquals(_loadingDocument, document))
+            {
+                _loadingDocument = null;
+            }
+        }
+    }
+
+    private DocumentNavigationRequest? TakeScriptNavigation()
+    {
+        lock (_commitLock)
+        {
+            var request = _scriptNavigation;
+            _scriptNavigation = null;
+            return request;
+        }
+    }
+
+    // Only the document loading now, or the one shown, may start a navigation; the last request wins.
+    private RenderOptions WithPageNavigations(RenderOptions options, object document) => options with
+    {
+        NavigationRequested = request =>
+        {
+            lock (_commitLock)
+            {
+                if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
+                {
+                    _scriptNavigation = request;
+                }
+            }
+        },
+    };
 
     /// <summary>
     /// Reflows <paramref name="page"/> at a new viewport size without touching
@@ -328,4 +500,7 @@ internal static partial class BrowserSessionLog
 {
     [LoggerMessage(Level = LogLevel.Error, Message = "{Op} failed: {Message}")]
     public static partial void NavigationFailed(ILogger logger, string op, string message);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The session stopped following page navigations after {Count} in one call.")]
+    public static partial void NavigationLimit(ILogger logger, int count);
 }

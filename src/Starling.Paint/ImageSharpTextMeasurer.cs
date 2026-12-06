@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using SixLabors.Fonts;
 using SixLabors.Fonts.Tables.AdvancedTypographic;
 using Starling.Layout.Text;
@@ -42,7 +44,13 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     {
         _fonts = fonts ?? FontResolver.Default;
         _selector = FontSelector.For(webFonts);
+        FontEnvironment = new LoadedFonts(_fonts, webFonts, webFonts?.Version ?? 0);
     }
+
+    /// <summary>The resolver and the web fonts registered when this measurer was made.</summary>
+    public object FontEnvironment { get; }
+
+    private sealed record LoadedFonts(FontResolver Resolver, FontFaceRegistry? WebFonts, int WebFontVersion);
 
     public double MeasureWidth(string text, double fontSize, FontSpec spec)
     {
@@ -59,13 +67,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     /// Shape <paramref name="text"/> once and cache the result. Returns the
     /// per-glyph pen positions plus the total advance.
     /// <para>
-    /// SixLabors.Fonts 3 does not expose OpenType glyph indices on its public
-    /// <see cref="GlyphMetrics"/> surface (only the codepoint), so
-    /// <see cref="ShapedGlyph.GlyphId"/> carries the codepoint as a stand-in.
-    /// The ImageSharp paint backend re-renders by string and never reads the
-    /// glyph id, so this substitution is safe; the positions are what matter,
-    /// because <c>InlineLayout</c> uses them to slice a whole-run shape
-    /// into per-word <c>TextFragment</c>s without re-shaping each word.
+    /// <see cref="ShapedGlyph.GlyphId"/> carries the codepoint, because layout,
+    /// selection and hit testing read it as a character. The positions are what
+    /// layout uses, to slice a whole-run shape into per-word <c>TextFragment</c>s
+    /// without re-shaping each word. The paint backend draws the run's
+    /// <see cref="ImageSharpShapedRun.PaintGlyphs"/>, which hold the font's glyph ids.
     /// </para>
     /// <para>
     /// When the metrics count matches <c>text.Length</c> (the ASCII / 1:1
@@ -90,28 +96,70 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
             return hit;
         }
 
-        var font = GetFont(size, spec);
+        var shaped = ShapeRun(text, GetFont(size, spec));
+        _shapeCache[key] = shaped;
+        return shaped;
+    }
+
+    /// <summary>
+    /// Lays out <paramref name="text"/> in <paramref name="font"/> once and keeps both the layout pen positions
+    /// and the glyph ids and origins paint draws, so paint never lays the text out again.
+    /// </summary>
+    internal static ImageSharpShapedRun ShapeRun(string text, Font font)
+    {
         var textBlock = new TextBlock(text, ImageSharpFontLookup.BaselineTextOptions(font));
         var measured = textBlock.Measure(-1);
         var metrics = measured.GetGlyphMetrics().Span;
 
         var glyphs = new ShapedGlyph[metrics.Length];
+        var paintGlyphs = new List<PaintGlyph>(metrics.Length);
+        var faces = new List<Font>(1) { font };
+        var origins = new float[metrics.Length];
         var pen = 0f;
         for (var i = 0; i < metrics.Length; i++)
         {
             var gm = metrics[i];
-            // ImageSharp.Drawing's public API does not expose the OpenType
-            // glyph index (GlyphMetrics.GlyphId is internal), so the codepoint
-            // is carried as a stand-in. See ShapedGlyph for why this is fine:
-            // glyph ids are not portable across shaping engines anyway.
             glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
             pen += gm.Advance.Width;
+            var offset = GlyphInkOffset(gm.Font, gm.GlyphId);
+            origins[i] = gm.Bounds.X - offset.X;
+
+            // A glyph with no ink box (a space, a joiner) draws nothing.
+            if (gm.Bounds.Width <= 0 || gm.Bounds.Height <= 0)
+            {
+                continue;
+            }
+
+            var face = faces.IndexOf(gm.Font);
+            if (face < 0)
+            {
+                face = faces.Count;
+                faces.Add(gm.Font);
+            }
+
+            paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        var shaped = new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width);
-        _shapeCache[key] = shaped;
-        return shaped;
+        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins);
     }
+
+    // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
+    // glyph-id draw takes. Subtracting it recovers the origin, with any shaping offset of the glyph included.
+    private static Vector2 GlyphInkOffset(Font font, ushort glyphId)
+    {
+        var offsets = s_inkOffsets.GetValue(font, static _ => new ConcurrentDictionary<ushort, Vector2>());
+        if (offsets.TryGetValue(glyphId, out var offset))
+        {
+            return offset;
+        }
+
+        var bounds = TextMeasurer.MeasureBounds(glyphId, new GlyphOptions { Font = font, TextBaseline = TextBaseline.Alphabetic });
+        offset = new Vector2(bounds.X, bounds.Y);
+        offsets.TryAdd(glyphId, offset);
+        return offset;
+    }
+
+    private static readonly ConditionalWeakTable<Font, ConcurrentDictionary<ushort, Vector2>> s_inkOffsets = new();
 
     public double NormalLineHeight(double fontSize, FontSpec spec)
     {
@@ -214,8 +262,15 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
 }
 
 /// <summary>
+/// One glyph paint draws: the font's glyph id, the face in <see cref="ImageSharpShapedRun.Faces"/>, and the
+/// glyph origin on the baseline in CSS px from the run origin. <see cref="GlyphIndex"/> is the glyph's index
+/// in <see cref="ShapedRun.Glyphs"/>.
+/// </summary>
+internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int Face, float X, float Y);
+
+/// <summary>
 /// ImageSharp-backed shaped run that carries the prepared SixLabors text block
-/// through layout into paint.
+/// and the positioned glyphs through layout into paint.
 /// </summary>
 internal sealed class ImageSharpShapedRun : ShapedRun
 {
@@ -226,12 +281,16 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// <paramref name="textBlock"/> is shaped from <paramref name="text"/> on
     /// first use.
     /// </summary>
-    public ImageSharpShapedRun(string text, Font font, TextBlock? textBlock, ShapedGlyph[] glyphs, double advance)
+    public ImageSharpShapedRun(string text, Font font, TextBlock? textBlock, ShapedGlyph[] glyphs, double advance,
+        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins)
         : base(glyphs, advance)
     {
+        Origins = origins;
         Text = text;
         Font = font;
         _textBlock = textBlock;
+        Faces = faces;
+        PaintGlyphs = paintGlyphs;
     }
 
     /// <summary>
@@ -244,8 +303,20 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// </summary>
     public Font Font { get; }
 
+    /// <summary>The faces the glyphs come from: <see cref="Font"/> first, then any fallback faces.</summary>
+    public Font[] Faces { get; }
+
     /// <summary>
-    /// The prepared SixLabors text block consumed by the ImageSharp renderer.
+    /// The x of each glyph's origin with kerning and shaping offsets applied, which <see cref="ShapedRun.Glyphs"/>
+    /// pen positions leave out. Empty when not known.
+    /// </summary>
+    public float[] Origins { get; }
+
+    /// <summary>The glyphs that have ink, in drawing order.</summary>
+    public PaintGlyph[] PaintGlyphs { get; }
+
+    /// <summary>
+    /// The prepared SixLabors text block, for a draw the glyph raster cache cannot serve.
     /// </summary>
     public TextBlock TextBlock => Volatile.Read(ref _textBlock) ?? CreateTextBlock();
 
@@ -272,8 +343,37 @@ internal sealed class ImageSharpShapedRun : ShapedRun
         var length = Math.Clamp(endGlyph - startGlyph, 0, Text.Length - start);
         var sliceText = Text.Substring(start, length);
 
+        // A slice draws as its own text would: kerning against the glyph before it is dropped.
+        var startX = startGlyph < Origins.Length ? Origins[startGlyph] : 0f;
+        var origins = Origins.Length == 0
+            ? []
+            : Origins.AsSpan(Math.Clamp(startGlyph, 0, Origins.Length), Math.Clamp(endGlyph, 0, Origins.Length) - Math.Clamp(startGlyph, 0, Origins.Length)).ToArray();
+        for (var i = 0; i < origins.Length; i++)
+        {
+            origins[i] -= startX;
+        }
+
+        var count = 0;
+        foreach (var glyph in PaintGlyphs)
+        {
+            if (glyph.GlyphIndex >= startGlyph && glyph.GlyphIndex < endGlyph)
+            {
+                count++;
+            }
+        }
+
+        var paintGlyphs = count == 0 ? [] : new PaintGlyph[count];
+        var next = 0;
+        foreach (var glyph in PaintGlyphs)
+        {
+            if (glyph.GlyphIndex >= startGlyph && glyph.GlyphIndex < endGlyph)
+            {
+                paintGlyphs[next++] = glyph with { GlyphIndex = glyph.GlyphIndex - startGlyph, X = glyph.X - startX };
+            }
+        }
+
         // Layout slices every word of a run and keeps only the fragments of its
-        // last pass, so the text block is shaped only when paint draws the slice.
-        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance);
+        // last pass, so the text block is shaped only when paint falls back to it.
+        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance, Faces, paintGlyphs, origins);
     }
 }

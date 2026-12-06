@@ -92,6 +92,8 @@ public ref struct JsLexer
 
     internal ReadOnlySpan<char> Source => _src;
 
+    internal ReadOnlyMemory<char> SourceMemory => _srcMemory;
+
     /// <summary>Rescan from the first character under the Module goal, which
     /// has no HTML-like comments (§B.1.1). The parser calls this before it
     /// consumes any token.</summary>
@@ -104,6 +106,20 @@ public ref struct JsLexer
         _hasPeeked = false;
         _precedingLineTerm = false;
         _atLineStart = true;
+    }
+
+    /// <summary>Continue scanning at <paramref name="position"/>, which must be
+    /// the start or end of a token that was scanned from this source. The next token
+    /// is not preceded by a line terminator unless whitespace after the
+    /// position holds one.</summary>
+    internal void Seek(JsPosition position)
+    {
+        _i = position.Offset;
+        _line = position.Line;
+        _col = position.Column;
+        _hasPeeked = false;
+        _precedingLineTerm = false;
+        _atLineStart = false;
     }
 
     /// <summary>Return the next token, advancing the stream. EOF is sticky.</summary>

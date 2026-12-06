@@ -27,6 +27,9 @@ internal sealed class BoxTreeBuilder
     // The counters of the build in progress, which visits elements in document order.
     private CounterScopes _counters = new();
 
+    // The top-layer element whose boxes are being built under the root.
+    private Element? _buildingTopLayer;
+
     public BoxTreeBuilder(
         StyleEngine style,
         IImageResolver? images = null,
@@ -42,9 +45,12 @@ internal sealed class BoxTreeBuilder
         _textMap = textMap;
     }
 
-    // The frame styles whose font differs from the cascade's; their
-    // descendants' font-relative values follow the frame's font.
-    private Dictionary<Element, ComputedStyle>? _fontFrames;
+    // The frame styles that give children other values than the cascade's;
+    // their children inherit from the frame and follow its font.
+    private Dictionary<Element, ComputedStyle>? _parentFrames;
+
+    // The root element's font for this frame when it differs from the cascade's.
+    private RootFontFrame? _rootFrame;
 
     private ComputedStyle Compute(Element el, CascadeCache cache)
     {
@@ -54,22 +60,28 @@ internal sealed class BoxTreeBuilder
         }
 
         ComputedStyle? parentFrame = null;
-        if (_fontFrames is not null && FlatTree.InheritanceParent(el) is { } parent)
+        var parent = FlatTree.InheritanceParent(el);
+        if (_parentFrames is not null && parent is not null)
         {
-            _fontFrames.TryGetValue(parent, out parentFrame);
+            _parentFrames.TryGetValue(parent, out parentFrame);
         }
 
-        var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame);
-        if (StyleEngine.FontDiffers(frame, _style.Compute(el, context: null, cache)))
+        var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame, _rootFrame);
+        var staticStyle = _style.Compute(el, context: null, cache);
+        if (StyleEngine.FrameDiffers(frame, staticStyle))
         {
-            (_fontFrames ??= [])[el] = frame;
+            (_parentFrames ??= [])[el] = frame;
+            if (parent is null && StyleEngine.FontDiffers(frame, staticStyle))
+            {
+                _rootFrame = StyleEngine.RootFontOf(frame);
+            }
         }
 
         return frame;
     }
 
-    // A subtree rebuilt alone under an ancestor whose font animates follows
-    // that ancestor's frame, which its parent box already holds.
+    // A subtree rebuilt alone under an ancestor whose frame it inherits from
+    // follows that frame, which its parent box already holds.
     private void SeedParentFontFrame(Element element, ComputedStyle? parentStyle, CascadeCache cache)
     {
         if (_nowMs is null || parentStyle is null || FlatTree.InheritanceParent(element) is not { } parent)
@@ -77,9 +89,15 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (StyleEngine.FontDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
+        if (StyleEngine.FrameDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
         {
-            (_fontFrames ??= [])[parent] = parentStyle;
+            (_parentFrames ??= [])[parent] = parentStyle;
+        }
+
+        if (element.OwnerDocument?.DocumentElement is { } root && _elementMap?.TryGetValue(root, out var rootBox) == true
+            && rootBox.Style is { } rootStyle && StyleEngine.FontDiffers(rootStyle, _style.Compute(root, context: null, cache)))
+        {
+            _rootFrame = StyleEngine.RootFontOf(rootStyle);
         }
     }
 
@@ -121,7 +139,77 @@ internal sealed class BoxTreeBuilder
         _counters.EnterChildren();
         BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
         WrapInlinesInAnonymousBlocks(rootBox);
+        foreach (var element in document.TopLayer)
+        {
+            BuildTopLayerElement(element, rootBox, cache);
+        }
+
         return rootBox;
+    }
+
+    /// <summary>Builds again the boxes of <paramref name="element"/>, a top-layer element, as
+    /// <see cref="Build"/> puts them under <paramref name="rootBox"/>: its <c>::backdrop</c> box, if any, then
+    /// its own box. Returns them detached, or an empty list when the element renders nothing.
+    /// <paramref name="parentFrame"/> is the style its inheritance parent's box holds.</summary>
+    public IReadOnlyList<Box.Box> RebuildTopLayerElement(Element element, BlockBox rootBox, ComputedStyle? parentFrame, CascadeCache cache)
+    {
+        _style.PrecomputeTree(element, cache);
+        SeedParentFontFrame(element, parentFrame, cache);
+        var scratch = new BlockBox(rootBox.Style, element: null);
+        BuildTopLayerElement(element, scratch, cache);
+        var boxes = scratch.Children.ToArray();
+        foreach (var box in boxes)
+        {
+            box.Parent = null;
+        }
+
+        return boxes;
+    }
+
+    /// <summary>True when <paramref name="element"/> is in its document's top layer, so its boxes sit under the
+    /// root box instead of its parent's.</summary>
+    public static bool IsInTopLayer(Element element)
+        => element.OwnerDocument is { TopLayer.Count: > 0 } document && document.TopLayer.Contains(element);
+
+    // [CSS Position 4] A top-layer element renders as a child of the root, after everything else and its
+    // ::backdrop, whatever its ancestors' display.
+    private void BuildTopLayerElement(Element element, BlockBox rootBox, CascadeCache cache)
+    {
+        if (!element.IsConnected)
+        {
+            return;
+        }
+
+        var style = Compute(element, cache);
+        if (DisplayKeyword(style) == "none")
+        {
+            return;
+        }
+
+        if (_style.ComputePseudoElement(element, PseudoElement.Backdrop, style) is { } backdropStyle
+            && DisplayKeyword(backdropStyle) != "none")
+        {
+            var backdrop = new BlockBox(backdropStyle, element: null) { InTopLayer = true, BackdropOf = element };
+            backdrop.Hints = StackingContextResolver.Resolve(backdrop, backdropStyle);
+            rootBox.AppendChild(backdrop);
+        }
+
+        var first = rootBox.Children.Count;
+        _buildingTopLayer = element;
+        try
+        {
+            BuildElementInto(element, rootBox.Style, rootBox, blockifyChildren: false, cache);
+        }
+        finally
+        {
+            _buildingTopLayer = null;
+        }
+
+        for (var i = first; i < rootBox.Children.Count; i++)
+        {
+            rootBox.Children[i].InTopLayer = true;
+            WrapInlinesInAnonymousBlocks(rootBox.Children[i]);
+        }
     }
 
     /// <summary>
@@ -199,16 +287,40 @@ internal sealed class BoxTreeBuilder
                 continue;
             }
 
+            if (display != "contents" && string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase))
+            {
+                // The svg's drawing reads every descendant's style, though they have no boxes.
+                if (!SvgDescendantsKeepStaticStyle(element, cache, nowMs))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
             if (display != "contents"
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
-                    || element.LocalName is "select" or "textarea"))
+                    || element.LocalName == "audio"
+                    || ShowsControlLabel(element)))
             {
                 continue;
             }
 
             if (!ChildrenKeepStaticStyle(element, cache, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool SvgDescendantsKeepStaticStyle(Element svg, CascadeCache cache, double nowMs)
+    {
+        foreach (var child in svg.Children)
+        {
+            if (!KeepsStaticStyle(child, cache, nowMs, out _) || !SvgDescendantsKeepStaticStyle(child, cache, nowMs))
             {
                 return false;
             }
@@ -263,6 +375,11 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     private void BuildElementInto(Element element, ComputedStyle? parentStyle, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
     {
+        if (!ReferenceEquals(element, _buildingTopLayer) && IsInTopLayer(element))
+        {
+            return;
+        }
+
         var elementStyle = Compute(element, cache);
         var display = DisplayKeyword(elementStyle);
         if (display == "none")
@@ -310,6 +427,11 @@ internal sealed class BoxTreeBuilder
             BuildVideo(element, elementStyle, parentBox);
             return;
         }
+        if (element.LocalName == "audio")
+        {
+            BuildAudio(element, elementStyle, parentBox);
+            return;
+        }
         if (string.Equals(element.LocalName, "canvas", StringComparison.OrdinalIgnoreCase))
         {
             BuildCanvas(element, elementStyle, parentBox);
@@ -340,7 +462,7 @@ internal sealed class BoxTreeBuilder
 
         // CSS Content 3 §2 — synthesize ::before before children.
         AppendPseudoElement(element, elementStyle, box, PseudoElement.Before, cache);
-        if (element.LocalName is "select" or "textarea")
+        if (ShowsControlLabel(element))
         {
             AppendFormControlLabel(element, elementStyle, box);
         }
@@ -543,7 +665,7 @@ internal sealed class BoxTreeBuilder
     /// current DOM children, reusing each unchanged child's already-laid-out box
     /// subtree and building only the inserted/changed one, then re-bucketing the
     /// parent's direct child run (localized anonymous re-wrap). The parent's
-    /// subtree is re-cascaded first, so a child whose computed style shifted — e.g.
+    /// subtree is brought up to date in <paramref name="cache"/> first, so a child whose computed style shifted — e.g.
     /// a positional <c>:nth-child</c> selector firing as a sibling moved — is
     /// detected and rebuilt; only style-unchanged subtrees are reused, which keeps
     /// it sound for sibling/positional selectors. Returns false (asking the caller
@@ -551,7 +673,7 @@ internal sealed class BoxTreeBuilder
     /// hoisting this localized path doesn't handle, and for a shadow host or a
     /// slot, whose boxes do not come from its DOM children.
     /// </summary>
-    public bool SpliceChildren(Element parentElement, Box.Box parentBox)
+    public bool SpliceChildren(Element parentElement, Box.Box parentBox, CascadeCache cache)
     {
         // A split inline's children are spread over several pieces and its
         // blocks sit in the enclosing block, so only a full build is sound.
@@ -563,13 +685,13 @@ internal sealed class BoxTreeBuilder
             return false;
         }
 
-        var cache = new CascadeCache();
         _style.PrecomputeTree(parentElement, cache);
         var blockify = EstablishesFlexOrGridItems(parentBox.Style);
 
         // The element boxes currently contributed by this parent's DOM children,
         // for pruning the ones whose nodes were removed.
         var oldElementBoxes = CollectChildElementBoxes(parentBox);
+        var oldTextBoxes = CollectChildTextBoxes(parentBox);
         foreach (var old in oldElementBoxes)
         {
             if (old.IsInlineSplitPiece || (old.Element?.ParentNode is { } domParent && domParent != parentElement))
@@ -585,6 +707,8 @@ internal sealed class BoxTreeBuilder
         {
             switch (dom)
             {
+                case Element el when IsInTopLayer(el):
+                    break;
                 case Element el:
                     var style = Compute(el, cache);
                     var display = DisplayKeyword(style);
@@ -648,6 +772,14 @@ internal sealed class BoxTreeBuilder
             if (old.Element is { } e && !kept.Contains(e))
             {
                 PruneElementEntries(old);
+            }
+        }
+
+        foreach (var old in oldTextBoxes)
+        {
+            if (old.TextNode is { } t && !ReferenceEquals(t.ParentNode, parentElement))
+            {
+                PruneTextEntry(old);
             }
         }
 
@@ -765,6 +897,33 @@ internal sealed class BoxTreeBuilder
         return list;
     }
 
+    // The text boxes a parent's DOM text children contribute, directly or through an anonymous block.
+    private static List<TextBox> CollectChildTextBoxes(Box.Box parentBox)
+    {
+        var list = new List<TextBox>();
+        foreach (var c in parentBox.Children)
+        {
+            if (c is TextBox text)
+            {
+                list.Add(text);
+            }
+            else if (c.Kind == BoxKind.AnonymousBlock)
+            {
+                list.AddRange(c.Children.OfType<TextBox>());
+            }
+        }
+
+        return list;
+    }
+
+    private void PruneTextEntry(TextBox box)
+    {
+        if (_textMap is not null && box.TextNode is { } t && _textMap.TryGetValue(t, out var mapped) && ReferenceEquals(mapped, box))
+        {
+            _textMap.Remove(t);
+        }
+    }
+
     private void PruneElementEntries(Box.Box box)
     {
         if (_elementMap is null)
@@ -775,6 +934,11 @@ internal sealed class BoxTreeBuilder
         if (box.Element is { } e)
         {
             _elementMap.Remove(e);
+        }
+
+        if (box is TextBox text)
+        {
+            PruneTextEntry(text);
         }
 
         foreach (var child in box.Children)
@@ -1194,11 +1358,9 @@ internal sealed class BoxTreeBuilder
         if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
         {
             // HTML §15.4.4: an image that may still load is a replaced element
-            // with no content, sized by its width and height attributes.
-            var width = ParseDimensionAttribute(img.GetAttribute("width"));
-            var height = ParseDimensionAttribute(img.GetAttribute("height"));
-            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
-            var loading = new ImageBox(style, img, width ?? 0, height ?? 0, source: null, natural);
+            // with no content. The cascade maps its width and height attributes
+            // (HTML §15.4.3).
+            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
             loading.Hints = StackingContextResolver.Resolve(loading, style);
             if (_elementMap is not null)
             {
@@ -1282,17 +1444,31 @@ internal sealed class BoxTreeBuilder
         }
         else
         {
-            var width = ParseDimensionAttribute(video.GetAttribute("width"));
-            var height = ParseDimensionAttribute(video.GetAttribute("height"));
-            // Both attributes also map to `aspect-ratio: auto w / h`.
-            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
-            box = new ImageBox(style, video, width ?? 300, height ?? 150, source: null, natural);
+            // The cascade maps the width and height attributes (HTML §15.4.3).
+            box = new ImageBox(style, video, DefaultObjectWidth, DefaultObjectHeight, source: null, NaturalDimensions.None);
         }
 
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {
             _elementMap[video] = box;
+        }
+
+        parentBox.AppendChild(box);
+    }
+
+    /// <summary>
+    /// Build an <c>&lt;audio controls&gt;</c> as a replaced box for its control bar (HTML §15.4.1).
+    /// It has no natural size or ratio, so each auto axis takes Chrome's 300x54 control size.
+    /// Its children are source selection and fallback content, so they get no boxes.
+    /// </summary>
+    private void BuildAudio(Element audio, ComputedStyle style, Box.Box parentBox)
+    {
+        var box = new ImageBox(style, audio, DefaultObjectWidth, AudioControlsHeight, source: null, NaturalDimensions.None);
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[audio] = box;
         }
 
         parentBox.AppendChild(box);
@@ -1391,12 +1567,18 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
-    /// HTML <c>width</c>/<c>height</c> attributes take precedence over the
-    /// intrinsic dimensions; missing axes scale to preserve aspect ratio.
-    /// CSS <c>width</c>/<c>height</c> support is deferred to a follow-up.
+    /// The natural size of a replaced box. The cascade maps an HTML element's
+    /// <c>width</c> and <c>height</c> attributes (HTML §15.4.3), so only an
+    /// <c>&lt;svg&gt;</c>'s attributes override its natural dimensions here,
+    /// with a missing axis following the ratio.
     /// </summary>
     private static (double Width, double Height, NaturalDimensions Natural) ResolveImageSize(Element img, ResolvedImage resolved)
     {
+        if (img.Namespace == Element.HtmlNamespace)
+        {
+            return NaturalBoxSize(resolved.Natural);
+        }
+
         var attrW = ParseDimensionAttribute(img.GetAttribute("width"));
         var attrH = ParseDimensionAttribute(img.GetAttribute("height"));
         var natural = resolved.Natural;
@@ -1424,6 +1606,7 @@ internal sealed class BoxTreeBuilder
 
     private const double DefaultObjectWidth = 300;
     private const double DefaultObjectHeight = 150;
+    private const double AudioControlsHeight = 54;
 
     /// <summary>
     /// An <see cref="ImageBox"/>'s intrinsic size for natural dimensions. A
@@ -1458,14 +1641,16 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var textControl = HtmlFormControls.IsTextControl(input);
-        var value = textControl ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
+        if (HtmlFormControls.IsTextControl(input))
+        {
+            AppendControlValue(input, style, box);
+            return;
+        }
+
+        var value = input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
-            // A password field shows one mask character per value character, so selection offsets index
-            // the shown text. The bullet is the mask Chrome and Safari draw.
-            var shown = type == "password" ? new string('\u2022', value.Length) : value;
-            box.AppendChild(new TextBox(shown, style) { IsControlValue = textControl });
+            box.AppendChild(new TextBox(value, style));
             return;
         }
 
@@ -1499,6 +1684,12 @@ internal sealed class BoxTreeBuilder
         }
     }
 
+    // A textarea and a drop-down select draw a label in place of their children's boxes. A list box select
+    // lays its options out as rows.
+    private static bool ShowsControlLabel(Element element)
+        => element.Namespace == Element.HtmlNamespace
+            && (element.LocalName == "textarea" || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
+
     private void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
     {
         if (element.LocalName == "select")
@@ -1512,20 +1703,63 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        var value = HtmlFormControls.Value(element);
-        if (!string.IsNullOrEmpty(value))
+        if (HtmlFormControls.IsTextControl(element))
         {
-            box.AppendChild(new TextBox(value, style) { IsControlValue = HtmlFormControls.IsTextControl(element) });
+            AppendControlValue(element, style, box);
             return;
         }
 
-        // Like text inputs, the placeholder shows until the user types — focus
-        // alone does not clear it. Flagged so the painter mutes it.
-        if (element.GetAttribute("placeholder") is { Length: > 0 } placeholder)
+        var value = HtmlFormControls.Value(element);
+        if (!string.IsNullOrEmpty(value))
         {
-            box.AppendChild(PlaceholderText(element, placeholder, style));
+            box.AppendChild(new TextBox(value, style));
+            return;
         }
+
+        box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
+            ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
+            : new TextBox(string.Empty, style));
     }
+
+    // A text control holds one run: its value, or its placeholder while the value is empty. An empty
+    // value without a placeholder is an empty run, whose one line holds the caret. Focus alone does
+    // not hide the placeholder.
+    private void AppendControlValue(Element control, ComputedStyle style, Box.Box box)
+        => box.AppendChild(ControlRun(_style, control, style));
+
+    /// <summary>The run text control <paramref name="control"/> shows now: its value, or its
+    /// placeholder, styled by <c>::placeholder</c>, while the value is empty.</summary>
+    public static TextBox ControlRun(StyleEngine styles, Element control, ComputedStyle controlStyle)
+    {
+        ArgumentNullException.ThrowIfNull(styles);
+        ArgumentNullException.ThrowIfNull(controlStyle);
+        return ShownControlValue(control) is { } shown
+            ? new TextBox(shown, controlStyle) { IsControlValue = true }
+            : PlaceholderText(styles, control, control.LocalName == "textarea"
+                ? NormalizePlaceholderNewlines(control.GetAttribute("placeholder")!)
+                : control.GetAttribute("placeholder")!, controlStyle);
+    }
+
+    /// <summary>The text the value run of text control <paramref name="control"/> shows, or null when
+    /// the control shows its placeholder.</summary>
+    public static string? ShownControlValue(Element control)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        var value = HtmlFormControls.EditText(control);
+        if (value.Length == 0)
+        {
+            return control.GetAttribute("placeholder") is { Length: > 0 } ? null : string.Empty;
+        }
+
+        // A password field shows one mask character per code point: one per UTF-16 unit, and one for a
+        // surrogate pair, as Chrome and Firefox do. The bullet is the mask Chrome and Safari draw.
+        return control.LocalName == "input" && HtmlFormControls.InputType(control) == "password"
+            ? new string('•', PasswordMask.Length(value))
+            : value;
+    }
+
+    // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
+    private static string NormalizePlaceholderNewlines(string placeholder) => HtmlFormControls.NormalizeNewlines(placeholder);
 
     /// <summary>
     /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's
@@ -1533,7 +1767,10 @@ internal sealed class BoxTreeBuilder
     /// <c>visibility</c> there applies to the placeholder alone.
     /// </summary>
     private TextBox PlaceholderText(Element control, string placeholder, ComputedStyle controlStyle)
-        => new(placeholder, _style.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+        => PlaceholderText(_style, control, placeholder, controlStyle);
+
+    private static TextBox PlaceholderText(StyleEngine styles, Element control, string placeholder, ComputedStyle controlStyle)
+        => new(placeholder, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
 
     private static string SelectedOptionLabel(Element select)
     {
@@ -1900,7 +2137,21 @@ internal sealed class BoxTreeBuilder
         _counters = new CounterScopes();
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
         _counters.EnterChildren();
-        return RecountChildren(root, live, cache, changed);
+        if (!RecountChildren(root, live, cache, changed))
+        {
+            return false;
+        }
+
+        // Build counts the top layer after the root's children, in top-layer order.
+        foreach (var element in root.OwnerDocument?.TopLayer ?? [])
+        {
+            if (element.IsConnected && !RecountElement(element, live, cache, changed))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void CollectBoxes(Box.Box box, HashSet<Box.Box> live)
@@ -1916,7 +2167,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in FlatTree.Children(parent))
         {
-            if (child is Element element && !RecountElement(element, live, cache, changed))
+            if (child is Element element && !IsInTopLayer(element) && !RecountElement(element, live, cache, changed))
             {
                 return false;
             }
@@ -1945,7 +2196,7 @@ internal sealed class BoxTreeBuilder
                 return RecountChildren(element, live, cache, changed);
             }
 
-            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "canvas")
+            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "audio" or "canvas")
             {
                 return true;
             }
@@ -1965,7 +2216,7 @@ internal sealed class BoxTreeBuilder
                 return false;
             }
 
-            if (element.LocalName is not ("select" or "textarea") && !RecountChildren(element, live, cache, changed))
+            if (!ShowsControlLabel(element) && !RecountChildren(element, live, cache, changed))
             {
                 return false;
             }

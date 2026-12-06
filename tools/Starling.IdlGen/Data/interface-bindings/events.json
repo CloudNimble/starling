@@ -60,5 +60,5 @@
     "StorageEvent.constructor", "TextEvent.initTextEvent",
     "SecurityPolicyViolationEvent.constructor", "SecurityPolicyViolationEvent.disposition"
   ],
-  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY", "InputEvent.dataTransfer"]
+  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY"]
 }

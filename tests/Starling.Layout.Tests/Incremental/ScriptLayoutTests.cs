@@ -15,6 +15,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -29,7 +30,7 @@ public sealed class ScriptLayoutTests
 
     private static StyleEngine Engine(StyleSheet sheet)
     {
-        var style = new StyleEngine
+        var style = new StyleEngine(new CustomPropertyRegistry())
         {
             MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
         };
@@ -1033,6 +1034,22 @@ public sealed class ScriptLayoutTests
     }
 
     [TestMethod]
+    public void Image_that_loads_with_no_DOM_change_takes_its_size_in_the_next_layout()
+    {
+        var sheet = CssParser.ParseStyleSheet("");
+        var document = Parse("<img id=i><div id=after></div>");
+        var images = new LoadingImageResolver();
+        var session = new LayoutSession(Engine(sheet), images);
+        session.Layout(document, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        images.Load(120, 40);
+        var relaid = session.Layout(document, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        Find(relaid, "i").Frame.Width.Should().Be(120);
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet, images: images)).Should().BeNull();
+    }
+
+    [TestMethod]
     public void New_measurer_measures_the_text_again()
     {
         var sheet = CssParser.ParseStyleSheet("");
@@ -1131,6 +1148,12 @@ public sealed class ScriptLayoutTests
 
     private sealed class LoadingImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly DecodedImage _image = DecodedImage.CreatePooled(1, 1, span => span.Fill(0xff));
         private (double Width, double Height)? _size;
 

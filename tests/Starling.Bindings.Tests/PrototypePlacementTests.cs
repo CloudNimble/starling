@@ -45,6 +45,44 @@ public sealed class PrototypePlacementTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#ref-for-dfn-class-string", "3.7.3")]
+    public void Platform_objects_report_their_class_string_in_their_own_realm_and_a_frame()
+    {
+        // HTML 3.1.1 makes HTMLDocument the Document interface object; browsers give HTML
+        // documents an HTMLDocument interface that inherits from Document, and Starling follows them.
+        Results("""
+            var frame = document.body.appendChild(document.createElement('iframe'));
+            var w = frame.contentWindow;
+            var toString = Object.prototype.toString;
+            [window, w].forEach(function (win) {
+              out([String(win.document), toString.call(win), toString.call(win.document.body), String(win.document.createElement('p')),
+                toString.call(win.location), toString.call(win.document.createTextNode('t')), toString.call(new win.Event('e'))].join());
+            });
+            """).Should().Equal(
+                "[object HTMLDocument],[object Window],[object HTMLBodyElement],[object HTMLParagraphElement],[object Location],[object Text],[object Event]",
+                "[object HTMLDocument],[object Window],[object HTMLBodyElement],[object HTMLParagraphElement],[object Location],[object Text],[object Event]");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#interface-document", "4.5")]
+    public void HTML_documents_are_HTMLDocuments_and_XML_documents_are_XMLDocuments()
+    {
+        Results("""
+            var parser = new DOMParser();
+            var kinds = [document, parser.parseFromString('<p>', 'text/html'), document.implementation.createHTMLDocument(''),
+              parser.parseFromString('<a/>', 'application/xml'), document.implementation.createDocument(null, 'a'), new Document()];
+            out(kinds.map(function (d) { return String(d) + (d instanceof Document); }).join());
+            out([Object.getPrototypeOf(HTMLDocument.prototype) === Document.prototype, Object.getPrototypeOf(HTMLDocument) === Document,
+              HTMLDocument === Document, Object.getPrototypeOf(document) === HTMLDocument.prototype].join());
+            try { new HTMLDocument(); out('constructed'); } catch (e) { out(e.name); }
+            """).Should().Equal(
+                "[object HTMLDocument]true,[object HTMLDocument]true,[object HTMLDocument]true,"
+                + "[object XMLDocument]true,[object XMLDocument]true,[object Document]true",
+                "true,true,false,true",
+                "TypeError");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#interface-characterdata", "4.10")]
     public void Node_prototype_holds_only_Node_members()
     {

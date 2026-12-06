@@ -9,6 +9,7 @@ using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -113,7 +114,7 @@ public sealed class CounterLayoutTests
 
     private static BlockBox Layout(string html, string? css = null)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         if (css is not null)
         {
             engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
@@ -149,7 +150,7 @@ public sealed class CounterLayoutTests
         var items = string.Concat(Enumerable.Range(1, 50).Select(i => $"<li>item {i}</li>"));
         var document = HtmlParser.Parse($"<body><ol id=list>{items}</ol></body>");
         document.RecordLayoutMutations = true;
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = FindElementBox(Relayout(session, document), "li");
 
         var list = document.GetElementById("list")!;
@@ -168,7 +169,7 @@ public sealed class CounterLayoutTests
     {
         var document = HtmlParser.Parse("<body><ol id=list><li>a</li><li>b</li><li>c</li></ol></body>");
         document.RecordLayoutMutations = true;
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         Relayout(session, document);
 
         var list = document.GetElementById("list")!;
@@ -181,7 +182,7 @@ public sealed class CounterLayoutTests
     [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#counter-functions", section: "4.3")]
     public void Removing_an_element_updates_the_counters_after_it()
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(
             """body { counter-reset: c } p { counter-increment: c } p::before { content: counter(c) ". " }""", StyleOrigin.Author));
         var document = HtmlParser.Parse("<body><div id=a><p>x</p></div><div id=b><p>y</p><p>z</p></div></body>");
@@ -205,7 +206,7 @@ public sealed class CounterLayoutTests
     [DataRow("<body><ul><li id=item><p>x</p></li></ul></body>", "item")]
     public void Child_list_changes_keep_the_parents_generated_boxes(string html, string id)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(
             """#box::before { content: "B" } #box::after { content: "A" } li::before { content: "<" } li::after { content: ">" }""", StyleOrigin.Author));
         var document = HtmlParser.Parse(html);
@@ -247,7 +248,7 @@ public sealed class CounterLayoutTests
     [DataRow("<body><ol id=list><li>a</li></ol><p><span id=split>x<div>block</div>y</span></p><div class=count>z</div></body>")]
     public void Counter_changes_that_fall_back_agree_with_a_full_build(string html)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(
             """#split::before { content: counter(list-item) } .count::after { content: counters(list-item, ".") }""", StyleOrigin.Author));
         var document = HtmlParser.Parse(html);
@@ -275,7 +276,7 @@ public sealed class CounterLayoutTests
     private static BlockBox RelayoutAndVerify(LayoutSession session, Starling.Dom.Document document)
     {
         var retained = Relayout(session, document);
-        LayoutVerifier.FindFirstDivergence(retained, new LayoutEngine(new StyleEngine()).LayoutDocument(document, Viewport)).Should().BeNull();
+        LayoutVerifier.FindFirstDivergence(retained, new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(document, Viewport)).Should().BeNull();
         return retained;
     }
 

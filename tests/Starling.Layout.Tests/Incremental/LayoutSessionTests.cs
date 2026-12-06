@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
@@ -12,6 +13,7 @@ using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -30,18 +32,18 @@ public sealed class LayoutSessionTests
     // The reference: a full rebuild of the document as it stands now, the
     // always-correct output the incremental result must match.
     private static BlockBox FullRebuild(Document doc)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(doc, Viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, Viewport);
 
     private static BlockBox FullRebuildWith(Document doc, string css)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return new LayoutEngine(style).LayoutDocument(doc, Viewport);
     }
 
     private static (LayoutSession Session, MetricRecorder Metrics) SessionWith(string css)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var metrics = new MetricRecorder();
         return (new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance), metrics);
@@ -57,7 +59,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
 
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         var baselineFullRebuild = metrics.CountOf("layout.incremental.full_rebuild");
@@ -82,7 +84,7 @@ public sealed class LayoutSessionTests
     public void Unrelated_clean_siblings_keep_their_geometry_across_a_text_change()
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // #a precedes the change, so its position must be untouched; capture it.
@@ -102,7 +104,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b style='height:10px'>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // A layout-relevant attribute write — height grows, so #c shifts down.
@@ -120,7 +122,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=t>x</div></div></body>");
         var css = "#c { container-type: inline-size; } #t { width: 50cqw; }";
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var session = new LayoutSession(style);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
@@ -138,7 +140,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=f><div id=t></div></div></div></body>");
         var css = "#c { container-type: inline-size; } #f { font-size: 5cqw; } #t { width: 2em; height: 1px; }";
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var session = new LayoutSession(style);
         FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), "t")!.Frame.Width.Should().Be(20);
@@ -157,7 +159,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         var added = doc.CreateElement("div");
@@ -178,7 +180,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         var b = doc.GetElementById("b")!;
@@ -197,7 +199,7 @@ public sealed class LayoutSessionTests
         // §3a: a structural insert must reuse the unchanged siblings' box objects,
         // not rebuild them. Reference-identity across the relayout proves it.
         var doc = Parse("<body><main id=main><section id=a>alpha</section><section id=b>beta</section></main></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         var aBox = FindById(first, "a");
         var bBox = FindById(first, "b");
@@ -222,7 +224,7 @@ public sealed class LayoutSessionTests
         var doc = Parse(
             "<body style=\"margin:0\"><div id=base style=\"width:240px;height:200px\">base</div>" +
             "<div id=status style=\"position:absolute;left:0;top:170px;width:240px;height:20px\">running 16 ms</div></body>");
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
         var before = FindById(first, "status")!;
         var frame = before.Frame;
@@ -311,7 +313,7 @@ public sealed class LayoutSessionTests
     {
         // Mixed content: a block, then text — the text is in an anonymous block.
         var doc = Parse("<body><div id=host><p>block</p>tail text</div></body>");
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         // Insert a bare text node before the <p> — changes how inline runs bucket.
@@ -329,14 +331,12 @@ public sealed class LayoutSessionTests
     public void Frame_with_no_mutations_reuses_the_whole_tree()
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div></body>");
-        using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
-        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
+        var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
-        var baselineRelayout = metrics.CountOf("layout.incremental.relayout");
         var again = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
-        (metrics.CountOf("layout.incremental.relayout") - baselineRelayout).Should().Be(1);
+        again.Should().BeSameAs(first);
         LayoutVerifier.FindFirstDivergence(again, FullRebuild(doc)).Should().BeNull();
     }
 
@@ -347,7 +347,7 @@ public sealed class LayoutSessionTests
         // split inline itself and to its children must give the same tree as a
         // full build.
         var doc = Parse("<body><p>x</p><span id=s>before<div id=d>block</div>after</span><p>y</p></body>");
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         FirstText(doc.GetElementById("d")!).Data = "block text that is long enough to wrap onto a second line in a 400px viewport";
@@ -378,7 +378,7 @@ public sealed class LayoutSessionTests
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div><div id=c>gamma</div></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance) { VerifyAgainstFullRebuild = true };
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance) { VerifyAgainstFullRebuild = true };
 
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
@@ -408,7 +408,7 @@ public sealed class LayoutSessionTests
         // never appears.
         var doc = Parse("<body><input id=field type=text></body>");
         using var metrics = new MetricRecorder();
-        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
 
         var baselineFullRebuild = metrics.CountOf("layout.incremental.full_rebuild");
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
@@ -420,6 +420,91 @@ public sealed class LayoutSessionTests
         AllText(after).Should().Contain("Buy milk",
             "the typed value must reach the synthesized input label after a relayout");
         LayoutVerifier.FindFirstDivergence(after, FullRebuild(doc)).Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#animation-behavior-of-custom-properties", "2.6")]
+    public void An_animated_custom_property_relays_the_box_that_reads_it()
+    {
+        const string css = """
+            @property --x { syntax: "<length>"; inherits: true; initial-value: 0px; }
+            @keyframes grow { from { --x: 0px } to { --x: 100px } }
+            section { animation: grow 1s linear }
+            #d { width: var(--x); height: 10px }
+            """;
+        var doc = Parse("<body><section><div id=d></div></section></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(500);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(50);
+    }
+
+    [SpecFact]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animation-fill-mode", "3.9")]
+    [DataRow("none", 20)]
+    [DataRow("forwards", 100)]
+    [DataRow("backwards", 20)]
+    public void An_element_that_stops_animating_between_frames_lays_out_with_its_fill(string fill, int width)
+    {
+        var css = $$"""
+            @keyframes grow { from { width: 0px } to { width: 100px } }
+            #d { width: 20px; height: 10px; animation: grow 300ms linear {{fill}} }
+            #e { width: 20px; height: 10px; animation: grow 1s linear infinite }
+            """;
+        var doc = Parse("<body><div id=d></div><div id=e></div></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(100);
+        FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 100), "d")!.Frame.Width.Should().BeApproximately(100d / 3, 0.01);
+        style.AnimationEngine.Tick(500);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(width);
+        FindById(after, "e")!.Frame.Width.Should().Be(50);
+    }
+
+    [SpecFact]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section", "4.4.16")]
+    public void An_element_whose_animation_is_cancelled_between_frames_lays_out_with_its_own_style()
+    {
+        const string css = """
+            #d { width: 20px; height: 10px }
+            #e { width: 20px; height: 10px; animation: grow 1s linear infinite }
+            @keyframes grow { from { width: 0px } to { width: 100px } }
+            """;
+        var doc = Parse("<body><div id=d></div><div id=e></div></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+        var keyframes = KeyframeList.Create(
+            [
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("width", "0px")]),
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("width", "100px")]),
+            ], out _);
+        var timing = EffectTiming.Default.With(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000) }, out _);
+        var animations = style.AnimationEngine.Document;
+        var animation = new WebAnimation(animations, new KeyframeEffect(doc.GetElementById("d")!, keyframes, timing), animations.Timeline);
+        animation.Play();
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(500);
+        FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500), "d")!.Frame.Width.Should().Be(50);
+        animation.Cancel();
+        style.AnimationEngine.Tick(516);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 516);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(20);
     }
 
     private static IEnumerable<string> AllText(Box.Box box)

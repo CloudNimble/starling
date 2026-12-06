@@ -73,6 +73,8 @@ public static class SelectorSerializer
             ClassSelector c => "." + SerializeIdent(c.ClassName),
             AttributeSelector a => SerializeAttribute(a),
             PseudoClassSelector pc => SerializePseudoClass(pc),
+            PartSelector part => "::part(" + string.Join(' ', part.Names.Select(SerializeIdent)) + ")",
+            SlottedSelector slotted => "::slotted(" + Serialize(slotted.Argument) + ")",
             PseudoElementSelector pe => "::" + SerializeIdent(pe.Name),
             _ => string.Empty,
         };
@@ -104,10 +106,12 @@ public static class SelectorSerializer
         if (op is not null)
         {
             sb.Append(op).Append(SerializeString(a.Value ?? string.Empty));
-            if (a.CaseInsensitive)
+            sb.Append(a.Case switch
             {
-                sb.Append(" i");
-            }
+                AttributeValueCase.Insensitive => " i",
+                AttributeValueCase.Sensitive => " s",
+                _ => string.Empty,
+            });
         }
         sb.Append(']');
         return sb.ToString();

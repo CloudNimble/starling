@@ -6,8 +6,7 @@ namespace Starling.Dom;
 
 /// <summary>HTML §4.11.4 the dialog element: show, showModal, close,
 /// requestClose, cancel and close events, closedby, and inertness outside a
-/// modal dialog. The engine has no top layer, so a modal dialog paints in
-/// tree order, and showing a dialog does not move focus.</summary>
+/// modal dialog. A modal dialog is in the document's top layer.</summary>
 public static class HtmlDialog
 {
     private static readonly ConditionalWeakTable<Element, DialogData> Dialogs = [];
@@ -54,7 +53,7 @@ public static class HtmlDialog
             return;
         }
 
-        if (!FireBeforeToggle(dialog, "closed", "open", cancelable: true) || dialog.HasAttribute("open"))
+        if (!FireBeforeToggle(dialog, "closed", "open", cancelable: true, EventDispatch.Direct) || dialog.HasAttribute("open"))
         {
             return;
         }
@@ -88,7 +87,7 @@ public static class HtmlDialog
             throw DomException.Create("InvalidStateError", "The dialog is not connected or is an open popover.");
         }
 
-        if (!FireBeforeToggle(dialog, "closed", "open", cancelable: true)
+        if (!FireBeforeToggle(dialog, "closed", "open", cancelable: true, EventDispatch.Direct)
             || dialog.HasAttribute("open") || !dialog.IsConnectedToDocument || HtmlPopover.IsOpen(dialog))
         {
             return;
@@ -122,7 +121,7 @@ public static class HtmlDialog
     {
         ArgumentNullException.ThrowIfNull(dialog);
         using var reactions = new CustomElementReactionScope(dialog);
-        CloseDialog(dialog, result);
+        CloseDialog(dialog, result, EventDispatch.Direct);
     }
 
     /// <summary><c>requestClose(result)</c>: fires a cancelable
@@ -131,16 +130,17 @@ public static class HtmlDialog
     {
         ArgumentNullException.ThrowIfNull(dialog);
         using var reactions = new CustomElementReactionScope(dialog);
-        RequestCloseDialog(dialog, result, cancelable: true);
+        RequestCloseDialog(dialog, result, cancelable: true, EventDispatch.Direct);
     }
 
     /// <summary>A close request, such as the Escape key, for the most recently
     /// opened dialog whose closedby state allows it. The cancel event is not
     /// cancelable, as without history-action activation. Returns true when a
-    /// dialog received the request.</summary>
-    public static bool CloseRequest(Document document)
+    /// dialog received the request. <paramref name="dispatch"/> fires its events and the focus moves.</summary>
+    public static bool CloseRequest(Document document, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (!OpenDialogs.TryGetValue(document, out var open)
             || open.LastOrDefault(d => ClosedBy(d) != "none") is not { } dialog)
         {
@@ -148,15 +148,16 @@ public static class HtmlDialog
         }
 
         using var reactions = new CustomElementReactionScope(document);
-        RequestCloseDialog(dialog, null, cancelable: false);
+        RequestCloseDialog(dialog, null, cancelable: false, dispatch);
         return true;
     }
 
     /// <summary>HTML light dismiss for dialogs with <c>closedby=any</c>: a
     /// press and release outside the topmost such dialog request its close.</summary>
-    public static void LightDismiss(Document document, Node? target, bool pointerDown)
+    public static void LightDismiss(Document document, Node? target, bool pointerDown, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (!OpenDialogs.TryGetValue(document, out var open) || open.Count == 0)
         {
             return;
@@ -175,7 +176,7 @@ public static class HtmlDialog
         if (same && open[^1] is var topmost && ClosedBy(topmost) == "any" && !ReferenceEquals(clicked, topmost))
         {
             using var reactions = new CustomElementReactionScope(document);
-            RequestCloseDialog(topmost, null, cancelable: false);
+            RequestCloseDialog(topmost, null, cancelable: false, dispatch);
         }
     }
 
@@ -213,7 +214,7 @@ public static class HtmlDialog
 
         if (FormDialog(form) is { } dialog)
         {
-            CloseDialog(dialog, ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value"));
+            CloseDialog(dialog, ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value"), EventDispatch.Direct);
         }
 
         return true;
@@ -317,7 +318,7 @@ public static class HtmlDialog
         }
     }
 
-    private static void RequestCloseDialog(Element dialog, string? result, bool cancelable)
+    private static void RequestCloseDialog(Element dialog, string? result, bool cancelable, Action<EventTarget, Event> dispatch)
     {
         if (!dialog.HasAttribute("open"))
         {
@@ -325,23 +326,24 @@ public static class HtmlDialog
         }
 
         var cancel = new Event("cancel", new EventInit(Cancelable: cancelable)) { IsTrusted = true };
-        if (!dialog.DispatchEvent(cancel))
+        dispatch(dialog, cancel);
+        if (cancel.DefaultPrevented)
         {
             return;
         }
 
-        CloseDialog(dialog, result);
+        CloseDialog(dialog, result, dispatch);
     }
 
     // HTML "close the dialog".
-    private static void CloseDialog(Element dialog, string? result)
+    private static void CloseDialog(Element dialog, string? result, Action<EventTarget, Event> dispatch)
     {
         if (!dialog.HasAttribute("open"))
         {
             return;
         }
 
-        FireBeforeToggle(dialog, "open", "closed", cancelable: false);
+        FireBeforeToggle(dialog, "open", "closed", cancelable: false, dispatch);
         if (!dialog.HasAttribute("open"))
         {
             return;
@@ -358,7 +360,7 @@ public static class HtmlDialog
             data.PreviouslyFocused = null;
             if (wasModal || HtmlFocus.HoldsFocus(dialog))
             {
-                HtmlFocus.Focus(previous);
+                HtmlFocus.Focus(previous, dispatch: dispatch);
             }
         }
 
@@ -405,6 +407,18 @@ public static class HtmlDialog
         }
 
         data.IsModal = modal;
+        if (dialog.OwnerDocument is { } document)
+        {
+            if (modal)
+            {
+                document.AddToTopLayer(dialog);
+            }
+            else
+            {
+                document.RemoveFromTopLayer(dialog);
+            }
+        }
+
         dialog.NoteStatePseudoClassChange(ElementStatePseudoClass.Modal);
     }
 
@@ -421,13 +435,18 @@ public static class HtmlDialog
         return false;
     }
 
-    private static bool FireBeforeToggle(Element dialog, string oldState, string newState, bool cancelable) =>
-        dialog.DispatchEvent(new ToggleEvent("beforetoggle", new EventInit(Cancelable: cancelable))
+    private static bool FireBeforeToggle(Element dialog, string oldState, string newState, bool cancelable,
+        Action<EventTarget, Event> dispatch)
+    {
+        var @event = new ToggleEvent("beforetoggle", new EventInit(Cancelable: cancelable))
         {
             OldState = oldState,
             NewState = newState,
             IsTrusted = true,
-        });
+        };
+        dispatch(dialog, @event);
+        return !@event.DefaultPrevented;
+    }
 
     // HTML "queue a dialog toggle event task": a pending toggle event keeps
     // its old state, so quick changes coalesce into one event.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
-using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Dom;
 
@@ -27,7 +26,7 @@ public enum StyleChangeReach
 /// <summary>What the selectors of a set of style sheets read beyond each
 /// element's own subtree: names under <c>:has()</c>, names in sibling and
 /// <c>of S</c> selectors, and the compounds inside <c>:has()</c>.</summary>
-internal sealed class SelectorDependencies
+internal sealed partial class SelectorDependencies
 {
     // Pseudo-classes that match only through a SelectorMatchContext.
     private static readonly HashSet<string> s_statePseudoClasses =
@@ -63,17 +62,22 @@ internal sealed class SelectorDependencies
     private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
     private bool _usesFormValidity;
+    private bool _usesFormValue;
     private bool _usesFocusWithin;
     private readonly List<ComplexSelector> _hoverPrefixes = [];
-    private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
+    private bool _hasSiblings;
+    private bool _pseudoElements;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
     /// anchor matches.</summary>
-    private sealed class HasDependency(CompoundSelector anchor)
+    private sealed class HasDependency(CompoundSelector anchor, AnchorReach reach)
     {
         public CompoundSelector Anchor { get; } = anchor;
+
+        /// <summary>The elements a change of the anchor's match can restyle.</summary>
+        public AnchorReach Reach { get; } = reach;
 
         public List<CompoundSelector> Compounds { get; } = [];
 
@@ -89,8 +93,33 @@ internal sealed class SelectorDependencies
 
     public bool UsesEmpty { get; private set; }
 
-    public void AddRule(SelectorList selectors, IReadOnlyList<CssDeclaration> declarations)
-        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, declarations);
+    /// <summary>Whether a selector uses <c>::part()</c>.</summary>
+    public bool UsesParts { get; private set; }
+
+    /// <summary>Whether a selector uses <c>::slotted()</c>.</summary>
+    public bool UsesSlotted { get; private set; }
+
+    // Pseudo-classes after ::part(), which test the part element itself.
+    private readonly HashSet<string> _partPseudoClasses = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a pseudo-class after <c>::part()</c> tests <paramref name="name"/>.</summary>
+    public bool TestsPartState(string name) => _partPseudoClasses.Contains(name);
+
+    /// <summary>Adds the <c>&lt;scope-start&gt;</c> or <c>&lt;scope-end&gt;</c>
+    /// selectors of an <c>@scope</c>, whose matches decide the scope of
+    /// themselves and their descendants.</summary>
+    public void AddScopeBound(SelectorList selectors)
+        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: false);
+
+    public void AddRule(SelectorList selectors)
+    {
+        foreach (var complex in selectors.Selectors)
+        {
+            _pseudoElements |= complex.TargetPseudoElement is not null;
+        }
+
+        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true);
+    }
 
     public void UnionWith(SelectorDependencies other)
     {
@@ -102,12 +131,20 @@ internal sealed class SelectorDependencies
         _siblingAttributeNames.UnionWith(other._siblingAttributeNames);
         _hasPseudoClasses.UnionWith(other._hasPseudoClasses);
         _siblingPseudoClasses.UnionWith(other._siblingPseudoClasses);
+        _hasIds.UnionWith(other._hasIds);
+        _siblingIds.UnionWith(other._siblingIds);
+        UnionKeys(other);
         _has.AddRange(other._has);
         _hoverPrefixes.AddRange(other._hoverPrefixes);
-        _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
+        _hasSiblings |= other._hasSiblings;
+        _pseudoElements |= other._pseudoElements;
         UsesEmpty |= other.UsesEmpty;
+        UsesParts |= other.UsesParts;
+        UsesSlotted |= other.UsesSlotted;
+        _partPseudoClasses.UnionWith(other._partPseudoClasses);
         _usesFormValidity |= other._usesFormValidity;
+        _usesFormValue |= other._usesFormValue;
         _usesFocusWithin |= other._usesFocusWithin;
     }
 
@@ -132,10 +169,6 @@ internal sealed class SelectorDependencies
         return null;
     }
 
-    public bool CanRepaintHoverDecoration(Element target)
-        => (target.ParentElement is not { } parent || HoverStyleTarget(parent) is null)
-            && !_layoutHoverPrefixes.Any(prefix => SelectorMatcher.Matches(prefix, target, s_staticContext));
-
     /// <summary>The elements whose style can change when the attribute
     /// <paramref name="name"/> of <paramref name="element"/> changes from
     /// <paramref name="oldValue"/> to its current value.</summary>
@@ -144,6 +177,18 @@ internal sealed class SelectorDependencies
         if (s_pseudoClassAttributes.Contains(name))
         {
             return StyleChangeReach.Document;
+        }
+
+        if (string.Equals(name, "id", StringComparison.Ordinal))
+        {
+            return IdChangeReach(element, oldValue);
+        }
+
+        // :open reads the open attribute of details and dialog.
+        if (string.Equals(name, "open", StringComparison.Ordinal))
+        {
+            return Reach(_hasAttributeNames.Contains(name) || _hasPseudoClasses.Contains(name),
+                _siblingAttributeNames.Contains(name) || _siblingPseudoClasses.Contains(name));
         }
 
         if (!string.Equals(name, "class", StringComparison.Ordinal))
@@ -178,6 +223,31 @@ internal sealed class SelectorDependencies
 
         // A class token no selector names matches nothing.
         return named ? Reach(inHas, inSibling) : StyleChangeReach.None;
+    }
+
+    private StyleChangeReach IdChangeReach(Element element, string? oldValue)
+    {
+        // A form's id decides which controls name it in their form attribute.
+        if (_usesFormValidity && element is { LocalName: "form", Namespace: Element.HtmlNamespace })
+        {
+            return StyleChangeReach.Document;
+        }
+
+        var inHas = _hasAttributeNames.Contains("id");
+        var inSibling = _siblingAttributeNames.Contains("id");
+        var named = _attributeNames.Contains("id");
+        foreach (var id in (ReadOnlySpan<string?>)[oldValue, element.GetAttribute("id")])
+        {
+            if (!string.IsNullOrEmpty(id))
+            {
+                named |= _idKeys.ContainsKey(id);
+                inHas |= _hasIds.Contains(id);
+                inSibling |= _siblingIds.Contains(id);
+            }
+        }
+
+        // An id no selector names matches nothing.
+        return named || inHas || inSibling ? Reach(inHas, inSibling) : StyleChangeReach.None;
     }
 
     /// <summary>The elements whose style can change through <c>:has()</c>
@@ -311,6 +381,10 @@ internal sealed class SelectorDependencies
     public StyleChangeReach PseudoClassChangeReach(string name)
         => Reach(_hasPseudoClasses.Contains(name), _siblingPseudoClasses.Contains(name));
 
+    /// <summary>True when a selector matches on a control's value, so a value
+    /// change can restyle some element.</summary>
+    public bool ReadsFormValue => _usesFormValidity || _usesFormValue;
+
     /// <summary>The elements whose style can change when a control's value
     /// changes. A form or fieldset ancestor can change while any selector reads
     /// validity.</summary>
@@ -405,10 +479,10 @@ internal sealed class SelectorDependencies
     }
 
     /// <summary>False only when each of <paramref name="compounds"/> has a
-    /// type, id, class or attribute presence test, or a state pseudo-class,
-    /// that <paramref name="element"/> fails without interaction state.</summary>
-    public static bool MayMatchWithoutInteraction(Element element, List<CompoundSelector> compounds)
-        => MayMatchAny(element, compounds, interactive: false, exactEmpty: false);
+    /// type, id, class or attribute presence test that
+    /// <paramref name="element"/> fails.</summary>
+    public static bool MayMatchAnyStatic(Element element, List<CompoundSelector> compounds)
+        => MayMatchAny(element, compounds, interactive: true, exactEmpty: false);
 
     private static bool MayMatchAny(Element element, List<CompoundSelector> compounds, bool interactive, bool exactEmpty)
     {
@@ -495,15 +569,20 @@ internal sealed class SelectorDependencies
     }
 
     // hasArgument: the list is the relative selector list of a :has().
-    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext,
-        IReadOnlyList<CssDeclaration>? declarations)
+    // subjectContext: the list's subjects are the rule's subject.
+    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext)
     {
         foreach (var complex in list.Selectors)
         {
             var sibling = siblingContext;
-            foreach (var part in complex.Parts)
+            for (var i = 0; i < complex.Parts.Count; i++)
             {
-                sibling |= part.CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
+                if (complex.Parts[i].CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling)
+                {
+                    sibling = true;
+                    _hasSiblings |= has is not null;
+                    NoteStructure(complex, i, has, subjectContext);
+                }
             }
 
             // Within a relative :has() argument, the leading parts reached only
@@ -532,57 +611,82 @@ internal sealed class SelectorDependencies
                     }
                 }
 
-                WalkCompound(complex, i, has, sibling, declarations);
+                WalkCompound(complex, i, has, sibling, subjectContext);
             }
         }
     }
 
-    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling,
-        IReadOnlyList<CssDeclaration>? declarations)
+    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling, bool subjectContext)
     {
         var compound = complex.Parts[partIndex].Compound;
+        var subject = subjectContext && partIndex == complex.Parts.Count - 1;
+        var afterPart = false;
         foreach (var simple in compound.SimpleSelectors)
         {
+            if (afterPart && simple is PseudoClassSelector { Name: var partState })
+            {
+                _partPseudoClasses.Add(partState);
+            }
+
             switch (simple)
             {
+                case PartSelector:
+                    UsesParts = true;
+                    afterPart = true;
+                    break;
+                case SlottedSelector slotted:
+                    // The argument tests the slotted element, which is the subject.
+                    UsesSlotted = true;
+                    Walk(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]),
+                        has, hasArgument: false, sibling, subject);
+                    break;
                 case ClassSelector c:
                     _classNames.Add(c.ClassName);
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
+                    IndexKey(_classKeys, c.ClassName, complex, partIndex, has, subjectContext);
+                    break;
+                case IdSelector id:
+                    Add(id.Id, has is not null, sibling, _hasIds, _siblingIds);
+                    IndexKey(_idKeys, id.Id, complex, partIndex, has, subjectContext);
                     break;
                 case AttributeSelector attribute:
                     _attributeNames.Add(attribute.Name);
                     Add(attribute.Name, has is not null, sibling, _hasAttributeNames, _siblingAttributeNames);
+                    IndexKey(_attributeKeys, attribute.Name, complex, partIndex, has, subjectContext);
                     break;
                 case PseudoClassSelector pseudo:
+                    IndexKey(_pseudoClassKeys, pseudo.Name, complex, partIndex, has, subjectContext);
+                    if (s_positionalPseudoClasses.Contains(pseudo.Name))
+                    {
+                        NoteStructure(complex, partIndex, has, subjectContext);
+                    }
+
                     UsesEmpty |= pseudo.Name == "empty";
                     _usesFormValidity |= pseudo.Name is "valid" or "invalid" or "user-valid" or "user-invalid";
+                    _usesFormValue |= s_formValuePseudoClasses.Contains(pseudo.Name);
                     _usesFocusWithin |= pseudo.Name == "focus-within";
                     if (pseudo.Name == "hover")
                     {
-                        var prefix = HoverPrefix(complex, partIndex);
-                        _hoverPrefixes.Add(prefix);
-                        // Only a top-level hover on the rule's subject can be repainted locally.
-                        // A nested selector, combinator or pseudo-element can restyle another box.
-                        if (declarations is null || partIndex != complex.Parts.Count - 1 || complex.TargetPseudoElement is not null
-                            || declarations.Any(d => d.Name is not ("text-decoration" or "text-decoration-line")))
-                        {
-                            _layoutHoverPrefixes.Add(prefix);
-                        }
+                        _hoverPrefixes.Add(HoverPrefix(complex, partIndex));
                     }
                     Add(pseudo.Name, has is not null, sibling, _hasPseudoClasses, _siblingPseudoClasses);
                     switch (pseudo.Argument)
                     {
                         case SelectorList nested when pseudo.Name == "has":
                             _nestedHas |= has is not null;
-                            var dependency = new HasDependency(compound);
+                            var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
-                            Walk(nested, dependency, hasArgument: true, sibling, declarations: null);
+                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false);
+                            break;
+                        // An ancestor of the host can make :host-context() match.
+                        case SelectorList nested when pseudo.Name == "host-context":
+                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false);
                             break;
                         case SelectorList nested:
-                            Walk(nested, has, hasArgument: false, sibling, declarations: null);
+                            Walk(nested, has, hasArgument: false, sibling, subject);
                             break;
                         case NthArgument { OfSelector: { } of }:
-                            Walk(of, has, hasArgument: false, siblingContext: true, declarations: null);
+                            Walk(of, has, hasArgument: false, siblingContext: true, subject);
                             break;
                     }
 

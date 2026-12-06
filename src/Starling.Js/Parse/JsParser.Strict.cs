@@ -32,7 +32,7 @@ public ref partial struct JsParser
 
     /// <summary>The strict-mode FutureReservedWords (§12.7.2) that may not be
     /// used as a BindingIdentifier when the scope is strict.</summary>
-    private static bool IsStrictReservedWord(string name) => name is
+    private static bool IsStrictReservedWord(ReadOnlySpan<char> name) => name is
         "implements" or "interface" or "let" or "package" or "private"
         or "protected" or "public" or "static" or "yield";
 
@@ -129,7 +129,7 @@ public ref partial struct JsParser
                 CheckPatternBindingNames(ap.Target);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is ArrayPatternBindingElement be)
                     {
@@ -142,7 +142,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     CheckPatternBindingNames(prop.Target);
                 }
@@ -183,7 +183,7 @@ public ref partial struct JsParser
                 CheckAssignmentTarget(ap.Target, ap.Target.Start);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is ArrayPatternBindingElement be)
                     {
@@ -196,7 +196,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     CheckAssignmentTarget(prop.Target, prop.Target.Start);
                 }
@@ -225,7 +225,7 @@ public ref partial struct JsParser
         // a simple sloppy list (no Annex B legacy exception for arrows).
         var forbidDuplicates = strict || !simple || forceDuplicateCheck;
         HashSet<string>? seen = forbidDuplicates ? new HashSet<string>(StringComparer.Ordinal) : null;
-        foreach (var p in @params)
+        foreach (var p in NodeLists.Each(@params))
         {
             ValidateParameterElement(p, strict, forbidDuplicates, seen);
         }
@@ -259,14 +259,14 @@ public ref partial struct JsParser
                 ValidateParameterElement(re.Argument, strict, forbidDuplicates, seen);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     ValidateArrayPatternElement(el, strict, forbidDuplicates, seen);
                 }
 
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     ValidateParameterElement(prop.Target, strict, forbidDuplicates, seen);
                 }
@@ -298,7 +298,7 @@ public ref partial struct JsParser
     /// non-simple list forbids duplicate names even in sloppy mode.</summary>
     private static bool AreSimpleParams(IReadOnlyList<Expression> @params)
     {
-        foreach (var p in @params)
+        foreach (var p in NodeLists.Each(@params))
         {
             if (p is not Identifier)
             {
@@ -321,15 +321,19 @@ public ref partial struct JsParser
     /// around its whole parse (including the parameter list, whose early errors
     /// use the resulting strictness per §15.2.1 — the directive prologue's
     /// effect applies to the entire function definition).</summary>
-    /// <summary>§15.2.1 — true when the most recently parsed FunctionBody's
-    /// directive prologue literally contained a <c>"use strict"</c> directive
-    /// (ContainsUseStrict). Read by callers right after
-    /// <see cref="ParseFunctionBody"/> to enforce the simple-parameter-list
-    /// rule, independent of any inherited strictness.</summary>
-
-    private (BlockStatement Body, bool Strict) ParseFunctionBody(bool arrow = false)
+    /// <param name="arrow">The body is an arrow's.</param>
+    /// <param name="runsNow">The function is expected to be called during the load.</param>
+    private ParsedBody ParseFunctionBody(bool arrow, bool runsNow)
     {
         NestingGuard.Ensure(_current.Start);
+        if (TrySkipKnownBody(out var known))
+        {
+            _strict = known.Outcome.Strict;
+            _lastBodyContainsUseStrict = known.Outcome.ContainsUseStrict;
+            return new ParsedBody(known, known.Outcome.Strict, known.Outcome.ContainsUseStrict, Entry: null);
+        }
+
+        var entry = EnterBody(arrow, runsNow);
         var start = _current.Start;
         Expect(JsTokenKind.LBrace, "{ expected");
         var savedNoIn = _disallowInDepth;
@@ -349,6 +353,8 @@ public ref partial struct JsParser
         var savedNewTarget = _newTargetDepth;
         var savedLabels = _activeLabels;
         _activeLabels = [];
+        var (savedRunsNow, savedCallArguments) = (_runsNow, _callArgumentDepth);
+        (_runsNow, _callArgumentDepth) = (runsNow, 0);
         if (!arrow)
         {
             _newTargetDepth++;
@@ -369,10 +375,12 @@ public ref partial struct JsParser
             // §15.2.1 — the FunctionBody's own lexical/var early errors.
             CheckScopeEarlyErrors(body, ScopeKind.TopLevel);
             _lastBodyContainsUseStrict = _prologueHadUseStrict;
-            return (new BlockStatement(LowerUsingScope(body), start, end), _strict);
+            var block = new BlockStatement(LowerUsingScope(body), start, end);
+            return new ParsedBody(new ParsedFunctionBody(block), _strict, _prologueHadUseStrict, entry);
         }
         finally
         {
+            (_runsNow, _callArgumentDepth) = (savedRunsNow, savedCallArguments);
             _disallowInDepth = savedNoIn;
             _functionDepth--;
             _newTargetDepth = savedNewTarget;

@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests.Position;
 
 /// <summary>
@@ -14,7 +15,7 @@ namespace Starling.Layout.Tests.Position;
 [TestClass]
 public sealed class PositionLayoutTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static LayoutEngine NewEngine() => new(new StyleEngine(new CustomPropertyRegistry()));
 
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);
@@ -50,6 +51,23 @@ public sealed class PositionLayoutTests
         // where 'a' was in normal flow, which is parent-content (0, 50).
         b.Frame.X.Should().BeApproximately(0, 0.5);
         b.Frame.Y.Should().BeApproximately(50, 0.5);
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://www.w3.org/TR/css-position-3/#relpos-insets", "3.4")]
+    [DataRow("absolute")]
+    [DataRow("fixed")]
+    public void Position_relative_shifts_a_box_inside_an_out_of_flow_box(string position)
+    {
+        var root = Layout($"""
+            <body><div style="position:{position}; top:0; left:0; width:200px">
+              <div id="a" style="height:20px"></div>
+              <div id="b" style="height:20px; position:relative; left:5px; top:3px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var b = ById(root, "b")!;
+        (b.Frame.X, b.Frame.Y).Should().Be((5d, 23d));
     }
 
     [TestMethod]
@@ -359,6 +377,44 @@ public sealed class PositionLayoutTests
         var a = ById(root, "a")!;
         a.Frame.Height.Should().BeApproximately(200, 0.5, "300 - top(40) - bottom(60)");
         a.Frame.Y.Should().BeApproximately(40, 0.5);
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-margins", section: "4.1")]
+    public void Auto_margins_centre_a_sized_box_between_its_insets()
+    {
+        var root = Layout("""
+            <body><div id="a" style="position:fixed; inset:0; margin:auto; width:100px; height:50px"></div></body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "a")!).Should().Be(new Rect(350, 275, 100, 50));
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-margins", section: "4.1")]
+    public void One_auto_margin_takes_the_slack_and_negative_slack_keeps_the_start_margin_at_zero()
+    {
+        var root = Layout("""
+            <body>
+              <div id="one" style="position:fixed; left:0; right:0; top:0; margin-left:auto; margin-right:10px; width:100px; height:10px"></div>
+              <div id="wide" style="position:fixed; left:0; right:0; top:20px; margin:0 auto; width:900px; height:10px"></div>
+            </body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "one")!).X.Should().Be(690);
+        DocumentRectOf(ById(root, "wide")!).X.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#valdef-width-fit-content", section: "3.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3", "15.3.3")]
+    public void A_fit_content_box_between_insets_shrinks_to_its_contents_and_centres()
+    {
+        var root = Layout("""
+            <body><div id="a" style="position:fixed; inset:0; margin:auto; width:fit-content; height:fit-content"><div style="width:120px; height:40px"></div></div></body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "a")!).Should().Be(new Rect(340, 280, 120, 40));
     }
 
     [TestMethod]

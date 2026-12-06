@@ -92,7 +92,7 @@ public sealed class Test262Runner
             catch { return null; }
         }
 
-        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
+        public Task<string?> FetchSourceAsync(string resolvedUrl, Starling.Js.Modules.ModuleType type, CancellationToken cancellationToken)
         {
             try { return Task.FromResult<string?>(File.Exists(resolvedUrl) ? File.ReadAllText(resolvedUrl) : null); }
             catch { return Task.FromResult<string?>(null); }
@@ -199,8 +199,8 @@ public sealed class Test262Runner
                 // top-level await) and module-only early errors classified
                 // correctly.
                 var prog = meta.IsModule
-                    ? new JsParser(source).ParseModule()
-                    : new JsParser(WithStrict(source, mode)).ParseProgram();
+                    ? new JsParser(source) { PreParseFunctions = true }.ParseModule()
+                    : new JsParser(WithStrict(source, mode)) { PreParseFunctions = true }.ParseProgram();
                 if (meta.IsModule)
                 {
                     _ = JsCompiler.CompileModule(prog, "<test262>");
@@ -353,7 +353,7 @@ public sealed class Test262Runner
 
     private static void RunSource(JsVm vm, string source, string name)
     {
-        var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), name);
+        var chunk = JsCompiler.Compile(new JsParser(source) { PreParseFunctions = true }.ParseProgram(), name);
         vm.Run(chunk);
     }
 

@@ -298,6 +298,94 @@ public sealed class PageSessionFrameTests
     }
 
     [SpecFact]
+    [Spec("pointerevents3", "https://w3c.github.io/pointerevents/#boundary-events-caused-by-layout-changes", "4.1.3.3")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public async Task A_box_animating_under_a_still_pointer_gains_and_loses_hover()
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-anim.html", """
+            <style>body{margin:0}div{width:20px;height:20px;background:red;animation:slide 100ms linear forwards}
+            div:hover{background:blue}@keyframes slide{from{transform:translateX(0)}to{transform:translateX(60px)}}</style>
+            <div id=box></div>
+            <script>for (const type of ['pointerover','pointerout','mouseover','mouseout','mouseenter','mouseleave']) {
+              document.addEventListener(type, e => { document.title += e.type + ':' + e.target.id + ';'; }, true);
+            }</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        (await session.MoveAsync(30, 10)).Title.Should().Be("pointerover:;mouseover:;mouseenter:;mouseenter:;");
+
+        var under = await session.AdvanceAsync(25);
+        under.Title.Should().Be("pointerover:;mouseover:;mouseenter:;mouseenter:;"
+            + "pointerout:;mouseout:;pointerover:box;mouseover:box;mouseenter:box;");
+        using (var hovered = await session.RenderAsync())
+        {
+            hovered.GetPixel(30, 10).Should().Be(Blue);
+        }
+
+        var past = await session.AdvanceAsync(75);
+        past.Title.Should().EndWith("pointerout:box;mouseout:box;mouseleave:box;pointerover:;mouseover:;");
+        using var left = await session.RenderAsync();
+        left.GetPixel(55, 10).Should().Be(Red);
+    }
+
+    [SpecFact]
+    [Spec("pointerevents3", "https://w3c.github.io/pointerevents/#boundary-events-caused-by-layout-changes", "4.1.3.3")]
+    public async Task Removing_the_hovered_element_hands_hover_to_the_element_beneath()
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-remove.html", """
+            <style>body{margin:0}div{position:absolute;top:0;left:0;width:40px;height:40px}#over{background:red}
+            #under{background:green}#under:hover{background:blue}</style>
+            <div id=under></div><div id=over></div>
+            <script>for (const type of ['mouseover','mouseout','mouseenter','mouseleave']) {
+              document.addEventListener(type, e => {
+                document.title += e.type + ':' + e.target.id + ':' + (e.relatedTarget?.id ?? 'null') + ';';
+              }, true);
+            }
+            document.addEventListener('keydown', () => { document.title = ''; over.remove(); });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        (await session.MoveAsync(10, 10)).Title.Should().Contain("mouseover:over:");
+        (await session.PressKeyAsync("x")).Title.Should().BeEmpty();
+
+        var state = await session.AdvanceAsync(20);
+
+        state.Title.Should().Be("mouseover:under:null;mouseenter:under:null;");
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(10, 10).Should().Be(Blue);
+    }
+
+    [SpecFact]
+    [Spec("pointerevents3", "https://w3c.github.io/pointerevents/#boundary-events-caused-by-layout-changes", "4.1.3.3")]
+    public async Task A_layout_change_that_leaves_the_same_element_under_the_pointer_fires_no_events()
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-still.html", """
+            <style>body{margin:0}#box{width:40px;height:40px}</style>
+            <div id=box></div>
+            <script>for (const type of ['pointerover','pointerout','mouseover','mouseout','mouseenter','mouseleave']) {
+              document.addEventListener(type, e => { document.title += e.type + ':' + e.target.id + ';'; }, true);
+            }
+            document.addEventListener('keydown', () => { box.style.width = '60px'; document.body.append(document.createElement('p')); });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        var moved = await session.MoveAsync(10, 10);
+        await session.PressKeyAsync("x");
+
+        var state = await session.AdvanceAsync(20);
+
+        moved.Title.Should().Contain("mouseover:box;");
+        state.Title.Should().Be(moved.Title);
+        (await session.QueryAsync("p")).Should().ContainSingle();
+    }
+
+    [SpecFact]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
     public async Task Only_entering_or_leaving_a_hover_rule_marks_the_frame_dirty()
     {

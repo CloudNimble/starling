@@ -33,8 +33,10 @@ public sealed partial class JsCompiler
 
         private readonly record struct JumpTarget(TargetKind Kind, List<string> Labels);
 
-        private readonly IReadOnlyDictionary<string, string>? _outerPrivateNames;
         private readonly List<HashSet<string>> _privateScopes = [];
+
+        /// <summary>Private names used that no class inside the scanned code declares.</summary>
+        private HashSet<string>? _freePrivateNames;
 
         /// <summary>The statements around the current one that a <c>break</c>
         /// or <c>continue</c> can target, within the current function.</summary>
@@ -50,18 +52,61 @@ public sealed partial class JsCompiler
 
         private bool _rejected;
 
-        private EarlyErrorScan(IReadOnlyDictionary<string, string>? outerPrivateNames)
-            => _outerPrivateNames = outerPrivateNames;
-
         /// <summary>True when compiling the function cannot report an early
         /// error. <paramref name="privateNames"/> are the private names in
         /// scope around the function.</summary>
         public static bool Accepts(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body,
             IReadOnlyDictionary<string, string>? privateNames)
+            => Scan(parameters, body, out var freePrivateNames) && DeclaresAll(privateNames, freePrivateNames);
+
+        /// <summary>True when compiling the function cannot report an early
+        /// error, provided the code around it declares each of
+        /// <paramref name="freePrivateNames"/>.</summary>
+        public static bool Scan(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body,
+            out string[] freePrivateNames)
         {
-            var scan = new EarlyErrorScan(privateNames);
+            var scan = new EarlyErrorScan();
             scan.Function(parameters, body);
+            freePrivateNames = scan._freePrivateNames is { } names ? [.. names] : [];
             return !scan._rejected;
+        }
+
+        public static bool DeclaresAll(IReadOnlyDictionary<string, string>? privateNames, string[] names)
+        {
+            foreach (var name in NodeLists.Each(names))
+            {
+                if (privateNames is null || !privateNames.ContainsKey(name))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>A nested function that an earlier scan accepted.</summary>
+        private void PreParsedFunction(PreParsedFunctionBody body)
+        {
+            foreach (var name in NodeLists.Each(body.Outcome.FreePrivateNames))
+            {
+                PrivateName(name);
+            }
+        }
+
+        private void Function(IReadOnlyList<Expression> parameters, FunctionBody body)
+        {
+            switch (body)
+            {
+                case ParsedFunctionBody parsed:
+                    Function(parameters, parsed.Block.Body);
+                    return;
+                case PreParsedFunctionBody preParsed:
+                    PreParsedFunction(preParsed);
+                    return;
+                default:
+                    _rejected = true;
+                    return;
+            }
         }
 
         private void Function(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
@@ -70,7 +115,7 @@ public sealed partial class JsCompiler
             var outerDepth = _depth;
             _targets = [];
             _depth = 0;
-            foreach (var parameter in parameters)
+            foreach (var parameter in NodeLists.Each(parameters))
             {
                 Expr(parameter);
             }
@@ -82,7 +127,7 @@ public sealed partial class JsCompiler
 
         private void Statements(IReadOnlyList<Statement> statements)
         {
-            foreach (var statement in statements)
+            foreach (var statement in NodeLists.Each(statements))
             {
                 Stmt(statement);
             }
@@ -168,7 +213,7 @@ public sealed partial class JsCompiler
                 case SwitchStatement switchStatement:
                     Expr(switchStatement.Discriminant);
                     _targets.Add(new JumpTarget(TargetKind.Switch, own));
-                    foreach (var clause in switchStatement.Cases)
+                    foreach (var clause in NodeLists.Each(switchStatement.Cases))
                     {
                         Expr(clause.Test);
                         Statements(clause.Consequent);
@@ -227,7 +272,7 @@ public sealed partial class JsCompiler
                     Stmt(with.Body);
                     return;
                 case VariableDeclaration declaration:
-                    foreach (var declarator in declaration.Declarations)
+                    foreach (var declarator in NodeLists.Each(declaration.Declarations))
                     {
                         Expr(declarator.Id);
                         Expr(declarator.Init);
@@ -235,7 +280,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case FunctionDeclaration function:
-                    Function(function.Params, function.Body.Body);
+                    Function(function.Params, function.Body);
                     return;
                 case ClassDeclaration classDeclaration:
                     Class(classDeclaration.BaseClass, classDeclaration.Decorators, classDeclaration.Body);
@@ -330,14 +375,14 @@ public sealed partial class JsCompiler
                     AssignmentTarget(rest.Argument);
                     return;
                 case ArrayExpression array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         AssignmentTarget(element);
                     }
 
                     return;
                 case ObjectExpression obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Kind != MethodKind.Method || property.IsMethod)
                         {
@@ -355,7 +400,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ArrayPattern array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         switch (element)
                         {
@@ -376,7 +421,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ObjectPattern obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -405,15 +450,12 @@ public sealed partial class JsCompiler
                 }
             }
 
-            if (_outerPrivateNames is null || !_outerPrivateNames.ContainsKey(name))
-            {
-                _rejected = true;
-            }
+            (_freePrivateNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
         }
 
         private void Expressions(IReadOnlyList<Expression?> expressions)
         {
-            foreach (var expression in expressions)
+            foreach (var expression in NodeLists.Each(expressions))
             {
                 Expr(expression);
             }
@@ -451,7 +493,7 @@ public sealed partial class JsCompiler
                     Expressions(array.Elements);
                     return;
                 case ObjectExpression obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -566,7 +608,7 @@ public sealed partial class JsCompiler
                     Expr(import.Options);
                     return;
                 case FunctionExpression function:
-                    Function(function.Params, function.Body.Body);
+                    Function(function.Params, function.Body);
                     return;
                 case ArrowFunctionExpression arrow:
                     ArrowFunction(arrow);
@@ -579,7 +621,7 @@ public sealed partial class JsCompiler
                     Expr(defaulted.Default);
                     return;
                 case ArrayPattern array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         switch (element)
                         {
@@ -600,7 +642,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ObjectPattern obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -626,6 +668,9 @@ public sealed partial class JsCompiler
                 case BlockStatement block:
                     Function(arrow.Params, block.Body);
                     return;
+                case PreParsedFunctionBody preParsed:
+                    PreParsedFunction(preParsed);
+                    return;
                 case Expression concise:
                     Expressions(arrow.Params);
                     Expr(concise);
@@ -645,12 +690,12 @@ public sealed partial class JsCompiler
 
             var names = new HashSet<string>(StringComparer.Ordinal);
             AddPrivateName(body.Constructor?.Key);
-            foreach (var method in body.Methods)
+            foreach (var method in NodeLists.Each(body.Methods))
             {
                 AddPrivateName(method.Key);
             }
 
-            foreach (var field in body.Fields)
+            foreach (var field in NodeLists.Each(body.Fields))
             {
                 AddPrivateName(field.Key);
             }
@@ -658,10 +703,10 @@ public sealed partial class JsCompiler
             _privateScopes.Add(names);
             if (body.Constructor is { } constructor)
             {
-                Function(constructor.Params, constructor.Body.Body);
+                Function(constructor.Params, constructor.Body);
             }
 
-            foreach (var method in body.Methods)
+            foreach (var method in NodeLists.Each(body.Methods))
             {
                 Expressions(method.Decorators);
                 if (method.Computed)
@@ -669,10 +714,10 @@ public sealed partial class JsCompiler
                     Expr(method.Key);
                 }
 
-                Function(method.Params, method.Body.Body);
+                Function(method.Params, method.Body);
             }
 
-            foreach (var field in body.Fields)
+            foreach (var field in NodeLists.Each(body.Fields))
             {
                 Expressions(field.Decorators);
                 if (field.Computed)
@@ -692,7 +737,7 @@ public sealed partial class JsCompiler
                 }
             }
 
-            foreach (var block in body.StaticBlocks)
+            foreach (var block in NodeLists.Each(body.StaticBlocks))
             {
                 Function([], block.Body);
             }

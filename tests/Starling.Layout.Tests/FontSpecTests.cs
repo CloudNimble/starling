@@ -6,6 +6,7 @@ using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 [TestClass]
@@ -80,7 +81,7 @@ public sealed class FontSpecTests
 
     private static FontSpec SpecFromCss(string css)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css, StyleOrigin.Author));
         var doc = new Document();
         var html = doc.CreateElement("html");

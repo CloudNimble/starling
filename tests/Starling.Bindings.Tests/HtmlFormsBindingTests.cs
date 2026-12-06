@@ -141,6 +141,143 @@ public sealed class HtmlFormsBindingTests
             """).Should().Be("3,1,true,true,true,1,b,b");
     }
 
+    // Each item is an option label, "*" for selected and "!" for disabled, or a group "[label! items...]".
+    private const string BuildSelect = """
+        function itemsOf(spec) { return spec.split(' ').filter(function (s) { return s.length; }); }
+        function sig(s) {
+          var out = [];
+          for (var i = 0; i < s.options.length; i++) { if (s.options[i].selected) { out.push(i); } }
+          return out.join('+') || '-';
+        }
+        function html(items) {
+          var out = '', open = false;
+          items.forEach(function (it) {
+            if (it[0] === '[') { out += '<optgroup label=g' + (it.indexOf('!') > 0 ? ' disabled' : '') + '>'; open = true; return; }
+            if (it === ']') { out += '</optgroup>'; open = false; return; }
+            out += '<option' + (it.indexOf('*') > 0 ? ' selected' : '') + (it.indexOf('!') > 0 ? ' disabled' : '') + '>' + it[0] + '</option>';
+          });
+          return out;
+        }
+        function option(it) {
+          var o = document.createElement('option');
+          o.textContent = it[0];
+          if (it.indexOf('*') > 0) { o.setAttribute('selected', ''); }
+          if (it.indexOf('!') > 0) { o.setAttribute('disabled', ''); }
+          return o;
+        }
+        function byDom(attrs, items, add) {
+          var s = document.createElement('select');
+          attrs.forEach(function (a) { s.setAttribute(a[0], a[1]); });
+          document.body.appendChild(s);
+          var parent = s, group = null;
+          items.forEach(function (it) {
+            if (it[0] === '[') {
+              group = document.createElement('optgroup');
+              group.label = 'g';
+              if (it.indexOf('!') > 0) { group.disabled = true; }
+              if (!add) { s.appendChild(group); parent = group; }
+              return;
+            }
+            if (it === ']') { if (add) { s.add(group); } parent = s; group = null; return; }
+            if (add && !group) { s.add(option(it)); } else { (group || parent).appendChild(option(it)); }
+          });
+          return s;
+        }
+        function byParser(attrs, items) {
+          var a = attrs.map(function (x) { return x[0] + '="' + x[1] + '"'; }).join(' ');
+          var d = new DOMParser().parseFromString('<!doctype html><select ' + a + '>' + html(items) + '</select>', 'text/html');
+          return d.querySelector('select');
+        }
+        function byInnerHtmlFresh(attrs, items) {
+          var s = document.createElement('select');
+          attrs.forEach(function (a) { s.setAttribute(a[0], a[1]); });
+          s.innerHTML = html(items);
+          return s;
+        }
+        function all(attrs, spec) {
+          var items = itemsOf(spec);
+          return [sig(byParser(attrs, items)), sig(byInnerHtmlFresh(attrs, items)), sig(byDom(attrs, items, false)),
+                  sig(byDom(attrs, items, true))].join(' ');
+        }
+        """;
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm", "4.10.7")]
+    [SpecFact]
+    [DataRow("", "a b c", "0")]
+    [DataRow("", "a b* c* d", "2")]
+    [DataRow("", "a! b! c", "2")]
+    [DataRow("", "a! b!", "-")]
+    [DataRow("size=3", "a b c", "-")]
+    [DataRow("size=3", "a* b c*", "2")]
+    [DataRow("multiple=", "a* b c*", "0+2")]
+    [DataRow("", "[! a b ] c", "2")]
+    [DataRow("", "a [ b* c ] d*", "3")]
+    [DataRow("", "[ a b ] [ c* ] d", "2")]
+    public void Every_way_of_building_a_select_selects_the_same_options(string attributes, string items, string expected)
+    {
+        var attrs = attributes.Length == 0 ? "[]" : "[['" + attributes.Split('=')[0] + "', '" + attributes.Split('=')[1] + "']]";
+        Run(BuildSelect + $"result = all({attrs}, '{items}');").Should().Be(string.Join(' ', Enumerable.Repeat(expected, 4)));
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm", "4.10.7")]
+    [SpecFact]
+    public void Inserting_and_removing_options_runs_the_reset_after_each_change()
+    {
+        Run(BuildSelect + """
+            var out = [];
+            var s = byDom([], ['a']);
+            var b = option('b*');
+            s.insertBefore(b, s.firstChild);
+            out.push(sig(s));
+            s = byDom([], ['a', 'b*']);
+            s.insertBefore(option('c*'), s.firstChild);
+            out.push(sig(s));
+            s = byDom([], ['a*', 'b']);
+            s.appendChild(option('c*'));
+            out.push(sig(s));
+            s = byDom([], ['a', 'b*', 'c']);
+            s.removeChild(s.options[1]);
+            out.push(sig(s));
+            s = byDom([], ['a!', 'b*', 'c']);
+            s.removeChild(s.options[1]);
+            out.push(sig(s));
+            s = byDom([], ['a', '[', 'b*', ']', 'c']);
+            s.removeChild(s.querySelector('optgroup'));
+            out.push(sig(s));
+            s = byDom([], ['a*', 'b', 'c']);
+            s.appendChild(s.options[0]);
+            out.push(sig(s));
+            s = byDom([['multiple', '']], ['a*', 'b', 'c*']);
+            s.removeAttribute('multiple');
+            out.push(sig(s));
+            s = document.createElement('select');
+            s.options.length = 5;
+            out.push(sig(s));
+            s.selectedIndex = 3;
+            s.options.length = 2;
+            out.push(sig(s));
+            s = byDom([], ['a!']);
+            s.options[0].disabled = false;
+            out.push(sig(s));
+            s.appendChild(document.createTextNode(' '));
+            out.push(sig(s));
+            s.appendChild(option('b'));
+            out.push(sig(s));
+            s = byDom([], ['a', 'b']);
+            s.options[1].selected = true;
+            s.appendChild(s.options[1].cloneNode(true));
+            out.push(sig(s));
+            s = byDom([], ['a', 'b']);
+            s.innerHTML = '<option>c<option selected>d<option>e';
+            out.push(sig(s));
+            s.innerHTML = '';
+            s.appendChild(option('f!'));
+            s.appendChild(option('g'));
+            out.push(sig(s));
+            result = out.join(' ');
+            """).Should().Be("1 2 2 0 1 0 2 2 0 0 - - 0 2 1 1");
+    }
+
     [Spec("html", "https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#htmlformcontrolscollection", "2.7.2.2")]
     [SpecFact]
     public void Form_elements_returns_RadioNodeList_for_shared_names()

@@ -87,7 +87,7 @@ public class ParsedSourceCacheTests
     {
         public string? Resolve(string specifier, string? referrer) => modules.ContainsKey(specifier) ? specifier : null;
 
-        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+        public Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken) =>
             Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var source) ? source : null);
     }
 
@@ -261,6 +261,57 @@ public class ParsedSourceCacheTests
         });
 
         results.Should().Equal("40", "41", "40", "41", "40", "41", "40", "41");
+    }
+
+    private const string CalledLater = """
+        function later(n) { var parts = []; for (var i = 0; i < n; i++) { parts.push(i * 2); } return parts.join('-'); }
+        function never() { return 'never'; }
+        later(4);
+        """;
+
+    [TestMethod]
+    public void A_body_parsed_at_a_first_call_is_kept_once_for_later_loads()
+    {
+        var cache = new ParsedSourceCache(1 << 24);
+        cache.ParseScript(Padding + CalledLater);
+        var parsedOnly = cache.HeldBytes;
+
+        Load(cache, new JsRuntime(), CalledLater, "a.js").Should().Be("0-2-4-6");
+        var afterFirstCall = cache.HeldBytes;
+        Load(cache, new JsRuntime(), CalledLater, "a.js").Should().Be("0-2-4-6");
+
+        afterFirstCall.Should().BeGreaterThan(parsedOnly);
+        cache.HeldBytes.Should().Be(afterFirstCall);
+    }
+
+    [TestMethod]
+    public void A_body_that_does_not_fit_the_budget_is_not_kept()
+    {
+        var cache = new ParsedSourceCache(long.MaxValue);
+        var tree = cache.ParseScript(Padding + CalledLater);
+        var parsedOnly = cache.HeldBytes;
+        cache.BudgetBytes = parsedOnly;
+
+        Load(cache, new JsRuntime(), CalledLater, "a.js").Should().Be("0-2-4-6");
+        Load(cache, new JsRuntime(), CalledLater, "a.js").Should().Be("0-2-4-6");
+
+        cache.HeldBytes.Should().Be(parsedOnly);
+        cache.ParseScript(Padding + CalledLater).Should().BeSameAs(tree);
+    }
+
+    [TestMethod]
+    public void Threads_that_make_one_first_call_together_each_get_the_right_result()
+    {
+        var cache = new ParsedSourceCache(1 << 24);
+        cache.ParseScript(Padding + CalledLater);
+        var results = new string[8];
+
+        Parallel.For(0, results.Length, i => results[i] = Load(cache, new JsRuntime(), CalledLater, "a.js"));
+        var afterRace = cache.HeldBytes;
+        Load(cache, new JsRuntime(), CalledLater, "a.js").Should().Be("0-2-4-6");
+
+        results.Should().OnlyContain(r => r == "0-2-4-6");
+        cache.HeldBytes.Should().Be(afterRace).And.BeLessThanOrEqualTo(cache.BudgetBytes);
     }
 
     [TestMethod]

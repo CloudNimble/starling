@@ -109,11 +109,11 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
-    public async Task A_javascript_link_runs_in_the_page_and_keeps_its_url()
+    public async Task A_javascript_link_runs_in_the_page_and_its_string_result_replaces_the_document_at_its_url()
     {
         var url = Page("js.html", """
             <!doctype html><title>First</title>
-            <a href="javascript:document.body.appendChild(document.createElement('p')).textContent='Ran%20it'">Run</a>
+            <a href="javascript:document.title = 'Ran'; '<p>' + document.title + '%20it</p>'">Run</a>
             <script>document.title = 'First';</script>
             """);
         using var driver = NewDriver();
@@ -123,6 +123,29 @@ public sealed class PageDriverTests
 
         after.Url.Should().Be(url);
         after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Ran it");
+        after.Rows.Should().NotContain(r => r.Role == AccessibilityRole.Link);
+    }
+
+    [TestMethod]
+    public async Task Script_location_changes_a_form_post_redirect_and_a_meta_refresh_load_their_documents()
+    {
+        using var server = EchoHttpServer.Start(
+            new Dictionary<string, string>
+            {
+                ["/start"] = "<!doctype html><title>Start</title><button onclick=\"location.href = '/scripted'\">Go</button>",
+                ["/scripted"] = "<!doctype html><title>Scripted</title><form method=post action=/submit><input name=q value=v aria-label=Query><button>Send</button></form>",
+                ["/refresh"] = "<!doctype html><title>Refresh</title><meta http-equiv=refresh content=\"0; url=/landed\">",
+            },
+            new Dictionary<string, string> { ["/submit"] = "/refresh" });
+        using var driver = NewDriver();
+        var start = Loaded(await driver.OpenAsync(server.Url("/start"), CancellationToken.None));
+
+        var scripted = Loaded(await driver.ActivateAsync(RowOf(start, AccessibilityRole.Button, "Go"), CancellationToken.None));
+        var landed = Loaded(await driver.ActivateAsync(RowOf(scripted, AccessibilityRole.Button, "Send"), CancellationToken.None));
+
+        scripted.Url.Should().Be(server.Url("/scripted"));
+        landed.Url.Should().Be(server.Url("/landed"));
+        landed.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "GET /landed");
     }
 
     [TestMethod]
@@ -426,6 +449,44 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task A_click_on_a_select_opens_its_picker_and_a_click_on_an_option_chooses_it()
+    {
+        // The select spans y 0 to 24; the picker's 20px rows start at y 25: a, b, c. A text field lies under b and a
+        // link under c.
+        var url = Page("a.html", """
+            <!doctype html>
+            <style>html, body { margin: 0 } select { position: absolute; top: 0; left: 0; width: 120px; font: 16px/20px sans-serif }
+            h1 { position: absolute; top: 200px }</style>
+            <select><option>a<option>b<option>c</select><h1>none</h1>
+            <input aria-label=Under style="position: absolute; top: 46px; left: 0; width: 150px; height: 20px; padding: 0; border: 0">
+            <a href=b.html style="position: absolute; top: 66px; left: 0; display: block; width: 150px; height: 20px">Under link</a>
+            <script>
+            var s = document.querySelector('select');
+            s.addEventListener('change', function () { document.querySelector('h1').textContent = 'chose ' + s.value; });
+            </script>
+            """);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        Page("b.html", "<!doctype html><title>Second</title>");
+        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(60, 56), CancellationToken.None);
+
+        var at = ((int)(36 * picture!.Scale) * picture.Width + (int)(100 * picture.Scale)) * 4;
+        picture.Rgba.AsSpan(at, 3).ToArray().Should().Equal([30, 144, 255], "the picker shows with the selected option highlighted");
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
+            .Should().Contain(static r => r.Name == "chose b", "the field under the row gets no click");
+
+        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
+        var second = await driver.ClickAsync(new ViewportPoint(60, 76), CancellationToken.None);
+        var overLink = Loaded(second.Should().BeOfType<ClickResult.Done>().Subject.Result);
+
+        overLink.Title.Should().NotBe("Second", "the link under the row is not followed");
+        overLink.Rows.Should().Contain(static r => r.Name == "chose c");
+    }
+
+    [TestMethod]
     public async Task A_click_sends_mousedown_and_click_at_the_point()
     {
         var url = Page("a.html", PointerPage);
@@ -494,6 +555,109 @@ public sealed class PageDriverTests
 
         Loaded(entered!).Rows.Should().Contain(static r => r.Name == "over");
         stayed.Should().BeNull();
+    }
+
+    private const string TrustPage = """
+        <!doctype html><title>Trust</title>
+        <style>
+          body { margin: 0 }
+          #b, #q, #h { position: absolute; left: 0; width: 200px; height: 40px; display: block; margin: 0; padding: 0; border: 0 }
+          #b { top: 0 } #q { top: 100px } #h { top: 200px }
+        </style>
+        <button id="b">Press</button>
+        <input id="q" aria-label="Query">
+        <div id="h">Hover me</div>
+        <p id="log"></p>
+        <script>
+          var seen = [];
+          ['pointerover', 'mouseover', 'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup',
+           'click', 'focus', 'beforeinput', 'input', 'change'].forEach(function (type) {
+            document.addEventListener(type, function (e) {
+              if (e.target.id) { seen.push(type + '@' + e.target.id + (e.isTrusted ? '' : ':untrusted')); }
+              document.getElementById('log').textContent = seen.join(' ');
+            }, true);
+          });
+        </script>
+        """;
+
+    [TestMethod]
+    public async Task A_click_moves_the_pointer_then_fires_trusted_pointer_and_mouse_events_and_focuses_the_target()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var result = await driver.ClickAsync(new ViewportPoint(20, 10), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows.Should().Contain(static r =>
+            r.Name == "pointerover@b mouseover@b pointermove@b mousemove@b pointerdown@b mousedown@b focus@b pointerup@b mouseup@b click@b");
+    }
+
+    [TestMethod]
+    public async Task Activating_a_row_fires_a_trusted_click()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(outline, AccessibilityRole.Button, "Press"), CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "click@b");
+    }
+
+    [TestMethod]
+    public async Task Set_text_fires_trusted_focus_input_and_change()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.SetTextAsync(RowOf(outline, AccessibilityRole.TextField, "Query"), "hi", CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "focus@q beforeinput@q input@q change@q");
+    }
+
+    [TestMethod]
+    public async Task Hover_fires_trusted_pointer_and_mouse_boundary_and_move_events()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var entered = await driver.HoverAsync(new ViewportPoint(20, 210), CancellationToken.None);
+
+        Loaded(entered!).Rows.Should().Contain(static r =>
+            r.Name == "pointerover@h mouseover@h pointermove@h mousemove@h");
+    }
+
+    [TestMethod]
+    public async Task Removing_the_hovered_element_hovers_what_lies_beneath_the_still_pointer()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Beneath</title>
+            <style>
+              body { margin: 0 }
+              #b, #h, #g { position: absolute; left: 0; width: 200px; height: 40px; margin: 0; padding: 0; border: 0 }
+              #b { top: 0 } #h, #g { top: 200px }
+            </style>
+            <button id="b" onclick="document.getElementById('h').remove()">Remove</button>
+            <div id="g">Beneath</div><div id="h">Hover me</div>
+            <p id="log"></p>
+            <script>
+              ['mouseover', 'mouseout'].forEach(function (type) {
+                document.addEventListener(type, function (e) {
+                  if (e.target.id) { document.getElementById('log').textContent += ' ' + type + '@' + e.target.id; }
+                }, true);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        await driver.HoverAsync(new ViewportPoint(20, 210), CancellationToken.None);
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(outline, AccessibilityRole.Button, "Remove"), CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "mouseover@h mouseover@g");
     }
 
     private const string WidthPage = """
@@ -578,6 +742,67 @@ public sealed class PageDriverTests
         Loaded(rescaled!).Rows.Should().Contain(static r => r.Name == "ratio 2 true");
         (picture!.Width, picture.Height).Should().Be((1280, 704));
         picture.Rgba.Should().HaveCount(1280 * 704 * 4);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>;</script>")]
+    public async Task A_lazy_image_scrolled_into_the_picture_loads_and_shows(string script)
+    {
+        Page("red.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='#f00'/></svg>");
+        var url = Page("lazy.html", """
+            <!doctype html><body style="margin:0">
+              <div style="height:3000px"></div>
+              <img loading=lazy src="red.svg" style="display:block;width:200px;height:200px">
+            </body>
+            """ + script);
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var picture = await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
+        // The image loads off the page thread. Each picture runs a frame that takes up a finished load.
+        for (var i = 0; i < 100 && !ShowsRed(picture!); i++)
+        {
+            await Task.Delay(20);
+            picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        }
+
+        ShowsRed(picture!).Should().BeTrue();
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>;</script>")]
+    public async Task A_lazy_image_a_resize_brings_near_loads_and_shows(string script)
+    {
+        Page("red.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='#f00'/></svg>");
+        var url = Page("lazy-resize.html", """
+            <!doctype html><body style="margin:0">
+              <div style="height:2200px"></div>
+              <img loading=lazy src="red.svg" style="display:block;width:200px;height:200px">
+            </body>
+            """ + script);
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(1280, 2500)), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        for (var i = 0; i < 100 && !ShowsRed(picture!, 2300); i++)
+        {
+            await Task.Delay(20);
+            picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        }
+
+        ShowsRed(picture!, 2300).Should().BeTrue();
+    }
+
+    // The image fills the bottom 200 rows of the picture.
+    private static bool ShowsRed(PagePicture picture) => ShowsRed(picture, picture.Height - 100);
+
+    private static bool ShowsRed(PagePicture picture, int row)
+    {
+        var offset = ((row * picture.Width) + 100) * 4;
+        return picture.Rgba[offset] == 255 && picture.Rgba[offset + 1] == 0 && picture.Rgba[offset + 2] == 0;
     }
 
     private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);

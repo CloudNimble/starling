@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Paint.Tests;
 
@@ -17,7 +18,7 @@ public sealed class InlineShapeOptimizationTests
     public void Ascii_paragraph_shapes_each_word_token_once()
     {
         var measurer = new OneToOneTextMeasurer();
-        var engine = new LayoutEngine(new StyleEngine(), measurer);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer);
 
         var doc = HtmlParser.Parse(
             "<body><p>the quick brown fox jumps over the lazy dog</p></body>");
@@ -30,7 +31,7 @@ public sealed class InlineShapeOptimizationTests
     public void Two_paragraphs_shape_one_run_each()
     {
         var measurer = new OneToOneTextMeasurer();
-        var engine = new LayoutEngine(new StyleEngine(), measurer);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer);
 
         var doc = HtmlParser.Parse(
             "<body><p>alpha beta gamma</p><p>delta epsilon zeta</p></body>");
@@ -49,7 +50,7 @@ public sealed class InlineShapeOptimizationTests
     public void Repeat_layout_reuses_cached_shape_for_same_run()
     {
         var measurer = new OneToOneTextMeasurer();
-        var engine = new LayoutEngine(new StyleEngine(), measurer);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer);
 
         var html = "<body><p>the quick brown fox jumps over the lazy dog</p></body>";
         engine.LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));

@@ -43,20 +43,6 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    // The bottom layer's clip: the clip list repeated to the number of
-    // background-image entries, counting `none` entries too.
-    private static BackgroundClip BottomLayerClip(ComputedStyle style)
-    {
-        var clips = CssBackground.ParseClips(style.Get(PropertyId.BackgroundClip));
-        if (clips.Length == 0)
-        {
-            return BackgroundClip.BorderBox;
-        }
-
-        var images = CssBackground.ParseImages(style.Get(PropertyId.BackgroundImage)).Length;
-        return clips[(Math.Max(images, 1) - 1) % clips.Length];
-    }
-
     private static BackgroundClip ToBox(BackgroundOrigin origin) => origin switch
     {
         BackgroundOrigin.BorderBox => BackgroundClip.BorderBox,
@@ -82,7 +68,7 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private TextClip? TextClipFor(Box box, ComputedStyle style, double contentX, double contentY, Func<Box, ComputedStyle?>? styleOverride)
     {
-        var any = BottomLayerClip(style) == BackgroundClip.Text;
+        var any = style.BottomBackgroundClip == BackgroundClip.Text;
         foreach (var layer in style.BackgroundLayers)
         {
             any |= layer.Clip == BackgroundClip.Text;
@@ -116,7 +102,7 @@ public sealed partial class DisplayListBuilder
     {
         var group = new TextClipGroup(list, boxes, fragment, text);
         var color = style.GetColor(PropertyId.BackgroundColor);
-        var bottomClip = BottomLayerClip(style);
+        var bottomClip = style.BottomBackgroundClip;
         if (color.A > 0 && (bottomClip != BackgroundClip.Text || group.Open()))
         {
             var (colorRect, colorRadii) = boxes.Area(bottomClip == BackgroundClip.Text ? BackgroundClip.BorderBox : bottomClip);

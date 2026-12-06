@@ -70,11 +70,52 @@ public sealed class LayoutSession
     private ScriptBuild? _scriptBuild;
 
     // The cascade cache of the last full build's final pass.
-    private CascadeCache? _builtStyles;
 
     // Elements whose subtrees the next script layout restyles because the
     // session switched to an engine with other sheets.
     private readonly List<Element> _ruleChangeRoots = [];
+
+    // The retained styles the tree was last built or restyled from by
+    // LayoutFrame, and the document's style change drain count after it.
+    private CascadeCache? _frameStyles;
+    private int _frameDrains;
+
+    // The image resolver version the tree's replaced boxes were sized with.
+    private int _frameImages;
+
+    // The image resolver version when the retained tree was last built in full. A splice builds only some boxes, so
+    // only a full build brings every replaced box up to date.
+    private int _treeImages;
+
+    // The elements whose boxes hold styles composed at the last frame's time,
+    // which Layout and LayoutFrame both build again once they stop.
+    private HashSet<Element> _frameAnimated = new(ReferenceEqualityComparer.Instance);
+
+    // The boxes the last restyled frame changed in paint alone, or null when
+    // it changed other boxes.
+    private List<PaintDamage>? _framePaintOnly;
+
+    /// <summary>The box the retained tree holds for <paramref name="element"/>,
+    /// or null when it has none.</summary>
+    public Box.Box? BoxOf(Element element) => _elementMap.GetValueOrDefault(element);
+
+    /// <summary>The text run the retained tree last built for <paramref name="text"/>, or null when it
+    /// has none. The run may have left the tree since; check that it is under <see cref="Root"/>.</summary>
+    public TextBox? BoxOf(Starling.Dom.Text text) => _textMap.GetValueOrDefault(text);
+
+    // The paint-only changes since TakePaintDamage, or null when a layout since
+    // changed anything else.
+    private List<PaintDamage>? _paintDamage;
+
+    /// <summary>The boxes whose style changed in paint alone since the last call, each with the style
+    /// it was painted with before. Null when a layout since then built, moved or resized any box, or
+    /// on the first call. A box's subtree paints only where it painted before or paints now.</summary>
+    public IReadOnlyList<PaintDamage>? TakePaintDamage()
+    {
+        var damage = _paintDamage;
+        _paintDamage = [];
+        return damage;
+    }
 
     public LayoutSession(StyleEngine style, IImageResolver? images = null, ILoggerFactory? loggerFactory = null)
     {
@@ -88,8 +129,43 @@ public sealed class LayoutSession
     /// <summary>The retained box tree's root, or null before the first layout.</summary>
     public BlockBox? Root => _root;
 
+    /// <summary>Advances whenever a layout changes the tree under <see cref="Root"/>: a
+    /// rebuild, a relayout, or a script layout. Equal versions mean equal geometry.</summary>
+    public int Version { get; private set; }
+
+    // The elements that animate in this frame, which become _frameAnimated.
+    private HashSet<Element> _animatedNow = new(ReferenceEqualityComparer.Instance);
+
+    // The elements this frame built again.
+    private readonly HashSet<Element> _relaidNow = new(ReferenceEqualityComparer.Instance);
+
+    // The elements whose transforms animate, their boxes, and the scroll
+    // containers around them, reused each frame.
+    private readonly HashSet<Element> _transformAnimated = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Box.Box> _transformMoved = [];
+    private readonly HashSet<Box.Box> _transformContainers = new(ReferenceEqualityComparer.Instance);
+    private Compositor.TransformInputs? _frameTransforms;
+
+    // What the last frame laid out with. A frame with the same inputs, no
+    // mutations and nothing animated that moves geometry keeps the tree as is.
+    private (ITextMeasurer Measurer, int Scroll, int Images)? _laidOutWith;
+
     /// <summary>The style engine every layout of this session cascades with.</summary>
     public StyleEngine Style => _style;
+
+    /// <summary>The <see cref="LayoutFrame"/> calls that built every box.</summary>
+    public int FrameRebuilds { get; private set; }
+
+    /// <summary>Changes with each layout pass, so it holds while no box has moved.</summary>
+    public int GeometryVersion { get; private set; }
+
+    /// <summary>Changes when a restyle that keeps every box's frame changes a property
+    /// <see cref="Compositor.StackingOrder.ChangesContexts"/> names.</summary>
+    public int StackingVersion { get; private set; }
+
+    /// <summary>The <see cref="LayoutFrame"/> calls that rebuilt only the boxes
+    /// of restyled elements and changed child lists.</summary>
+    public int FrameRestyles { get; private set; }
 
     /// <summary>
     /// Switch to <paramref name="style"/>, an engine for the same media and
@@ -104,11 +180,13 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(style);
         ArgumentNullException.ThrowIfNull(document);
         if (_scriptBuild is not { } built
-            || style.RuleInputChangeRoots(built.Inputs, document) is not { } roots
-            || style.CaptureRuleInputs() is not { } inputs)
+            || !StyleEngine.SameInteractionState(style.InteractionContext, built.Interaction)
+            || style.RuleInputChangeRoots(built.Inputs, document) is not { } roots)
         {
             return false;
         }
+
+        var inputs = style.CaptureRuleInputs();
 
         // The retained styles resolved cq units and container queries
         // against these sizes.
@@ -151,8 +229,25 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(measurer);
 
         var batch = document.DrainLayoutMutations();
+        _paintDamage = null;
 
         var scroll = ScrollState;
+        var laidOutWith = _laidOutWith;
+        _laidOutWith = null;
+        bool? reconciled = null;
+        if (batch.Count == 0 && _root is { SubtreeDirty: false } && viewport == _viewport
+            && laidOutWith == (measurer, scroll?.OffsetVersion ?? 0, _images.Version))
+        {
+            reconciled = TryReconcile(batch, nowMs);
+            if (reconciled == true && !_root.SubtreeDirty)
+            {
+                MeasureAnimatedTransforms(scroll, viewport, nowMs);
+                _laidOutWith = laidOutWith;
+                return _root;
+            }
+        }
+
+        var laidOut = false;
         scroll?.BeginLayoutPass();
         try
         {
@@ -165,7 +260,7 @@ public sealed class LayoutSession
             var cachesWereCoherent = _scrollCachesCoherent;
             _scrollCachesCoherent = false;
 
-            if (_root is not null && viewport == _viewport && TryReconcile(batch, nowMs))
+            if (_root is not null && viewport == _viewport && _treeImages == _images.Version && (reconciled ?? TryReconcile(batch, nowMs)))
             {
                 // Scoped scroll measurement needs the extent caches to mirror
                 // the tree, which holds only if every relayout since the last
@@ -192,7 +287,10 @@ public sealed class LayoutSession
                     MeasureScroll(scroll, viewport);
                 }
 
+                MeasureAnimatedTransforms(scroll, viewport, nowMs);
+
                 _scrollCachesCoherent = scroll is not null;
+                laidOut = true;
                 return _root;
             }
 
@@ -201,14 +299,22 @@ public sealed class LayoutSession
                 FullBuild(document, viewport, measurer, nowMs, abort);
             }
 
+            RecordAnimated(nowMs);
+
             StarlingTelemetry.Counter("layout.incremental.full_rebuild", 1);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
+            laidOut = true;
             return _root!;
         }
         finally
         {
+            Version++;
             scroll?.EndLayoutPass();
+            if (laidOut)
+            {
+                _laidOutWith = (measurer, scroll?.OffsetVersion ?? 0, _images.Version);
+            }
         }
     }
 
@@ -233,6 +339,9 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(measurer);
 
+        _paintDamage = null;
+        Version++;
+        _laidOutWith = null;
         var missedChanges = document.StyleChangeDrains != _scriptBuild?.Drains;
         var logComplete = QueryContainers.DrainStyleChanges(document, out var changes) && !missedChanges;
         var built = _scriptBuild;
@@ -254,6 +363,7 @@ public sealed class LayoutSession
                 && built is not null
                 && viewport == _viewport
                 && built.Holds(_style, measurer, _images)
+                && built.TopLayer.SequenceEqual(document.TopLayer)
                 && ResetRecount()
                 && RestyleChanged(changes, ruleChangeRoots, built.Styles)
                 && RecountIfNeeded(nowMs: null))
@@ -284,15 +394,17 @@ public sealed class LayoutSession
                 ResetScrollQueue();
             }
 
-            FullBuild(document, viewport, measurer, nowMs: null, abort);
+            var builtStyles = FullBuild(document, viewport, measurer, nowMs: null, abort);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
-            if (QueryContainers.ConvergedSizes(document) is { } sizes && _style.CaptureRuleInputs() is { } inputs)
+            if (QueryContainers.ConvergedSizes(document) is { } sizes)
             {
-                _scriptBuild = new ScriptBuild(inputs, sizes, _style.ContainerSizeLookup, measurer, _images.Version)
+                _scriptBuild = new ScriptBuild(_style.CaptureRuleInputs(), sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
                     Drains = document.StyleChangeDrains,
-                    Styles = _builtStyles!,
+                    Styles = builtStyles,
+                    Interaction = _style.InteractionContext,
+                    TopLayer = [.. document.TopLayer],
                 };
             }
 
@@ -303,6 +415,656 @@ public sealed class LayoutSession
             scroll?.EndLayoutPass();
         }
     }
+
+    /// <summary>
+    /// Lay <paramref name="document"/> out for a frame at <paramref name="nowMs"/>
+    /// with the styles the session's last frame layout kept. Equals a layout
+    /// from scratch with <see cref="Style"/>.
+    /// </summary>
+    /// <remarks>The styles of the elements the changes since reach are brought
+    /// up to date. Each element whose style changed, or whose pseudo-elements
+    /// may have, gets its box subtree built again; each parent whose children
+    /// changed splices them; only the changed paths are laid out again. The
+    /// first frame, a viewport change, a change log that restarted or was read
+    /// by another layout, and a change no box can absorb build every box, and
+    /// <see cref="FrameRebuilds"/> counts them.</remarks>
+    public BlockBox LayoutFrame(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(measurer);
+
+        // Control values and form state reach the boxes only through the
+        // mutation batch. Recording starts here, so a frame that has a tree
+        // to keep saw every mutation since that tree was built.
+        var recorded = document.RecordLayoutMutations;
+        document.RecordLayoutMutations = true;
+        var mutations = document.DrainLayoutMutations();
+        Version++;
+        _laidOutWith = null;
+        _scriptBuild = null;
+        _ruleChangeRoots.Clear();
+        var scroll = ScrollState;
+        scroll?.BeginLayoutPass();
+        try
+        {
+            ResetScrollQueue();
+            var cachesWereCoherent = _scrollCachesCoherent;
+            _scrollCachesCoherent = false;
+            var firstPass = true;
+            var restyledOnly = false;
+            var geometryKept = false;
+            var expectedDrains = _frameDrains + 1;
+            var root = QueryContainers.Layout(document, _style, retainStyles: true, pass =>
+            {
+                restyledOnly = firstPass
+                    && pass.RetainedChanges is { } changes
+                    && recorded
+                    && _root is not null
+                    && ReferenceEquals(pass.Cache, _frameStyles)
+                    && viewport == _viewport
+                    && document.StyleChangeDrains == expectedDrains
+                    && _images.Version == _frameImages
+                    && RestyleFrame(document, changes, mutations, pass.Cache, nowMs);
+                firstPass = false;
+                _frameStyles = pass.Cache;
+                if (restyledOnly)
+                {
+                    // A restyle that changed paint alone leaves every frame where the last layout put it.
+                    if (_framePaintOnly is not null && !_root!.SubtreeDirty)
+                    {
+                        geometryKept = true;
+                        return new QueryContainers.PassLayout(_root, GeometryKept: true);
+                    }
+
+                    RunLayout(measurer, viewport, abort, incremental: true,
+                        scrollSink: scroll is not null && cachesWereCoherent ? _relaidScrollers : null);
+                    return new QueryContainers.PassLayout(_root!, GeometryKept: false);
+                }
+
+                ResetScrollQueue();
+                _viewport = viewport;
+                _elementMap.Clear();
+                _textMap.Clear();
+                _treeImages = _images.Version;
+                var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+                _root = builder.Build(document, pass.Cache);
+                _countersInUse = builder.CountersRead;
+                pass.Cache.TakeRestyled();
+                RunLayout(measurer, viewport, abort, incremental: true);
+                return new QueryContainers.PassLayout(_root, GeometryKept: false);
+            });
+
+            _frameDrains = document.StyleChangeDrains;
+            _frameImages = _images.Version;
+            if (restyledOnly && _framePaintOnly is { } paintOnly)
+            {
+                _paintDamage?.AddRange(paintOnly);
+                foreach (var damage in paintOnly)
+                {
+                    if (damage.Box.Style is not { } after || Compositor.StackingOrder.ChangesContexts(damage.Before, after))
+                    {
+                        StackingVersion++;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                _paintDamage = null;
+            }
+
+            RecordAnimated(nowMs);
+            if (geometryKept)
+            {
+                // Scroll extents and sticky constraints were measured from the same geometry.
+                FrameRestyles++;
+                _scrollCachesCoherent = cachesWereCoherent;
+            }
+            else if (restyledOnly)
+            {
+                FrameRestyles++;
+                if (scroll is not null && cachesWereCoherent)
+                {
+                    MeasureScrollScoped(scroll, viewport);
+                }
+                else
+                {
+                    MeasureScroll(scroll, viewport);
+                }
+
+                _scrollCachesCoherent = scroll is not null;
+            }
+            else
+            {
+                FrameRebuilds++;
+                MeasureScroll(scroll, viewport);
+                _scrollCachesCoherent = scroll is not null;
+            }
+
+            if (VerifyAgainstFullRebuild)
+            {
+                Verify(document, viewport, measurer, nowMs, abort);
+            }
+
+            return root;
+        }
+        finally
+        {
+            scroll?.EndLayoutPass();
+        }
+    }
+
+    // Brings the retained styles up to date for the changes and rebuilds the
+    // boxes they change. Returns false when a change needs every box built.
+    private bool RestyleFrame(Document document, IReadOnlyList<StyleChange> changes, IReadOnlyList<LayoutMutation> mutations,
+        CascadeCache styles, double? nowMs)
+    {
+        if (document.DocumentElement is not { } documentElement)
+        {
+            return false;
+        }
+
+        ResetRecount();
+        _style.PrecomputeTree(documentElement, styles);
+
+        // Per element, the first style its boxes can still hold and the
+        // strongest change since.
+        var restyled = new Dictionary<Element, (ComputedStyle Before, PropertyChange Change)>();
+        foreach (var entry in styles.TakeRestyled())
+        {
+            if (entry.Element.IsConnected)
+            {
+                restyled[entry.Element] = restyled.TryGetValue(entry.Element, out var seen)
+                    ? (seen.Before, seen.Change > entry.Change ? seen.Change : entry.Change)
+                    : (entry.Before, entry.Change);
+            }
+        }
+
+        var roots = new HashSet<Element>();
+        var spliceParents = new HashSet<Element>();
+        var paintOnly = new List<PaintDamage>();
+        var moved = false;
+        _framePaintOnly = null;
+        _svgChanges.Clear();
+
+        // Attributes the boxes read, control values, form state and custom
+        // element state reach the boxes without a restyle.
+        foreach (var mutation in mutations)
+        {
+            if (mutation.Kind is LayoutChangeKind.StyleSheetsChanged or LayoutChangeKind.TopLayerChanged)
+            {
+                return false;
+            }
+
+            if (mutation is { Kind: LayoutChangeKind.LayoutRelevantAttr, Target: Element target } && target.IsConnected)
+            {
+                if (SvgContentOf(target) is { } outer)
+                {
+                    SvgChanged(outer, target, childList: false);
+                }
+                else
+                {
+                    roots.Add(target);
+                }
+            }
+        }
+
+        // Boxes of animated elements hold values composed at a frame time, so
+        // they are composed again at this one, and once more after they stop.
+        if (nowMs is not null)
+        {
+            foreach (var animated in _frameAnimated.Concat(_style.AnimationEngine.ActiveElements).Concat(_style.TransitionEngine.ActiveElements))
+            {
+                if (!animated.IsConnected)
+                {
+                    continue;
+                }
+
+                if (SvgContentOf(animated) is { } outer)
+                {
+                    SvgChanged(outer, animated, childList: false);
+                }
+                else
+                {
+                    roots.Add(animated);
+                }
+            }
+        }
+
+        foreach (var change in changes)
+        {
+            Node? parent = change switch
+            {
+                ChildInsertedChange inserted => inserted.Parent,
+                ChildRemovedChange removed => removed.Parent,
+                TextChange text => text.Text.ParentNode,
+                FlatTreeChange flat => flat.Host,
+                _ => null,
+            };
+            switch (parent)
+            {
+                case null:
+                    break;
+                case Element element when change is not FlatTreeChange && OutermostSvg(element) is { } outer:
+                    SvgChanged(outer, element, childList: true);
+                    break;
+                case Element element when change is FlatTreeChange:
+                    roots.Add(element);
+                    break;
+                case Element element:
+                    spliceParents.Add(element);
+                    break;
+                case ShadowRoot shadow:
+                    roots.Add(shadow.Host);
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        foreach (var (element, _) in restyled)
+        {
+            if (OutermostSvg(element) is { } outer)
+            {
+                SvgChanged(outer, element, childList: false);
+            }
+        }
+
+        foreach (var (element, (before, change)) in restyled)
+        {
+            if (SvgContentOf(element) is not null)
+            {
+                continue;
+            }
+
+            // An element that matched again with an equal style changes boxes
+            // only through its pseudo-elements.
+            var rematchedOnly = change == PropertyChange.BoxTree && styles.TryGet(element, out var now) && ReferenceEquals(before, now);
+            if (change == PropertyChange.BoxTree && (!rematchedOnly || MayGenerate(element)))
+            {
+                roots.Add(element);
+            }
+        }
+
+        foreach (var (element, (before, change)) in restyled)
+        {
+            if (SvgContentOf(element) is not null || roots.Contains(element) || HasAncestorIn(element, roots))
+            {
+                continue;
+            }
+
+            if (styles.TryGet(element, out var kept) && ReferenceEquals(before, kept))
+            {
+                continue;
+            }
+
+            if (!(styles.TryGet(element, out var after) && TrySwapStyle(element, before, after, change, nowMs)))
+            {
+                roots.Add(element);
+            }
+            else if (change == PropertyChange.Layout)
+            {
+                moved = true;
+            }
+            else if (change == PropertyChange.Paint)
+            {
+                paintOnly.Add(new PaintDamage(_elementMap[element], before));
+            }
+        }
+
+        if (!UpdateSvgs(roots, paintOnly, styles, nowMs))
+        {
+            return false;
+        }
+
+        foreach (var root in roots)
+        {
+            if (!root.IsConnected || HasAncestorIn(root, roots) || IsHidden(root, styles, ownStyleKept: false))
+            {
+                continue;
+            }
+
+            moved = true;
+            if (MappedAncestorOrSelf(root) is not { } element || !RebuildWithin(element, styles, restyle: false, nowMs))
+            {
+                return false;
+            }
+        }
+
+        foreach (var parent in spliceParents)
+        {
+            if (!parent.IsConnected || roots.Contains(parent) || HasAncestorIn(parent, roots) || IsHidden(parent, styles, ownStyleKept: true))
+            {
+                continue;
+            }
+
+            moved = true;
+            if (!_elementMap.ContainsKey(parent))
+            {
+                if (MappedAncestorOrSelf(parent) is not { } holder || !RebuildWithin(holder, styles, restyle: false, nowMs))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!SpliceChildren(parent, nowMs, styles))
+            {
+                return false;
+            }
+        }
+
+        moved |= _needsRecount && _countersInUse;
+        _framePaintOnly = moved ? null : paintOnly;
+        return RecountIfNeeded(nowMs);
+    }
+
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+
+    // The content of an inline svg has no boxes: its outermost svg's box draws
+    // it, so changes inside it update that drawing in place. Keyed by that svg.
+    private readonly Dictionary<Element, (HashSet<Element> Changed, HashSet<Element> ChildLists)> _svgChanges =
+        new(ReferenceEqualityComparer.Instance);
+
+    private void SvgChanged(Element outer, Element element, bool childList)
+    {
+        if (!_svgChanges.TryGetValue(outer, out var change))
+        {
+            change = (new HashSet<Element>(ReferenceEqualityComparer.Instance), new HashSet<Element>(ReferenceEqualityComparer.Instance));
+            _svgChanges[outer] = change;
+        }
+
+        (childList ? change.ChildLists : change.Changed).Add(element);
+    }
+
+    // Updates the svgs TryReconcile and MarkAnimations collected; one whose
+    // size may change is built again.
+    private bool UpdateReconciledSvgs(double? nowMs)
+    {
+        if (_svgChanges.Count == 0)
+        {
+            return true;
+        }
+
+        var rebuild = new HashSet<Element>(_relaidNow, ReferenceEqualityComparer.Instance);
+        var update = UpdateSvgs(rebuild, paintOnly: null, new CascadeCache(), nowMs);
+        _svgChanges.Clear();
+        if (!update)
+        {
+            return false;
+        }
+
+        foreach (var svg in rebuild)
+        {
+            if (_relaidNow.Add(svg) && !MarkAnimated(svg, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Each changed inline svg takes its changes in place. One whose size may
+    // change has its box built again, and every svg whose drawing changed,
+    // including those that draw from another's resources, repaints.
+    private bool UpdateSvgs(HashSet<Element> roots, List<PaintDamage>? paintOnly, CascadeCache styles, double? nowMs)
+    {
+        _svgFrameStyles.Clear();
+        foreach (var (outer, (changed, childLists)) in _svgChanges)
+        {
+            if (!outer.IsConnected || roots.Contains(outer) || HasAncestorIn(outer, roots))
+            {
+                continue;
+            }
+
+            Size? content = _elementMap.TryGetValue(outer, out var box) && box is ImageBox image
+                ? new Size(
+                    Math.Max(0, image.Frame.Width - image.Border.Left - image.Border.Right - image.Padding.Left - image.Padding.Right),
+                    Math.Max(0, image.Frame.Height - image.Border.Top - image.Border.Bottom - image.Padding.Top - image.Padding.Bottom))
+                : null;
+            switch (_images.UpdateInlineSvg(outer, changed, childLists, element => FrameStyle(element, styles, nowMs), content))
+            {
+                case InlineSvgUpdate.Rebuild when _elementMap.ContainsKey(outer):
+                    roots.Add(outer);
+                    break;
+                case InlineSvgUpdate.Rebuild:
+                    break;
+                case InlineSvgUpdate.Repaint { Damage: var damage }:
+                    foreach (var (svg, region) in damage)
+                    {
+                        if (paintOnly is not null && _elementMap.TryGetValue(svg, out var damaged) && damaged.Style is { } style)
+                        {
+                            paintOnly.Add(new PaintDamage(damaged, style)
+                            {
+                                Within = region is { } r
+                                    ? new Rect(r.X + damaged.Border.Left + damaged.Padding.Left, r.Y + damaged.Border.Top + damaged.Padding.Top,
+                                        r.Width, r.Height)
+                                    : null,
+                            });
+                        }
+                    }
+
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The styles UpdateSvgs computed for this frame, which the children inherit from.
+    private readonly Dictionary<Element, ComputedStyle> _svgFrameStyles = new(ReferenceEqualityComparer.Instance);
+
+    // The style a box built at this frame takes: the cascade, with animations
+    // at nowMs over the parent's frame style, as BoxTreeBuilder composes it.
+    private ComputedStyle FrameStyle(Element element, CascadeCache styles, double? nowMs)
+    {
+        if (nowMs is not { } t)
+        {
+            return _style.Compute(element, context: null, styles);
+        }
+
+        if (_svgFrameStyles.TryGetValue(element, out var known))
+        {
+            return known;
+        }
+
+        ComputedStyle? parentFrame = null;
+        if (FlatTree.InheritanceParent(element) is { } parent)
+        {
+            parentFrame = parent.Namespace == SvgNamespace
+                ? FrameStyle(parent, styles, nowMs)
+                : _elementMap.TryGetValue(parent, out var parentBox) ? parentBox.Style : null;
+        }
+
+        RootFontFrame? rootFrame = null;
+        if (element.OwnerDocument?.DocumentElement is { } root && _elementMap.TryGetValue(root, out var rootBox)
+            && rootBox.Style is { } rootStyle && StyleEngine.FontDiffers(rootStyle, _style.Compute(root, context: null, styles)))
+        {
+            rootFrame = StyleEngine.RootFontOf(rootStyle);
+        }
+
+        var frame = _style.ComputeWithAnimations(element, t, context: null, styles, parentFrame, rootFrame);
+        _svgFrameStyles[element] = frame;
+        return frame;
+    }
+
+    // The outermost svg element at or above the element, or null outside svg.
+    private static Element? OutermostSvg(Element element)
+    {
+        Element? svg = null;
+        for (Element? current = element; current is { Namespace: SvgNamespace }; current = current.ParentElement)
+        {
+            if (current.LocalName == "svg")
+            {
+                svg = current;
+            }
+        }
+
+        return svg;
+    }
+
+    // The outermost svg whose drawing holds the element, when the element is
+    // inside it and so has no box of its own; null for the svg itself.
+    private static Element? SvgContentOf(Element element)
+        => OutermostSvg(element) is { } outer && !ReferenceEquals(outer, element) ? outer : null;
+
+    // Puts the element's new style on the boxes its build made from the old
+    // one, and lays them out again when the change can move them. Returns
+    // false when the boxes took a derived style, hold generated content or
+    // animate, so they must be built again.
+    private bool TrySwapStyle(Element element, ComputedStyle before, ComputedStyle after, PropertyChange change, double? nowMs)
+    {
+        if (change == PropertyChange.BoxTree
+            || !_elementMap.TryGetValue(element, out var box)
+            || !ReferenceEquals(box.Style, before)
+            || box.Kind is not (BoxKind.BlockContainer or BoxKind.Inline)
+            || box.IsInlineSplitPiece
+            || box.Parent is null
+            || !IsAttached(box)
+            || MayGenerate(element)
+            || (nowMs is not null && (Moves(before) || Moves(after) || _style.TransitionEngine.HasActiveTransition(element)
+                || _style.AnimationEngine.ActiveElements.Contains(element))))
+        {
+            return false;
+        }
+
+        // The element's text boxes share its style and its anonymous boxes
+        // inherit from it; its generated boxes inherit from it too, so they
+        // are built again.
+        var replacements = new Dictionary<ComputedStyle, ComputedStyle>(ReferenceEqualityComparer.Instance) { [before] = after };
+        ComputedStyle? anonymous = null;
+        var swaps = new List<(Box.Box Box, ComputedStyle Style)>();
+        var walk = new Stack<Box.Box>();
+        walk.Push(box);
+        while (walk.TryPop(out var current))
+        {
+            foreach (var child in current.Children)
+            {
+                if (child.GeneratedFor is not null)
+                {
+                    return false;
+                }
+
+                if (child.Element is not null || child.Style is not { } held)
+                {
+                    continue;
+                }
+
+                if (child is MarkerBox marker)
+                {
+                    if (MarkerStyleAfter(element, marker, after, change) is not { } markerStyle)
+                    {
+                        return false;
+                    }
+
+                    replacements[held] = markerStyle;
+                }
+
+                if (!replacements.TryGetValue(held, out var replacement))
+                {
+                    if (child.Kind != BoxKind.AnonymousBlock)
+                    {
+                        return false;
+                    }
+
+                    replacement = anonymous ??= after.ForAnonymousChild();
+                    replacements[held] = replacement;
+                }
+
+                swaps.Add((child, replacement));
+                walk.Push(child);
+            }
+        }
+
+        box.Style = after;
+        box.Hints = Compositor.StackingContextResolver.Resolve(box, after);
+        foreach (var (child, style) in swaps)
+        {
+            child.Style = style;
+            if (change == PropertyChange.Layout)
+            {
+                if (child is TextBox text)
+                {
+                    text.Fragments.Clear();
+                }
+
+                MarkDirtyPath(child);
+            }
+        }
+
+        if (change == PropertyChange.Layout)
+        {
+            MarkDirtyPath(box);
+        }
+
+        return true;
+    }
+
+    private static readonly Css.Selectors.PseudoElement[] s_boxPseudoElements =
+    [
+        Css.Selectors.PseudoElement.Before, Css.Selectors.PseudoElement.After, Css.Selectors.PseudoElement.Marker,
+        Css.Selectors.PseudoElement.FirstLine, Css.Selectors.PseudoElement.FirstLetter,
+    ];
+
+    // Whether the element has generated boxes, or an author rule can give it
+    // one now. Generated boxes inherit from the element.
+    private bool MayGenerate(Element element)
+    {
+        if (_elementMap.TryGetValue(element, out var box))
+        {
+            foreach (var child in box.Children)
+            {
+                if (child.GeneratedFor is not null || (child.Kind == BoxKind.AnonymousBlock && child.Children.Any(c => c.GeneratedFor is not null)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (var pseudo in s_boxPseudoElements)
+        {
+            if (_style.HasAuthorPseudoElementRule(element, pseudo))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The list item's marker style for its new style, as a build computes it,
+    // or null when it changes the marker more than the item's change allows.
+    private ComputedStyle? MarkerStyleAfter(Element element, MarkerBox marker, ComputedStyle after, PropertyChange change)
+    {
+        if (marker.Style is not { } before
+            || (marker.Position == MarkerPosition.Inside && marker.Content is not MarkerContent.Text))
+        {
+            return null;
+        }
+
+        var markerStyle = StyleEngine.LimitToMarkerProperties(
+            _style.Compositor.SamplePseudoElement(element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after)),
+            after);
+        foreach (var property in PropertyRegistry.All)
+        {
+            if (!Equals(before.Get(property), markerStyle.Get(property)) && PropertyRegistry.ChangeOf(property) > change)
+            {
+                return null;
+            }
+        }
+
+        return markerStyle;
+    }
+
+    // Whether the style declares an animation or a timed transition, which a
+    // build starts by composing the style at the frame time.
+    private static bool Moves(ComputedStyle style)
+        => style.GetPropertyValue("animation-name") != "none"
+            || style.GetPropertyValue("transition-duration") is not ("0s" or "");
 
     // Rebuilds the box subtree of each element whose subtree the changes can
     // restyle. Returns false when a change can restyle more than subtrees or
@@ -500,7 +1262,7 @@ public sealed class LayoutSession
 
         foreach (var element in elements)
         {
-            if (!HasAncestorIn(element, elements) && !RebuildWithin(element, styles))
+            if (!HasAncestorIn(element, elements) && !RebuildWithin(element, styles, restyle: true, nowMs: null))
             {
                 return false;
             }
@@ -513,7 +1275,7 @@ public sealed class LayoutSession
     // changes keep its style, has display: none. Either nothing at or below
     // the node renders, or that style is stale because the element lies in a
     // restyled subtree, whose rebuild covers the node.
-    private static bool IsHidden(Node node, CascadeCache styles, bool ownStyleKept)
+    private bool IsHidden(Node node, CascadeCache styles, bool ownStyleKept)
     {
         for (var n = ownStyleKept ? node : Up(node); n is not null; n = Up(n))
         {
@@ -533,14 +1295,22 @@ public sealed class LayoutSession
     // rebuild retries at the nearest ancestors with boxes before the caller
     // rebuilds the document. The styles outside the rebuilt subtree stay valid
     // in the retained cache, since the changes restyle only that subtree.
-    private bool RebuildWithin(Element element, CascadeCache styles)
+    private bool RebuildWithin(Element element, CascadeCache styles, bool restyle, double? nowMs)
     {
         const int MaxAncestorRetries = 3;
-        styles.ClearShared();
+        if (restyle)
+        {
+            styles.ClearShared();
+        }
+
         for (var attempt = 0; attempt <= MaxAncestorRetries; attempt++)
         {
-            QueryContainers.RemoveSubtree(styles, element);
-            if (RebuildAndSplice(element, nowMs: null, styles))
+            if (restyle)
+            {
+                QueryContainers.RemoveSubtree(styles, element);
+            }
+
+            if (RebuildAndSplice(element, nowMs, styles))
             {
                 return true;
             }
@@ -571,7 +1341,7 @@ public sealed class LayoutSession
         return null;
     }
 
-    private static bool HasAncestorIn(Element element, HashSet<Element> elements)
+    private bool HasAncestorIn(Element element, HashSet<Element> elements)
     {
         for (var n = Up(element); n is not null; n = Up(n))
         {
@@ -584,7 +1354,11 @@ public sealed class LayoutSession
         return false;
     }
 
-    private static Node? Up(Node node) => node.ParentNode ?? (node as ShadowRoot)?.Host;
+    // The node whose boxes hold the node's boxes: a top-layer element's box is a child of the root's.
+    private static Node? Up(Node node)
+        => node is Element element && BoxTreeBuilder.IsInTopLayer(element)
+            ? element.OwnerDocument!.DocumentElement
+            : node.ParentNode ?? (node as ShadowRoot)?.Host;
 
     /// <summary>What the last <see cref="LayoutForScript"/> built its tree with.</summary>
     private sealed record ScriptBuild(
@@ -601,10 +1375,19 @@ public sealed class LayoutSession
         /// updates in place.</summary>
         public required CascadeCache Styles { get; init; }
 
+        /// <summary>The hover, focus, active and target state the tree was
+        /// styled under.</summary>
+        public required Starling.Css.Selectors.SelectorMatchContext? Interaction { get; init; }
+
+        /// <summary>The top layer the tree was built with. The style change log does not record its
+        /// changes.</summary>
+        public required Element[] TopLayer { get; init; }
+
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
                 && images.Version == ImageVersion
                 && ReferenceEquals(style.ContainerSizeLookup, ContainerLookup)
+                && StyleEngine.SameInteractionState(style.InteractionContext, Interaction)
                 && style.HasRuleInputs(Inputs);
     }
 
@@ -661,6 +1444,44 @@ public sealed class LayoutSession
 
         scroll.ClampAllEntries();
     }
+
+    // A box an animation frame did not build again keeps the style it was
+    // built with, so its frame transform reaches the scrollable overflow
+    // [CSS Overflow 3 §2.2] only through the compositor's sample.
+    private void MeasureAnimatedTransforms(Scroll.ScrollStateStore? scroll, Size viewport, double? nowMs)
+    {
+        if (scroll is null || nowMs is null)
+        {
+            return;
+        }
+
+        _transformAnimated.Clear();
+        _style.Compositor.AddElementsAnimating(MovesBox, _transformAnimated);
+        _transformMoved.Clear();
+        foreach (var element in _transformAnimated)
+        {
+            if (_elementMap.TryGetValue(element, out var box) && IsAttached(box))
+            {
+                _transformMoved.Add(box);
+            }
+        }
+
+        if (_transformMoved.Count == 0)
+        {
+            return;
+        }
+
+        _frameTransforms ??= new Compositor.TransformInputs(FrameStyle, null);
+        Scroll.ScrollOverflowMeasurer.MeasureMoved(_root!, viewport, scroll, _transformMoved, _frameTransforms, _transformContainers);
+        scroll.ClampAllEntries();
+    }
+
+    private static bool MovesBox(PropertyId property)
+        => property is PropertyId.Transform or PropertyId.Translate or PropertyId.Rotate or PropertyId.Scale
+            or PropertyId.TransformOrigin or PropertyId.TransformBox or PropertyId.Perspective or PropertyId.PerspectiveOrigin;
+
+    private ComputedStyle? FrameStyle(Box.Box box)
+        => box is { Element: { } element, Style: { } style } ? _style.Compositor.Sample(element, style) : box.Style;
 
     /// <summary>True when <paramref name="box"/> still hangs off the retained
     /// root. Detached subtrees keep their parent pointers into the old slot,
@@ -723,26 +1544,34 @@ public sealed class LayoutSession
         }
     }
 
-    private void FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
+    // Returns the styles the build computed. The session keeps them only for script layout reuse,
+    // so a render's build does not hold the elements of its tree after they leave the document.
+    private CascadeCache FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
     {
         _viewport = viewport;
-        QueryContainers.Layout(document, _style, retainStyles: false, cache =>
+        _frameStyles = null;
+        CascadeCache? builtStyles = null;
+        QueryContainers.Layout(document, _style, retainStyles: false, pass =>
         {
+            var cache = pass.Cache;
             _elementMap.Clear();
             _textMap.Clear();
+            _treeImages = _images.Version;
             var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
             _root = builder.Build(document, cache);
             _countersInUse = builder.CountersRead;
-            _builtStyles = cache;
+            builtStyles = cache;
             RunLayout(measurer, viewport, abort, incremental: true);
-            return _root;
+            return new QueryContainers.PassLayout(_root, GeometryKept: false);
         });
+        return builtStyles!;
     }
 
     private void RunLayout(
         ITextMeasurer measurer, Size viewport, CancellationToken abort, bool incremental,
         List<Box.Box>? scrollSink = null)
     {
+        GeometryVersion++;
         var root = _root!;
         var block = new BlockLayout(measurer, viewport, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);
@@ -766,10 +1595,62 @@ public sealed class LayoutSession
         }
 
         ResetRecount();
+        _svgChanges.Clear();
+        _relaidNow.Clear();
+        // A splice rebuilds the changed children of a parent and reuses the laid-out
+        // boxes of the others. It walks all the parent's children, so a parent
+        // splices once for all the insertions and removals under it, before the
+        // other changes look up the boxes the splices built. A :has() or :empty
+        // selector that a structural change can restyle elsewhere through, or an
+        // unmapped parent, falls back to a full build.
+        var spliceParents = new List<Element>();
+        var seenParents = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        foreach (var m in batch)
+        {
+            if (m.Kind is LayoutChangeKind.ChildInserted or LayoutChangeKind.ChildRemoved
+                && !(m.Target is Element svgParent && OutermostSvg(svgParent) is not null))
+            {
+                if (_style.StructuralChangeNeedsFullRebuild || m.Target is not Element parent)
+                {
+                    return false;
+                }
+
+                if (seenParents.Add(parent))
+                {
+                    spliceParents.Add(parent);
+                }
+            }
+        }
+
+        foreach (var parent in spliceParents)
+        {
+            if (!SpliceChildren(parent, nowMs, new CascadeCache()))
+            {
+                return false;
+            }
+        }
+
         foreach (var m in batch)
         {
             switch (m.Kind)
             {
+                case LayoutChangeKind.TextChanged when m.Target is Starling.Dom.Text { ParentElement: { } holder }
+                    && OutermostSvg(holder) is { } outer:
+                    SvgChanged(outer, holder, childList: true);
+                    break;
+
+                case LayoutChangeKind.LayoutRelevantAttr when m.Target is Element svgTarget && SvgContentOf(svgTarget) is { } outer:
+                    SvgChanged(outer, svgTarget, childList: false);
+                    break;
+
+                case LayoutChangeKind.ChildInserted or LayoutChangeKind.ChildRemoved
+                    when m.Target is Element svgParent && OutermostSvg(svgParent) is { } outer:
+                    SvgChanged(outer, svgParent, childList: true);
+                    break;
+
+                case LayoutChangeKind.TextChanged when m.Target is Starling.Dom.Text { IsConnected: false }:
+                    break;
+
                 case LayoutChangeKind.TextChanged:
                     if (m.Target is not Starling.Dom.Text text
                         || !_textMap.TryGetValue(text, out var textBox))
@@ -790,31 +1671,25 @@ public sealed class LayoutSession
 
                     break;
 
-                // A child was inserted/removed under the target. Splice the one
-                // changed child into the parent's box children, reusing the
-                // unchanged siblings' laid-out subtrees, and re-bucket the parent's
-                // inline run (plan §3a + §3b). Falls back to a full rebuild when a
-                // :has()/:empty selector means the change could restyle outside the
-                // parent, or when the parent isn't a mapped element.
                 case LayoutChangeKind.ChildInserted:
                 case LayoutChangeKind.ChildRemoved:
-                    if (_style.StructuralChangeNeedsFullRebuild)
-                    {
-                        return false;
-                    }
-
-                    if (m.Target is not Element parent || !SpliceChildren(parent, nowMs))
-                    {
-                        return false;
-                    }
-
                     break;
 
-                case LayoutChangeKind.StyleSheetsChanged:
+                case LayoutChangeKind.StyleSheetsChanged or LayoutChangeKind.TopLayerChanged:
                     return false;
             }
         }
 
+        if (!MarkAnimations(nowMs) || !UpdateReconciledSvgs(nowMs))
+        {
+            return false;
+        }
+
+        return RecountIfNeeded(nowMs);
+    }
+
+    private bool MarkAnimations(double? nowMs)
+    {
         // An animation or transition changes its target's computed style off the
         // clock, with no DOM mutation to record — so mark every active target
         // dirty and re-cascade it at the current frame time. (Both engines key on
@@ -831,9 +1706,12 @@ public sealed class LayoutSession
         // measures and ~9 ms of layout per frame for transform-only spins.
         if (nowMs is not null)
         {
+            var animated = _animatedNow;
+            animated.Clear();
             foreach (var el in _style.AnimationEngine.ActiveElements)
             {
-                if (_style.AnimationEngine.HasLayoutAffectingProperty(el) && !MarkAnimated(el, nowMs))
+                animated.Add(el);
+                if (!RelayoutAnimated(el, _style.AnimationEngine.HasLayoutAffectingProperty(el), nowMs))
                 {
                     return false;
                 }
@@ -841,14 +1719,37 @@ public sealed class LayoutSession
 
             foreach (var el in _style.TransitionEngine.ActiveElements)
             {
-                if (_style.TransitionEngine.HasLayoutAffectingProperty(el) && !MarkAnimated(el, nowMs))
+                animated.Add(el);
+                if (!RelayoutAnimated(el, _style.TransitionEngine.HasLayoutAffectingProperty(el), nowMs))
                 {
                     return false;
                 }
             }
+
+            // Restyling an element recomputes its frame, so the targets are copied first.
+            foreach (var el in _style.Compositor.CustomPropertyLayoutTargets().ToArray())
+            {
+                animated.Add(el);
+                if (!RelayoutAnimated(el, affectsLayout: true, nowMs))
+                {
+                    return false;
+                }
+            }
+
+            // A box built while its element animated holds that frame's style,
+            // so an element that stopped animating is built again from its own.
+            foreach (var el in _frameAnimated)
+            {
+                if (!animated.Contains(el) && !RelayoutAnimated(el, affectsLayout: true, nowMs))
+                {
+                    return false;
+                }
+            }
+
+            (_frameAnimated, _animatedNow) = (animated, _frameAnimated);
         }
 
-        return RecountIfNeeded(nowMs);
+        return true;
     }
 
     private bool ResetRecount()
@@ -886,7 +1787,7 @@ public sealed class LayoutSession
         return true;
     }
 
-    private bool SpliceChildren(Element parent, double? nowMs)
+    private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
         if (!_elementMap.TryGetValue(parent, out var parentBox))
         {
@@ -894,7 +1795,7 @@ public sealed class LayoutSession
         }
 
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        if (!builder.SpliceChildren(parent, parentBox))
+        if (!builder.SpliceChildren(parent, parentBox, styles))
         {
             return false;
         }
@@ -906,14 +1807,170 @@ public sealed class LayoutSession
         return true;
     }
 
+    // The elements whose boxes a build at nowMs composed with their animations.
+    private void RecordAnimated(double? nowMs)
+    {
+        _frameAnimated.Clear();
+        if (nowMs is not null)
+        {
+            _frameAnimated.UnionWith(_style.AnimationEngine.ActiveElements);
+            _frameAnimated.UnionWith(_style.TransitionEngine.ActiveElements);
+            _frameAnimated.UnionWith(_style.Compositor.CustomPropertyLayoutTargets());
+        }
+    }
+
+    // Builds again, once per frame, the box an animated element's frame
+    // changes; false when that forces a full rebuild. An element inside an
+    // svg, and the svg's own paint, update its drawing in place.
+    private bool RelayoutAnimated(Element element, bool affectsLayout, double? nowMs)
+    {
+        if (OutermostSvg(element) is { } outer)
+        {
+            SvgChanged(outer, element, childList: false);
+            if (!ReferenceEquals(outer, element))
+            {
+                return true;
+            }
+        }
+
+        return !affectsLayout || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
+    }
+
+    // The frame style RestyleInPlace gave a box and the static style it composed that from.
+    private sealed class InPlaceStyle
+    {
+        public required ComputedStyle Frame { get; set; }
+
+        public required ComputedStyle Static { get; init; }
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box.Box, InPlaceStyle> _restyledInPlace = new();
+
     private bool MarkAnimated(Element el, double? nowMs)
     {
-        if (!_elementMap.TryGetValue(el, out _))
+        if (!_elementMap.TryGetValue(el, out var box))
         {
             return true; // no box (display:none) — nothing to do
         }
 
-        return RebuildAndSplice(el, nowMs, new CascadeCache());
+        var styles = new CascadeCache();
+        return (nowMs is { } t && RestyleInPlace(el, box, t, styles)) || RebuildAndSplice(el, nowMs, styles);
+    }
+
+    /// <summary>
+    /// Gives <paramref name="box"/>, the block box of an animated element, its
+    /// style at <paramref name="nowMs"/> and marks it for layout, when the new
+    /// style keeps the box's structure: it differs only in properties whose
+    /// change needs layout or paint, and no other box takes a value from the
+    /// differing ones. False, changing nothing, when the boxes must be built again.
+    /// </summary>
+    private bool RestyleInPlace(Element element, Box.Box box, double nowMs, CascadeCache styles)
+    {
+        if (box is not BlockBox || box.Element != element || box.IsInlineSplitPiece || box.Style is not { } old
+            || box.Parent is not { } slot || !IsAttached(slot) || box.Kind == BoxKind.AnonymousBlock
+            || TableBoxes.IsTable(TableBoxes.Display(box)) || TableBoxes.IsTableInternal(TableBoxes.Display(box))
+            || FlatTree.InheritanceParent(element) is not { } parent
+            || !_elementMap.TryGetValue(parent, out var parentBox) || parentBox.Element != parent
+            || parentBox.Style is not { } parentStyle
+            || element.OwnerDocument?.DocumentElement is not { } root
+            || !_elementMap.TryGetValue(root, out var rootBox) || rootBox.Style is not { } rootStyle)
+        {
+            return false;
+        }
+
+        // A box this restyled last frame, whose style no change replaced since, keeps the static
+        // style it had then, so a frame skips the cascade.
+        var kept = _restyledInPlace.TryGetValue(box, out var entry) && ReferenceEquals(entry.Frame, old) ? entry : null;
+        var staticStyle = kept?.Static ?? _style.Compute(element, context: null, styles);
+
+        // The parent's and the root's boxes hold their styles for this frame:
+        // an element whose animation changes what it passes on builds its subtree again.
+        var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
+        if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
+            && !SameCustomProperties(frame.CustomProperties, old.CustomProperties))
+        {
+            return false;
+        }
+
+        var inheritedChanges = false;
+        var all = PropertyRegistry.All;
+        for (var i = 0; i < all.Count; i++)
+        {
+            var property = all[i];
+            var before = old.Get(property);
+            var now = frame.Get(property);
+            if (Equals(before, now))
+            {
+                continue;
+            }
+
+            if (PropertyRegistry.ChangeOf(property) is not (PropertyChange.Layout or PropertyChange.Paint))
+            {
+                return false;
+            }
+
+            inheritedChanges |= PropertyRegistry.Inherits(property);
+
+            // A child box that holds the old value may hold it by inherit, which a build would change.
+            foreach (var child in box.Children)
+            {
+                if (child is not TextBox && child.Style is { } childStyle && Equals(childStyle.Get(property), before))
+                {
+                    return false;
+                }
+            }
+        }
+
+        // An inherited value reaches the text the element holds, whose boxes share its style,
+        // and no further.
+        foreach (var child in box.Children)
+        {
+            if (inheritedChanges && !(child is TextBox && ReferenceEquals(child.Style, old)))
+            {
+                return false;
+            }
+        }
+
+        box.Style = frame;
+        foreach (var child in box.Children)
+        {
+            if (child is TextBox && ReferenceEquals(child.Style, old))
+            {
+                child.Style = frame;
+            }
+        }
+
+        if (kept is null)
+        {
+            _restyledInPlace.AddOrUpdate(box, new InPlaceStyle { Frame = frame, Static = staticStyle });
+        }
+        else
+        {
+            kept.Frame = frame;
+        }
+
+        MarkDirtyPath(box);
+        return true;
+
+        static bool SameCustomProperties(
+            IReadOnlyDictionary<string, IReadOnlyList<Starling.Css.Parser.CssComponentValue>> a,
+            IReadOnlyDictionary<string, IReadOnlyList<Starling.Css.Parser.CssComponentValue>> b)
+        {
+            if (a.Count != b.Count)
+            {
+                return false;
+            }
+
+            foreach (var (name, value) in a)
+            {
+                if (!b.TryGetValue(name, out var other) || !value.SequenceEqual(other))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -936,6 +1993,11 @@ public sealed class LayoutSession
         if (slot is null)
         {
             return false; // the root element — full rebuild is simpler
+        }
+
+        if (oldBox.InTopLayer)
+        {
+            return RebuildTopLayerElement(element, oldBox, nowMs, styles);
         }
 
         // Entries can name boxes of replaced or refused subtrees.
@@ -973,6 +2035,44 @@ public sealed class LayoutSession
         slot.Children[index] = newBox;
         oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
         MarkDirtyPath(newBox);
+        return true;
+    }
+
+    // Builds a top-layer element's boxes again in place of its old box and the ::backdrop box before it.
+    private bool RebuildTopLayerElement(Element element, Box.Box oldBox, double? nowMs, CascadeCache styles)
+    {
+        if (_root is not { } root || !ReferenceEquals(oldBox.Parent, root) || !ReferenceEquals(oldBox.Element, element)
+            || root.Children.IndexOf(oldBox) is not (>= 0 and var index))
+        {
+            return false;
+        }
+
+        var start = index > 0 && ReferenceEquals(root.Children[index - 1].BackdropOf, element) ? index - 1 : index;
+        var parentFrame = FlatTree.InheritanceParent(element) is { } parent && _elementMap.TryGetValue(parent, out var parentBox)
+            ? parentBox.Style
+            : null;
+        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+        var boxes = builder.RebuildTopLayerElement(element, root, parentFrame, styles);
+        if (boxes.Count(b => b.BackdropOf is null) != 1)
+        {
+            return false;
+        }
+
+        _countersInUse |= builder.CountersRead;
+        _needsRecount = true;
+        for (var i = start; i <= index; i++)
+        {
+            root.Children[i].Parent = null;
+        }
+
+        root.Children.RemoveRange(start, index - start + 1);
+        root.Children.InsertRange(start, boxes);
+        foreach (var box in boxes)
+        {
+            box.Parent = root;
+            MarkDirtyPath(box);
+        }
+
         return true;
     }
 

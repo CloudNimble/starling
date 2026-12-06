@@ -297,6 +297,13 @@ public interface ITextMeasurer
     /// text field, or null when the font has no OS/2 average width.
     /// </summary>
     CharWidths? CharWidths(double fontSize, FontSpec spec);
+
+    /// <summary>
+    /// The fonts this measurer reads. Two measurers with equal values shape and
+    /// measure text alike, so layout reuses shaped text across them. The
+    /// default is the measurer itself, which shares nothing.
+    /// </summary>
+    object FontEnvironment => this;
 }
 
 /// <summary>
@@ -341,6 +348,9 @@ public sealed class DefaultTextMeasurer : ITextMeasurer
     public double XHeight(double fontSize, FontSpec spec) => fontSize * 0.5;
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec) => null;
+
+    /// <summary>Every instance measures alike.</summary>
+    public object FontEnvironment => typeof(DefaultTextMeasurer);
 
     private static double AverageAdvanceFactor(char c) => c switch
     {

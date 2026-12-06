@@ -92,6 +92,8 @@ public sealed class AnimationEngine
         }
     }
 
+    private readonly List<AnimatedProperty> _layoutScratch = [];
+
     /// <summary>The elements with at least one CSS or script animation. Incremental
     /// layout marks these dirty every frame: an animation changes their computed
     /// style off the animation clock, with no DOM mutation to record.</summary>
@@ -101,7 +103,7 @@ public sealed class AnimationEngine
         {
             foreach (var element in Document.Targets.ToArray())
             {
-                foreach (var animation in Document.AnimationsTargeting(element))
+                foreach (var animation in Document.AnimationsOf(element))
                 {
                     if (animation is not CssTransition)
                     {
@@ -178,7 +180,10 @@ public sealed class AnimationEngine
                 }
                 else
                 {
-                    rebuilt.Add(new Entry(new CssAnimation(Document, element, d, rebuilt.Count, _lookup)));
+                    var animation = new CssAnimation(Document, element, d, rebuilt.Count, _lookup);
+                    var entry = new Entry(animation);
+                    animation.Canceling = _ => QueueCancel(entry);
+                    rebuilt.Add(entry);
                 }
             }
         }
@@ -215,23 +220,23 @@ public sealed class AnimationEngine
     /// <paramref name="resolve"/> substitutes references in each keyframe value for
     /// <paramref name="element"/>; when it returns null, the keyframe declaration is
     /// invalid and is skipped.</summary>
-    public CssValue? GetEffective(Element element, PropertyId property, Func<CssValue, CssValue?>? resolve)
+    public CssValue? GetEffective(Element element, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
         => Document.Sample(element, pseudoElement: null, property, underlying: null, resolve);
 
     /// <summary>Returns the value of <paramref name="property"/> after every
     /// CSS and script animation on <paramref name="element"/> composites over
     /// <paramref name="underlying"/>, or null if no animation affects it. A
     /// keyframe missing at offset 0 or 1 takes the underlying value.</summary>
-    public CssValue? GetEffective(Element element, PropertyId property, CssValue underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? GetEffective(Element element, AnimatedProperty property, CssValue underlying, Func<CssValue, CssValue?>? resolve)
         => Document.Sample(element, pseudoElement: null, property, underlying, resolve);
 
     /// <summary>
-    /// Enumerate the distinct <see cref="PropertyId"/>s currently targeted by
+    /// Enumerate the distinct properties currently targeted by
     /// any animation on <paramref name="element"/>. Returns an empty
     /// sequence if the element has no animations or none of their
     /// keyframes touch a recognised property.
     /// </summary>
-    public IEnumerable<PropertyId> ActiveProperties(Element element) => Document.AnimatedProperties(element, pseudoElement: null);
+    public IEnumerable<AnimatedProperty> ActiveProperties(Element element) => Document.AnimatedProperties(element, pseudoElement: null);
 
     /// <summary>
     /// True when at least one animation on <paramref name="element"/>
@@ -244,16 +249,23 @@ public sealed class AnimationEngine
     /// </summary>
     public bool HasLayoutAffectingProperty(Element element)
     {
-        var any = false;
-        foreach (var id in ActiveProperties(element))
+        var properties = _layoutScratch;
+        properties.Clear();
+        Document.CollectAnimatedProperties(element, pseudoElement: null, properties);
+        if (properties.Count == 0)
         {
-            any = true;
-            if (PropertyRegistry.AffectsLayout(id))
+            return true;
+        }
+
+        foreach (var property in properties)
+        {
+            if (property.AffectsLayout)
             {
                 return true;
             }
         }
-        return !any;
+
+        return false;
     }
 
     /// <summary>Advance the document clock to <paramref name="nowMs"/> on the
@@ -329,6 +341,27 @@ public sealed class AnimationEngine
 
         _keyframes.Clear();
         _pendingEvents.Clear();
+    }
+
+    // [Spec] CSS Animations 2 §4.2: an animation that goes idle from any other phase fires
+    // animationcancel, with the active time it reached, at the time it is canceled. A later
+    // play() starts it over, so its start, iterations and end fire again.
+    private void QueueCancel(Entry entry)
+    {
+        var animation = entry.Animation;
+        if (animation.HasKeyframes && animation.Effect is { } effect && animation.CurrentTime is { } local
+            && effect.Timing.Iterations > 0)
+        {
+            var timing = effect.Timing;
+            var activeMs = double.IsInfinity(timing.Iterations) ? double.PositiveInfinity : timing.IterationDurationMs * timing.Iterations;
+            var elapsed = Math.Clamp(local - timing.Delay, 0, activeMs);
+            _pendingEvents.Add(new AnimationEventRecord(animation.OwningElement!, AnimationEventKind.AnimationCancel,
+                animation.AnimationName, elapsed / 1000.0));
+        }
+
+        entry.StartFired = false;
+        entry.EndFired = false;
+        entry.IterationsFired = 0;
     }
 
     // ---- CSS animation DOM events (CSS Animations 1 §5) --------------------

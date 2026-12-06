@@ -58,6 +58,10 @@ public static class UaStyleSheet
         /* WHATWG HTML §15.4.1: a poster or video frame is contained and centred. */
         video { object-fit: contain; }
 
+        /* WHATWG HTML §15.4.1: an audio element without controls exposes no user
+           interface, so its display is none whatever the author's rules say. */
+        audio:not([controls]) { display: none !important; }
+
         body {
           margin: 8px;
           /* No background-color, color or font: per the HTML UA stylesheet
@@ -92,6 +96,9 @@ public static class UaStyleSheet
           max-width: calc(100% - 6px - 2em);
           max-height: calc(100% - 6px - 2em);
         }
+        ::backdrop { position: fixed; inset: 0; }
+        dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
+        [popover]:popover-open:not(dialog)::backdrop { pointer-events: none !important; background-color: transparent; }
         [popover] {
           position: fixed;
           inset: 0;
@@ -164,12 +171,13 @@ public static class UaStyleSheet
         details:not([open]) > :not(summary) { display: none; }
         cite, dfn, em, i, var { font-style: italic; }
 
-        /* HTML4 presentational tags. Legacy pages (notably google.com) still
-           emit these, so the UA sheet has to render them sensibly even though
-           they're deprecated in favour of CSS. We map the structural part to
-           CSS here; the per-attribute styling (e.g. `<font color>`) is a
-           separate, larger job. */
+        /* HTML4 presentational tags. The cascade maps their attributes, such
+           as `<font color>`, as presentational hints. */
         center { display: block; text-align: center; }
+        /* HTML §15.3.5 bidirectional text. */
+        [dir]:dir(ltr), bdi:dir(ltr) { direction: ltr; }
+        [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
+        bdi, output, [dir] { unicode-bidi: isolate; }
         font { display: inline; }
         nobr { white-space: nowrap; }
         /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
@@ -246,20 +254,64 @@ public static class UaStyleSheet
         input[type="checkbox"] { margin: 3px 3px 3px 4px; }
         input[type="radio"] { margin: 3px 3px 0 5px; }
 
-        /* <textarea> is multi-line; we don't have multi-line content layout
-           for inline-block yet, so it ends up looking like a wide single-line
-           field. Monospace matches platform default and helps users tell
-           textareas from inputs visually. */
+        /* HTML §15.5.16: a textarea is a scroll container of pre-wrap text.
+           Chrome and Firefox use a monospace font. */
         textarea {
           padding: 2px;
           font-family: monospace;
+          white-space: pre-wrap;
+          overflow-wrap: break-word;
+          overflow: auto;
         }
+        /* HTML §15.5.16 maps wrap=off to white-space: pre. */
+        textarea[wrap=off i] { white-space: pre; }
 
-        /* <select>: without JS we can't actually open a dropdown. Approximate
-           the closed state by showing only the first option as its label. */
+        /* A drop-down select shows the label of its selected option, and the
+           engine paints its picker. */
         select { padding: 1px 16px 1px 4px; }
         option { display: none; }
         select > option:first-child { display: inline; }
+
+        /* HTML §15.5.15 and Chrome: a list box shows its options and group
+           labels as rows and scrolls them. The engine decides which selects
+           are list boxes; these selectors match each of them. */
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) {
+          padding: 0;
+          overflow-x: hidden;
+          overflow-y: auto;
+          white-space: nowrap;
+          user-select: none;
+          vertical-align: text-bottom;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option, select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
+          display: block;
+          line-height: normal;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option {
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+          white-space: nowrap;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { font-weight: bolder; }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup::before {
+          content: attr(label);
+          display: block;
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup > option {
+          padding-inline-start: 20px;
+          font-weight: normal;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:checked {
+          background-color: rgb(200, 200, 200);
+          color: black;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):focus option:checked {
+          background-color: rgb(30, 144, 255);
+          color: white;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: rgb(109, 109, 109); }
 
         /* Muted disabled state. We don't track focus/active/checked yet, but
            the :disabled selector matches the HTML attribute today. */

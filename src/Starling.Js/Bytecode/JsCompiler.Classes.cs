@@ -364,7 +364,7 @@ public sealed partial class JsCompiler
                 {
                     if (_chainExitJumps is not null)
                     {
-                        foreach (var jump in _chainExitJumps)
+                        foreach (var jump in NodeLists.Each(_chainExitJumps))
                         {
                             _b.PatchJump(jump);
                         }
@@ -398,7 +398,7 @@ public sealed partial class JsCompiler
         Dictionary<Expression, int> keySlots)
     {
         var accessorFields = new Dictionary<Expression, PropertyField>(ReferenceEqualityComparer.Instance);
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.AccessorKey is not null)
             {
@@ -465,12 +465,12 @@ public sealed partial class JsCompiler
             AddIfPrivate(body.Constructor.Key, classId, scope);
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             AddIfPrivate(m.Key, classId, scope);
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             AddIfPrivate(f.Key, classId, scope);
         }
@@ -518,7 +518,7 @@ public sealed partial class JsCompiler
         else
         {
             parameters = userCtor.Params;
-            bodyBlock = userCtor.Body;
+            bodyBlock = WithParsedBody(userCtor.Body).Block;
         }
 
         // wp:M3-04c2 — run the same mutated-capture → Cell promotion the plain
@@ -576,7 +576,7 @@ public sealed partial class JsCompiler
             {
                 sub.MaybeBindLexicalThis();
             }
-            foreach (var s in bodyBlock.Body)
+            foreach (var s in NodeLists.Each(bodyBlock.Body))
             {
                 sub.EmitStatement(s);
             }
@@ -594,7 +594,7 @@ public sealed partial class JsCompiler
         var template = new JsFunction(ctorName, chunk, arity)
         {
             ConstructorKind = hasExtends ? ClassConstructorKind.Derived : ClassConstructorKind.Base,
-            SourceText = body.SourceText,
+            Source = body.SourceText,
         };
         upvalues = sub._upvalues;
         return template;
@@ -605,22 +605,23 @@ public sealed partial class JsCompiler
     /// marked the code strict.</summary>
     private void EmitMethodBody(MethodDefinition md)
     {
+        var body = StatementsOf(md.Body);
         // wp:M3-04c2 — method/accessor bodies use the same mutated-capture →
         // Cell pipeline as plain functions (JsCompiler.EmitFunctionBody).
         // Capture analysis must precede BindFunctionParameters so a captured +
         // mutated method parameter is promoted to a Cell (PromoteParamCell).
-        RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
+        RunCaptureAnalysisForFunction(md.Params, body);
         // wp:M3-81 — a class method/accessor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         BindFunctionParameters(md.Params, markInitializer: true, selfName: null, derivedConstructor: false);
-        SeparateBodyVarsFromParameters(md.Params, md.Body.Body);
-        PreallocateCapturedVarBindings(md.Body.Body);
-        HoistVarDeclarations(md.Body.Body);
-        HoistLexicalDeclarations(md.Body.Body); // TDZ
-        HoistFunctionDeclarations(md.Body.Body);
+        SeparateBodyVarsFromParameters(md.Params, body);
+        PreallocateCapturedVarBindings(body);
+        HoistVarDeclarations(body);
+        HoistLexicalDeclarations(body); // TDZ
+        HoistFunctionDeclarations(body);
         // wp:M3-20 — methods/accessors are non-arrow functions; synthesize an
         // `arguments` object when the body reads it.
-        MaybeBindArguments(md.Params, md.Body.Body);
+        MaybeBindArguments(md.Params, body);
         // §10.2.1.1 — box `this` for a nested arrow that reads it (the common
         // `method(){ ... () => this.#x ... }` private-access case).
         MaybeBindLexicalThis();
@@ -629,7 +630,7 @@ public sealed partial class JsCompiler
         EmitPrologueEndIfSuspendable(md.Async, md.Generator);
         _currentIsAsyncGenerator = md.Async && md.Generator;
         _tailCallsAllowed = !md.Async && !md.Generator;
-        foreach (var s in md.Body.Body)
+        foreach (var s in NodeLists.Each(body))
         {
             EmitStatement(s);
         }
@@ -654,15 +655,15 @@ public sealed partial class JsCompiler
             _ => throw new NotSupportedException($"method key kind '{md.Key.GetType().Name}'"),
         };
         var arity = CountSimpleParams(md.Params);
-        var scope = DescribeScopeFor(md.Params, md.Body.Body, isArrow: false);
-        var code = CodeFor(new DeferredMethod(scope, md, keyName), md, md.Params, md.Body.Body);
+        var scope = DescribeScopeFor(md.Params, md.Body, isArrow: false);
+        var code = CodeFor(new DeferredMethod(scope, md, keyName), md, md.Params, md.Body);
         var template = new JsFunction(keyName, code, arity, Array.Empty<JsValue>())
         {
             // Generator / async / async-generator methods run through the same
             // Suspend-based machinery as standalone functions; the runtime
             // wrapper is selected by JsFunction.Kind (copied in CreateInstance).
             Kind = ResolveFunctionKind(md.Async, md.Generator),
-            SourceText = md.SourceText,
+            Source = md.SourceText,
             IsMethodDefinition = md.Kind is not MethodKind.Constructor,
         };
         var kind = md.Kind switch
@@ -826,7 +827,7 @@ public sealed partial class JsCompiler
         sub.HoistFunctionDeclarations(block.Body);
         // §10.2.1.1 — box `this` (the constructor) for a nested arrow.
         sub.MaybeBindLexicalThis();
-        foreach (var s in block.Body)
+        foreach (var s in NodeLists.Each(block.Body))
         {
             sub.EmitStatement(s);
         }
@@ -842,7 +843,7 @@ public sealed partial class JsCompiler
 
     private void EmitUpvaluePushes(IReadOnlyList<UpvalueRef> upvalues)
     {
-        foreach (var u in upvalues)
+        foreach (var u in NodeLists.Each(upvalues))
         {
             if (u.IsLocalCapture)
             {
