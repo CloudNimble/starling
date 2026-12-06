@@ -142,6 +142,15 @@ public sealed class Editor
             case EditAction.InsertFragment fragment:
                 caret = operations.InsertFragment(operations.DeleteRange(start, end), fragment.Fragment);
                 break;
+            case EditAction.PasteText paste:
+                caret = operations.InsertText(operations.DeleteRange(start, end), paste.Text, TakeTypingStyle(start, collapsed));
+                break;
+            case EditAction.PasteFragment paste:
+                caret = operations.InsertFragment(operations.DeleteRange(start, end), paste.Fragment);
+                break;
+            case EditAction.Cut when !collapsed:
+                caret = operations.DeleteRange(start, end);
+                break;
             case EditAction.Delete when !collapsed:
                 caret = operations.DeleteRange(start, end);
                 break;

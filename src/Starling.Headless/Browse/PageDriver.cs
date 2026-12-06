@@ -5,6 +5,7 @@ using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Engine;
+using Starling.Js.Hosting;
 using Starling.Net;
 
 namespace Starling.Headless.Browse;
@@ -45,6 +46,9 @@ internal sealed class PageDriver : IDisposable
     // The input of the open page's document. It outlives relayouts, so held buttons and press targets carry over.
     private PageInput? _input;
     private Document? _inputDocument;
+
+    // The CLI has no session clipboard of its own, so copy and paste keys share one for the driver's life.
+    private readonly SessionClipboard _clipboard = new();
 
     public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
     {
@@ -402,7 +406,7 @@ internal sealed class PageDriver : IDisposable
         {
             _inputDocument = open.Page.Document;
             _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
-                () => _scriptClock.ElapsedMilliseconds, static _ => { }, static _ => 0);
+                () => _scriptClock.ElapsedMilliseconds, static _ => { }, static _ => 0, _clipboard);
         }
 
         return _input;

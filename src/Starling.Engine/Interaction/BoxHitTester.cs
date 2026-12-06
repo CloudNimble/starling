@@ -185,7 +185,7 @@ public static class BoxHitTester
         // CSS Masking 1 §5.1: outside its clip path neither the box nor any
         // descendant is hit, so the point falls through to what is behind.
         if (PaintsOwnBox(box)
-            && ClipShape.FromStyle(query.Frame.StyleOf(box), new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding) is { } clipPath
+            && ClipShape.FromStyle(query.Frame.StyleOf(box), box.Element, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding) is { } clipPath
             && !clipPath.Contains(query.X, query.Y))
         {
             return null;

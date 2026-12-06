@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Bindings;
 using Starling.Dom;
+using Starling.Dom.Editing;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
@@ -26,6 +29,7 @@ public sealed partial class PageInput
     private readonly Func<long> _pageTimeMs;
     private readonly Action<Element?> _hoverChanged;
     private readonly Func<Element, double> _controlScrollX;
+    private readonly SessionClipboard _clipboard;
     private readonly Dictionary<MouseButton, Element> _pressTargets = [];
     private ushort _heldButtons;
 
@@ -49,8 +53,10 @@ public sealed partial class PageInput
     /// before the move that entered it.</param>
     /// <param name="controlScrollX">How far the last frame scrolled a text control's value to the left, in CSS
     /// pixels.</param>
+    /// <param name="clipboard">The clipboard that copy, cut and paste keys use.</param>
     public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<LaidOutPage> laidOut,
-        Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX)
+        Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX,
+        SessionClipboard clipboard)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
@@ -58,12 +64,14 @@ public sealed partial class PageInput
         ArgumentNullException.ThrowIfNull(pageTimeMs);
         ArgumentNullException.ThrowIfNull(hoverChanged);
         ArgumentNullException.ThrowIfNull(controlScrollX);
+        ArgumentNullException.ThrowIfNull(clipboard);
         _page = page;
         _hitTest = hitTest;
         _laidOut = laidOut;
         _pageTimeMs = pageTimeMs;
         _hoverChanged = hoverChanged;
         _controlScrollX = controlScrollX;
+        _clipboard = clipboard;
     }
 
     /// <summary>The element under the pointer, or null.</summary>
@@ -382,13 +390,38 @@ public sealed partial class PageInput
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
         var caret = TextControlCaretState(document);
-        HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
+        if (!down.DefaultPrevented && ClipboardShortcut(down) is { } clipboard)
+        {
+            EditingClipboard.Run(document, clipboard, _clipboard, EditOrigin.User, Dispatch);
+        }
+        else
+        {
+            HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
+        }
+
         RevealTextControlCaretAfter(caret);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);
         HtmlKeyboard.KeyUp(document, upTarget, up, Dispatch);
         return receiver;
+    }
+
+    // Control or Meta with C, X or V copies, cuts or pastes.
+    private static ClipboardAction? ClipboardShortcut(KeyboardEvent keydown)
+    {
+        if (!(keydown.CtrlKey || keydown.MetaKey) || keydown.AltKey || keydown.ShiftKey)
+        {
+            return null;
+        }
+
+        return keydown.Key switch
+        {
+            "c" or "C" => ClipboardAction.Copy,
+            "x" or "X" => ClipboardAction.Cut,
+            "v" or "V" => ClipboardAction.Paste,
+            _ => null,
+        };
     }
 
     // A real pointer reaches a point before it presses there, so a press, release or wheel turn at a new point

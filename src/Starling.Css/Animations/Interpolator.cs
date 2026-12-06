@@ -67,6 +67,13 @@ public static class Interpolator
             return InterpolateBackgroundImage(from, to, progress);
         }
 
+        if (property == PropertyId.ClipPath)
+        {
+            return from is CssClipPath a && to is CssClipPath b && CssClipPath.Interpolate(a, b, progress) is { } clip
+                ? clip
+                : Discrete(from, to, progress);
+        }
+
         // CSS Backgrounds 3 §6.3, §6.4: slice, width and outset interpolate
         // per side when both sides hold the same kind of value.
         var borderImage = property switch
@@ -230,6 +237,7 @@ public static class Interpolator
         PropertyId.Perspective => true,
         PropertyId.BoxShadow or PropertyId.TextShadow => true,
         PropertyId.BackgroundImage => true,
+        PropertyId.ClipPath => true,
         PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
         _ => false,
     };

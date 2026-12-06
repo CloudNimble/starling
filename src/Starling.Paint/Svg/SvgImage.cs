@@ -12,7 +12,8 @@ namespace Starling.Paint.Svg;
 /// </summary>
 public sealed class SvgImage : VectorImage
 {
-    private SvgImage(XElement root, CssColor? currentColor)
+    private SvgImage(XElement root, CssColor? currentColor, PixelBudget? budget)
+        : base(budget)
     {
         Root = root;
         CurrentColor = currentColor;
@@ -42,16 +43,18 @@ public sealed class SvgImage : VectorImage
     /// <summary>
     /// Parses SVG <paramref name="utf8"/> bytes. <paramref name="currentColor"/>
     /// resolves <c>currentColor</c>, opaque black when null.
+    /// <paramref name="budget"/> charges each raster the image caches; null
+    /// for an image no page owns.
     /// </summary>
     /// <exception cref="SvgDecodeException">The bytes are not well-formed XML or have no <c>svg</c> root.</exception>
-    public static SvgImage Parse(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
-        => ParseText(SvgImageDecoder.DecodeUtf8(utf8), currentColor);
+    public static SvgImage Parse(ReadOnlySpan<byte> utf8, CssColor? currentColor, PixelBudget? budget)
+        => ParseText(SvgImageDecoder.DecodeUtf8(utf8), currentColor, budget);
 
-    /// <inheritdoc cref="Parse(ReadOnlySpan{byte}, CssColor?)"/>
-    public static SvgImage ParseText(string svg, CssColor? currentColor = null)
+    /// <inheritdoc cref="Parse(ReadOnlySpan{byte}, CssColor?, PixelBudget?)"/>
+    public static SvgImage ParseText(string svg, CssColor? currentColor, PixelBudget? budget)
     {
         ArgumentNullException.ThrowIfNull(svg);
-        return new SvgImage(SvgImageDecoder.ParseRoot(svg), currentColor);
+        return new SvgImage(SvgImageDecoder.ParseRoot(svg), currentColor, budget);
     }
 
     /// <inheritdoc/>

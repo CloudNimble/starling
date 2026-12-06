@@ -1518,7 +1518,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         // Types check may rewrite the URL, and a javascript: URL is inline script.
         string? checkedUrl = null;
         Run(() => checkedUrl = TrustedTypeSinks.JavaScriptUrl(Realm, url));
-        if (checkedUrl is null || !InlineCsp.AllowsJavaScriptUrl(Document, checkedUrl))
+        if (checkedUrl is null || !InlineCsp.AllowsJavaScriptUrl(Realm, Document, checkedUrl))
         {
             return;
         }

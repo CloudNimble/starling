@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Layout.Box;
 
 namespace Starling.Engine;
@@ -50,7 +51,8 @@ public sealed partial class PageSession
     /// <c>ArrowLeft</c>, with the given modifiers held. <c>keydown</c> and <c>keyup</c> target the focused element,
     /// or the body when none has focus. They carry the <c>code</c>, <c>keyCode</c> and <c>location</c> of the US
     /// keyboard key. Unless the page cancels them, the key runs the browser default actions that
-    /// <see cref="HtmlKeyboard"/> lists.
+    /// <see cref="HtmlKeyboard"/> lists. Control or Meta with C, X or V copies, cuts or pastes through
+    /// <see cref="Clipboard"/>.
     /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
@@ -63,6 +65,10 @@ public sealed partial class PageSession
             Relayout();
             return State();
         }, ct);
+
+    /// <summary>The session's clipboard, which copy, cut, paste and <c>navigator.clipboard</c> use. It lives in
+    /// memory and is never the operating system clipboard. A host may seed or read it.</summary>
+    public SessionClipboard Clipboard => _engine.Clipboard;
 
     private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {

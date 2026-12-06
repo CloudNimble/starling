@@ -69,7 +69,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             RelayoutIfNeeded();
             return RequirePage();
-        }, () => _frameTimeMs, SetHoverTarget, ControlScrollX);
+        }, () => _frameTimeMs, SetHoverTarget, ControlScrollX, _engine.Clipboard);
     }
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
