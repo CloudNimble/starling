@@ -122,6 +122,14 @@ public interface IScriptSession : IDisposable
     /// <c>load</c> at it after evaluation.</summary>
     Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct);
 
+    /// <summary>Run, in order, the deferred classic and module scripts that
+    /// <c>document.write</c> calls made by the page parser script
+    /// <paramref name="writer"/> inserted. HTML adds them to the list of
+    /// scripts that run when parsing ends, at the writer's place, so the host
+    /// calls this when its walk of that list reaches the writer. Each script
+    /// runs once its fetch finishes and fires <c>load</c> or <c>error</c>.</summary>
+    Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct);
+
     /// <summary>Add the JavaScript module at <paramref name="url"/> to the
     /// module map without linking or evaluating it, fetching it through the
     /// session's <see cref="ScriptFetcherDelegate"/>. Returns false when the

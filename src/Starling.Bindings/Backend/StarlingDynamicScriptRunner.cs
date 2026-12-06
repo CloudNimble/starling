@@ -44,7 +44,15 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly List<PreparedScript> _asSoonAsPossible = [];
 
     // Started scripts not prepared yet, in the order they started.
-    private readonly List<(Element Script, bool ParserInserted)> _unprepared = [];
+    private readonly List<Started> _unprepared = [];
+
+    // HTML "list of scripts that will execute when the document has finished
+    // parsing", for the scripts that document.write inserted, each with the
+    // page parser script that wrote it, or null for a script-created parser.
+    private readonly List<(Element? Writer, PreparedScript Script)> _afterParsing = [];
+
+    // A script-created parser has finished: the steps that follow its deferred scripts.
+    private Action? _afterParsingDone;
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
@@ -67,31 +75,56 @@ internal sealed class StarlingDynamicScriptRunner
     }
 
     /// <summary>True while a prepared script has not run yet, whether its
-    /// fetch is still in flight or has finished.</summary>
-    public bool HasPending => _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0;
+    /// fetch is still in flight or has finished. The scripts that the page
+    /// parser's writes deferred wait for <see cref="RunWrittenDeferredAsync"/>
+    /// instead and do not count.</summary>
+    public bool HasPending =>
+        _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null;
 
-    /// <summary>Hook target wired into <see cref="ScriptSrcHook"/>: prepare a
-    /// script whose <c>src</c> was just set, unless it already started.</summary>
-    public void OnSrcSet(Element script)
+    /// <summary>Queue a script-inserted external classic script or module
+    /// script that the session has marked started. Its async state, read when
+    /// it is prepared, picks its queue.</summary>
+    public void StartInserted(Element script) => _unprepared.Add(new Started.Inserted(script));
+
+    /// <summary>Queue a parser-inserted script for the set of scripts that will
+    /// execute as soon as possible.</summary>
+    public void StartParserAsync(Element script) => _unprepared.Add(new Started.ParserAsync(script));
+
+    /// <summary>Queue a parser-inserted script for the list of scripts that will
+    /// execute when the document has finished parsing.</summary>
+    public void StartParserDeferred(Element script, Element? writer) => _unprepared.Add(new Started.ParserDeferred(script, writer));
+
+    /// <summary>HTML §13.2.7 "the end" for a script-created parser: run its
+    /// deferred scripts in order, each once ready, then <paramref name="then"/>.
+    /// With none, <paramref name="then"/> runs now.</summary>
+    public void FinishScriptCreatedParsing(Action then)
     {
-        if (script.ScriptAlreadyStarted)
+        PrepareStarted();
+        if (_afterParsing.Exists(static entry => entry.Writer is null))
         {
+            _afterParsingDone = then;
             return;
         }
 
-        script.ScriptAlreadyStarted = true;
-        _unprepared.Add((script, false));
+        then();
     }
 
-    /// <summary>Prepare a script-inserted external <c>&lt;script&gt;</c>. Idempotent.</summary>
-    public void EnqueueInjectedExternal(Element script) => OnSrcSet(script);
-
-    /// <summary>Prepare a script-inserted module script. Idempotent.</summary>
-    public void EnqueueInjectedModule(Element script) => OnSrcSet(script);
-
-    /// <summary>Prepare a parser-inserted <c>async</c> or <c>defer</c> script
-    /// that the parser has already marked started.</summary>
-    public void EnqueueParserInserted(Element script) => _unprepared.Add((script, true));
+    /// <summary>Run, in order and each once its fetch finishes, the deferred
+    /// scripts that <paramref name="writer"/>'s writes inserted. The page
+    /// parser's list reaches them at the writer's place.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
+    public async Task RunWrittenDeferredAsync(Element writer, CancellationToken ct)
+    {
+        PrepareStarted();
+        while (_afterParsing.FindIndex(entry => ReferenceEquals(entry.Writer, writer)) is var index and >= 0)
+        {
+            var script = _afterParsing[index].Script;
+            await script.Fetch.WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ct.ThrowIfCancellationRequested();
+            _afterParsing.RemoveAt(index);
+            Execute(script);
+        }
+    }
 
     /// <summary>Fetch and run a parser-blocking script before returning, then
     /// fire load or error at it (HTML §13.2.6.4.8). The fetch finishes on
@@ -127,7 +160,33 @@ internal sealed class StarlingDynamicScriptRunner
             ran = true;
         }
 
-        return ran;
+        return RunScriptCreatedDeferred() || ran;
+    }
+
+    private bool RunScriptCreatedDeferred()
+    {
+        if (_afterParsingDone is not { } done)
+        {
+            return false;
+        }
+
+        var ran = false;
+        while (_afterParsing.FindIndex(static entry => entry.Writer is null) is var index and >= 0)
+        {
+            var script = _afterParsing[index].Script;
+            if (!script.IsReady)
+            {
+                return ran;
+            }
+
+            _afterParsing.RemoveAt(index);
+            Execute(script);
+            ran = true;
+        }
+
+        _afterParsingDone = null;
+        done();
+        return true;
     }
 
     /// <summary>Block until a prepared script can run, so a load-time pump does
@@ -141,10 +200,15 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        var waits = new List<Task>(_asSoonAsPossible.Count + 1);
+        var waits = new List<Task>(_asSoonAsPossible.Count + 2);
         if (_inOrder.TryPeek(out var head))
         {
             waits.Add(head.Fetch);
+        }
+
+        if (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is { Script: { } deferred })
+        {
+            waits.Add(deferred.Fetch);
         }
 
         foreach (var script in _asSoonAsPossible)
@@ -175,6 +239,11 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, script);
         }
 
+        foreach (var (_, script) in _afterParsing)
+        {
+            AddInFlight(ref fetches, script);
+        }
+
         return fetches is null
             ? Task.CompletedTask
             : Task.WhenAll(fetches).ContinueWith(static _ => { }, CancellationToken.None,
@@ -190,7 +259,8 @@ internal sealed class StarlingDynamicScriptRunner
     }
 
     private bool HasReady =>
-        (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady);
+        (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady)
+        || (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is not { Script.IsReady: false });
 
     private PreparedScript? TakeReady()
     {
@@ -219,31 +289,30 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        foreach (var (script, parserInserted) in _unprepared)
+        foreach (var started in _unprepared)
         {
-            // HTML "prepare the script element": a script-inserted script whose
-            // "force async" flag and async attribute are both clear runs in order.
-            Enqueue(script, inOrder: parserInserted ? !script.HasAttribute("async") : !script.Async);
+            if (Prepare(started.Script) is not { } prepared)
+            {
+                continue;
+            }
+
+            switch (started)
+            {
+                // HTML "prepare the script element": a script-inserted script whose
+                // "force async" flag and async attribute are both clear runs in order.
+                case Started.Inserted when !started.Script.Async:
+                    _inOrder.Enqueue(prepared);
+                    break;
+                case Started.Inserted or Started.ParserAsync:
+                    _asSoonAsPossible.Add(prepared);
+                    break;
+                case Started.ParserDeferred deferred:
+                    _afterParsing.Add((deferred.Writer, prepared));
+                    break;
+            }
         }
 
         _unprepared.Clear();
-    }
-
-    private void Enqueue(Element script, bool inOrder)
-    {
-        if (Prepare(script) is not { } prepared)
-        {
-            return;
-        }
-
-        if (inOrder)
-        {
-            _inOrder.Enqueue(prepared);
-        }
-        else
-        {
-            _asSoonAsPossible.Add(prepared);
-        }
     }
 
     // The parts of "prepare the script element" that read the element: its
@@ -464,6 +533,16 @@ internal sealed class StarlingDynamicScriptRunner
             ? UrlParser.Parse(href)
             : UrlParser.Parse(href, baseUrl);
         return parsed.IsOk ? parsed.Value : null;
+    }
+
+    /// <summary>A started script, by the way it entered the runner.</summary>
+    private abstract record Started(Element Script)
+    {
+        public sealed record Inserted(Element Script) : Started(Script);
+
+        public sealed record ParserAsync(Element Script) : Started(Script);
+
+        public sealed record ParserDeferred(Element Script, Element? Writer) : Started(Script);
     }
 
     /// <summary>A prepared script waiting for its turn to run.</summary>

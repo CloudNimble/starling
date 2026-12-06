@@ -107,6 +107,52 @@ public sealed class InsertedScriptTaskTests
 
     [SpecFact]
     [Spec("html", Prepare, "4.12.1.1")]
+    public void Setting_src_on_an_inserted_empty_script_applies_the_prepare_rules()
+    {
+        using var page = new Page();
+        page.Run("""
+            function empty(name, configure) {
+                var s = document.createElement('script');
+                configure(s);
+                s.onload = function () { log('load:' + name); };
+                document.head.appendChild(s);
+                s.src = name;
+            }
+            empty('nomodule.js', function (s) { s.noModule = true; });
+            empty('event.js', function (s) { s.setAttribute('event', 'onclick'); s.setAttribute('for', 'window'); });
+            empty('data.js', function (s) { s.type = 'text/plain'; });
+            empty('runs.js', function () {});
+            var detached = document.createElement('script');
+            detached.src = 'detached.js';
+            """);
+        page.Release("nomodule.js", "log('nomodule');");
+        page.Release("event.js", "log('event');");
+        page.Release("data.js", "log('data');");
+        page.Release("detached.js", "log('detached');");
+        page.Release("runs.js", "log('runs');");
+        page.Session.PumpFrame(0);
+
+        page.Log.Should().Equal("runs", "load:runs.js");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
+    public void An_inserted_inline_script_with_async_runs_at_once()
+    {
+        using var page = new Page();
+        page.Run("""
+            var s = document.createElement('script');
+            s.async = true;
+            s.textContent = "log('inline')";
+            document.head.appendChild(s);
+            log('after');
+            """);
+
+        page.Log.Should().Equal("inline", "after");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
     public async Task A_fetched_script_counts_as_settled_and_runs_at_the_next_pump()
     {
         using var page = new Page();

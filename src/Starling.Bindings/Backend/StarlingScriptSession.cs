@@ -174,13 +174,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
             RunModuleScript,
             _lifetime.Token);
-        ScriptSrcHook.Register(_runtime.Realm, script =>
-        {
-            if (!_scriptingDisabled)
-            {
-                _dynamicRunner.OnSrcSet(script);
-            }
-        });
+        ScriptSrcHook.Register(_runtime.Realm, PrepareInsertedScript);
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
@@ -194,6 +188,21 @@ internal sealed class StarlingScriptSession : IScriptSession
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
+
+        // HTML "prepare the script element" for scripts that page script inserts. A
+        // host that also loads other resources replaces this with a handler that
+        // calls OnScriptElementConnected too.
+        _document.NodeConnected = node =>
+        {
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
+            }
+
+            OnScriptElementConnected(node);
+        };
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
     }
@@ -224,18 +233,6 @@ internal sealed class StarlingScriptSession : IScriptSession
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
         }, this);
         _frames.Add(frame);
-        // HTML "prepare the script element" for scripts that frame script inserts.
-        context.Document.NodeConnected = node =>
-        {
-            if (node is Element element)
-            {
-                DocumentCsp.MetaInserted(element);
-                DocumentReferrers.MetaInserted(element);
-                InlineCsp.ElementConnected(element);
-            }
-
-            frame.OnScriptElementConnected(node);
-        };
         return frame._runtime;
     }
 
@@ -403,11 +400,25 @@ internal sealed class StarlingScriptSession : IScriptSession
                 CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
             }
         },
-        QueueExternalScript = script =>
+        QueueAsyncScript = script =>
         {
-            if (!_scriptingDisabled && IsClassicJavascriptType(script))
+            if (!_scriptingDisabled)
             {
-                _dynamicRunner.EnqueueParserInserted(script);
+                _dynamicRunner.StartParserAsync(script);
+            }
+        },
+        QueueDeferredScript = (script, writer) =>
+        {
+            if (!_scriptingDisabled)
+            {
+                _dynamicRunner.StartParserDeferred(script, writer);
+            }
+        },
+        PrepareImportMap = script =>
+        {
+            if (!_scriptingDisabled)
+            {
+                PrepareImportMap(script);
             }
         },
         EraseEventListenersAndHandlers = targets =>
@@ -428,12 +439,15 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             // HTML §13.2.7 "the end": DOMContentLoaded and load are tasks.
             _runtime.WithActiveVm(() => _document.UpdateReadiness(DocumentReadyState.Interactive));
-            _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
-            _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+            _dynamicRunner.FinishScriptCreatedParsing(() =>
             {
-                _document.UpdateReadiness(DocumentReadyState.Complete);
-                WindowBinding.FireLoad(_runtime);
-            }), 0);
+                _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
+                _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+                {
+                    _document.UpdateReadiness(DocumentReadyState.Complete);
+                    WindowBinding.FireLoad(_runtime);
+                }), 0);
+            });
         },
     };
 
@@ -678,6 +692,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             throw captured;
         }
+    }
+
+    public Task RunWrittenDeferredScriptsAsync(Element writer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return _dynamicRunner.RunWrittenDeferredAsync(writer, ct);
     }
 
     public bool PreloadModule(StarlingUrl url)
@@ -1003,77 +1023,60 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void OnScriptElementConnected(Node scriptEl)
     {
         ArgumentNullException.ThrowIfNull(scriptEl);
-        if (scriptEl is not Element { LocalName: "script" } script)
+        if (scriptEl is Element { LocalName: "script" } script)
         {
-            return;
+            PrepareInsertedScript(script);
         }
+    }
 
-        // HTML §4.12.1 "prepare the script element" step 1: a started script
-        // (parser batch, fragment parser, or an earlier insertion) never runs
-        // again.
-        // HTML "prepare the script element": a script of a document whose scripting is
+    /// <summary>HTML §4.12.1.1 "prepare the script element" for a script that is
+    /// not parser-inserted, when it becomes connected or gets a <c>src</c>.</summary>
+    private void PrepareInsertedScript(Element script)
+    {
+        // Step 1: a started script (parser batch, fragment parser, or an earlier
+        // insertion) never runs again. A script of a document whose scripting is
         // disabled is neither fetched nor run.
-        if (script.ScriptAlreadyStarted || _scriptingDisabled)
+        if (script.ScriptAlreadyStarted || _scriptingDisabled || !script.IsConnected)
         {
             return;
         }
 
-        switch (ScriptElementType.KindOf(script))
+        var external = script.HasAttribute("src");
+        if (!external && script.TextContent.Length == 0)
         {
+            return;
+        }
+
+        var kind = ScriptElementType.KindOf(script);
+        switch (kind)
+        {
+            case ScriptElementKind.None:
+                return;
             case ScriptElementKind.ImportMap:
                 PrepareImportMap(script);
                 return;
-            case ScriptElementKind.Module:
-                _dynamicRunner.EnqueueInjectedModule(script);
-                return;
-            case ScriptElementKind.Classic:
-                break;
-            default:
-                // Data blocks (ld+json etc.) and other types never run.
-                return;
-        }
-
-        // "Already started" is set before the nomodule and event/for checks, so
-        // the element never runs later either.
-        if (ScriptElementType.StopsAfterStart(script, ScriptElementKind.Classic))
-        {
-            if (script.HasAttribute("src") || script.TextContent.Length > 0)
-            {
-                script.ScriptAlreadyStarted = true;
-            }
-
-            return;
-        }
-
-        // Script-inserted external scripts (and any async-flagged script) are
-        // async by default — defer them to the dynamic-script pump rather than
-        // running them inline. EnqueueInjectedExternal is idempotent.
-        var hasSrc = !string.IsNullOrWhiteSpace(script.GetAttribute("src"));
-        if (hasSrc || script.HasAttribute("async"))
-        {
-            if (hasSrc)
-            {
-                _dynamicRunner.EnqueueInjectedExternal(script);
-            }
-
-            return;
-        }
-
-        // Inline non-async injected script: run synchronously on insertion so
-        // its side effects are visible to the code that appended it.
-        var inline = script.TextContent;
-        if (string.IsNullOrWhiteSpace(inline))
-        {
-            return;
         }
 
         script.ScriptAlreadyStarted = true;
+        if (ScriptElementType.StopsAfterStart(script, kind))
+        {
+            return;
+        }
+
+        // Steps 31 and 32: an external or module script waits for its fetch in
+        // the queue its async state picks. An inline classic script runs now,
+        // inside the insertion, so the code that appended it sees its effects.
+        if (external || kind == ScriptElementKind.Module)
+        {
+            _dynamicRunner.StartInserted(script);
+            return;
+        }
+
         var label = "<injected inline>";
         try
         {
-            // The script runs inside the insertion that connected it, but its
-            // own DOM calls run their custom element reactions when they return.
-            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(inline, label, script));
+            // Its own DOM calls run their custom element reactions when they return.
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.TextContent, label, script));
         }
         catch (ScriptThrow ex)
         {

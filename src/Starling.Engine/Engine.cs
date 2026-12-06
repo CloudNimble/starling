@@ -1634,6 +1634,13 @@ public sealed partial class StarlingEngine
 
         foreach (var script in s.Fetcher.Scripts)
         {
+            // Deferred scripts that a parser-blocking script wrote joined the list when it ran.
+            if (script.Disposition == ScriptDisposition.None)
+            {
+                await s.Session.RunWrittenDeferredScriptsAsync(script.Element, ct).ConfigureAwait(false);
+                continue;
+            }
+
             if (script.Disposition != ScriptDisposition.Defer)
             {
                 continue;
