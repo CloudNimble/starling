@@ -41,7 +41,7 @@ internal sealed record CustomPropertyRegistration(
 
         // §2.3: the initial value is computationally independent, so it
         // computes the same on every element.
-        return new CustomPropertyRegistration(syntax, property.Inherits, syntax.Compute(initial, CssResolutionContext.Default));
+        return new CustomPropertyRegistration(syntax, property.Inherits, syntax.Compute(initial, CssResolutionContext.Default, baseUrl: null));
     }
 
     // §2.3: the initial value may not depend on font metrics, the viewport or

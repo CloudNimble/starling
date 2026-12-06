@@ -23,6 +23,11 @@ public sealed partial class PageSession
     // The horizontal scroll of the focused text control's value, kept between frames.
     private (Element Control, double ScrollX)? _controlScroll;
 
+    private RetainedFrame? _retainedFrame;
+
+    // The text controls whose value layout changed in place since the last frame.
+    private readonly HashSet<Element> _repaintControls = new(ReferenceEqualityComparer.Instance);
+
     // [Spec] HTML leaves caret blinking to the user agent; Chrome and Firefox show and hide it every 500 ms.
     private const long CaretBlinkMs = 500;
 
@@ -69,15 +74,198 @@ public sealed partial class PageSession
     {
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
+        var viewport = new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height);
+        var scale = (float)_options.DeviceScaleFactor;
+        var styleOverride = _hoverPaintStyles.Count == 0 ? null : (Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>)HoverPaintStyle;
         var editing = ResolveEditingPaint(page);
-        var frame = _painter.PaintCpuViewport(page.Root,
-            new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
-            (float)_options.DeviceScaleFactor, page.Images, page.WebFonts, page.ScrollState,
-            _hoverPaintStyles.Count == 0 ? null : HoverPaintStyle,
-            editing);
-        _renderedInputs = CurrentFrameInputs();
+        var inputs = CurrentFrameInputs()!.Value;
+        RenderedBitmap frame;
+        byte[]? pixels = null;
+        if (_retainedFrame is { } retained && ChangedControlRects(page, retained, inputs) is { } regions
+            && RepaintRegions(retained.Pixels))
+        {
+            pixels = retained.Pixels;
+            frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
+        }
+        else
+        {
+            frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                styleOverride, editing);
+        }
+
+        // Only a frame with a focused text control keeps its pixels, for the keys and blinks that follow.
+        if (inputs.Editing.Selection.Control is null)
+        {
+            _retainedFrame = null;
+        }
+        else
+        {
+            if (pixels is null)
+            {
+                pixels = _retainedFrame?.Pixels is { } kept && kept.Length == frame.Rgba.Length ? kept : new byte[frame.Rgba.Length];
+                Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
+            }
+
+            _retainedFrame = new RetainedFrame(inputs, page.Root, ControlScrollX(inputs.Editing.Selection.Control), frame.Width,
+                frame.Height, pixels);
+        }
+
+        _repaintControls.Clear();
+        _renderedInputs = inputs;
         return frame;
+
+        // A region the painter cannot repaint alone leaves the pixels partly repainted, and the full
+        // paint that follows replaces them all.
+        bool RepaintRegions(byte[] target)
+        {
+            foreach (var region in regions)
+            {
+                if (!_painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                    styleOverride, editing, target, region))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
     }
+
+    // The page rects covering every pixel that changed since the retained frame, when only text
+    // controls changed: a control whose value changed, or that scrolled, repaints whole, and a control
+    // whose selection or caret alone changed repaints the lines of its old and new selection. Null
+    // when anything else that paints changed too.
+    private List<Starling.Layout.Rect>? ChangedControlRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs)
+    {
+        var before = retained.Inputs;
+        if (!ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
+            || inputs.Layout != (before.Layout with { DomVersion = inputs.Layout.DomVersion })
+            || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing }))
+        {
+            return null;
+        }
+
+        var controls = _repaintControls;
+        Element? selected = null;
+        if (inputs.Editing != before.Editing)
+        {
+            if (inputs.Editing.Selection.Document != before.Editing.Selection.Document
+                || inputs.Editing.HasFocus != before.Editing.HasFocus
+                || inputs.Editing.Selection.Control is not { } control
+                || !ReferenceEquals(control, before.Editing.Selection.Control))
+            {
+                return null;
+            }
+
+            if (!controls.Contains(control) && inputs.Editing.Composition == before.Editing.Composition
+                && inputs.ScrollVersion == before.ScrollVersion && ControlScrollX(control) == retained.TextScrollX)
+            {
+                selected = control;
+            }
+
+            controls.Add(control);
+        }
+
+        if (controls.Count == 0)
+        {
+            return inputs == before ? [] : null;
+        }
+
+        if (!page.ScrollState.MovedOnlyWithin(before.ScrollVersion, controls))
+        {
+            return null;
+        }
+
+        var geometry = new BoxGeometry(page.ScrollState);
+        var root = page.ScrollState.Root;
+        var rects = new List<Starling.Layout.Rect>();
+        var found = 0;
+        var pending = new Stack<Starling.Layout.Box.Box>();
+        pending.Push(page.Root);
+        while (pending.TryPop(out var box))
+        {
+            if (box.Element is { } element && controls.Contains(element))
+            {
+                found++;
+                foreach (var local in ReferenceEquals(element, selected)
+                    ? SelectionLines(page, box, element, before.Editing.Selection, inputs.Editing.Selection)
+                    : [WholeBox(box)])
+                {
+                    var rect = geometry.ToViewport(box, local);
+                    rects.Add(new Starling.Layout.Rect(rect.X + root.OffsetX, rect.Y + root.OffsetY, rect.Width, rect.Height));
+                }
+
+                continue;
+            }
+
+            foreach (var child in box.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        // A changed control without a box, such as one that stopped rendering, leaves its old pixels unknown.
+        return found == controls.Count ? rects : null;
+    }
+
+    // The caret may sit on the content edge of a control without padding or border, so rects reach past it.
+    private const double RepaintReach = 2;
+
+    private static Starling.Layout.Rect WholeBox(Starling.Layout.Box.Box box)
+        => new(-RepaintReach, -RepaintReach, box.Frame.Width + (2 * RepaintReach), box.Frame.Height + (2 * RepaintReach));
+
+    // The full-width bands, in the control's border-box space, of the lines the old and the new
+    // selection cover: the highlight and the caret change only there. Overlapping bands merge.
+    private static Starling.Layout.Rect[] SelectionLines(LaidOutPage page, Starling.Layout.Box.Box box, Element control,
+        EditingSelection before, EditingSelection after)
+    {
+        // Glyphs and their shadows reach past the line box: by up to a font size, as paint culls them.
+        var run = box.TextControl?.Text.Style;
+        if (TextControlGeometry.Find(box, control, page.ScrollState) is not { } geometry
+            || run?.Get(Starling.Css.Properties.PropertyId.FontSize) is not Starling.Css.Values.CssLength { Unit: Starling.Css.Values.CssLengthUnit.Px } fontSize
+            || run.Get(Starling.Css.Properties.PropertyId.TextShadow) is Starling.Css.Values.CssTextShadow { Layers.Count: > 0 })
+        {
+            return [WholeBox(box)];
+        }
+
+        var reach = RepaintReach + fontSize.Value;
+
+        var old = Band(before.ControlStart, before.ControlEnd);
+        var now = Band(after.ControlStart, after.ControlEnd);
+        return old.Top <= now.Bottom && now.Top <= old.Bottom
+            ? [Rect(Math.Min(old.Top, now.Top), Math.Max(old.Bottom, now.Bottom))]
+            : [Rect(old.Top, old.Bottom), Rect(now.Top, now.Bottom)];
+
+        (double Top, double Bottom) Band(int start, int end)
+        {
+            var top = double.PositiveInfinity;
+            var bottom = double.NegativeInfinity;
+            foreach (var offset in (ReadOnlySpan<int>)[start, end])
+            {
+                foreach (var affinity in (ReadOnlySpan<CaretAffinity>)[CaretAffinity.Upstream, CaretAffinity.Downstream])
+                {
+                    var caret = geometry.CaretInBorderBox(offset, affinity, 1);
+                    top = Math.Min(top, caret.Y);
+                    bottom = Math.Max(bottom, caret.Y + caret.Height);
+                }
+            }
+
+            return (top - reach, bottom + reach);
+        }
+
+        Starling.Layout.Rect Rect(double top, double bottom)
+        {
+            var whole = WholeBox(box);
+            top = Math.Max(top, whole.Y);
+            bottom = Math.Min(bottom, whole.Y + whole.Height);
+            return new Starling.Layout.Rect(whole.X, top, whole.Width, Math.Max(0, bottom - top));
+        }
+    }
+
+    // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
+    // callers may change the bitmap a render returns.
+    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, double TextScrollX, int Width,
+        int Height, byte[] Pixels);
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)
     {

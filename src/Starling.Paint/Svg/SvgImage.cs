@@ -60,15 +60,16 @@ public sealed class SvgImage : VectorImage
         var (viewBox, natural) = (ViewBox, _natural);
         Measure(currentColor);
         SceneVersion = sceneVersion;
-        ReachesOtherSvgs = false;
         if (changed is { } region && sameFrame && ViewBox == viewBox && _natural == natural)
         {
+            // Culled shapes do not resolve their references, so what the last full draw found still holds.
             _changed = region;
             RepaintRasters();
             _changed = null;
         }
         else
         {
+            ReachesOtherSvgs = false;
             DropRasters();
         }
     }
