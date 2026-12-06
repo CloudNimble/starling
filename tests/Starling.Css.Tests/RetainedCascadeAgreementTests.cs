@@ -306,6 +306,7 @@ public sealed class RetainedCascadeAgreementTests
     [DataRow("@scope (section.z) { p { color: rgb(255, 0, 0) } }", "", "s", "class", "k z", "dp")]
     [DataRow("p { color: rgb(255, 0, 0) } @scope (section) to (.z) { p { color: rgb(0, 0, 0) } }", "", "d", "class", "z", "dp")]
     [DataRow("", "@scope (span.z) { :scope { color: rgb(255, 0, 0) } }", "sa", "class", "a z", "sa")]
+    [DataRow("", "", "f", "color", "red", "f")]
     [DataRow("#h::part(z) { color: rgb(255, 0, 0) }", "", "sa", "part", "p z", "sa")]
     [DataRow("#h.y::part(p) { color: rgb(255, 0, 0) }", "", "h", "class", "x y", "sa")]
     [DataRow("section.z #h::part(p) { color: rgb(255, 0, 0) }", "", "s", "class", "z", "sa")]
@@ -324,6 +325,8 @@ public sealed class RetainedCascadeAgreementTests
         var section = Add(body, "section", "s");
         section.SetAttribute("class", "k");
         Add(Add(section, "details", "d"), "p", "dp");
+        Add(Add(Add(Add(section, "table", "t"), "tbody", "tb"), "tr", "tr"), "td", "tc");
+        Add(section, "font", "f");
         var host = Add(section, "div", "h");
         host.SetAttribute("class", "x");
         var shadow = host.AttachShadow(new ShadowRootInit

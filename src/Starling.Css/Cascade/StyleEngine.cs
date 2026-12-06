@@ -2067,6 +2067,11 @@ public sealed class StyleEngine
         var selectorScratch = scratch.Entries;
         var selectorScratchSeen = scratch.Seen;
 
+        if (context.PseudoElement is null)
+        {
+            PresentationalHints.AddTo(element, matched, PresentationAttributeLayerIndex, OwnTreeContextRank, UnscopedProximity);
+        }
+
         // CSS Shadow 1 §3.2.1: the selectors of a sheet match within the
         // sheet's own tree. User agent and user sheets apply in every tree.
         var treeContext = context.WithShadowHost(tree?.Host);

@@ -167,12 +167,13 @@ public static class UaStyleSheet
         details:not([open]) > :not(summary) { display: none; }
         cite, dfn, em, i, var { font-style: italic; }
 
-        /* HTML4 presentational tags. Legacy pages (notably google.com) still
-           emit these, so the UA sheet has to render them sensibly even though
-           they're deprecated in favour of CSS. We map the structural part to
-           CSS here; the per-attribute styling (e.g. `<font color>`) is a
-           separate, larger job. */
+        /* HTML4 presentational tags. The cascade maps their attributes, such
+           as `<font color>`, as presentational hints. */
         center { display: block; text-align: center; }
+        /* HTML §15.3.5 bidirectional text. */
+        [dir]:dir(ltr), bdi:dir(ltr) { direction: ltr; }
+        [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
+        bdi, output, [dir] { unicode-bidi: isolate; }
         font { display: inline; }
         nobr { white-space: nowrap; }
         /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
