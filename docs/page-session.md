@@ -262,6 +262,16 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 - File URLs have an opaque origin, so their pages get no navigation entries and no `navigate` events.
 - Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk. A `localStorage` change fires `storage` as a task on every other window with the same storage key, on that window's own event loop. See [Origins and storage](#origins-and-storage) for `file:` and `data:` pages.
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
+- `RenderOptions.Roz` sets budgets for one `StarlingEngine.RenderAsync` call. Each measures only that render, so other pages in the process and earlier renders never count against it. A render that goes over one returns a `RenderError` whose `LimitExceeded` names the limit, the stage, the measured value and the allowed value. Null turns a limit off.
+
+  | Option | Measures | Default |
+  |---|---|---|
+  | `MaxRenderWallTimeMs` | Milliseconds since the render started | 30,000 |
+  | `MaxAllocatedBytes` | Managed bytes the render allocated, garbage included | 8 GiB |
+  | `MaxDomDepth` | Deepest node in the document | 4,096 |
+  | `MaxDomNodes` | Nodes in the document | 2,000,000 |
+
+  The render checks time and allocation after each stage, and the DOM after parsing and after scripts. Allocation counts the work that runs in the render's execution context on any thread, including fetches, decoding, script, layout and paint. Runtime I/O callbacks that run outside that context do not count. A parallel task counts once it awaits or ends. Decoded pixels have their own per-page budget, described under [Current limits](#current-limits). No option limits the whole process. A host that needs a process ceiling sets the .NET runtime's `System.GC.HeapHardLimit` setting, or the `DOTNET_GCHeapHardLimit` environment variable.
 - Each `<iframe>` document runs as its own window on the page's event loop. It has its own realm, timers, animation frames and `DOMContentLoaded` and `load` events, and one microtask checkpoint serves every window. The iframe element's `load` fires after the frame's own `load`. Removing a frame ends its window, so its timers and callbacks stop, and releases its realm, layout and painted surface. A frame window's `innerWidth` and `innerHeight` are its content box when it loads. Frame windows have no `indexedDB`.
 - A frame paints its live document inside its content box, laid out at that size with its own style sheets, fonts, images and nested frames. Frames of any origin paint. A frame with `display: none` or an empty content box does not.
 - A frame does not load a URL that it or an ancestor already shows, and frames nest at most eight deep. A page holds at most 100 frame windows and frame loads in flight, at all depths. A frame past that cap waits on its initial `about:blank` and fires no `load` until another frame window ends. A response whose `X-Frame-Options` or enforced CSP `frame-ancestors` forbids the frame does not load.
