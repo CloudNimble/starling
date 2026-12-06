@@ -295,7 +295,7 @@ public sealed class ContentEditableSessionTests
     {
         var html = await Edit("<div id=host contenteditable><p>ab</p><p>cd</p></div>", async session =>
         {
-            await session.ClickAsync("#host");
+            await session.ClickAsync("#host p");
             await session.PressKeyAsync("End");
             await session.PressKeyAsync("Delete");
         });
