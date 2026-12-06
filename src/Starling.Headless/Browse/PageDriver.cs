@@ -544,32 +544,16 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element);
-        HtmlFormControls.SetValueFromUser(field.Element, text);
-        Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
-        {
-            Data = text,
-            InputType = "insertReplacementText",
-        });
-        Dispatch(open.Page, field.Element, new Event("change", new EventInit(Bubbles: true)));
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
+        HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
 
     private static bool Focus(LaidOutPage page, Element element)
     {
-        var document = page.Document;
-        if (ReferenceEquals(document.FocusedElement, element))
-        {
-            return false;
-        }
-
-        var domChanged = false;
-        if (document.FocusedElement is { } previous)
-        {
-            domChanged |= Dispatch(page, previous, new FocusEvent("blur"));
-        }
-
-        document.FocusedElement = element;
-        return domChanged | Dispatch(page, element, new FocusEvent("focus"));
+        var before = page.Document.MutationVersion;
+        HtmlFocus.FocusFromUser(element);
+        return page.Document.MutationVersion != before;
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)

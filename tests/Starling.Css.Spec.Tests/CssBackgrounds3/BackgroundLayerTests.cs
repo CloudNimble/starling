@@ -30,7 +30,7 @@ public sealed class BackgroundLayerTests
     private static string Resolved(string declarations, string property)
     {
         var style = Compute(declarations);
-        return new ComputedStyleDeclaration(name => style.GetResolvedPropertyValue(name, null)).GetPropertyValue(property);
+        return new ComputedStyleDeclaration(name => style.GetResolvedPropertyValue(name, null, null)).GetPropertyValue(property);
     }
 
     private static BackgroundPositionAxis Px(BackgroundEdge edge, double px) => new(edge, LinearLengthPercentage.Length(px));

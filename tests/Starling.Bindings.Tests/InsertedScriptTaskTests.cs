@@ -79,6 +79,34 @@ public sealed class InsertedScriptTaskTests
 
     [SpecFact]
     [Spec("html", Prepare, "4.12.1.1")]
+    public void Attributes_set_after_src_and_before_insertion_take_effect()
+    {
+        using var page = new Page();
+        page.Run("""
+            function late(name, configure) {
+                var s = document.createElement('script');
+                s.onload = function () { log('load:' + name); };
+                s.src = name;
+                configure(s);
+                document.head.appendChild(s);
+            }
+            late('ordered-1.js', function (s) { s.async = false; });
+            late('ordered-2.js', function (s) { s.async = false; });
+            late('module.js', function (s) { s.type = 'module'; });
+            """);
+        page.Release("dep.js", "export const v = 'dep';");
+        page.Release("module.js", "import { v } from './dep.js'; log('module:' + v + ':' + (document.currentScript === null));");
+        page.Release("ordered-2.js", "log('ordered-2');");
+        page.Session.PumpFrame(0);
+        page.Log.Should().Equal("module:dep:true", "load:module.js");
+
+        page.Release("ordered-1.js", "log('ordered-1');");
+        page.Session.PumpFrame(16);
+        page.Log.Should().Equal("module:dep:true", "load:module.js", "ordered-1", "load:ordered-1.js", "ordered-2", "load:ordered-2.js");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
     public async Task A_fetched_script_counts_as_settled_and_runs_at_the_next_pump()
     {
         using var page = new Page();

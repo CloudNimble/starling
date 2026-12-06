@@ -3,8 +3,7 @@ namespace Starling.Css.Values;
 /// <summary>
 /// Parses the CSS Images 3 <c>&lt;gradient&gt;</c> functions from the generic
 /// <see cref="CssFunctionValue"/> produced by <see cref="CssValueParser"/> into
-/// a typed <see cref="CssGradient"/>. Mirrors <see cref="CssTransformParser"/>:
-/// fail-soft — any unrecognised syntax returns <c>null</c> so the caller leaves
+/// a typed <see cref="CssGradient"/>. Fail-soft: any unrecognised syntax returns <c>null</c> so the caller leaves
 /// the property unset (CSS Images 3 §3, invalid gradient → not painted).
 /// <para>
 /// <see cref="CssValueParser"/> splits gradient arguments on top-level commas,

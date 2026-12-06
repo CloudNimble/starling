@@ -284,6 +284,38 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-property")]
+    public void Perspective_box_is_hit_where_its_trapezoid_paints()
+    {
+        // The 100x100 box at 50..150 tilts to a trapezoid with a top edge near
+        // y 70 and x 57.5..142.5, and a bottom edge near y 143 and x 39..161.
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="stage" style="display:flow-root;width:200px;height:200px;perspective:200px">
+                <div id="tilted" style="margin:50px;width:100px;height:100px;transform:rotateX(45deg)"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 45, 138)).Should().Be("tilted");
+        Target(BoxHitTester.HitTest(root, 54, 74)).Should().Be("stage");
+        Target(BoxHitTester.HitTest(root, 100, 147)).Should().Be("stage");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
+    public void Hidden_back_face_is_not_hit()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="back" style="position:absolute;left:0;top:0;width:200px;height:200px;transform:rotateY(180deg);backface-visibility:hidden"></div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("body");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-function-lists")]
     public void Box_with_a_non_invertible_transform_is_not_hit()
     {
