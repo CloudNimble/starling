@@ -422,6 +422,7 @@ public sealed partial class PageSession : IAsyncDisposable
             && page.Document.LayoutVersionOutsideControlValues == _layoutVersionOutsideControlValues
             && _engine.TryRelayoutControlValues(page, page.Root))
         {
+            _repaintControls.UnionWith(page.Document.ControlValueWrites);
             page.Document.ClearControlValueWrites();
             _styledInputs = current;
             return;

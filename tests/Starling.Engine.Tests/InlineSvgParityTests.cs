@@ -23,6 +23,8 @@ public sealed class InlineSvgParityTests
     [DataRow("""<defs><clipPath id="c" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs><rect x="10" y="10" width="80" height="80" fill="#36c" clip-path="url(#c)"/>""")]
     [DataRow("""<defs><rect id="r" width="30" height="30"/></defs><use href="#r" x="10" y="10" fill="#c63"/><use href="#r" x="60" y="60" style="fill:#3c6"/>""")]
     [DataRow("""<polyline points="10,90 30,20 50,70 70,10 90,90" fill="none" stroke="#333" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>""")]
+    [DataRow("""<g transform="scale(4)"><rect x="5" y="5" width="15" height="15" fill="none" stroke="#c00" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""")]
+    [DataRow("""<clipPath id="t"><text x="5" y="75" font-size="70">Hi</text></clipPath><rect width="100" height="100" fill="#06c" clip-path="url(#t)"/>""")]
     public async Task Inline_svg_and_the_same_svg_as_an_image_paint_alike(string content)
     {
         var markup = $"""<svg xmlns="http://www.w3.org/2000/svg" width="{Size}" height="{Size}">{content}</svg>""";

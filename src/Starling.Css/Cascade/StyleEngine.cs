@@ -3111,6 +3111,12 @@ public sealed class StyleEngine
                 continue;
             }
 
+            // SVG 2 §6.6: a presentation attribute's length may omit its unit, meaning user units.
+            if (name == "font-size" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            {
+                value += "px";
+            }
+
             var declarations = new CssParser(string.Concat(name, ":", value)).ParseDeclarationList();
             if (declarations is not [{ Important: false } declaration] || !declaration.Name.Equals(name, StringComparison.Ordinal))
             {

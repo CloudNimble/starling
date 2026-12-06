@@ -67,6 +67,10 @@ public sealed class InlineSvgScene
     private readonly ConditionalWeakTable<Text, XText> _texts = [];
     private readonly ConditionalWeakTable<Element, SvgImage> _images = [];
 
+    // The svgs a reference reached that no layout syncs, such as a zero-size
+    // or display: none svg of shared defs. Each sync brings them up to date.
+    private readonly HashSet<Element> _unlaidRoots = [];
+
     // Styles resource lookups of svgs not yet in the tree; the last sync's.
     private Func<Element, ComputedStyle>? _styleOf;
 
@@ -99,6 +103,15 @@ public sealed class InlineSvgScene
         ArgumentNullException.ThrowIfNull(styleOf);
         Node node;
         _styleOf = styleOf;
+        _unlaidRoots.Remove(svg);
+        foreach (var root in _unlaidRoots)
+        {
+            if (root.IsConnected && !_images.TryGetValue(root, out _) && SyncElement(root, styleOf, parentStyle: null, out _))
+            {
+                _version++;
+            }
+        }
+
         _images.TryGetValue(svg, out var existing);
         var change = _change = new Change(existing);
         bool changed;
@@ -129,7 +142,8 @@ public sealed class InlineSvgScene
         }
         else if (changed)
         {
-            image.Refresh(color, _version, change.Region());
+            // A resource in another svg may have changed too, and a region redraw would miss it.
+            image.Refresh(color, _version, image.ReachesOtherSvgs ? null : change.Region());
         }
         else if ((image.ReachesOtherSvgs && image.SceneVersion != _version) || !Equals(image.CurrentColor, color))
         {
@@ -203,6 +217,15 @@ public sealed class InlineSvgScene
         }
 
         return svg;
+    }
+
+    // How far the painted stroke reaches past the outline, in user units: a
+    // miter join reaches miterlimit half stroke widths, and squares and
+    // round caps and joins reach less.
+    private static float StrokeReachOf(ComputedStyle style)
+    {
+        var miter = style.Get(PropertyId.StrokeMiterlimit) is CssNumber number ? (float)number.Value : 4f;
+        return MathF.Max(4f, miter) * StrokeWidthOf(style) / 2f + 1f;
     }
 
     // In user units; a percentage counts as 1.
@@ -292,6 +315,7 @@ public sealed class InlineSvgScene
         }
 
         SyncElement(root, styleOf, parentStyle: null, out _);
+        _unlaidRoots.Add(root);
         return _nodes.TryGetValue(element, out var synced) ? synced.Xml : null;
     }
 
@@ -419,7 +443,7 @@ public sealed class InlineSvgScene
             return false;
         }
 
-        _change?.Before(xml, StrokeWidthOf(before));
+        _change?.Before(xml, StrokeReachOf(before));
         xml.RemoveAttributes();
         foreach (var (name, value) in wanted)
         {
@@ -529,15 +553,15 @@ public sealed class InlineSvgScene
 
         public void Full() => _full = true;
 
-        public void Before(XElement node, float strokeWidth)
+        public void Before(XElement node, float strokeReach)
         {
             if (_full)
             {
                 return;
             }
 
-            var pad = PadFor(strokeWidth);
-            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node)
+            var pad = strokeReach;
+            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node) || SvgImageDecoder.IsNonScalingStroke(node)
                 || SvgImageDecoder.RootBounds(image!, node, pad) is not { } before)
             {
                 _full = true;
@@ -563,7 +587,7 @@ public sealed class InlineSvgScene
                     return null;
                 }
 
-                if (SvgImageDecoder.RootBounds(image!, node, MathF.Max(pad, PadFor(StrokeWidthAfter(node)))) is not { } after)
+                if (SvgImageDecoder.RootBounds(image!, node, MathF.Max(pad, StrokeReachAfter(node))) is not { } after)
                 {
                     return null;
                 }
@@ -574,11 +598,8 @@ public sealed class InlineSvgScene
             return region;
         }
 
-        // A miter join reaches at most miterlimit (4 by default) half stroke widths out.
-        private static float PadFor(float strokeWidth) => 2f * strokeWidth + 1f;
-
-        private static float StrokeWidthAfter(XElement node)
-            => ElementOf(node) is { } element && For(element.OwnerDocument!)._nodes.TryGetValue(element, out var synced) ? StrokeWidthOf(synced.Style) : 1f;
+        private static float StrokeReachAfter(XElement node)
+            => ElementOf(node) is { } element && For(element.OwnerDocument!)._nodes.TryGetValue(element, out var synced) ? StrokeReachOf(synced.Style) : 1f;
 
         // Content under defs, a paint server, clip path, mask, marker or symbol draws only where it is referenced.
         private static bool InResource(XElement node)
