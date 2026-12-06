@@ -72,7 +72,7 @@ internal sealed class EditingPaintResolver
         }
 
         if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
-            && CaretGeometry.FindControl(root, focused) is { } control)
+            && ControlTextLayout.Find(root, focused) is { } control)
         {
             resolver.MarkControl(focused, control, caretVisible, controlScrollX, text, ref caret, ref scroll);
         }
@@ -84,12 +84,12 @@ internal sealed class EditingPaintResolver
 
     /// <summary>The selection or caret of a focused text control. Its text scrolls so the
     /// selection's focus stays inside the content box, as in Chrome and Firefox.</summary>
-    private void MarkControl(Element element, CaretGeometry.ControlText control, bool caretVisible, double previousScrollX,
+    private void MarkControl(Element element, ControlTextLayout control, bool caretVisible, double previousScrollX,
         Dictionary<TextBox, IReadOnlyList<TextMark>> marks, ref CaretPaint? caret, ref ControlTextScroll? scroll)
     {
         var start = element.SelectionStart;
         var end = element.SelectionEnd;
-        if (control.PlacedValue(0) is not { } value || control.Value is not { } run)
+        if (control.Lines.Count == 0)
         {
             if (caretVisible && start == end)
             {
@@ -101,9 +101,9 @@ internal sealed class EditingPaintResolver
             return;
         }
 
-        var fragment = run.Box.Fragments[0];
         var focusOffset = string.Equals(element.SelectionDirection, "backward", StringComparison.Ordinal) ? start : end;
-        var focusX = XAt(value, focusOffset);
+        var focus = control.CaretRect(focusOffset, 0);
+        var focusX = focus.X - control.ContentLeft;
         var width = control.ContentWidth;
         var scrollX = previousScrollX;
         if (focusX - scrollX < 0)
@@ -115,27 +115,27 @@ internal sealed class EditingPaintResolver
             scrollX = focusX + CaretWidth - width;
         }
 
-        scrollX = Math.Clamp(scrollX, 0, Math.Max(0, value.Width + CaretWidth - width));
-        scroll = new ControlTextScroll(run.Box, scrollX,
-            new PaintRect(control.ContentLeft - run.OriginX, control.ContentTop - run.OriginY, width, control.ContentHeight));
+        var run = control.Lines[0].Run;
+        scrollX = Math.Clamp(scrollX, 0, Math.Max(0, control.Lines[0].Placed.X - control.ContentLeft + control.ContentExtent + CaretWidth - width));
+        scroll = new ControlTextScroll(run.Box, scrollX);
 
         if (start < end)
         {
-            var left = XAt(value, start);
-            var right = XAt(value, end);
-            if (right > left)
+            var style = StyleFor(element);
+            foreach (var (line, left, right) in control.Spans(start, end))
             {
-                Add(marks, run, new TextMark.Selected(0, left, right, StyleFor(element)));
+                if (right > left)
+                {
+                    Add(marks, line.Run, new TextMark.Selected(line.Run.Index, left, right, style));
+                }
             }
         }
         else if (caretVisible)
         {
-            caret = new CaretPaint(run.Box, new PaintRect(fragment.X + focusX, fragment.Y, CaretWidth, fragment.Height), CaretColor(run.Box.Style));
+            caret = new CaretPaint(run.Box, new PaintRect(focus.X - run.OriginX, focus.Y - run.OriginY, CaretWidth, focus.Height),
+                CaretColor(run.Box.Style));
         }
     }
-
-    private static double XAt(BoxHitTester.PlacedFragment value, int offset)
-        => SelectionModel.XAt(value, Math.Clamp(offset, 0, value.Text.Length));
 
     /// <summary>[Spec] CSS UI 4 §6.2: <c>caret-color: auto</c> is <c>currentcolor</c>.</summary>
     private static CssColor CaretColor(ComputedStyle? style)
