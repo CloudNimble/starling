@@ -33,7 +33,16 @@ internal static class PresentationalHints
     /// <paramref name="From"/> styles the elements named by
     /// <paramref name="Elements"/> with the declarations
     /// <paramref name="Map"/> makes of its value, or none when it gives null.</summary>
-    private sealed record Hint(string Attribute, FrozenSet<string> Elements, Source From, Func<string, string?> Map);
+    private sealed record Hint(string Attribute, FrozenSet<string> Elements, Source From, Func<string, string?> Map)
+    {
+        /// <summary>A second attribute the row also needs. Its value reaches
+        /// <see cref="Map"/> after the first and a <see cref="PairSeparator"/>.</summary>
+        public string? Partner { get; init; }
+    }
+
+    // An attribute value that holds the separator fails the dimension rules,
+    // so splitting at the first one cannot pair two valid wrong values.
+    private const char PairSeparator = '\0';
 
     private static readonly string[] s_tableParts = ["table", "thead", "tbody", "tfoot", "tr", "td", "th"];
     private static readonly string[] s_bodyAndTableParts = ["body", .. s_tableParts];
@@ -87,6 +96,8 @@ internal static class PresentationalHints
         Row("height", ["table", "tr", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } height ? $"height: {height}" : null),
         Row("width", ["hr", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
         Row("height", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
+        // §15.4.3: both attributes also give the ratio, which a natural ratio overrides.
+        Row("width", ["img", "video"], Source.Element, AspectRatio) with { Partner = "height" },
         Row("hspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-left: {space}; margin-right: {space}" : null),
         Row("vspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-top: {space}; margin-bottom: {space}" : null),
         Row("border", ["table"], Source.Element, value => NonNegativeInteger(value) is > 0 and var width
@@ -106,7 +117,9 @@ internal static class PresentationalHints
         Row("bottommargin", ["body"], Source.Element, value => NonNegativeInteger(value) is { } margin ? $"margin-bottom: {margin}px" : null),
     ];
 
-    private static readonly FrozenSet<string> s_attributes = s_hints.Select(static hint => hint.Attribute).ToFrozenSet(StringComparer.Ordinal);
+    private static readonly FrozenSet<string> s_attributes = s_hints
+        .SelectMany(static hint => hint.Partner is { } partner ? [hint.Attribute, partner] : new[] { hint.Attribute })
+        .ToFrozenSet(StringComparer.Ordinal);
 
     // Interned so that elements with equal hints share one block, and so
     // their computed style. Bounded, since attribute values are open-ended.
@@ -128,7 +141,7 @@ internal static class PresentationalHints
         foreach (var hint in s_hints)
         {
             if (!hint.Elements.Contains(element.LocalName)
-                || SourceOf(hint, element)?.GetAttribute(hint.Attribute) is not { } value
+                || ValueOf(hint, SourceOf(hint, element)) is not { } value
                 || Declarations(hint, value) is not { Count: > 0 } declarations)
             {
                 continue;
@@ -160,7 +173,7 @@ internal static class PresentationalHints
         var descendants = false;
         foreach (var hint in s_hints)
         {
-            if (hint.Attribute != attribute)
+            if (hint.Attribute != attribute && hint.Partner != attribute)
             {
                 continue;
             }
@@ -180,6 +193,21 @@ internal static class PresentationalHints
         }
 
         return (self, descendants);
+    }
+
+    private static string? ValueOf(Hint hint, Element? source)
+    {
+        if (source?.GetAttribute(hint.Attribute) is not { } value)
+        {
+            return null;
+        }
+
+        if (hint.Partner is null)
+        {
+            return value;
+        }
+
+        return source.GetAttribute(hint.Partner) is { } partner ? value + PairSeparator + partner : null;
     }
 
     private static Element? SourceOf(Hint hint, Element element) => hint.From switch
@@ -221,6 +249,18 @@ internal static class PresentationalHints
     }
 
     private static string Quote(string url) => "\"" + url.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    /// <summary>HTML §15.4.3 "map to the aspect-ratio property (using
+    /// dimension rules)" for a width and height joined by <see cref="PairSeparator"/>:
+    /// <c>auto w / h</c> when both are lengths, not percentages.</summary>
+    private static string? AspectRatio(string pair)
+    {
+        var split = pair.IndexOf(PairSeparator, StringComparison.Ordinal);
+        return Dimension(pair[..split], allowZero: true) is { } width && width.EndsWith("px", StringComparison.Ordinal)
+            && Dimension(pair[(split + 1)..], allowZero: true) is { } height && height.EndsWith("px", StringComparison.Ordinal)
+            ? $"aspect-ratio: auto {width[..^2]} / {height[..^2]}"
+            : null;
+    }
 
     /// <summary>HTML §2.3.4.4 rules for parsing non-negative integers.</summary>
     internal static int? NonNegativeInteger(string value)

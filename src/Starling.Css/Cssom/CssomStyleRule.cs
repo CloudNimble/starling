@@ -11,24 +11,27 @@ namespace Starling.Css.Cssom;
 public sealed class CssomStyleRule : CssomGroupingRule
 {
     private readonly bool _nested;
+    private readonly SelectorParseContext _selectors;
     private IReadOnlyList<CssComponentValue> _prelude;
     private string? _selectorText;
 
     /// <summary>A top-level rule that belongs to no sheet.</summary>
     public CssomStyleRule(string selectorText, CssomDeclarationBlock style)
-        : base([], CssomRuleContext.StyleRule)
+        : base([], CssomRuleContext.StyleRule, SelectorParseContext.Default)
     {
         ArgumentNullException.ThrowIfNull(style);
+        _selectors = SelectorParseContext.Default;
         _prelude = CssParser.ParseStyleSheet($"{selectorText} {{ }}").Rules.OfType<StyleRule>().FirstOrDefault()?.Prelude ?? [];
         Style = style;
         Style.Owner = this;
         Style.Changed = Invalidate;
     }
 
-    internal CssomStyleRule(StyleRule source, bool nested)
-        : base(source.NestedRulesOrEmpty, CssomRuleContext.StyleRule)
+    internal CssomStyleRule(StyleRule source, bool nested, SelectorParseContext selectors)
+        : base(source.NestedRulesOrEmpty, CssomRuleContext.StyleRule, selectors)
     {
         _nested = nested;
+        _selectors = selectors;
         _prelude = source.Prelude;
         Style = new CssomDeclarationBlock(source.Declarations) { Owner = this };
         Style.Changed = Invalidate;
@@ -40,7 +43,7 @@ public sealed class CssomStyleRule : CssomGroupingRule
     /// does not parse as a selector list leaves the rule unchanged.</summary>
     public string SelectorText
     {
-        get => _selectorText ??= SerializeSelectors(_prelude, _nested) ?? string.Empty;
+        get => _selectorText ??= SerializeSelectors(_prelude, _nested, _selectors) ?? string.Empty;
         set => TrySetSelectorText(value);
     }
 
@@ -54,7 +57,7 @@ public sealed class CssomStyleRule : CssomGroupingRule
     public bool TrySetSelectorText(string value)
     {
         if (CssParser.ParseStyleSheet($"{value} {{ }}").Rules is not [StyleRule rule]
-            || SerializeSelectors(rule.Prelude, _nested) is not { } serialized)
+            || SerializeSelectors(rule.Prelude, _nested, _selectors) is not { } serialized)
         {
             return false;
         }
@@ -89,19 +92,18 @@ public sealed class CssomStyleRule : CssomGroupingRule
         return CssomText.Block(SelectorText, children);
     }
 
-    internal static bool SelectorsAreValid(IReadOnlyList<CssComponentValue> prelude, bool nested) =>
-        SerializeSelectors(prelude, nested) is not null;
+    internal static bool SelectorsAreValid(IReadOnlyList<CssComponentValue> prelude, bool nested, SelectorParseContext selectors) =>
+        SerializeSelectors(prelude, nested, selectors) is not null;
 
     /// <summary>The selector list of a style rule prelude, or null when the
     /// prelude is not a valid selector list.</summary>
-    internal static SelectorList? TryParseSelectors(IReadOnlyList<CssComponentValue> prelude)
+    internal static SelectorList? TryParseSelectors(IReadOnlyList<CssComponentValue> prelude, SelectorParseContext selectors)
     {
         try
         {
-            var list = SelectorParser.ParseSelectorList(prelude);
-            return list.Selectors.Count > 0 && SelectorListIsValid(list) ? list : null;
+            return SelectorParser.ParseSelectorList(prelude, selectors);
         }
-        catch
+        catch (FormatException)
         {
             return null;
         }
@@ -110,11 +112,11 @@ public sealed class CssomStyleRule : CssomGroupingRule
     // CSS Nesting 1 §2: a nested selector is relative and may hold `&`. Each
     // `&` stands in as :scope, and a leading combinator gets a :scope subject,
     // so the selector parser checks it; the serialization swaps them back.
-    private static string? SerializeSelectors(IReadOnlyList<CssComponentValue> prelude, bool nested)
+    private static string? SerializeSelectors(IReadOnlyList<CssComponentValue> prelude, bool nested, SelectorParseContext selectors)
     {
         if (!nested)
         {
-            return TryParseSelectors(prelude) is { } list ? SelectorSerializer.Serialize(list) : null;
+            return TryParseSelectors(prelude, selectors) is { } list ? SelectorSerializer.Serialize(list) : null;
         }
 
         var pieces = new List<string>();
@@ -147,7 +149,7 @@ public sealed class CssomStyleRule : CssomGroupingRule
             }
 
             var rule = CssParser.ParseStyleSheet($"{sb} {{ }}").Rules;
-            if (rule is not [StyleRule parsed] || TryParseSelectors(parsed.Prelude) is not { Selectors.Count: 1 } list)
+            if (rule is not [StyleRule parsed] || TryParseSelectors(parsed.Prelude, selectors) is not { Selectors.Count: 1 } list)
             {
                 return null;
             }
@@ -180,37 +182,5 @@ public sealed class CssomStyleRule : CssomGroupingRule
         }
 
         return pieces.All(p => p.Any(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace })) ? pieces : [];
-    }
-
-    /// <summary>Validity gate for selector parsing: every complex selector must
-    /// have produced at least one compound, and any nth-style pseudo argument must
-    /// have parsed cleanly via the An+B grammar.</summary>
-    private static bool SelectorListIsValid(SelectorList list)
-    {
-        foreach (var complex in list.Selectors)
-        {
-            if (complex.Parts.Count == 0)
-            {
-                return false;
-            }
-
-            foreach (var part in complex.Parts)
-            {
-                if (part.Compound.SimpleSelectors.Count == 0)
-                {
-                    return false;
-                }
-
-                foreach (var simple in part.Compound.SimpleSelectors)
-                {
-                    if (simple is PseudoClassSelector { Argument: NthArgument { IsValid: false } })
-                    {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        return true;
     }
 }

@@ -563,11 +563,16 @@ public sealed partial class PageSession : IAsyncDisposable
     private IEnumerable<Element> Query(string selector)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(selector);
-        var list = SelectorParser.ParseSelectorList(selector);
-        if (list.Selectors.Count == 0)
+        SelectorList list;
+        try
         {
-            throw new ArgumentException("Invalid selector.", nameof(selector));
+            list = SelectorParser.ParseSelectorList(selector);
         }
+        catch (FormatException ex)
+        {
+            throw new ArgumentException($"Invalid selector: {ex.Message}", nameof(selector), ex);
+        }
+
         return RequirePage().Document.DescendantElements().Where(el => SelectorMatcher.Matches(list, el));
     }
 
