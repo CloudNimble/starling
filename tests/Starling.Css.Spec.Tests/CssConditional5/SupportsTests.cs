@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 using CssColorValue = Starling.Css.Values.CssColor;
 
 namespace Starling.Css.Spec.Tests.CssConditional5;
@@ -286,7 +287,7 @@ public sealed class SupportsTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "@supports (does-not-exist: 1) { p { color: red; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(CssColorValue.Black);
@@ -302,7 +303,7 @@ public sealed class SupportsTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "@supports (color: red) { p { color: red; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(new CssColorValue(255, 0, 0));
@@ -318,7 +319,7 @@ public sealed class SupportsTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "@supports not (does-not-exist: 1) { p { color: blue; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(new CssColorValue(0, 0, 255));

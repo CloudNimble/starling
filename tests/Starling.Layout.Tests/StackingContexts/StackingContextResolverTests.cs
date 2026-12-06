@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.StackingContexts;
 
@@ -23,7 +24,7 @@ public sealed class StackingContextResolverTests
     private static LayerHint ResolveFor(string elementHtml, string id, bool isRoot = false)
     {
         var document = HtmlParser.Parse($"<body>{elementHtml}</body>");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var element = FindElementById(document.DocumentElement!, id)!;
         var style = engine.Compute(element);
         var box = new BlockBox(style, element);
@@ -142,7 +143,7 @@ public sealed class StackingContextResolverTests
     {
         var document = HtmlParser.Parse($"""<body><span id="t" style="{declaration}">x</span></body>""");
         var element = FindElementById(document.DocumentElement!, "t")!;
-        var style = new StyleEngine().Compute(element);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(element);
 
         StackingContextResolver.Resolve(new InlineBox(style, element), style).Should().NotHaveFlag(LayerHint.Transform3D);
     }

@@ -120,7 +120,8 @@ public static class EditingClipboard
             return null;
         }
 
-        return [(PlainText, range.Stringify()), (Html, HtmlSerializer.SerializeChildren(range.CloneContents()))];
+        return [(PlainText, RenderedText.Get(WindowBinding.LayoutHostForDocument(document), range)),
+            (Html, HtmlSerializer.SerializeChildren(range.CloneContents()))];
     }
 
     private static void DeleteSelection(Document document, EditOrigin origin, Action<EventTarget, Event> dispatch)
@@ -154,20 +155,21 @@ public static class EditingClipboard
             return;
         }
 
+        // [Input Events] the input events of the paste carry what it inserts, read-only.
         EditAction? action;
         if (EditingHost.IsPlaintextOnly(host))
         {
-            action = string.IsNullOrEmpty(text) ? null : new EditAction.PasteText(text);
+            action = string.IsNullOrEmpty(text) ? null : new EditAction.PasteText(text, DataTransfer.ReadOnly([(PlainText, text)]));
         }
         else if (Find(items, Html) is { Length: > 0 } markup)
         {
             var fragment = HtmlDomBindings.ParseEditingFragment(host, markup);
             PasteSanitizer.Sanitize(fragment);
-            action = new EditAction.PasteFragment(fragment);
+            action = new EditAction.PasteFragment(fragment, DataTransfer.ReadOnly(items));
         }
         else
         {
-            action = string.IsNullOrEmpty(text) ? null : TextFragment(document, text);
+            action = string.IsNullOrEmpty(text) ? null : TextFragment(document, text, DataTransfer.ReadOnly(items));
         }
 
         if (action is not null)
@@ -177,12 +179,12 @@ public static class EditingClipboard
     }
 
     // Plain text in a rich editing host: each line break becomes a br element.
-    private static EditAction TextFragment(Document document, string text)
+    private static EditAction TextFragment(Document document, string text, DataTransfer transfer)
     {
         var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         if (lines.Length == 1)
         {
-            return new EditAction.PasteText(text);
+            return new EditAction.PasteText(text, transfer);
         }
 
         var fragment = document.CreateDocumentFragment();
@@ -199,7 +201,7 @@ public static class EditingClipboard
             }
         }
 
-        return new EditAction.PasteFragment(fragment);
+        return new EditAction.PasteFragment(fragment, transfer);
     }
 
     private static Element? FocusedTextControl(Document document)

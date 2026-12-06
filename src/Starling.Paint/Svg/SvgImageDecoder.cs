@@ -665,45 +665,6 @@ public static partial class SvgImageDecoder
     };
 
     /// <summary>
-    /// Combine a <c>&lt;clipPath&gt;</c>'s child shapes into one geometry in the
-    /// clip's local user space (clipPathUnits=userSpaceOnUse). <paramref name="evenOdd"/>
-    /// reports whether any child requested <c>clip-rule:evenodd</c>.
-    /// </summary>
-    private static IPath? BuildClipGeometry(XElement clipEl, SvgRenderContext ctx, out bool evenOdd)
-    {
-        evenOdd = false;
-        var paths = new List<IPath>();
-        foreach (var child in clipEl.Elements())
-        {
-            var p = GetShapePath(child, ctx);
-            if (p is null)
-            {
-                continue;
-            }
-
-            var childT = LocalTransform(child, ctx);
-            if (childT != Matrix3x2.Identity)
-            {
-                p = p.Transform(To4x4(childT));
-            }
-
-            var cr = ReadInlineProperty(child, "clip-rule");
-            if (cr is not null && cr.Equals("evenodd", StringComparison.OrdinalIgnoreCase))
-            {
-                evenOdd = true;
-            }
-
-            paths.Add(p);
-        }
-        return paths.Count switch
-        {
-            0 => null,
-            1 => paths[0],
-            _ => new ComplexPolygon(paths),
-        };
-    }
-
-    /// <summary>
     /// Resolve an element's <c>clip-path="url(#id)"</c> and set
     /// <see cref="SvgRenderContext.ClipDevice"/> to the clip region in device
     /// pixels, intersected with any enclosing clip (CSS Masking §6 / SVG 1.1
@@ -719,20 +680,15 @@ public static partial class SvgImageDecoder
             return;
         }
 
-        var geom = BuildClipGeometry(clipEl, ctx, out bool evenOdd);
-        if (geom is null)
+        var objectBox = ObjectBoundingBox(el, ctx, depth: 0) ?? RectangleF.Empty;
+        var region = ClipPathRegion(clipEl, reference => ctx.ElementsById.GetValueOrDefault(reference), ctx.Viewport, objectBox, transform);
+        if (region is ClipShape.Empty)
         {
+            ctx.ClipDevice = EmptyPath.ClosedPath;
             return;
         }
 
-        IPath device = geom.Transform(To4x4(transform));
-
-        // Canvas clips always use the non-zero rule. XOR-ing the subpaths turns
-        // an even-odd clip into a region whose holes survive non-zero filling.
-        if (evenOdd)
-        {
-            device = ResolveEvenOdd(device);
-        }
+        var device = Backend.ImageSharpBackend.ToPath(region);
 
         // Nested clip: intersect with the enclosing region.
         if (ctx.ClipDevice is { } outer)
@@ -741,18 +697,6 @@ public static partial class SvgImageDecoder
         }
 
         ctx.ClipDevice = device;
-    }
-
-    private static IPath ResolveEvenOdd(IPath path)
-    {
-        IPath? region = null;
-        foreach (var contour in path.Flatten())
-        {
-            IPath piece = new Polygon(contour.Points.ToArray());
-            region = region is null ? piece : region.Clip(BooleanOperation.Xor, piece);
-        }
-
-        return region ?? path;
     }
 
     /// <summary>
@@ -1516,28 +1460,42 @@ public static partial class SvgImageDecoder
             MiterLimit = style.StrokeMiterLimit,
         };
 
-        // stroke-dasharray: encode the dash/gap sequence via PatternPen.
-        // SVG dash values are in user units; PenOptions.StrokePattern stores
-        // unit-relative ratios (pattern / strokeWidth). SVG 1.1 §11.4.
-        if (style.StrokeDashArray is { Length: > 0 } dashes)
+        // ImageSharp reads a pen pattern in multiples of the stroke width.
+        if (style.StrokeDashArray is { Length: > 0 } dashes && DashPattern(dashes, style.StrokeDashOffset) is var (pattern, offset))
         {
-            float w = style.StrokeWidth;
-            if (w <= 0)
+            float w = style.StrokeWidth > 0 ? style.StrokeWidth : 1f;
+            for (int i = 0; i < pattern.Length; i++)
             {
-                w = 1f;
-            }
-            // PenOptions(Color, width, pattern[]) — pattern values are absolute pixel lengths.
-            float[] pattern = new float[dashes.Length];
-            for (int i = 0; i < dashes.Length; i++)
-            {
-                pattern[i] = Math.Max(0.001f, dashes[i]); // avoid zero-length segments
+                pattern[i] = Math.Max(0.001f, pattern[i]) / w;
             }
 
-            var opts = new PenOptions(color, w, pattern) { StrokeOptions = strokeOpts };
-            return new PatternPen(opts);
+            return new PatternPen(new PenOptions(color, style.StrokeWidth, pattern, offset / w) { StrokeOptions = strokeOpts });
         }
 
         return new SolidPen(new PenOptions(color, style.StrokeWidth) { StrokeOptions = strokeOpts });
+    }
+
+    /// <summary>
+    /// [Spec] SVG 2 §13.5.6: the dash lengths in user units, repeated once when
+    /// odd in count, and the offset into them, wrapped into one period. Null
+    /// when every length is zero, which strokes solid.
+    /// </summary>
+    internal static (float[] Lengths, float Offset)? DashPattern(float[] dashes, float offset)
+    {
+        var lengths = dashes.Length % 2 == 0 ? dashes.ToArray() : [.. dashes, .. dashes];
+        var total = 0f;
+        foreach (var d in lengths)
+        {
+            total += d;
+        }
+
+        if (!(total > 0))
+        {
+            return null;
+        }
+
+        var into = float.IsFinite(offset) ? offset % total : 0;
+        return (lengths, into < 0 ? into + total : into);
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssCascade5;
 
@@ -39,7 +40,7 @@ public sealed class CascadeAlgorithmTests
         return (doc, parent, child);
     }
 
-    private static StyleEngine NoUa() => new StyleEngine(includeUserAgentStyleSheet: false);
+    private static StyleEngine NoUa() => new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
 
     // ------------------------------------------------------------------
     // §6.1 Specificity
@@ -165,7 +166,7 @@ public sealed class CascadeAlgorithmTests
         body.AppendChild(p);
 
         // UA sheet sets display:block for p; author overrides color.
-        var engine = new StyleEngine(includeUserAgentStyleSheet: true);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: true);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             p { color: green; }
             """, StyleOrigin.Author));

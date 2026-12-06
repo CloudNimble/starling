@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -21,7 +22,7 @@ public sealed class BlockInInlineTests
     private const double Line = 16 * 1.2;
 
     private static BlockBox Layout(string body, double width = 800)
-        => new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(
             HtmlParser.Parse($"<!doctype html><body style=\"margin:0; font-size:16px\">{body}</body>"),
             new Size(width, 600));
 

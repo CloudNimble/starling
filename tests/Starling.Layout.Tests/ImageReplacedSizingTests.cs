@@ -6,6 +6,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -53,7 +54,7 @@ public sealed class ImageReplacedSizingTests
     private static BlockBox Layout(string html, double intrinsicW, double intrinsicH, Size viewport)
     {
         var resolver = new FixedImageResolver(intrinsicW, intrinsicH);
-        var engine = new LayoutEngine(new StyleEngine(), images: resolver);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: resolver);
         return engine.LayoutDocument(HtmlParser.Parse(html), viewport);
     }
 
@@ -356,7 +357,7 @@ public sealed class ImageReplacedSizingTests
     {
         // Without a poster or video data the element has no natural size or
         // ratio, so each auto axis takes the 300x150 default object size.
-        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
         var root = engine.LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0">{video}</body>"""), new Size(800, 600));
 
@@ -431,7 +432,7 @@ public sealed class ImageReplacedSizingTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
     public void Video_source_track_and_fallback_children_are_not_rendered()
     {
-        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
         var root = engine.LayoutDocument(
             HtmlParser.Parse("""<body><video><source src="x.mp4"><track src="x.vtt">Fallback text</video></body>"""),
             new Size(800, 600));
@@ -494,7 +495,7 @@ public sealed class ImageReplacedSizingTests
     public void Iframe_without_a_document_raster_is_a_replaced_box(string attributes, double width, double height)
     {
         // Chrome: 300x150 by default, and each attribute sets its own axis.
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0"><iframe {attributes} style="display:block; border:0"></iframe></body>"""),
             new Size(800, 600));
 
@@ -513,7 +514,7 @@ public sealed class ImageReplacedSizingTests
         // Chrome: a block-level image that fails to load is a block box of
         // its CSS size, else its width and height attributes.
         var markup = attributes.Contains("style", StringComparison.Ordinal) ? attributes : attributes + " style=\"display:block\"";
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
             HtmlParser.Parse($"""<body style="margin:0"><div id="p"><img src="nope.png" {markup}></div></body>"""),
             new Size(800, 600));
 

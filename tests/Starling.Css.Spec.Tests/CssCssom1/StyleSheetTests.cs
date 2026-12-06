@@ -6,6 +6,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Rgb = Starling.Css.Values.CssColor;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssCssom1;
 
@@ -159,7 +160,7 @@ public sealed class StyleSheetTests
 
     private static Rgb ColorOf(Element element, CssomStyleSheet sheet)
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(sheet.CascadeSheet);
         return engine.Compute(element).GetColor(PropertyId.Color);
     }

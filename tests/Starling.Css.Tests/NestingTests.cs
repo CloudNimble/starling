@@ -6,6 +6,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -25,7 +26,7 @@ public sealed class NestingTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             .parent {
               color: red;
@@ -47,7 +48,7 @@ public sealed class NestingTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             .parent {
               .child { color: blue; }
@@ -64,7 +65,7 @@ public sealed class NestingTests
         var a = doc.CreateElement("a");
         doc.AppendChild(a);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             a {
               color: blue;
@@ -88,7 +89,7 @@ public sealed class NestingTests
         doc.AppendChild(parent);
         parent.AppendChild(direct);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             .parent {
               & > .item { color: red; }
@@ -106,7 +107,7 @@ public sealed class NestingTests
         p.ClassList.Add("box");
         doc.AppendChild(p);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             .box {
               color: black;
@@ -134,7 +135,7 @@ public sealed class NestingTests
         doc.AppendChild(grid);
         grid.AppendChild(item);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(ViewportWidthPx: 800);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer reset, components;

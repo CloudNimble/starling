@@ -182,7 +182,7 @@ public sealed class FontSizeTests
         var child = doc.CreateElement("span");
         doc.AppendChild(parent);
         parent.AppendChild(child);
-        var engine = new Starling.Css.Cascade.StyleEngine();
+        var engine = new Starling.Css.Cascade.StyleEngine(new Starling.Css.PropertiesValues.CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"div {{ font-size: 20px }} span {{ font-size: {keyword} }}"));
 
         var size = engine.Compute(child).GetLength(PropertyId.FontSize);

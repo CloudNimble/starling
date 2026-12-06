@@ -68,7 +68,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
     /// navigating, such as one that reloads itself from an inline script, stops here.</summary>
-    public const int MaxPageNavigationsPerCall = 20;
+    public const int MaxPageNavigationsPerCall = PageNavigations.MaxPerCall;
 
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
         => NavigatingAsync(() => NavigateToAsync(url, ct), ct);
@@ -267,75 +267,15 @@ public sealed partial class PageSession : IAsyncDisposable
     // Load a navigation the page asked for. The page has fired navigate already.
     private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
     {
-        if (RefusedNavigation(request) is { } refusal)
+        var plan = PageNavigations.Plan(request, _history, RefusePageNavigations);
+        if (plan.IsErr)
         {
             // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
             _page?.Scripting?.NavigationFailed();
-            return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(refusal)));
+            return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(plan.Error)));
         }
 
-        switch (request)
-        {
-            case DocumentNavigationRequest.Load load:
-                var pending = _history.Fork();
-                var initiator = load.Initiator;
-                var documentRequest = new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
-                {
-                    Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
-                    Creator = initiator.Creator,
-                    Blob = load.Blob,
-                };
-                _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
-                return LoadAsync(pending, DocumentContent.Fetched.Instance, initiator.UserActivation, ct);
-            case DocumentNavigationRequest.Reload reload:
-                return LoadAsync(_history.Fork(), DocumentContent.Fetched.Instance, reload.UserActivation, ct);
-            case DocumentNavigationRequest.Traverse traverse:
-                var target = _history.Fork();
-                target.Go(traverse.Delta);
-                return LoadAsync(target, DocumentContent.Fetched.Instance, traverse.UserActivation, ct);
-            case DocumentNavigationRequest.JavaScriptResult result:
-                // HTML "evaluate a javascript: URL": the result replaces the entry, which keeps its request.
-                var replaced = _history.Fork();
-                replaced.Replace(replaced.Reload(), replaced.CurrentEntry.Request);
-                return LoadAsync(replaced, new DocumentContent.JavaScriptResult(result.Html, result.Creator), userActivation: false, ct);
-            default:
-                throw new InvalidOperationException($"Unknown navigation request {request}.");
-        }
-    }
-
-    private string? RefusedNavigation(DocumentNavigationRequest request)
-    {
-        if (RefusePageNavigations)
-        {
-            return "The host refuses navigations that the page starts.";
-        }
-
-        return request switch
-        {
-            DocumentNavigationRequest.Load load => RefusedUrl(load.Url),
-            DocumentNavigationRequest.Traverse traverse when _history.EntryAt(traverse.Delta) is null
-                => "No history entry in that direction.",
-            _ => null,
-        };
-    }
-
-    // A page may load only the document schemes the engine fetches, and only a file: page may load a file: URL.
-    // Like browsers, the session does not let a page put a data: URL in the top-level document, where it could
-    // pose as another site.
-    private string? RefusedUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
-        {
-            return $"The page navigated to '{url}', which is not an absolute URL.";
-        }
-
-        var fromFile = Uri.TryCreate(_history.Current, UriKind.Absolute, out var current) && current.IsFile;
-        return target.Scheme switch
-        {
-            "http" or "https" or "about" or "blob" => null,
-            "file" when fromFile => null,
-            _ => $"The page navigated to a {target.Scheme}: URL, which the session does not load from this page.",
-        };
+        return LoadAsync(plan.Value.Pending, plan.Value.Content, plan.Value.UserActivation, ct);
     }
 
     // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
@@ -517,6 +457,10 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private Element First(string selector)
         => Query(selector).FirstOrDefault() ?? throw new InvalidOperationException($"No element matches '{selector}'.");
+
+    /// <summary>The cascade work of the page's style engine so far.</summary>
+    internal Task<Starling.Css.Cascade.StyleWorkCounts> StyleWorkCountsAsync(CancellationToken ct = default)
+        => ReadAsync(() => RequirePage().Style.WorkCounts, ct);
 
     /// <summary>The page's frame windows at all depths, and the frames whose documents it paints.</summary>
     internal Task<(int Windows, int Painted)> CountFramesAsync(CancellationToken ct = default)

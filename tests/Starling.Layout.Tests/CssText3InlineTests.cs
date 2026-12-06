@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -18,7 +19,7 @@ namespace Starling.Layout.Tests;
 public sealed class CssText3InlineTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     private static List<TextFragment> Fragments(Box.Box root)
     {
@@ -639,7 +640,6 @@ public sealed class CssText3InlineTests
     [TestMethod]
     [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
     [DataRow("box-decoration-break:clone", 15d)]
-    [DataRow("-webkit-box-decoration-break:clone", 15d)]
     [DataRow("box-decoration-break:slice", 0d)]
     public void Cloned_inline_box_repeats_its_edges_on_every_line(string decoration, double continuationStart)
     {

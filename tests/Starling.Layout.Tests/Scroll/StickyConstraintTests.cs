@@ -5,6 +5,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Scroll;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Scroll;
 
@@ -24,7 +25,7 @@ public sealed class StickyConstraintTests
     {
         var doc = HtmlParser.Parse(html);
         var store = new ScrollStateStore();
-        var root = new LayoutEngine(new StyleEngine()) { ScrollState = store }
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store }
             .LayoutDocument(doc, Viewport);
         return (doc, root, store);
     }
@@ -262,7 +263,7 @@ public sealed class StickyConstraintTests
         // Without a store: the clamped-relative fallback shifts at layout,
         // keeping static renders pixel-identical to the pre-scroll-model engine.
         var doc2 = HtmlParser.Parse(html);
-        var root2 = new LayoutEngine(new StyleEngine()).LayoutDocument(doc2, Viewport);
+        var root2 = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc2, Viewport);
         FindBox(root2, El(doc2, "st")).Frame.Y.Should().Be(50);
     }
 
@@ -276,7 +277,7 @@ public sealed class StickyConstraintTests
             </body>
             """);
         var store = new ScrollStateStore();
-        var engine = new LayoutEngine(new StyleEngine()) { ScrollState = store };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store };
         engine.LayoutDocument(doc, Viewport);
         store.TryGetStickyConstraints(El(doc, "st"), out _).Should().BeTrue();
 

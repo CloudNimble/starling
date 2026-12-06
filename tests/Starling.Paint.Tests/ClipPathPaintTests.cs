@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -36,7 +37,7 @@ public sealed class ClipPathPaintTests
     private static DisplayList.DisplayList BuildList(string html)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         return new DisplayListBuilder().Build(root);
@@ -447,7 +448,7 @@ public sealed class ClipPathPaintTests
             "</body>";
 
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
@@ -504,7 +505,7 @@ public sealed class ClipPathPaintTests
     private static RenderedBitmap RenderHtml(string html)
     {
         var document = HtmlParser.Parse(html);
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(new DisplayListBuilder().Build(root), new LayoutSize(400, 300));
@@ -525,7 +526,7 @@ public sealed class ClipPathPaintTests
             "</body>";
 
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
@@ -562,7 +563,7 @@ public sealed class ClipPathPaintTests
             "</body>";
 
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
@@ -605,7 +606,7 @@ public sealed class ClipPathPaintTests
             "</body>";
 
         var document = HtmlParser.Parse(html);
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 

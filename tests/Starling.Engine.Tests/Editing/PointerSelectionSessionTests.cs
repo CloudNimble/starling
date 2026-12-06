@@ -45,6 +45,21 @@ public sealed class PointerSelectionSessionTests
     }
 
     [SpecFact]
+    [Spec("uievents", "https://w3c.github.io/uievents/#event-type-dblclick", "4.3.3")]
+    public async Task A_selector_click_with_an_offset_lands_at_that_point_of_the_element()
+    {
+        await using var session = await Open("<p id=text>alpha beta-gamma delta</p>");
+
+        (await session.ClickAsync("#text", 9 * 12 + 4, 10)).IsOk.Should().BeTrue();
+        await session.ClickAsync("#text", 9 * 12 + 4, 10);
+        var word = await Out(session);
+        var outside = await session.ClickAsync("#text", 10, 500);
+
+        word.Should().Be("[beta] selectstart,selectstart");
+        outside.IsErr.Should().BeTrue();
+    }
+
+    [SpecFact]
     [Spec("selection-api", "https://w3c.github.io/selection-api/#selectstart-event", "6")]
     public async Task A_drag_selects_from_the_press_to_the_pointer_and_Shift_click_extends_it()
     {
@@ -59,8 +74,8 @@ public sealed class PointerSelectionSessionTests
         await session.MouseDownAsync(8 * 12, 33, MouseButton.Primary, shift: true);
         await session.MouseUpAsync(8 * 12, 33, MouseButton.Primary, shift: true);
 
-        dragged.Should().Be("[cdefghijklm] selectstart");
-        (await Out(session)).Should().Be("[cdefghijklmnopqr] selectstart");
+        dragged.Should().Be("[cdefghij\n\nklm] selectstart");
+        (await Out(session)).Should().Be("[cdefghij\n\nklmnopqr] selectstart");
     }
 
     [SpecFact]

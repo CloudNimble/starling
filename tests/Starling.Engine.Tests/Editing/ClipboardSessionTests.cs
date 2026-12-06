@@ -50,6 +50,59 @@ public sealed class ClipboardSessionTests
     }
 
     [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-stringifier", "4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#the-innertext-idl-attribute", "3.2.7")]
+    public async Task Selection_text_and_copied_text_are_the_rendered_text_of_the_selection()
+    {
+        await using var session = await Open("""
+            <div id=source>xa   b<span style="display: none">X</span><span style="user-select: none">Y</span><span style="text-transform: uppercase">c</span><br>d</div><p id=end>ef</p>
+            <script>
+            var source = document.getElementById('source');
+            getSelection().setBaseAndExtent(source.firstChild, 1, document.getElementById('end').firstChild, 1);
+            log(JSON.stringify(getSelection() + ''));
+            </script>
+            """);
+
+        await session.PressKeyAsync("c", ctrl: true);
+
+        session.Clipboard.ReadText().Should().Be("a bC\nd\n\ne");
+        (await Out(session)).Should().StartWith("\"a bC\\nd\\n\\ne\"|");
+    }
+
+    [SpecFact]
+    [Spec("input-events-2", "https://w3c.github.io/input-events/#dom-inputevent-datatransfer", "4.1")]
+    public async Task Paste_input_events_carry_the_pasted_content_in_dataTransfer_for_an_editing_host_only()
+    {
+        await using var session = await Open("""
+            <div id=host contenteditable></div><input id=field>
+            <script>
+            var kept;
+            document.addEventListener('beforeinput', e => {
+              kept = e.dataTransfer;
+              log('dt=' + (e.dataTransfer ? e.dataTransfer.getData('text/html') + '/' + e.dataTransfer.getData('text/plain') : 'null'));
+              if (e.dataTransfer) {
+                e.dataTransfer.setData('text/plain', 'changed');
+                log('after=' + e.dataTransfer.getData('text/plain'));
+              }
+            });
+            var made = new InputEvent('beforeinput', { dataTransfer: new DataTransfer() });
+            log('made=' + (made.dataTransfer instanceof DataTransfer) + '/' + new InputEvent('input').dataTransfer);
+            </script>
+            """);
+        Seed(session, ("text/plain", "x"), ("text/html", "<i>x</i>"));
+
+        await session.ClickAsync("#host");
+        await session.PressKeyAsync("v", ctrl: true);
+        await session.ClickAsync("#field");
+        await session.PressKeyAsync("v", ctrl: true);
+
+        var log = await Out(session);
+        log.Should().StartWith("made=true/null|");
+        log.Should().Contain("beforeinput:insertFromPaste:null|dt=<i>x</i>/x|after=x|");
+        log.Should().Contain("beforeinput:insertFromPaste:x|dt=null|");
+    }
+
+    [SpecFact]
     [Spec("clipboard-apis", "https://w3c.github.io/clipboard-apis/#clipboard-event-paste", "8.3")]
     public async Task Pasted_markup_runs_no_script_and_keeps_no_handler_or_script_URL()
     {

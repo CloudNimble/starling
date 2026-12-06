@@ -8,6 +8,7 @@ using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Gradients;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -571,7 +572,7 @@ public sealed class GradientPaintTests
         // The centre sits at 50.25px, so at scale 1 the vertical edges cover a
         // quarter of pixel 50, and at scale 2 half of device pixel 100.
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:100px; height:100px; background:conic-gradient(at 50.25px 50%, {stops}) {repeat}"></div></body>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(100, 100));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(100, 100));
         var list = new DisplayListBuilder().Build(root);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutRect(0, 0, 100, 100), scale);
@@ -608,7 +609,7 @@ public sealed class GradientPaintTests
     public void Smooth_conic_pixels_match_their_supersampled_mean(string stops)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:64px; height:48px; background:conic-gradient({stops}) no-repeat"></div></body>""");
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(64, 48));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(64, 48));
         var list = new DisplayListBuilder().Build(root);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var coarse = backend.Render(list, new LayoutRect(0, 0, 64, 48), 1f);
@@ -693,7 +694,7 @@ public sealed class GradientPaintTests
     private static Starling.Common.Image.RenderedBitmap RenderDocument(string html, int width, int height)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);

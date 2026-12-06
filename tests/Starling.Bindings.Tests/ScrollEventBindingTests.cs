@@ -7,6 +7,7 @@ using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Layout;
 using Starling.Layout.Scroll;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bindings.Tests;
 
@@ -35,7 +36,7 @@ public sealed class ScrollEventBindingTests
     {
         var doc = HtmlParser.Parse(html);
         var store = new ScrollStateStore();
-        var engine = new LayoutEngine(new StyleEngine()) { ScrollState = store };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store };
         engine.LayoutDocument(doc, new Size(800, 600));
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));

@@ -369,7 +369,7 @@ public sealed class Painter
 
         style.FontMetrics = fontMetrics;
         if (session is null
-            || ((session.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
+            || (!style.HasRuleInputs(session.Style.CaptureRuleInputs())
                 && !session.TryAdoptStyle(style, document)))
         {
             session = new Starling.Layout.Incremental.LayoutSession(style, images, _loggerFactory) { ScrollState = scrollState };
@@ -619,7 +619,10 @@ public sealed class Painter
         // Reuse the document's persistent timeline so animation/transition state
         // outlives this (per-layout) StyleEngine.
         var style = new StyleEngine(
-            includeUserAgentStyleSheet: true, loggerFactory: loggerFactory, timeline: GetAnimationTimeline(document));
+            Css.PropertiesValues.CustomPropertyRegistry.For(document),
+            includeUserAgentStyleSheet: true,
+            loggerFactory: loggerFactory,
+            timeline: GetAnimationTimeline(document));
         // Expose the UA's preferred color scheme through @media
         // (prefers-color-scheme: …), the device scale through @media
         // (resolution: …), and the real viewport size through both
@@ -629,7 +632,6 @@ public sealed class Painter
         // screen regardless of the actual window size. Evaluated on every
         // Compute call.
         style.MediaContext = CreateMediaContext(viewport, colorScheme, resolution);
-        style.ScriptRegistry = Css.PropertiesValues.CustomPropertyRegistry.For(document);
 
         if (defaultFontSize is > 0)
         {

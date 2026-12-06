@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssContain2;
 
@@ -170,7 +171,7 @@ public sealed class ContainmentTests
         var div = doc.CreateElement("div");
         doc.AppendChild(div);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { contain: layout paint; }"));
 
         var computed = engine.Compute(div).Get(PropertyId.Contain);
@@ -185,7 +186,7 @@ public sealed class ContainmentTests
         var div = doc.CreateElement("div");
         doc.AppendChild(div);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.Compute(div).Get(PropertyId.Contain).Should().Be(new CssKeyword("none"));
     }
 }

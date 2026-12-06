@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -16,7 +17,7 @@ namespace Starling.Layout.Tests;
 public sealed class TableLayoutTests
 {
     private static BlockBox Layout(string html)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
     [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
     [SpecFact]

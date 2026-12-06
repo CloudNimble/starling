@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssPropertiesValues1;
 
@@ -19,7 +20,7 @@ public sealed class RegisteredPropertyEngineTests
 {
     private static StyleEngine EngineWith(string css)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine;
     }
@@ -168,6 +169,6 @@ public sealed class RegisteredPropertyEngineTests
         rejected.Get(PropertyId.Width).Should().Be(Px(5));
         rejected.Get(PropertyId.MarginTop).Should().Be(Px(0));
         rejected.Get(PropertyId.MarginRight).Should().Be(Px(1));
-        rejected.GetColor(PropertyId.OutlineColor).Should().Be(new Starling.Css.Values.CssColor(255, 0, 0));
+        rejected.GetColor(PropertyId.OutlineColor).ToString().Should().Be("rgb(255, 0, 0)");
     }
 }
