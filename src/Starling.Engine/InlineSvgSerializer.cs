@@ -112,17 +112,13 @@ internal static class InlineSvgSerializer
             any = true;
         }
 
-        // CSS Transforms 1 §7: a cascaded transform overrides the attribute,
-        // and the origin and reference box apply to either.
+        // CSS Transforms 1 §7: the cascade folds the transform attribute in
+        // as a presentation attribute, so the computed value, none included,
+        // replaces it. The origin and reference box apply to either.
         var transform = style.Get(PropertyId.Transform);
-        var transforms = TransformParser.AsList(transform) is not null;
-        if (transforms || el.HasAttribute("transform"))
+        if (TransformParser.AsList(transform) is not null || el.HasAttribute("transform"))
         {
-            if (transforms)
-            {
-                AppendDeclaration(sb, "transform", transform);
-            }
-
+            AppendDeclaration(sb, "transform", transform);
             AppendDeclaration(sb, "transform-origin", style.Get(PropertyId.TransformOrigin));
             AppendDeclaration(sb, "transform-box", style.Get(PropertyId.TransformBox));
             any = true;

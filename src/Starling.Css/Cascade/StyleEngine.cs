@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Animations;
@@ -9,6 +11,7 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Svg;
 using Starling.Css.Tokenizer;
 using Starling.Css.Transforms;
 using Starling.Css.UserAgent;
@@ -2622,7 +2625,8 @@ public sealed class StyleEngine
     {
         foreach (var name in s_svgPresentationAttributes)
         {
-            if (element.GetAttribute(name) is not { } value)
+            if (element.GetAttribute(name) is not { } attribute
+                || (name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
             {
                 continue;
             }
@@ -2647,12 +2651,38 @@ public sealed class StyleEngine
         }
     }
 
+    /// <summary>
+    /// CSS Transforms 1 §7.1: the <c>transform</c> attribute keeps the SVG
+    /// transform-list grammar, so its functions map to CSS <c>matrix()</c>
+    /// functions. Null when the attribute is in error.
+    /// </summary>
+    private static string? TransformAttributeAsCss(string attribute)
+    {
+        if (SvgTransformList.ParseTransformList(attribute) is not { } list)
+        {
+            return null;
+        }
+
+        if (list.Count == 0)
+        {
+            return "none";
+        }
+
+        var text = new StringBuilder();
+        foreach (var f in list)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"matrix({f.A:R},{f.B:R},{f.C:R},{f.D:R},{f.E:R},{f.F:R}) ");
+        }
+
+        return text.ToString();
+    }
+
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
 
     // Below every layer index and the unlayered index, so any author rule wins.
     private const int PresentationAttributeLayerIndex = int.MinValue;
 
-    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color"];
+    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color", "transform"];
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,
