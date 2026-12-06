@@ -69,6 +69,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private BlockBox? _root;
     private StyleEngine? _style;
     private int _laidOutVersion;
+    // The animation state the held layout sampled; null before a page adopts the host.
+    private Func<AnimationInputs>? _animationInputs;
+    private AnimationInputs _laidOutAnimations;
     // Counts the layouts the host has held, for GeometryVersion.
     private int _layoutGeneration;
     private bool _laidOut;
@@ -219,8 +222,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     internal void EnsureLaidOut() => EnsureFresh("font-loading");
 
     internal void AdoptLayout(BlockBox root, StyleEngine style,
-        Func<string?, (BlockBox Root, StyleEngine Style)> relayout)
+        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs)
     {
+        _animationInputs = animationInputs;
+        _laidOutAnimations = animationInputs();
         // Live sessions replace the load-time callback, which captured the
         // original viewport and navigation cancellation token.
         _relayout = relayout;
@@ -253,7 +258,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return; // static snapshot — indexed at construction
         }
 
-        if (_laidOut && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion))
+        if (IsLayoutCurrent)
         {
             FreshHits++;
             return;
@@ -276,6 +281,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
         _layoutGeneration++;
+        if (_animationInputs is not null)
+        {
+            _laidOutAnimations = _animationInputs();
+        }
     }
 
     /// <summary>Ensure a <see cref="StyleEngine"/> is current for the document's
@@ -388,14 +397,125 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    // CSSOM View §7: each fragment's border box after every transform, as
+    // the axis-aligned bounds of its quad.
     private void AppendClientRects(Box box, List<ViewportRect> rects)
     {
         _fragmentScratch.Clear();
         BoxGeometry.AppendFragments(box, _fragmentScratch);
+        var map = _geometry.ToViewport(box);
         foreach (var fragment in _fragmentScratch)
         {
-            rects.Add(_geometry.ToViewport(box, fragment));
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
         }
+    }
+
+    public void GetBoxQuads(Node node, QuadBox edge, Node? relativeTo, List<GeometryQuad> quads)
+    {
+        EnsureFresh("getBoxQuads");
+        BoxMap? target = null;
+        if (relativeTo is Element or Text)
+        {
+            if (FirstBox(relativeTo) is not { } relativeBox)
+            {
+                return;
+            }
+
+            target = _geometry.ToViewport(relativeBox);
+        }
+
+        if (FirstBox(node) is not { } box)
+        {
+            return;
+        }
+
+        AppendQuads(box, edge, target, quads);
+        if (node is Element element && _splitBoxes.TryGetValue(element, out var pieces))
+        {
+            foreach (var piece in pieces)
+            {
+                AppendQuads(piece, edge, target, quads);
+            }
+        }
+    }
+
+    private Box? FirstBox(Node node) => node switch
+    {
+        Element element => _boxByElement.GetValueOrDefault(element),
+        Text text => _boxByText.GetValueOrDefault(text),
+        _ => null,
+    };
+
+    private void AppendQuads(Box box, QuadBox edge, BoxMap? target, List<GeometryQuad> quads)
+    {
+        _fragmentScratch.Clear();
+        if (box is TextBox text)
+        {
+            foreach (var fragment in text.Fragments)
+            {
+                _fragmentScratch.Add(new Rect(fragment.X, fragment.Y, fragment.Width, fragment.Height));
+            }
+        }
+        else
+        {
+            BoxGeometry.AppendFragments(box, _fragmentScratch);
+        }
+
+        var map = _geometry.ToViewport(box);
+        for (var i = 0; i < _fragmentScratch.Count; i++)
+        {
+            var r = EdgeRect(box, _fragmentScratch[i], edge, first: i == 0, last: i == _fragmentScratch.Count - 1);
+            quads.Add(new GeometryQuad(
+                MapPoint(map, target, r.X, r.Y),
+                MapPoint(map, target, r.Right, r.Y),
+                MapPoint(map, target, r.Right, r.Bottom),
+                MapPoint(map, target, r.X, r.Bottom)));
+        }
+    }
+
+    private static GeometryPoint MapPoint(BoxMap map, BoxMap? target, double x, double y)
+    {
+        map.TryMapPoint(x, y, out var vx, out var vy);
+        if (target is { } relative)
+        {
+            relative.TryMapBack(vx, vy, out vx, out vy);
+        }
+
+        return new GeometryPoint(vx, vy);
+    }
+
+    // A fragment's border box moved to another edge. The inline-start edge
+    // belongs to the first fragment and the inline-end edge to the last.
+    private static Rect EdgeRect(Box box, Rect border, QuadBox edge, bool first, bool last)
+    {
+        if (box is TextBox || edge is QuadBox.Border or QuadBox.Unknown)
+        {
+            return border;
+        }
+
+        var (left, top, right, bottom) = edge switch
+        {
+            QuadBox.Margin => (-box.Margin.Left, -box.Margin.Top, -box.Margin.Right, -box.Margin.Bottom),
+            QuadBox.Padding => (box.Border.Left, box.Border.Top, box.Border.Right, box.Border.Bottom),
+            _ => (box.Border.Left + box.Padding.Left, box.Border.Top + box.Padding.Top,
+                box.Border.Right + box.Padding.Right, box.Border.Bottom + box.Padding.Bottom),
+        };
+        left = first ? left : 0;
+        right = last ? right : 0;
+        return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
+    }
+
+    public bool TryMapToBox(Element element, double x, double y, out double localX, out double localY)
+    {
+        EnsureFresh("offsetX");
+        if (_boxByElement.TryGetValue(element, out var box))
+        {
+            return _geometry.ToViewport(box).TryMapBack(x, y, out localX, out localY);
+        }
+
+        localX = 0;
+        localY = 0;
+        return false;
     }
 
     public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
@@ -415,6 +535,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var fragments = box.Fragments;
         var lineY = double.NaN;
         var lineIndex = -1;
+        var map = _geometry.ToViewport(box);
         for (var i = 0; i < fragments.Count; i++)
         {
             var fragment = fragments[i];
@@ -464,7 +585,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             var local = box.ContentAreaHeight > 0
                 ? new Rect(fragment.X + left, fragment.Y + fragment.Baseline - box.ContentAreaAscent, right - left, box.ContentAreaHeight)
                 : new Rect(fragment.X + left, fragment.Y, right - left, fragment.Height);
-            var rect = _geometry.ToViewport(box, local);
+            var rect = BoxGeometry.ToViewportRect(map.MapBounds(local));
             if (lineIndex >= 0 && lineY.Equals(fragment.Y))
             {
                 var line = rects[lineIndex];
@@ -479,8 +600,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    // A stale layout counts as moved geometry until a read lays it out again.
     public GeometryVersion GeometryVersion =>
-        new(((long)_layoutGeneration << 32) | (uint)(_document?.LayoutInvalidationVersion ?? 0), _scrollState?.OffsetVersion ?? 0);
+        new(((long)_layoutGeneration << 33) | (IsLayoutCurrent ? 0 : 1L << 32) | (uint)(_document?.LayoutInvalidationVersion ?? 0),
+            _scrollState?.OffsetVersion ?? 0);
 
     // Intersection Observer §3.2.8: the padding area of a root with a content
     // clip, else its border box.
@@ -503,9 +626,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     // Intersection Observer §3.2.8 "compute the intersection of a target
-    // element and the root": the target's bounding box, clipped by every
-    // content clip in its containing block chain below the root.
-    public IntersectionGeometry? ComputeIntersection(Element target, Element? root)
+    // element and the root": the target's bounding box, mapped up its
+    // containing block chain and clipped in each container's space.
+    public IntersectionGeometry? ComputeIntersection(Element target, Element? root, Starling.Js.Hosting.IntersectionMargin scrollMargin)
     {
         if (!TryGetBoundingClientRect(target, out var targetRect) || !_boxByElement.TryGetValue(target, out var box))
         {
@@ -518,45 +641,70 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return null;
         }
 
-        ViewportRect? clipped = targetRect;
-        for (var container = ContainingBlock(box); container is not null; container = ContainingBlock(container))
+        _fragmentScratch.Clear();
+        BoxGeometry.AppendFragments(box, _fragmentScratch);
+        var rect = LocalBounds(_fragmentScratch);
+        var current = box;
+        for (var container = current.ContainingBlockBox; container is not null; container = container.ContainingBlockBox)
         {
+            rect = _geometry.ToAncestor(current, container).MapBounds(rect);
+            current = container;
             if (ReferenceEquals(container, rootBox))
             {
-                return new IntersectionGeometry(targetRect, clipped);
+                break;
             }
 
-            if (clipped is { } current && ClipsContent(container, out var clipX, out var clipY))
+            if (ClipsContent(container, out var clipX, out var clipY))
             {
-                var clip = _geometry.ToViewport(container, PaddingBox(container));
-                clipped = Clip(current, clip, clipX, clipY);
+                var clip = PaddingBox(container);
+                if (IsScrollContainer(container))
+                {
+                    var (x, y, width, height) = scrollMargin.Expand(clip.X, clip.Y, clip.Width, clip.Height);
+                    clip = new Rect(x, y, width, height);
+                }
+
+                if (Clip(rect, clip, clipX, clipY) is not { } clipped)
+                {
+                    return new IntersectionGeometry(targetRect, null);
+                }
+
+                rect = clipped;
             }
         }
 
-        // The walk reached the viewport without meeting an element root.
-        return rootBox is null ? new IntersectionGeometry(targetRect, clipped) : null;
-    }
-
-    /// <summary>The box that establishes <paramref name="box"/>'s containing
-    /// block, or null for the viewport.</summary>
-    private static Box? ContainingBlock(Box box)
-    {
-        if (box.FixedToViewport)
+        // An element root must be in the containing block chain.
+        if (rootBox is not null && !ReferenceEquals(current, rootBox))
         {
             return null;
         }
 
-        var absolute = box.Style?.Get(PropertyId.Position) is CssKeyword { Name: "absolute" or "fixed" };
-        for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        return new IntersectionGeometry(targetRect, BoxGeometry.ToViewportRect(_geometry.ToViewport(current).MapBounds(rect)));
+    }
+
+    private static Rect LocalBounds(List<Rect> fragments)
+    {
+        if (fragments.Count == 0)
         {
-            if (!absolute || IsPositioned(ancestor))
-            {
-                return ancestor;
-            }
+            return default;
         }
 
-        return null;
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var r in fragments)
+        {
+            left = Math.Min(left, r.X);
+            top = Math.Min(top, r.Y);
+            right = Math.Max(right, r.Right);
+            bottom = Math.Max(bottom, r.Bottom);
+        }
+
+        return new Rect(left, top, right - left, bottom - top);
     }
+
+    // CSS Overflow 3 §3: overflow other than visible and clip makes a scroll container.
+    private static bool IsScrollContainer(Box box) =>
+        box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not ("visible" or "clip") }
+        || box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not ("visible" or "clip") };
 
     private static bool ClipsContent(Box box, out bool clipX, out bool clipY)
     {
@@ -574,17 +722,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// <summary><paramref name="rect"/> limited to <paramref name="clip"/> on
     /// the clipped axes, or null when nothing remains. Rects that only share
     /// an edge still intersect, with zero area.</summary>
-    private static ViewportRect? Clip(ViewportRect rect, ViewportRect clip, bool clipX, bool clipY)
+    private static Rect? Clip(Rect rect, Rect clip, bool clipX, bool clipY)
     {
-        var left = clipX ? Math.Max(rect.Left, clip.Left) : rect.Left;
+        var left = clipX ? Math.Max(rect.X, clip.X) : rect.X;
         var right = clipX ? Math.Min(rect.Right, clip.Right) : rect.Right;
-        var top = clipY ? Math.Max(rect.Top, clip.Top) : rect.Top;
+        var top = clipY ? Math.Max(rect.Y, clip.Y) : rect.Y;
         var bottom = clipY ? Math.Min(rect.Bottom, clip.Bottom) : rect.Bottom;
-        return right >= left && bottom >= top ? new ViewportRect(left, top, right - left, bottom - top) : null;
+        return right >= left && bottom >= top ? new Rect(left, top, right - left, bottom - top) : null;
     }
 
     public bool IsLayoutCurrent =>
-        _relayout is null || (_laidOut && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion));
+        _relayout is null
+        || (_laidOut
+            && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion)
+            && (_animationInputs is null || _animationInputs() == _laidOutAnimations));
 
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
     {
@@ -627,12 +778,30 @@ internal sealed class BoxLayoutHost : ILayoutHost
         // CSSOM View §7: offsetWidth/offsetHeight span every fragment, and
         // offsetLeft/offsetTop locate the first. clientWidth/clientHeight are
         // the padding box, zero for an inline box.
-        _rectScratch.Clear();
-        GetClientRects(element, _rectScratch);
-        var bounds = _rectScratch.Count > 0 ? Union(_rectScratch) : default;
+        // Transforms do not change them (CSSOM View §7 "ignoring any transforms").
         _fragmentScratch.Clear();
         BoxGeometry.AppendFragments(box, _fragmentScratch);
         var first = _fragmentScratch.Count > 0 ? _fragmentScratch[0] : default;
+        var bounds = OffsetBounds(_fragmentScratch);
+        if (_splitBoxes.TryGetValue(element, out var pieces))
+        {
+            var origin = _geometry.ToLayout(box, 0, 0);
+            foreach (var piece in pieces)
+            {
+                _fragmentScratch.Clear();
+                BoxGeometry.AppendFragments(piece, _fragmentScratch);
+                var pieceOrigin = _geometry.ToLayout(piece, 0, 0);
+                var pieceBounds = OffsetBounds(_fragmentScratch);
+                if (pieceBounds.Width == 0 || pieceBounds.Height == 0)
+                {
+                    continue;
+                }
+
+                var shifted = new Rect(pieceBounds.X + pieceOrigin.X - origin.X, pieceBounds.Y + pieceOrigin.Y - origin.Y, pieceBounds.Width, pieceBounds.Height);
+                bounds = bounds.Width == 0 || bounds.Height == 0 ? shifted : Union(bounds, shifted);
+            }
+        }
+
         var (left, top) = OffsetFromOffsetParent(box, first);
         var inline = box is InlineBox inlineBox && Starling.Layout.Inline.InlineBoxFragments.IsFragmented(inlineBox, out _);
         var frame = box.Frame;
@@ -646,6 +815,32 @@ internal sealed class BoxLayoutHost : ILayoutHost
             ClientHeight: inline ? 0 : Math.Max(0, frame.Height - border.Vertical),
             OffsetParent: OffsetParent(box)?.Element);
         return true;
+    }
+
+    // The union of the fragments that have an area, or the first fragment.
+    private static Rect OffsetBounds(List<Rect> fragments)
+    {
+        var bounds = default(Rect);
+        var any = false;
+        foreach (var r in fragments)
+        {
+            if (r.Width == 0 || r.Height == 0)
+            {
+                continue;
+            }
+
+            bounds = any ? Union(bounds, r) : r;
+            any = true;
+        }
+
+        return any || fragments.Count == 0 ? bounds : fragments[0];
+    }
+
+    private static Rect Union(Rect a, Rect b)
+    {
+        var left = Math.Min(a.X, b.X);
+        var top = Math.Min(a.Y, b.Y);
+        return new Rect(left, top, Math.Max(a.Right, b.Right) - left, Math.Max(a.Bottom, b.Bottom) - top);
     }
 
     /// <summary>

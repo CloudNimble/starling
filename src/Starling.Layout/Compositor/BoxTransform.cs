@@ -19,13 +19,17 @@ public static class BoxTransform
     /// whose origin is the top-left of its border box: the parent's
     /// perspective, then <c>T(origin) × translate × rotate × scale ×
     /// transform × T(-origin)</c>. Null when nothing transforms the box: no
-    /// transform property is set, the box has no area, or the product is the identity.
+    /// transform property is set, the box has no area, or the product is the
+    /// identity. Anonymous blocks and text runs are never transformed: a text
+    /// run carries its element's style but paints inside its element's transform.
     /// </summary>
     public static TransformMatrix? TryGetLocalMatrix(Box.Box box, TransformInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
-        if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
+        if ((box.Frame.Width <= 0 && box.Frame.Height <= 0)
+            || box.Kind is Box.BoxKind.AnonymousBlock
+            || box is Box.TextBox { IsPlaceholder: false })
         {
             return null;
         }

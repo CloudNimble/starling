@@ -247,7 +247,7 @@ internal static class ScrollOverflowMeasurer
                 continue;
             }
 
-            var (cr, cb) = SubtreeExtent(child, cacheableInterior, trustCaches);
+            var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheableInterior, trustCaches));
             var r = cdx + child.Frame.X + cr;
             var b = cdy + child.Frame.Y + cb;
             if (r > right)
@@ -335,7 +335,7 @@ internal static class ScrollOverflowMeasurer
                         continue;
                     }
 
-                    var (cr, cb) = SubtreeExtent(child, cacheable, trustCaches);
+                    var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches));
                     var r = cdx + child.Frame.X + cr;
                     var b = cdy + child.Frame.Y + cb;
                     if (r > right)
@@ -358,6 +358,23 @@ internal static class ScrollOverflowMeasurer
             box.ScrollExtentValid = true;
         }
         return (right, bottom);
+    }
+
+    /// <summary>
+    /// CSS Overflow 3 §2.2: a transformed box contributes the bounding box of
+    /// its transformed extent. <paramref name="extent"/> is relative to the
+    /// box's frame origin, and so is the result.
+    /// </summary>
+    private static (double Right, double Bottom) TransformedExtent(Box.Box box, (double Right, double Bottom) extent)
+    {
+        if (!double.IsFinite(extent.Right) || !double.IsFinite(extent.Bottom)
+            || Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
+        {
+            return extent;
+        }
+
+        var bounds = new Compositor.BoxMap(Compositor.PlaneMap.FromMatrix(matrix)).MapBounds(new Rect(0, 0, extent.Right, extent.Bottom));
+        return (bounds.Right, bounds.Bottom);
     }
 
     private static bool IsScrollKeyword(CssValue? value)
