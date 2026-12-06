@@ -254,25 +254,37 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>
-    /// Emits the border image of <paramref name="box"/>, whose border box is
-    /// <paramref name="borderBox"/>. Returns false when the box has no border
-    /// image or its image is not available, so the normal border paints
-    /// instead (CSS Backgrounds 3 §6.2).
+    /// Emits the border image of a box whose border box is
+    /// <paramref name="borderBox"/> and border widths <paramref name="border"/>.
+    /// Returns false when the style has no border image or its image is not
+    /// available, so the normal border paints instead (CSS Backgrounds 3 §6.2).
     /// </summary>
-    private static bool TryEmitBorderImage(Box box, ComputedStyle style, Rect borderBox, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
+    private static bool TryEmitBorderImage(ComputedStyle style, Rect borderBox, Edges border, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
-        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images) is not var (image, natural))
+        if (TryLayoutBorderImage(style, borderBox, border, images) is not { } item)
         {
             return false;
         }
 
-        var (area, imageWidth, imageHeight, regions) = BorderImageGeometry.Layout(borderImage, borderBox, box.Border, natural);
-        if (regions.Count > 0)
+        if (item.Regions.Count > 0)
         {
-            Emit(list, new DrawBorderImage(area, image, imageWidth, imageHeight, regions), area, current, cull);
+            Emit(list, item, item.Bounds, current, cull);
         }
 
         return true;
+    }
+
+    /// <summary>The border image item for a border box, or null when the
+    /// style has no border image or its image is not available.</summary>
+    private static DrawBorderImage? TryLayoutBorderImage(ComputedStyle style, Rect borderBox, Edges border, IImageResolver? images)
+    {
+        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images) is not var (image, natural))
+        {
+            return null;
+        }
+
+        var (area, imageWidth, imageHeight, regions) = BorderImageGeometry.Layout(borderImage, borderBox, border, natural);
+        return new DrawBorderImage(area, image, imageWidth, imageHeight, regions);
     }
 
     // The tile image and its natural size in CSS px, if it has one; null

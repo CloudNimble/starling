@@ -50,6 +50,17 @@ public sealed class ListMarkerPaintTests
     }
 
     [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-properties", section: "3")]
+    public void Item_overflow_clips_an_outside_marker()
+    {
+        // The marker is a descendant box of the item, which clips its descendants.
+        using var bmp = Render("outside", "li { color: rgb(0,0,255); overflow: hidden }");
+
+        CountWhere(bmp, IsBlue, 0, ContentEdge).Should().Be(0);
+        CountWhere(bmp, IsBlue, ContentEdge, 200).Should().BeGreaterThan(0);
+    }
+
+    [TestMethod]
     [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#marker-pseudo", section: "3.2")]
     public void Marker_color_applies_to_the_marker_only()
     {
