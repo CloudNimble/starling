@@ -464,8 +464,6 @@ public sealed partial class PageSession : IAsyncDisposable
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
-        // The retained tree misses the hover, focus and media changes a full layout follows.
-        old.DiscardLayoutSession();
         _page = old.Relayout(root, old.Style, viewport);
         _animationTree = false;
         AdoptScriptLayout();

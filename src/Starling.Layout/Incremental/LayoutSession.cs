@@ -84,8 +84,9 @@ public sealed class LayoutSession
     // The image resolver version the tree's replaced boxes were sized with.
     private int _frameImages;
 
-    // The elements whose boxes hold styles composed at the last frame's time.
-    private HashSet<Element> _frameAnimated = [];
+    // The elements whose boxes hold styles composed at the last frame's time,
+    // which Layout and LayoutFrame both build again once they stop.
+    private HashSet<Element> _frameAnimated = new(ReferenceEqualityComparer.Instance);
 
     public LayoutSession(StyleEngine style, IImageResolver? images = null, ILoggerFactory? loggerFactory = null)
     {
@@ -103,8 +104,7 @@ public sealed class LayoutSession
     /// rebuild, a relayout, or a script layout. Equal versions mean equal geometry.</summary>
     public int Version { get; private set; }
 
-    // The elements that animated in the last frame, and those of this one.
-    private HashSet<Element> _animatedBefore = new(ReferenceEqualityComparer.Instance);
+    // The elements that animate in this frame, which become _frameAnimated.
     private HashSet<Element> _animatedNow = new(ReferenceEqualityComparer.Instance);
 
     // The elements this frame built again.
@@ -252,13 +252,7 @@ public sealed class LayoutSession
                 FullBuild(document, viewport, measurer, nowMs, abort);
             }
 
-            _animatedBefore.Clear();
-            if (nowMs is not null)
-            {
-                _animatedBefore.UnionWith(_style.AnimationEngine.ActiveElements);
-                _animatedBefore.UnionWith(_style.TransitionEngine.ActiveElements);
-                _animatedBefore.UnionWith(_style.Compositor.CustomPropertyLayoutTargets());
-            }
+            RecordAnimated(nowMs);
 
             StarlingTelemetry.Counter("layout.incremental.full_rebuild", 1);
             MeasureScroll(scroll, viewport);
@@ -395,6 +389,8 @@ public sealed class LayoutSession
         var recorded = document.RecordLayoutMutations;
         document.RecordLayoutMutations = true;
         var mutations = document.DrainLayoutMutations();
+        Version++;
+        _laidOutWith = null;
         _scriptBuild = null;
         _ruleChangeRoots.Clear();
         var scroll = ScrollState;
@@ -442,9 +438,7 @@ public sealed class LayoutSession
 
             _frameDrains = document.StyleChangeDrains;
             _frameImages = _images.Version;
-            _frameAnimated = nowMs is null
-                ? []
-                : [.. _style.AnimationEngine.ActiveElements, .. _style.TransitionEngine.ActiveElements];
+            RecordAnimated(nowMs);
             if (restyledOnly)
             {
                 FrameRestyles++;
@@ -1342,7 +1336,7 @@ public sealed class LayoutSession
 
             // A box built while its element animated holds that frame's style,
             // so an element that stopped animating is built again from its own.
-            foreach (var el in _animatedBefore)
+            foreach (var el in _frameAnimated)
             {
                 if (!animated.Contains(el) && !RelayoutAnimated(el, affectsLayout: true, nowMs))
                 {
@@ -1350,7 +1344,7 @@ public sealed class LayoutSession
                 }
             }
 
-            (_animatedBefore, _animatedNow) = (animated, _animatedBefore);
+            (_frameAnimated, _animatedNow) = (animated, _frameAnimated);
         }
 
         return true;
@@ -1411,30 +1405,59 @@ public sealed class LayoutSession
         return true;
     }
 
+    // The elements whose boxes a build at nowMs composed with their animations.
+    private void RecordAnimated(double? nowMs)
+    {
+        _frameAnimated.Clear();
+        if (nowMs is not null)
+        {
+            _frameAnimated.UnionWith(_style.AnimationEngine.ActiveElements);
+            _frameAnimated.UnionWith(_style.TransitionEngine.ActiveElements);
+            _frameAnimated.UnionWith(_style.Compositor.CustomPropertyLayoutTargets());
+        }
+    }
+
     // Builds again, once per frame, the box an animated element's frame
     // changes; false when that forces a full rebuild.
     private bool RelayoutAnimated(Element element, bool affectsLayout, double? nowMs)
     {
-        var target = OuterSvg(element) ?? (affectsLayout ? element : null);
-        return target is null || !_relaidNow.Add(target) || MarkAnimated(target, nowMs);
+        if (element.Namespace == SvgNamespace)
+        {
+            return RelayoutSvgs(nowMs);
+        }
+
+        return !affectsLayout || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
     }
 
-    // An inline svg draws its shapes into one image when its box is built,
-    // so whatever a shape animates builds the outermost svg's box again.
-    private static Element? OuterSvg(Element element)
+    // An svg draws its shapes into one image when its box is built, and can
+    // paint from another svg, so an animated svg element draws every laid-out
+    // svg again, as RestyleFrame does for a restyled one.
+    private bool RelayoutSvgs(double? nowMs)
     {
-        if (element.Namespace != Dom.Svg.SvgElement.SvgNamespace)
+        List<Element>? svgs = null;
+        foreach (var mapped in _elementMap.Keys)
         {
-            return null;
+            if (mapped is { Namespace: SvgNamespace, LocalName: "svg" } && mapped.ParentElement?.Namespace != SvgNamespace
+                && !_relaidNow.Contains(mapped))
+            {
+                (svgs ??= []).Add(mapped);
+            }
         }
 
-        var outer = element;
-        while (outer.ParentElement is { Namespace: Dom.Svg.SvgElement.SvgNamespace } parent)
+        if (svgs is null)
         {
-            outer = parent;
+            return true;
         }
 
-        return outer;
+        foreach (var svg in svgs)
+        {
+            if (_relaidNow.Add(svg) && !MarkAnimated(svg, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private bool MarkAnimated(Element el, double? nowMs)

@@ -80,6 +80,53 @@ public sealed class AnimationFrameTests
     }
 
     [SpecFact]
+    [DataRow("sibling class under transform", "@keyframes a { to { transform: rotate(360deg) } } div { animation: a 1s linear infinite }",
+        "document.querySelector('span').className = 'wide'")]
+    [DataRow("sibling class under width", "@keyframes a { from { width: 10px } to { width: 60px } } div { animation: a 1s linear infinite }",
+        "document.querySelector('span').className = 'wide'")]
+    [DataRow("geometry read", "@keyframes a { to { transform: rotate(360deg) } } div { animation: a 1s linear infinite }",
+        "document.title = String(document.querySelector('div').offsetWidth)")]
+    [DataRow("animation ends between frames", "@keyframes w { from { width: 80px } to { width: 100px } } div.go { animation: w 50ms linear }",
+        "for (const d of document.querySelectorAll('div')) d.className = 'go'")]
+    public async Task A_change_between_frames_paints_as_a_render_from_scratch(string name, string css, string onClick)
+    {
+        _ = name;
+        using var files = new Pages();
+        var url = files.Write("change.html", $$"""
+            <style>
+            body { margin: 0 }
+            div { width: 30px; height: 20px; margin: 10px; background-color: #208040 }
+            span { display: inline-block; width: 20px; height: 10px; background: #c0c000 }
+            span.wide { width: 70px }
+            {{css}}
+            </style>
+            <div></div><div></div><span></span>
+            <script>document.addEventListener('click', function () { {{onClick}}; });</script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(1, 1);
+        await live.AdvanceAsync(120);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.AdvanceAsync(250);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(url);
+        await fresh.AdvanceAsync(100);
+        await fresh.ClickAsync(1, 1);
+        await fresh.AdvanceAsync(250);
+        using var reference = await fresh.RenderAsync();
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the change paints as a render from scratch");
+    }
+
+    [SpecFact]
     [Spec("cssom-view-1", "https://www.w3.org/TR/cssom-view-1/#dom-element-scrolltop", "7")]
     public async Task A_scroll_between_frames_paints_as_a_render_from_scratch()
     {
