@@ -196,9 +196,16 @@ public sealed partial class StarlingHttpClient
 
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
         {
             Release();
+
+            // The caller's token, not the linked timeout's, so the caller can tell its own cancellation apart.
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
             RecordError(NetworkError.RequestTimeout);
             Activity.Current?.SetStatus(ActivityStatusCode.Error, nameof(NetworkError.RequestTimeout));
             return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.RequestTimeout);
