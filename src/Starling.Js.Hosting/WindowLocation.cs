@@ -138,11 +138,13 @@ public sealed class DocumentAddress
     private static readonly ConditionalWeakTable<Document, DocumentAddress> Addresses = [];
     private readonly SessionHistory _history;
     private readonly Document _document;
+    private readonly Func<Url.Origin> _origin;
 
-    private DocumentAddress(Document document, SessionHistory history)
+    private DocumentAddress(Document document, SessionHistory history, Func<Url.Origin> origin)
     {
         _document = document;
         _history = history;
+        _origin = origin;
         InitialUrl = history.Reload();
         ParsedInitialUrl = UrlParser.Parse(InitialUrl) is { IsOk: true } result ? result.Value : null;
     }
@@ -181,12 +183,15 @@ public sealed class DocumentAddress
     public string? EffectiveDomain => _document.SandboxedOrigin is null && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
 
     /// <summary>HTML §7.1.1 serialization of the document's origin: scheme, host and
-    /// non-default port, or "null" when the origin is opaque.</summary>
-    public string Origin => _document.SandboxedOrigin is null && ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
+    /// non-default port, or "null" when the origin is opaque. An about:blank or
+    /// about:srcdoc frame document has its container's origin.</summary>
+    public string Origin => _origin().Serialize();
 
-    public static DocumentAddress Attach(Document document, SessionHistory history)
+    /// <summary>Records the address of <paramref name="document"/>. <paramref name="origin"/>
+    /// is read at each use, so a frame follows its container.</summary>
+    public static DocumentAddress Attach(Document document, SessionHistory history, Func<Url.Origin> origin)
     {
-        var address = new DocumentAddress(document, history);
+        var address = new DocumentAddress(document, history, origin);
         Addresses.AddOrUpdate(document, address);
         return address;
     }

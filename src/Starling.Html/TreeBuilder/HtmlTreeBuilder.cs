@@ -181,14 +181,20 @@ public sealed partial class HtmlTreeBuilder
         return null;
     }
 
-    public static Document Parse(string html, bool scriptingEnabled, bool allowDeclarativeShadowRoots)
+    public static Document Parse(string html, bool scriptingEnabled, bool allowDeclarativeShadowRoots) =>
+        Parse(html, scriptingEnabled, new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots });
+
+    /// <summary>Parses an iframe srcdoc document, which allows declarative shadow roots.</summary>
+    public static Document ParseIframeSrcdoc(string html, bool scriptingEnabled) =>
+        Parse(html, scriptingEnabled, new Document { AllowDeclarativeShadowRoots = true, IsIframeSrcdocDocument = true });
+
+    private static Document Parse(string html, bool scriptingEnabled, Document document)
     {
         ArgumentNullException.ThrowIfNull(html);
         var errorCounter = new CountingParseErrorSink();
         var tokenizer = new HtmlTokenizer(errorCounter);
         tokenizer.Feed(html);
         tokenizer.EndOfInput();
-        var document = new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
         var builder = new HtmlTreeBuilder(tokenizer, document, errorCounter, scriptingEnabled);
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.Run();
