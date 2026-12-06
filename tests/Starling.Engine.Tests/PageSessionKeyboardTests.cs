@@ -399,6 +399,42 @@ public sealed class PageSessionKeyboardTests
         (await Value(session, "#search")).Should().Be("k");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-a-callback")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-keyboard-event-order")]
+    public async Task Microtasks_a_key_listener_queues_run_before_the_next_event_of_the_press()
+    {
+        using var files = new Pages();
+        var url = files.Write("microtasks.html", """
+            <input id=a><input id=b><p id=log></p>
+            <script>
+            var a = document.getElementById('a');
+            var log = [];
+            function show() { document.getElementById('log').textContent = log.join(' '); }
+            a.addEventListener('keydown', function (e) { if (e.key === 'Tab') { log.length = 0; } });
+            ['keydown', 'keypress', 'beforeinput', 'input', 'change', 'blur', 'focusout', 'keyup'].forEach(function (type) {
+              a.addEventListener(type, function () {
+                log.push(type);
+                show();
+                Promise.resolve().then(function () { log.push(type + '-micro'); show(); });
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#a");
+
+        await session.TypeTextAsync("x");
+
+        (await Log(session)).Should().Be(
+            "keydown keydown-micro keypress keypress-micro beforeinput beforeinput-micro input input-micro keyup keyup-micro");
+
+        await session.PressKeyAsync("Tab");
+
+        (await Log(session)).Should().Be("keydown keydown-micro change change-micro blur blur-micro focusout focusout-micro");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-keyboard-" + Guid.NewGuid());

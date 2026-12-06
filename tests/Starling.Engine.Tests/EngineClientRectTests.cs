@@ -277,6 +277,219 @@ public sealed class EngineClientRectTests
             "part=true 0.06 45,45,10,10 | hidden=false 0 0,0,0,0 | escape=true 1 65,65,10,10 | root=5,5,90,90");
     }
 
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
+    [Spec("css-transforms-1", "https://drafts.csswg.org/css-transforms-1/#transform-rendering", "6")]
+    public async Task Client_rects_are_the_bounding_boxes_of_transformed_fragments()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:16px/20px sans-serif} div{box-sizing:border-box}</style>
+            <div id=rot style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform:rotate(45deg)"></div>
+            <div id=outer style="position:absolute;left:200px;top:0;width:100px;height:100px;transform:scale(2);transform-origin:0 0">
+              <div id=inner style="margin:10px 0 0 10px;width:20px;height:30px;transform:translate(5px,5px)"></div>
+              <span id=sp>ab</span>
+            </div>
+            <script>
+            var sp = $('sp').getClientRects()[0], text = document.createRange();
+            text.selectNodeContents($('sp').firstChild);
+            var tr = text.getBoundingClientRect();
+            document.title = [
+                'rot=' + r($('rot').getBoundingClientRect()),
+                'inner=' + r($('inner').getBoundingClientRect()),
+                'innerRects=' + r($('inner').getClientRects()[0]),
+                'sp.left=' + f(sp.left), 'sp.top>=80=' + (sp.top >= 80),
+                'text.h=' + (tr.height > 28 && tr.height <= 40), 'text.top>=60=' + (tr.top >= 60),
+                'offset=' + $('inner').offsetLeft + ',' + $('inner').offsetTop + ',' + $('inner').offsetWidth + ',' + $('inner').offsetHeight,
+                'client=' + $('outer').clientWidth + ',' + $('rot').offsetWidth,
+            ].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        // rot: a 100px square turned 45deg about its centre (100, 100) spans
+        // 50 * sqrt(2) on each side. inner: (10 + 5) * 2 = 30 from outer's
+        // origin, 40x60 after the scale. The span's line sits below inner.
+        title.Should().Be(
+            "rot=29.29,29.29,141.42,141.42 inner=230,30,40,60 innerRects=230,30,40,60 sp.left=200 sp.top>=80=true "
+            + "text.h=true text.top>=60=true offset=10,10,20,30 client=100,100");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getboundingclientrect", "7")]
+    [Spec("css-transforms-2", "https://drafts.csswg.org/css-transforms-2/#perspective-property", "6")]
+    public async Task Client_rects_project_3d_transforms_through_the_parent_perspective()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div style="position:absolute;left:100px;top:100px;width:200px;height:200px;perspective:200px">
+              <div id=t style="margin:50px;width:100px;height:100px;transform:rotateY(60deg)"></div>
+            </div>
+            <script>
+            var b = $('t').getBoundingClientRect(), q = $('t').getBoxQuads()[0];
+            function p(pt) { return f(pt.x) + ',' + f(pt.y); }
+            document.title = 'b=' + r(b) + ' quads=' + $('t').getBoxQuads().length + ' p1=' + p(q.p1) + ' p2=' + p(q.p2)
+                + ' p3=' + p(q.p3) + ' p4=' + p(q.p4);
+            </script>
+            """, width: 800, height: 600);
+
+        // The centre is (200, 200). The left edge comes toward the viewer
+        // (z = 50 sin 60deg), so it grows by 200 / (200 - 43.3); the right
+        // edge recedes and shrinks by 200 / (200 + 43.3).
+        title.Should().Be("b=168.09,136.18,52.46,127.63 quads=1 p1=168.09,136.18 p2=220.55,158.9 p3=220.55,241.1 p4=168.09,263.82");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx", "10")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", "5")]
+    public async Task Pointer_geometry_inverts_transforms()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div id=bg style="position:absolute;left:0;top:0;width:400px;height:400px">
+              <div id=t style="position:absolute;left:100px;top:100px;width:100px;height:100px;border:2px solid;transform:rotate(45deg) scale(2);transform-origin:0 0"></div>
+            </div>
+            <script>
+            var seen = '';
+            $('t').addEventListener('click', function (e) { seen = f(e.offsetX) + ',' + f(e.offsetY); });
+            // Local (12, 22) maps to (100, 100) + rot45 * 2 * (12, 22).
+            var c = Math.SQRT1_2 * 2;
+            $('t').dispatchEvent(new MouseEvent('click', { clientX: 100 + c * (12 - 22), clientY: 100 + c * (12 + 22) }));
+            document.title = 'offset=' + seen + ' at=' + document.elementFromPoint(100 + c * 20, 100 + c * 100).id
+                + ' outside=' + document.elementFromPoint(250, 120).id;
+            </script>
+            """, width: 800, height: 600);
+
+        // offsetX/Y measure from the padding edge, 2px inside the border edge.
+        title.Should().Be("offset=10,20 at=t outside=bg");
+    }
+
+    [SpecFact]
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#calculate-intersection-rect-algo", "3.2.8")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview", "7")]
+    public async Task Observer_scrollIntoView_and_scroll_size_follow_transformed_boxes()
+    {
+        using var files = new Pages();
+        var url = files.Write("io.html", """
+            <style>body{margin:0;height:3000px}</style>
+            <div id=away style="width:50px;height:50px;transform:translateY(1000px)"></div>
+            <div id=sc style="overflow:auto;width:100px;height:100px">
+              <div id=wide style="width:50px;height:50px;transform:translateX(300px)"></div>
+            </div>
+            <div id=far style="width:50px;height:50px;transform:translateY(1500px)"></div>
+            <script>
+            var log = [];
+            var io = new IntersectionObserver(function (entries) {
+              entries.forEach(function (e) { log.push(e.target.id + ':' + e.isIntersecting + ':' + Math.round(e.boundingClientRect.top)); });
+              document.title = log.join(' ') + ' sw=' + document.getElementById('sc').scrollWidth;
+            });
+            io.observe(document.getElementById('away'));
+            document.addEventListener('click', function () {
+              document.getElementById('far').scrollIntoView({ block: 'start' });
+              document.title = 'far=' + Math.round(document.getElementById('far').getBoundingClientRect().top) + ' y=' + window.scrollY;
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(16);
+        (await session.GetStateAsync()).Title.Should().Be("away:false:1000 sw=350");
+
+        var clicked = await session.ClickAsync(250, 250);
+        clicked.Value.Title.Should().Be("far=0 y=1650");
+    }
+
+    [SpecFact]
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#dom-intersectionobserverinit-scrollmargin", "2.2")]
+    public async Task Scroll_margin_grows_each_scrollport_in_the_chain()
+    {
+        using var files = new Pages();
+        var url = files.Write("scroll-margin.html", """
+            <style>body{margin:0}</style>
+            <div id=sc style="overflow:auto;width:100px;height:100px">
+              <div style="height:130px"></div>
+              <div id=t style="height:20px"></div>
+              <div style="height:300px"></div>
+            </div>
+            <script>
+            var log = {};
+            function observer(name, options) {
+              var io = new IntersectionObserver(function (entries) {
+                log[name] = entries[0].isIntersecting + ' ' + Math.round(entries[0].intersectionRect.height);
+                document.title = ['none', 'px', 'pct'].map(function (k) { return k + '=' + log[k]; }).join(' ')
+                  + ' attr=' + io.scrollMargin + ' bad=' + bad;
+              }, options);
+              io.observe(document.getElementById('t'));
+              return io;
+            }
+            var bad = 'none';
+            try { new IntersectionObserver(function () {}, { scrollMargin: '1em' }); } catch (e) { bad = e.name; }
+            observer('none', {});
+            observer('pct', { scrollMargin: '40%' });
+            var io = observer('px', { scrollMargin: '0px 0px 40px' });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(16);
+
+        // The target starts 30px below the 100px scrollport. A 40px bottom
+        // margin, or 40% of the port height, reaches 10px into it.
+        (await session.GetStateAsync()).Title.Should().Be("none=false 0 px=true 10 pct=true 10 attr=0px 0px 40px 0px bad=SyntaxError");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getboundingclientrect", "7")]
+    [Spec("web-animations-1", "https://drafts.csswg.org/web-animations-1/#the-current-time-of-an-animation", "4.4.4")]
+    public async Task Client_rects_follow_the_animated_transform_that_paint_shows()
+    {
+        using var files = new Pages();
+        var url = files.Write("anim.html", """
+            <style>html{background:#ffffff}body{margin:0;height:100px}#t{width:20px;height:20px;background:#ff0000}</style>
+            <div id=t></div>
+            <script>
+            var t = document.getElementById('t'), a = null;
+            function frame() { document.title = 'raf=' + t.getBoundingClientRect().left; requestAnimationFrame(frame); }
+            document.addEventListener('click', function () {
+              if (!a) {
+                a = t.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }], { duration: 1000 });
+                requestAnimationFrame(frame);
+                return;
+              }
+              a.pause();
+              a.currentTime = 250;
+              document.title = 'click=' + t.getBoundingClientRect().left;
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(250, 80);
+        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(400);
+
+        var title = (await session.GetStateAsync()).Title!;
+        var left = double.Parse(title["raf=".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        left.Should().BeGreaterThan(0);
+        (await RedLeftEdgeAsync(session)).Should().BeApproximately(left, 1, "the rect read in the frame matches that frame's pixels");
+
+        (await session.ClickAsync(250, 80)).Value.Title.Should().Be("click=50");
+        await session.AdvanceAsync(416);
+        (await RedLeftEdgeAsync(session)).Should().BeApproximately(50, 1);
+    }
+
+    private static async Task<double> RedLeftEdgeAsync(PageSession session)
+    {
+        using var frame = await session.RenderAsync();
+        for (var x = 0; x < frame.Width; x++)
+        {
+            if (frame.GetPixel(x, 10) == ((byte)255, (byte)0, (byte)0, (byte)255))
+            {
+                return x;
+            }
+        }
+
+        return -1;
+    }
+
     private static async Task<string?> TitleAfterLoadAsync(string body, int width, int height)
     {
         using var files = new Pages();

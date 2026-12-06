@@ -22,7 +22,7 @@ public static class HtmlDocumentMembers
         public string CompatMode => document.Mode == QuirksMode.Quirks ? "BackCompat" : "CSS1Compat";
         public DocumentVisibilityState VisibilityState => DocumentVisibilityState.Visible;
         public bool Hidden => false;
-        public bool HasFocus() => true;
+        public bool HasFocus() => HtmlFocus.HasFocus(document);
 
         /// <summary>HTML §3.1.5: local time as MM/DD/YYYY hh:mm:ss. No load records the
         /// source's modification time, so this is the current time, as the standard

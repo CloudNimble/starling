@@ -784,6 +784,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case DrawBackgroundLayer layer:
                 DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
+            case DrawBorderImage borderImage:
+                DrawBorderImage(canvas, borderImage, transforms.Peek(), scale, target, pendingImageSources);
+                break;
             // PushMask / PopMask are processed by ApplyAt / ApplyMaskGroup.
             // They should never arrive in the Apply dispatch (Apply is only called
             // for non-mask items), but guard defensively.
@@ -1080,6 +1083,38 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         var brush = new BackgroundLayerBrush(item.Image, item.Tiling, _backgroundTiles, _resampler);
         var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
+        FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
+    }
+
+    /// <summary>
+    /// Paints a border image: fills each region with tiles of its slice.
+    /// [Spec] CSS Backgrounds 3 §6.6: border-radius does not clip the image.
+    /// </summary>
+    private void DrawBorderImage(DrawingCanvas canvas, DrawBorderImage item, Matrix2D current, float scale, LayoutRect target,
+        DisposableBag pendingImageSources)
+    {
+        if (!Intersects(TransformedAabb(item.Bounds, current), target))
+        {
+            return;
+        }
+
+        foreach (var region in item.Regions)
+        {
+            var area = region.Area;
+            if (area.Width <= 0 || area.Height <= 0 || !Intersects(TransformedAabb(area, current), target))
+            {
+                continue;
+            }
+
+            var window = new TileWindow(region.Slice, item.ImageWidth, item.ImageHeight);
+            var brush = new BackgroundLayerBrush(item.Image, region.Tiling, _backgroundTiles, _resampler, window);
+            FillTiled(canvas, brush, area, ToRectPath(area), current, scale, target, pendingImageSources);
+        }
+    }
+
+    private void FillTiled(DrawingCanvas canvas, BackgroundLayerBrush brush, LayoutRect area, IPath path, Matrix2D current, float scale, LayoutRect target,
+        DisposableBag pendingImageSources)
+    {
         if (!_useWebGpu)
         {
             canvas.Fill(brush, path);

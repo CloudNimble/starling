@@ -1196,6 +1196,13 @@ public sealed partial class StarlingEngine
         {
             RefreshStyleSheets(page);
             return (LayoutWithPageStyle(page, page.Viewport, nowMs()), page.Style);
+        }, () =>
+        {
+            // A layout samples animations at the frame time, so a running
+            // animation makes the tree stale once the frame time moves.
+            var animations = page.Style.AnimationEngine;
+            var running = animations.HasInFlight || page.Style.TransitionEngine.ActiveCount > 0;
+            return new AnimationInputs(animations.ScriptChangeVersion, running ? nowMs() : null);
         });
 
     /// <summary>Builds a new box tree for <paramref name="page"/> with its retained style engine.</summary>
@@ -1662,6 +1669,7 @@ public sealed partial class StarlingEngine
         }
 
         s.Session.FireDomContentLoaded();
+        HtmlFocus.RunAutofocus(s.Document);
 
         while (pendingAsync.Count > 0)
         {
