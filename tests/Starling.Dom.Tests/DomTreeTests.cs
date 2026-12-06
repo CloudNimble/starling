@@ -252,6 +252,15 @@ public class DomTreeTests
 
         p.ClassList.Remove("selected").Should().BeTrue();
         byClass.Should().BeEmpty();
+
+        // Browsers return the same collection for the same argument.
+        doc.GetElementsByTagName("p").Should().BeSameAs(byTag);
+        doc.GetElementsByClassName("selected").Should().BeSameAs(byClass);
+        var named = doc.GetElementsByName("n");
+        named.Should().BeEmpty();
+        p.SetAttribute("name", "n");
+        named.Should().ContainSingle().Which.Should().BeSameAs(p);
+        doc.GetElementsByName("n").Should().BeSameAs(named);
     }
 
     [TestMethod]

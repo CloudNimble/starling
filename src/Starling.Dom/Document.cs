@@ -1212,19 +1212,54 @@ public sealed class Document : Node
         }
     }
 
+    // One live collection per argument, as browsers return the same object for the same argument, so
+    // repeated calls between mutations reuse one walk.
+    private Dictionary<string, LiveElementCollection>? _tagCollections;
+    private Dictionary<string, LiveElementCollection>? _classCollections;
+    private Dictionary<string, LiveElementCollection>? _nameCollections;
+
     public IReadOnlyList<Element> GetElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return new LiveElementCollection(this, element =>
-            name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        _tagCollections ??= new(StringComparer.Ordinal);
+        if (!_tagCollections.TryGetValue(name, out var collection))
+        {
+            collection = new LiveElementCollection(this, element =>
+                name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            _tagCollections.Add(name, collection);
+        }
+
+        return collection;
     }
 
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new LiveElementCollection(this, element =>
-            classes.Length > 0 && classes.All(element.ClassList.Contains));
+        _classCollections ??= new(StringComparer.Ordinal);
+        if (!_classCollections.TryGetValue(names, out var collection))
+        {
+            var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            collection = new LiveElementCollection(this, element =>
+                classes.Length > 0 && classes.All(element.ClassList.Contains));
+            _classCollections.Add(names, collection);
+        }
+
+        return collection;
+    }
+
+    /// <summary>HTML §3.1.5 <c>getElementsByName</c>: the elements whose <c>name</c> attribute is
+    /// <paramref name="name"/>, live.</summary>
+    internal IReadOnlyList<Element> ElementsNamed(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        _nameCollections ??= new(StringComparer.Ordinal);
+        if (!_nameCollections.TryGetValue(name, out var collection))
+        {
+            collection = new LiveElementCollection(this, element => element.GetAttribute("name") == name);
+            _nameCollections.Add(name, collection);
+        }
+
+        return collection;
     }
 
     public IReadOnlyList<Element> GetElementsByTagNameNS(string? @namespace, string localName)
