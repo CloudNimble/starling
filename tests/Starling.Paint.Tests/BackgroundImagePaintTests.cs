@@ -50,7 +50,7 @@ public sealed class BackgroundImagePaintTests
             return false;
         }
 
-        public bool TryResolveUrl(string url, out DecodedImage image)
+        public bool TryResolveUrl(string url, out ImageSource image)
         {
             if (url == Url && Image is not null)
             {

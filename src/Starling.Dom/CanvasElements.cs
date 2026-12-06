@@ -6,10 +6,10 @@ using Starling.Common.Image;
 namespace Starling.Dom;
 
 /// <summary>A decoded image that a canvas can draw.</summary>
-/// <param name="Image">The straight-alpha pixels.</param>
+/// <param name="Image">The raster or vector image.</param>
 /// <param name="OriginClean">False when the image came from another origin,
 /// which makes the canvas unreadable once it is drawn.</param>
-public sealed record CanvasImage(DecodedImage Image, bool OriginClean);
+public sealed record CanvasImage(ImageSource Image, bool OriginClean);
 
 /// <summary>The state of an <c>&lt;img&gt;</c> as a canvas image source
 /// (HTML §4.12.5.1.15 "check the usability of the image argument").</summary>

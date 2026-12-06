@@ -46,6 +46,42 @@ public static class SvgViewport
         return (x, y, width, height);
     }
 
+    /// <summary>
+    /// The scale and translation that map <paramref name="viewBox"/> into a
+    /// viewport of <paramref name="width"/> x <paramref name="height"/> under
+    /// the <c>preserveAspectRatio</c> text (SVG 2 §8.2), where absent or invalid
+    /// text means <c>xMidYMid meet</c>. A point (x, y) of the view box lands at
+    /// (x · ScaleX + TranslateX, y · ScaleY + TranslateY).
+    /// </summary>
+    public static (double ScaleX, double ScaleY, double TranslateX, double TranslateY) ViewBoxTransform(
+        (double X, double Y, double Width, double Height) viewBox, string? preserveAspectRatio, double width, double height)
+    {
+        var (align, meetOrSlice) = SvgPreserveAspectRatio.Parse(preserveAspectRatio);
+        var sx = width / viewBox.Width;
+        var sy = height / viewBox.Height;
+        if (align == AlignNone)
+        {
+            return (sx, sy, -viewBox.X * sx, -viewBox.Y * sy);
+        }
+
+        var s = meetOrSlice == Slice ? Math.Max(sx, sy) : Math.Min(sx, sy);
+
+        // Alignments run xMinYMin, xMidYMin, xMaxYMin, xMinYMid, ... from 2.
+        var column = (align - 2) % 3;
+        var row = (align - 2) / 3;
+        var tx = (-viewBox.X * s) + ((width - (viewBox.Width * s)) * column / 2);
+        var ty = (-viewBox.Y * s) + ((height - (viewBox.Height * s)) * row / 2);
+        return (s, s, tx, ty);
+    }
+
+    // The SVGPreserveAspectRatio constants.
+    private const int AlignNone = 1;
+    private const int Slice = 2;
+
+    /// <summary>A length in absolute units converted to CSS pixels, or null
+    /// for a missing, invalid, relative or percentage length.</summary>
+    public static double? AbsoluteLength(string? text) => Absolute(text);
+
     private static double? Absolute(string? text) =>
         SvgValueParser.TryParseLength(text, out var length) && SvgLengthValue.AbsoluteScale(length.Unit) is { } scale
             ? length.Number * scale

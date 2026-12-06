@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Svg;
 using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
 
@@ -54,6 +55,28 @@ public sealed class BorderImagePaintTests
         bmp.GetPixel(95, 95).Should().Be(BottomRight);
         bmp.GetPixel(50, 50).Should().Be(White, "the middle slice paints only with fill");
         BitmapPixels.CountExact(bmp, 0x80, 0x80, 0x80).Should().Be(0, "a loaded border image replaces the border");
+    }
+
+    /// <summary>
+    /// A 3 x 3 SVG whose top middle cell splits into two colours at x 1.5. A
+    /// raster of it at its natural size has no pixel for the split, so the
+    /// stretched edge shows it only when the slice draws from the vector.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#border-image-process", section: "6.6")]
+    public void Svg_slices_draw_at_the_size_of_their_region()
+    {
+        var svg = SvgImage.ParseText("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="3" height="3" viewBox="0 0 6 6" shape-rendering="crispEdges">
+              <rect width="6" height="6" fill="#ffff00"/>
+              <rect x="2" width="1" height="2" fill="#00ff00"/>
+              <rect x="3" width="1" height="2" fill="#ff8000"/>
+            </svg>
+            """);
+        using var bmp = Render("""<div style="width:60px; height:60px; border:20px solid; border-image:url(grid.png) 1 stretch"></div>""", 100, 100, svg);
+
+        bmp.GetPixel(48, 10).Should().Be(TopA);
+        bmp.GetPixel(52, 10).Should().Be(TopB);
     }
 
     [TestMethod]
@@ -228,7 +251,7 @@ public sealed class BorderImagePaintTests
         });
     }
 
-    private static RenderedBitmap Render(string body, int width, int height, DecodedImage? grid = null)
+    private static RenderedBitmap Render(string body, int width, int height, ImageSource? grid = null)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         IImageResolver? images = grid is null ? null : new Resolver(grid);
@@ -241,7 +264,7 @@ public sealed class BorderImagePaintTests
         return backend.Render(list, new LayoutSize(width, height));
     }
 
-    private sealed class Resolver(DecodedImage grid) : IImageResolver
+    private sealed class Resolver(ImageSource grid) : IImageResolver
     {
         public bool TryResolve(Element element, out ResolvedImage image)
         {
@@ -249,7 +272,7 @@ public sealed class BorderImagePaintTests
             return false;
         }
 
-        public bool TryResolveUrl(string url, out DecodedImage image)
+        public bool TryResolveUrl(string url, out ImageSource image)
         {
             image = url == "grid.png" ? grid : null!;
             return image is not null;
