@@ -67,6 +67,25 @@ public static class Interpolator
             return InterpolateBackgroundImage(from, to, progress);
         }
 
+        // CSS Backgrounds 3 §6.3, §6.4: slice, width and outset interpolate
+        // per side when both sides hold the same kind of value.
+        var borderImage = property switch
+        {
+            PropertyId.BorderImageSlice => CssBorderImage.InterpolateSlice(from, to, progress),
+            PropertyId.BorderImageWidth => CssBorderImage.InterpolateWidth(from, to, progress),
+            PropertyId.BorderImageOutset => CssBorderImage.InterpolateOutset(from, to, progress),
+            _ => null,
+        };
+        if (borderImage is not null)
+        {
+            return borderImage;
+        }
+
+        if (property is PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset)
+        {
+            return Discrete(from, to, progress);
+        }
+
         if (from.GetType() != to.GetType())
         {
             return Discrete(from, to, progress);
@@ -211,6 +230,7 @@ public static class Interpolator
         PropertyId.Perspective => true,
         PropertyId.BoxShadow or PropertyId.TextShadow => true,
         PropertyId.BackgroundImage => true,
+        PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
         _ => false,
     };
 
