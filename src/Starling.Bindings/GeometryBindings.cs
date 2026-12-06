@@ -188,7 +188,7 @@ internal static partial class GeometryBindings
     }
 
     // Web IDL § 3.2.17 reads dictionary members in lexicographic order.
-    private static DomPointInit ToPointInit(JsRealm realm, JsValue value)
+    internal static DomPointInit ToPointInit(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMPointInit");
         double w = Member(realm, dictionary, "w") ?? 1;
@@ -208,7 +208,7 @@ internal static partial class GeometryBindings
         return new DomRectInit(x, y, width, height);
     }
 
-    private static DomQuadInit ToQuadInit(JsRealm realm, JsValue value)
+    internal static DomQuadInit ToQuadInit(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMQuadInit");
         return new DomQuadInit(QuadPoint("p1"), QuadPoint("p2"), QuadPoint("p3"), QuadPoint("p4"));
