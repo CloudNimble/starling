@@ -4,10 +4,8 @@ namespace Starling.Codecs.Tests;
 /// <summary>
 /// End-to-end decode tests for <see cref="NativeImageDecoder"/>. The actual
 /// decode runs on whatever OS the test executes on — macOS uses ImageIO,
-/// Windows uses WIC, Linux uses libpng/libjpeg/libwebp. Pixel-value assertions
-/// are guarded so a backend that is not yet runtime-verified on a given OS
-/// (or a CI runner missing the Linux codec libraries) skips cleanly rather
-/// than failing.
+/// Windows uses WIC, Linux uses libpng/libjpeg/libwebp. A test whose format
+/// this host has no codec for reports inconclusive with the reason.
 /// </summary>
 [TestClass]
 public sealed class NativeImageDecoderTests
@@ -31,6 +29,14 @@ public sealed class NativeImageDecoderTests
     {
         int i = (y * width + x) * 4;
         return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
+    }
+
+    private static void RequireCodec(string mimeType)
+    {
+        if (!ImageDecodeSupport.CanDecode(mimeType))
+        {
+            Assert.Inconclusive($"This host has no {mimeType} codec. docs/development.md lists the Linux libraries.");
+        }
     }
 
     // --- failure paths (run on every OS) -----------------------------------
@@ -111,6 +117,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesPngDimensions()
     {
+        RequireCodec("image/png");
         using var img = NativeImageDecoder.Decode(Fixture("dot.png"));
         img.Width.Should().Be(4);
         img.Height.Should().Be(4);
@@ -120,6 +127,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesPngCornerPixels()
     {
+        RequireCodec("image/png");
         using var img = NativeImageDecoder.Decode(Fixture("dot.png"));
         var px = img.Pixels.Span;
 
@@ -141,6 +149,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesJpegDimensions()
     {
+        RequireCodec("image/jpeg");
         using var img = NativeImageDecoder.Decode(Fixture("swatch.jpg"));
         img.Width.Should().Be(8);
         img.Height.Should().Be(8);
@@ -150,6 +159,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesJpegPixelsNearGray()
     {
+        RequireCodec("image/jpeg");
         using var img = NativeImageDecoder.Decode(Fixture("swatch.jpg"));
         var px = img.Pixels.Span;
 
@@ -167,6 +177,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesWebpDimensions()
     {
+        RequireCodec("image/webp");
         using var img = NativeImageDecoder.Decode(Fixture("tile.webp"));
         img.Width.Should().Be(4);
         img.Height.Should().Be(4);
@@ -176,6 +187,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesWebpPixels()
     {
+        RequireCodec("image/webp");
         using var img = NativeImageDecoder.Decode(Fixture("tile.webp"));
         var px = img.Pixels.Span;
 
@@ -194,6 +206,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesGifFirstFrameOntoTheLogicalScreen()
     {
+        RequireCodec("image/png");
         using var gif = NativeImageDecoder.Decode(Fixture("offset-interlaced.gif"));
         using var expected = NativeImageDecoder.Decode(Fixture("offset-interlaced-first.png"));
 

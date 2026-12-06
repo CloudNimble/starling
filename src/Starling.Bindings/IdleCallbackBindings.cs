@@ -56,13 +56,9 @@ internal static partial class IdleCallbackBindings
             {
                 AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, [IdlInterfaces.Wrap(realm, deadline)]);
             }
-            catch (JsThrow thrown)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
-                EventTargetBinding.ReportException(realm, thrown.Value, "Uncaught (in idle callback)");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in idle callback) {ex.Message}");
+                ErrorReporting.ReportCallbackException(realm, ex, "Uncaught (in idle callback)");
             }
         });
     }

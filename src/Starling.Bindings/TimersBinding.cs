@@ -153,13 +153,9 @@ public static class TimersBinding
                     AbstractOperations.Call(realm.ActiveVm, handler, thisValue, args);
                 }
             }
-            catch (JsThrow ex)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
-                ErrorReporting.Report(realm, ex.Value, ex, consolePrefix);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error, $"{consolePrefix} {ex.Message}");
+                ErrorReporting.ReportCallbackException(realm, ex, consolePrefix);
             }
         });
     }

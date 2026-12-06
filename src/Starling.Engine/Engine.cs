@@ -255,7 +255,7 @@ public sealed partial class StarlingEngine
             // The engine runs page JavaScript, so HTML parsing uses the
             // scripting flag ENABLED (WHATWG HTML §13.2). This makes
             // <noscript> contents inert raw text instead of parsed elements.
-            doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
         }
 
@@ -757,7 +757,7 @@ public sealed partial class StarlingEngine
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
-            var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            var doc = Html.HtmlParser.ParseNavigatedDocument(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             var client = OpenPolicyContainer(doc, u, windowState, policies, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
@@ -1442,7 +1442,6 @@ public sealed partial class StarlingEngine
             () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
             honorLazy);
 
-    // While loading, the page is at its initial scroll position.
     private static Func<Element, bool>? NearInitialViewport(ScriptSession s)
     {
         if (!s.Images.HasDeferred || s.LayoutHost is not { } layout)
@@ -1451,7 +1450,7 @@ public sealed partial class StarlingEngine
         }
 
         return image => layout.TryGetBoundingClientRect(image, out var rect)
-            && ImageFetcher.LiveImages.IsNear(rect.Y, rect.Y + rect.Height, 0, s.ViewportHeight);
+            && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, s.ViewportHeight);
     }
 
     /// <summary>

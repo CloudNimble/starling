@@ -4,11 +4,8 @@ using AwesomeAssertions;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// <c>getBoundingClientRect</c>
-/// on a stuck element reports the STUCK position. The engine's rect path is
-/// document-space ("viewport-relative at scroll 0"), so the stuck position is
-/// the natural frame plus the store-computed sticky shift — the exact spot the
-/// painter draws the box, pre scroll translation.
+/// <c>getBoundingClientRect</c> on a stuck element reports the stuck position,
+/// where the painter draws the box, in viewport coordinates.
 /// </summary>
 [TestClass]
 public sealed class EngineStickyRectTests
@@ -40,11 +37,10 @@ public sealed class EngineStickyRectTests
           </body></html>";
 
         var outcome = await RenderHtmlAsync(html);
-        // Natural: 40px below the scroller's (document-origin) padding box.
+        // Natural: 40px below the scroller's padding box, which is at the viewport origin.
         outcome.DisplayText.Should().Contain("before=40");
-        // Stuck: scrolled 100, top:0 pins it — shift = 0 − (40 − 100) = 60,
-        // so the document-space rect is 40 + 60 = 100 (port-relative 0).
-        outcome.DisplayText.Should().Contain("after=100");
+        // Stuck: scrolled 100, top:0 pins it to the scrollport's top edge.
+        outcome.DisplayText.Should().Contain("after=0");
         // The shift never resizes the box.
         outcome.DisplayText.Should().Contain("h=20");
     }
@@ -71,7 +67,7 @@ public sealed class EngineStickyRectTests
           </body></html>";
 
         var outcome = await RenderHtmlAsync(html);
-        outcome.DisplayText.Should().Contain("kid=100",
+        outcome.DisplayText.Should().Contain("kid=0",
             "descendants of a stuck box report positions shifted by the ancestor's stick");
     }
 

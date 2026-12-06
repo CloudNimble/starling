@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Backend;
 using Starling.Dom.Events;
@@ -106,6 +107,27 @@ internal static class ErrorReporting
         if (!Fire(realm, ev))
         {
             Unhandled(realm, ev, $"{consolePrefix} {Describe(error)}");
+        }
+    }
+
+    /// <summary>Whether <paramref name="exception"/> is the host stopping script, such as a
+    /// navigation or script budget canceling the session. Callback entry points let it
+    /// propagate to the host instead of reporting it as an uncaught page error.</summary>
+    public static bool IsHostCancellation(Exception exception) => exception is OperationCanceledException;
+
+    /// <summary>"Report an exception" for an exception that escaped a script callback. A
+    /// script throw is reported through <see cref="Report"/>. Any other host failure goes to
+    /// the console. Call it only for exceptions that are not host cancellation.</summary>
+    public static void ReportCallbackException(JsRealm realm, Exception exception, string consolePrefix)
+    {
+        Debug.Assert(!IsHostCancellation(exception), "Host cancellation propagates to the host.");
+        if (exception is JsThrow thrown)
+        {
+            Report(realm, thrown.Value, thrown, consolePrefix);
+        }
+        else
+        {
+            realm.ConsoleSink(ConsoleLevel.Error, $"{consolePrefix} {exception.Message}");
         }
     }
 

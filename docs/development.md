@@ -18,7 +18,17 @@ The key is an assembly-scoped community key, which Six Labors permits in a publi
 
 If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`.
 
-Linux image decoding loads three shared libraries at run time: `libpng16.so.16`, `libturbojpeg.so.0` and `libwebp.so.7`. On Debian 13, install `libpng16-16t64`, `libturbojpeg0` and `libwebp7`. Ubuntu 24.04 names the JPEG package `libturbojpeg`. A system that has only `libjpeg.so` cannot decode JPEG images. The build needs none of these libraries.
+Starling decodes GIF, BMP, ICO and CUR in managed code on every OS. PNG, JPEG, WebP and AVIF use the platform codec:
+
+| OS | Codec | AVIF |
+|---|---|---|
+| macOS | ImageIO | macOS 13 and later |
+| Windows | Windows Imaging Component | With the AV1 Video Extension from the Microsoft Store |
+| Linux | One shared library per format | With `libavif16` |
+
+Linux loads each library on first use: `libpng16.so.16`, `libturbojpeg.so.0`, `libwebp.so.7` and `libavif.so.16`. On Debian 13, install `libpng16-16t64`, `libturbojpeg0`, `libwebp7` and `libavif16`. Ubuntu 24.04 names the JPEG package `libturbojpeg` and the AVIF package `libavif16`. A system that has only `libjpeg.so` cannot decode JPEG images. The build needs none of these libraries.
+
+On first use, `ImageDecodeSupport` decodes a tiny sample of each platform format to learn what this host decodes. A missing library or extension removes only its format. Image requests name only those formats in `Accept`, and `<picture>` skips a `<source type>` the host cannot decode. Codec tests for a format the host lacks report inconclusive.
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 

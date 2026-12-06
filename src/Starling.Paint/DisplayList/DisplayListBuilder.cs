@@ -7,6 +7,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Inline;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 
@@ -82,6 +83,15 @@ public sealed class DisplayListBuilder
     // blended twice. Null when no canvas rect was supplied or no box donates.
     private Box? _canvasDonor;
 
+    // The root of this Build pass. Its group is the output surface, which is
+    // already isolated (Compositing 1).
+    private Box? _root;
+
+    // Blended groups emitted since the nearest enclosing isolated group
+    // opened. A stacking context that sees this rise across its subtree must
+    // isolate so those groups blend only with its own content.
+    private int _unisolatedBlendGroups;
+
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
     private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
@@ -122,6 +132,8 @@ public sealed class DisplayListBuilder
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
+        _root = root;
+        _unisolatedBlendGroups = 0;
         _lineInkEnds.Clear();
         if (canvasRect is { Width: > 0, Height: > 0 } canvas)
         {
@@ -302,19 +314,30 @@ public sealed class DisplayListBuilder
             filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
         }
 
+        // Compositing 1, "Behavior specific to HTML": every stacking context
+        // is an isolated group, and a blended element blends with the content
+        // of its parent stacking context painted before it. A group costs an
+        // offscreen surface, so a context isolates only when a blended
+        // descendant would otherwise see past it. A filter group and the root
+        // are already isolated surfaces.
+        var blendMode = BlendModes.FromCss(EffectiveStyle(box, styleOverride)?.Get(PropertyId.MixBlendMode));
+        var blendsBefore = _unisolatedBlendGroups;
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+
         if (planeMatrix is { } planeMap)
         {
             // Culling maps bounds to the page through a 2D matrix, which a
             // perspective map does not have, so the plane's subtree paints in
-            // its own untransformed coordinates without a viewport cull.
+            // its own untransformed coordinates without a viewport cull. The
+            // warped layer is an isolated surface for blended descendants.
             var plane = new DisplayList();
-            var bounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
             if (filterFns is not null)
             {
-                plane.Add(new PushFilter(bounds, filterFns));
+                plane.Add(new PushFilter(borderBox, filterFns));
             }
 
             PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, styleOverride, images);
+            _unisolatedBlendGroups = blendsBefore;
             if (filterFns is not null)
             {
                 plane.Add(PopFilter.Instance);
@@ -322,19 +345,29 @@ public sealed class DisplayListBuilder
 
             if (plane.Items.Count > 0)
             {
-                list.Add(new PushPlane(planeMap, bounds));
+                if (blendMode != BlendMode.Normal)
+                {
+                    list.Add(new PushBlendGroup(borderBox, blendMode));
+                }
+
+                list.Add(new PushPlane(planeMap, borderBox));
                 foreach (var item in plane.Items)
                 {
                     list.Add(item);
                 }
 
                 list.Add(PopPlane.Instance);
+                if (blendMode != BlendMode.Normal)
+                {
+                    list.Add(PopBlendGroup.Instance);
+                    _unisolatedBlendGroups++;
+                }
             }
 
             return;
         }
 
-        if (transformed || filterFns is not null)
+        if (transformed || filterFns is not null || blendMode != BlendMode.Normal)
         {
             // Items inside the transform must be culled using their
             // post-transform AABB, so compose the matrix onto the active one
@@ -344,6 +377,9 @@ public sealed class DisplayListBuilder
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
             PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, styleOverride, images);
+            var group = blendMode != BlendMode.Normal
+                || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
+            _unisolatedBlendGroups = blendsBefore;
             if (scratch.Items.Count > 0)
             {
                 if (transformed)
@@ -351,9 +387,14 @@ public sealed class DisplayListBuilder
                     list.Add(new PushTransform(transformMatrix!.Value));
                 }
 
+                if (group)
+                {
+                    list.Add(new PushBlendGroup(borderBox, blendMode));
+                }
+
                 if (filterFns is not null)
                 {
-                    list.Add(new PushFilter(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), filterFns));
+                    list.Add(new PushFilter(borderBox, filterFns));
                 }
 
                 foreach (var item in scratch.Items)
@@ -366,15 +407,32 @@ public sealed class DisplayListBuilder
                     list.Add(PopFilter.Instance);
                 }
 
+                if (group)
+                {
+                    list.Add(PopBlendGroup.Instance);
+                }
+
                 if (transformed)
                 {
                     list.Add(PopTransform.Instance);
+                }
+
+                if (blendMode != BlendMode.Normal)
+                {
+                    _unisolatedBlendGroups++;
                 }
             }
             return;
         }
 
+        var start = list.Items.Count;
         PaintBoxAndChildren(box, list, frameX, frameY, current, cull, styleOverride, images);
+        if (_unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root))
+        {
+            WrapInBlendGroup(list, start, borderBox, BlendMode.Normal);
+        }
+
+        _unisolatedBlendGroups = blendsBefore;
     }
 
     /// <summary>
@@ -652,8 +710,14 @@ public sealed class DisplayListBuilder
             }
             else
             {
+                // Compositing 1 §3.4.3 — blended background layers blend only
+                // with the layers and color below them, as an isolated group.
+                // A canvas donor repaints its color inside that group, since
+                // the canvas copy lies outside it.
+                var backgroundStart = activeList.Items.Count;
+                var blendsBackground = HasBlendedLayer(style.Get(PropertyId.BackgroundBlendMode));
                 var bg = style.GetColor(PropertyId.BackgroundColor);
-                if (bg is { A: > 0 } && !ReferenceEquals(box, _canvasDonor))
+                if (bg is { A: > 0 } && (blendsBackground || !ReferenceEquals(box, _canvasDonor)))
                 {
                     // CSS Backgrounds 3 §2.4 — background-color is clipped by the
                     // bottom (last) layer's background-clip box, with the corner
@@ -678,6 +742,10 @@ public sealed class DisplayListBuilder
                 // but at this layout fidelity the padding+border distinction
                 // is unobservable and using the frame is correct).
                 EmitBackgroundImage(box, frameX, frameY, activeList, current, cull, style, images, radii);
+                if (blendsBackground)
+                {
+                    WrapInBlendGroup(activeList, backgroundStart, bounds, BlendMode.Normal);
+                }
 
                 // CSS Backgrounds 3 §6 — inset box-shadow layers paint ABOVE
                 // the background (color + images) and BELOW the border stroke.
@@ -1178,24 +1246,96 @@ public sealed class DisplayListBuilder
         // list of layers. The first layer is the topmost, so paint the list
         // back-to-front (later layers sit behind earlier ones). Per-layer
         // position/size are read from the matching index of those longhands.
+        var blendList = style.Get(PropertyId.BackgroundBlendMode);
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
         if (bgImage is CssValueList layers && layers.Values.Count > 0)
         {
             var posList = style.Get(PropertyId.BackgroundPosition);
             var sizeList = style.Get(PropertyId.BackgroundSize);
+
+            // The longhand's list can keep its comma separators as empty
+            // keywords; blend modes index the image layers themselves.
+            var layerIndex = 0;
+            foreach (var value in layers.Values)
+            {
+                layerIndex += IsLayerSeparator(value) ? 0 : 1;
+            }
+
             for (var i = layers.Values.Count - 1; i >= 0; i--)
             {
+                var layerStart = list.Items.Count;
                 EmitOneBackgroundLayer(box, frameX, frameY, list, current, cull, images, radii,
                     layers.Values[i], LayerValueAt(sizeList, i), LayerValueAt(posList, i),
                     LayerValueAt(originList, i), LayerValueAt(clipList, i));
+                if (!IsLayerSeparator(layers.Values[i]))
+                {
+                    layerIndex--;
+                    BlendLayer(list, layerStart, borderBox, RepeatedLayerValueAt(blendList, layerIndex));
+                }
             }
 
             return;
         }
 
+        var start = list.Items.Count;
         EmitOneBackgroundLayer(box, frameX, frameY, list, current, cull, images, radii,
             bgImage, style.Get(PropertyId.BackgroundSize), style.Get(PropertyId.BackgroundPosition),
             LayerValueAt(originList, 0), LayerValueAt(clipList, 0));
+        BlendLayer(list, start, borderBox, RepeatedLayerValueAt(blendList, 0));
     }
+
+    /// <summary>Compositing 1 §3.4.3 — composites the background layer emitted
+    /// since <paramref name="start"/> onto the layers below it with its
+    /// <c>background-blend-mode</c> entry. A normal layer stays inline.</summary>
+    private static void BlendLayer(DisplayList list, int start, Rect borderBox, CssValue? mode)
+    {
+        var blendMode = BlendModes.FromCss(mode);
+        if (blendMode != BlendMode.Normal)
+        {
+            WrapInBlendGroup(list, start, borderBox, blendMode);
+        }
+    }
+
+    /// <summary>Brackets the items added since <paramref name="start"/>, if
+    /// any, in an isolated group blended with <paramref name="mode"/>.</summary>
+    private static void WrapInBlendGroup(DisplayList list, int start, Rect bounds, BlendMode mode)
+    {
+        if (list.Items.Count == start)
+        {
+            return;
+        }
+
+        list.Insert(start, new PushBlendGroup(bounds, mode));
+        list.Add(PopBlendGroup.Instance);
+    }
+
+    private static bool IsLayerSeparator(CssValue value) => value is CssKeyword { Name: "" or "," };
+
+    /// <summary>Whether a computed <c>background-blend-mode</c> blends any layer.</summary>
+    private static bool HasBlendedLayer(CssValue? modes)
+    {
+        if (modes is CssValueList list)
+        {
+            foreach (var mode in list.Values)
+            {
+                if (BlendModes.FromCss(mode) != BlendMode.Normal)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return BlendModes.FromCss(modes) != BlendMode.Normal;
+    }
+
+    /// <summary>The i-th layer's value of a layered longhand, repeating a
+    /// short list (CSS Backgrounds 3 §2.2).</summary>
+    private static CssValue? RepeatedLayerValueAt(CssValue? value, int i)
+        => value is CssValueList l
+            ? (l.Values.Count == 0 ? null : l.Values[i % l.Values.Count])
+            : value;
 
     /// <summary>Index into a layered background longhand: returns the i-th
     /// layer's value when <paramref name="value"/> is a list (clamping to the
@@ -2488,22 +2628,12 @@ public sealed class DisplayListBuilder
         }
     }
 
-    /// <summary>One line's share of a <c>display:inline</c> box, in the inline
-    /// formatting context's coordinates. <see cref="InkRight"/> excludes white
-    /// space; it is <see cref="double.NegativeInfinity"/> when the line has none.</summary>
-    private record struct InlineLineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
-
     /// <summary>
-    /// Paints the background color and border of a <c>display:inline</c> box,
-    /// which has no frame of its own. Each line fragment surrounds the box's
-    /// content area on that line (CSS 2.1 §10.6.1) with its block-axis padding
-    /// and border; under <c>box-decoration-break: slice</c> only the first
-    /// fragment has the start edge and only the last has the end edge (CSS
-    /// Break 3 §5.4).
+    /// Paints the background color and border of a <c>display:inline</c> box
+    /// around each of its line fragments.
     /// </summary>
     private static void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
     {
-        var padding = metrics.Padding;
         var border = metrics.Border;
         var bg = style.GetColor(PropertyId.BackgroundColor);
         var paintsBackground = bg.A > 0 && !IsTextClip(style);
@@ -2513,33 +2643,17 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        var lines = new List<InlineLineExtent>();
-        CollectInlineLineExtents(box, lines);
-
-        var top = padding.Top + border.Top;
-        var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
-        for (var i = 0; i < lines.Count; i++)
+        var fragments = new List<InlineBoxFragment>();
+        InlineBoxFragments.Collect((InlineBox)box, metrics, fragments);
+        foreach (var fragment in fragments)
         {
-            var line = lines[i];
-            var first = i == 0;
-            var last = i == lines.Count - 1;
-
-            // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
-            // removed, so a fragment the box continues past ends at its last ink.
-            var right = last ? line.Right : line.InkRight;
-            if (double.IsNegativeInfinity(right))
+            var local = fragment.BorderBox;
+            if (local.Width <= 0)
             {
                 continue;
             }
 
-            var left = line.Left - (first ? padding.Left + border.Left : 0);
-            right += last ? padding.Right + border.Right : 0;
-            var rect = new Rect(x + left, y + line.BaselineY - metrics.ContentAreaAscent - top, right - left, height);
-            if (rect.Width <= 0)
-            {
-                continue;
-            }
-
+            var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
             if (paintsBackground)
             {
                 Emit(list, new FillRect(rect, bg, FillRectPixelAlignment.Preserve), rect, current, cull);
@@ -2550,9 +2664,9 @@ public sealed class DisplayListBuilder
                 Emit(list, new DrawBorderSides(
                     rect, default,
                     border.Top,
-                    last ? border.Right : 0,
+                    fragment.HasEndEdge ? border.Right : 0,
                     border.Bottom,
-                    first ? border.Left : 0,
+                    fragment.HasStartEdge ? border.Left : 0,
                     style.GetColor(PropertyId.BorderTopColor),
                     style.GetColor(PropertyId.BorderRightColor),
                     style.GetColor(PropertyId.BorderBottomColor),
@@ -2562,50 +2676,6 @@ public sealed class DisplayListBuilder
                     ReadBorderSideStyle(style, PropertyId.BorderBottomStyle),
                     ReadBorderSideStyle(style, PropertyId.BorderLeftStyle)), rect, current, cull);
             }
-        }
-    }
-
-    /// <summary>Groups the text fragments of <paramref name="box"/> and of the
-    /// <c>display:inline</c> boxes inside it by line, in line order.</summary>
-    private static void CollectInlineLineExtents(Box box, List<InlineLineExtent> lines)
-    {
-        foreach (var child in box.Children)
-        {
-            switch (child)
-            {
-                case TextBox text:
-                    foreach (var frag in text.Fragments)
-                    {
-                        AddToLine(lines, frag);
-                    }
-
-                    break;
-                case InlineBox nested when nested.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
-                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(nested.Style):
-                    CollectInlineLineExtents(nested, lines);
-                    break;
-            }
-        }
-
-        static void AddToLine(List<InlineLineExtent> lines, TextFragment frag)
-        {
-            var inkRight = string.IsNullOrWhiteSpace(frag.Text) ? double.NegativeInfinity : frag.X + frag.Width;
-            for (var i = 0; i < lines.Count; i++)
-            {
-                var line = lines[i];
-                if (line.Y.Equals(frag.Y))
-                {
-                    lines[i] = line with
-                    {
-                        Left = Math.Min(line.Left, frag.X),
-                        Right = Math.Max(line.Right, frag.X + frag.Width),
-                        InkRight = Math.Max(line.InkRight, inkRight),
-                    };
-                    return;
-                }
-            }
-
-            lines.Add(new InlineLineExtent(frag.Y, frag.Y + frag.Baseline, frag.X, frag.X + frag.Width, inkRight));
         }
     }
 

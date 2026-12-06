@@ -369,6 +369,28 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return end;
         }
 
+        if (item is PushBlendGroup pushBlendGroup)
+        {
+            var depth = 1;
+            var end = idx + 1;
+            while (end < items.Count && depth > 0)
+            {
+                if (items[end] is PushBlendGroup)
+                {
+                    depth++;
+                }
+                else if (items[end] is PopBlendGroup)
+                {
+                    depth--;
+                }
+
+                end++;
+            }
+
+            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushBlendGroup, scale, pendingImageSources, transforms, target);
+            return end;
+        }
+
         Apply(canvas, item, scale, pendingImageSources, transforms, target);
         return idx + 1;
     }
@@ -820,6 +842,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             // guard like the mask brackets.
             case PushFilter:
             case PopFilter:
+            case PushBlendGroup:
+            case PopBlendGroup:
                 break;
             case PushPlane:
             case PopPlane:
@@ -3811,7 +3835,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     /// <summary>
     /// True when the list carries a <see cref="DrawBackdropFilter"/> outside
-    /// any mask/filter offscreen group — only those can read the real canvas
+    /// any mask, filter or blend offscreen group — only those can read the real canvas
     /// (a nested one would snapshot the group's transparent layer; skipped).
     /// </summary>
     private static bool ContainsTopLevelBackdropFilter(IReadOnlyList<DisplayItem> items)
@@ -3821,10 +3845,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             switch (items[i])
             {
-                case PushMask or PushFilter or PushPlane:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopPlane:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;
@@ -3881,10 +3905,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
             switch (items[i])
             {
-                case PushMask or PushFilter or PushPlane:
+                case PushMask or PushFilter or PushBlendGroup or PushPlane:
                     groupDepth++;
                     break;
-                case PopMask or PopFilter or PopPlane:
+                case PopMask or PopFilter or PopBlendGroup or PopPlane:
                     if (groupDepth > 0)
                     {
                         groupDepth--;
