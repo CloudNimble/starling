@@ -47,6 +47,9 @@ public sealed partial class StarlingEngine
         private readonly Lock _lock = new();
         private readonly Action<Element> _frameRemoved;
         private Document? _document;
+
+        // A live collection refreshes only after a DOM mutation, so an unchanged frame does not walk the document.
+        private (Document Document, IReadOnlyList<Element> Iframes)? _iframes;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
@@ -250,8 +253,14 @@ public sealed partial class StarlingEngine
                 return 0;
             }
 
+            if (_iframes is not { } cached || !ReferenceEquals(cached.Document, document))
+            {
+                cached = (document, document.GetElementsByTagName("iframe"));
+                _iframes = cached;
+            }
+
             var version = new HashCode();
-            foreach (var element in document.GetElementsByTagName("iframe"))
+            foreach (var element in cached.Iframes)
             {
                 version.Add(Frame(element)?.ContentVersion ?? 0);
             }

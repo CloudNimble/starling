@@ -37,11 +37,11 @@ namespace Starling.Engine;
 /// </remarks>
 internal sealed class BoxLayoutHost : ILayoutHost
 {
-    private readonly Dictionary<Element, Box> _boxByElement = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<Text, TextBox> _boxByText = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Element, Box> _indexedElements = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Text, TextBox> _indexedTexts = new(ReferenceEqualityComparer.Instance);
     // The second and later boxes of an element whose inline box splits around
     // a block-level child.
-    private readonly Dictionary<Element, List<Box>> _splitBoxes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Element, List<Box>> _indexedSplits = new(ReferenceEqualityComparer.Instance);
     private readonly BoxGeometry _geometry;
     private readonly List<Rect> _fragmentScratch = [];
     private readonly List<int> _sourceIndexScratch = [];
@@ -129,7 +129,6 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _document = document;
         _relayout = relayout;
         _laidOutVersion = document?.LayoutInvalidationVersion ?? 0;
-        Index(root);
         _laidOut = true;
         if (document is not null)
         {
@@ -265,10 +264,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _cascadeOnlyBuilder = null;
         _root = root;
         _style = style;
-        _boxByElement.Clear();
-        _boxByText.Clear();
-        _splitBoxes.Clear();
-        Index(root);
+        _indexed = false;
         _cascadeCache = new CascadeCache();
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
@@ -314,15 +310,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var (root, style) = _relayout(trigger);
         _root = root;
         _style = style;
-        _boxByElement.Clear();
-        _boxByText.Clear();
-        _splitBoxes.Clear();
+        _indexed = false;
         // A fresh StyleEngine means every ancestor cascade we previously
         // cached is stale — entries are tied to the old engine's selector
         // index / sheet ordering. Drop the cache so it rebuilds against the
         // new engine on the next computed-style read.
         _cascadeCache = new CascadeCache();
-        Index(root);
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
         _laidOut = true;
@@ -366,14 +359,62 @@ internal sealed class BoxLayoutHost : ILayoutHost
         EnsureFresh(trigger);
     }
 
+    // A frame that only repaints adopts the same tree again, so the index is built at the first read.
+    private bool _indexed;
+
+    private Dictionary<Element, Box> BoxByElement
+    {
+        get
+        {
+            EnsureIndexed();
+            return _indexedElements;
+        }
+    }
+
+    private Dictionary<Text, TextBox> BoxByText
+    {
+        get
+        {
+            EnsureIndexed();
+            return _indexedTexts;
+        }
+    }
+
+    private Dictionary<Element, List<Box>> SplitBoxes
+    {
+        get
+        {
+            EnsureIndexed();
+            return _indexedSplits;
+        }
+    }
+
+    private void EnsureIndexed()
+    {
+        if (_indexed)
+        {
+            return;
+        }
+
+        _indexedElements.Clear();
+        _indexedTexts.Clear();
+        _indexedSplits.Clear();
+        if (_root is not null)
+        {
+            Index(_root);
+        }
+
+        _indexed = true;
+    }
+
     private void Index(Box box)
     {
-        if (box.Element is { } e && !_boxByElement.TryAdd(e, box))
+        if (box.Element is { } e && !_indexedElements.TryAdd(e, box))
         {
-            if (!_splitBoxes.TryGetValue(e, out var pieces))
+            if (!_indexedSplits.TryGetValue(e, out var pieces))
             {
                 pieces = [];
-                _splitBoxes.Add(e, pieces);
+                _indexedSplits.Add(e, pieces);
             }
 
             pieces.Add(box);
@@ -381,7 +422,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         if (box is TextBox { TextNode: { } text } textBox)
         {
-            _boxByText[text] = textBox;
+            _indexedTexts[text] = textBox;
         }
 
         foreach (var child in box.Children)
@@ -429,14 +470,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public void GetClientRects(Element element, List<ViewportRect> rects)
     {
         EnsureFresh("getClientRects");
-        if (!_boxByElement.TryGetValue(element, out var box))
+        if (!BoxByElement.TryGetValue(element, out var box))
         {
             AppendSvgClientRect(element, rects);
             return;
         }
 
         AppendClientRects(box, rects);
-        if (_splitBoxes.TryGetValue(element, out var pieces))
+        if (SplitBoxes.TryGetValue(element, out var pieces))
         {
             foreach (var piece in pieces)
             {
@@ -475,7 +516,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         bounds = default;
         svgBox = null;
         if (InlineSvgScene.OutermostSvg(element) is not { } svg || ReferenceEquals(svg, element)
-            || svg.OwnerDocument is not { } document || !_boxByElement.TryGetValue(svg, out svgBox))
+            || svg.OwnerDocument is not { } document || !BoxByElement.TryGetValue(svg, out svgBox))
         {
             return false;
         }
@@ -495,7 +536,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         EnsureFresh("getBBox");
         if (InlineSvgScene.OutermostSvg(element) is not { } svg || svg.OwnerDocument is not { } document
-            || !_boxByElement.TryGetValue(svg, out var svgBox))
+            || !BoxByElement.TryGetValue(svg, out var svgBox))
         {
             return null;
         }
@@ -574,7 +615,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         AppendQuads(box, edge, target, quads);
-        if (node is Element element && _splitBoxes.TryGetValue(element, out var pieces))
+        if (node is Element element && SplitBoxes.TryGetValue(element, out var pieces))
         {
             foreach (var piece in pieces)
             {
@@ -585,8 +626,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private Box? FirstBox(Node node) => node switch
     {
-        Element element => _boxByElement.GetValueOrDefault(element),
-        Text text => _boxByText.GetValueOrDefault(text),
+        Element element => BoxByElement.GetValueOrDefault(element),
+        Text text => BoxByText.GetValueOrDefault(text),
         _ => null,
     };
 
@@ -659,12 +700,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         EnsureFresh("scrollIntoView");
         bounds = default;
-        if (!_boxByElement.TryGetValue(ancestor, out var ancestorBox))
+        if (!BoxByElement.TryGetValue(ancestor, out var ancestorBox))
         {
             return false;
         }
 
-        if (!_boxByElement.TryGetValue(element, out var box))
+        if (!BoxByElement.TryGetValue(element, out var box))
         {
             if (!TryGetSvgChildBounds(element, out var svgBox, out var local) || !IsBelow(svgBox, ancestorBox))
             {
@@ -681,7 +722,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return false;
         }
 
-        if (_splitBoxes.TryGetValue(element, out var pieces))
+        if (SplitBoxes.TryGetValue(element, out var pieces))
         {
             foreach (var piece in pieces)
             {
@@ -786,7 +827,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool TryMapToBox(Element element, double x, double y, out double localX, out double localY)
     {
         EnsureFresh("offsetX");
-        if (_boxByElement.TryGetValue(element, out var box))
+        if (BoxByElement.TryGetValue(element, out var box))
         {
             return _geometry.ToViewport(box).TryMapBack(x, y, out localX, out localY);
         }
@@ -799,7 +840,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
     {
         EnsureFresh("getClientRects");
-        if (start >= end || !_boxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
+        if (start >= end || !BoxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
         {
             return;
         }
@@ -867,7 +908,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool TryGetIntersectionRootRect(Element root, out ViewportRect rect)
     {
         EnsureFresh("intersection-observer");
-        if (!_boxByElement.TryGetValue(root, out var box))
+        if (!BoxByElement.TryGetValue(root, out var box))
         {
             rect = default;
             return false;
@@ -893,7 +934,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         Rect rect;
-        if (_boxByElement.TryGetValue(target, out var box))
+        if (BoxByElement.TryGetValue(target, out var box))
         {
             _fragmentScratch.Clear();
             BoxGeometry.AppendFragments(box, _fragmentScratch);
@@ -905,7 +946,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         Box? rootBox = null;
-        if (root is not null && !_boxByElement.TryGetValue(root, out rootBox))
+        if (root is not null && !BoxByElement.TryGetValue(root, out rootBox))
         {
             return null;
         }
@@ -1018,7 +1059,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
     {
         EnsureFresh("resize-observer");
-        if (!_boxByElement.TryGetValue(element, out var box))
+        if (!BoxByElement.TryGetValue(element, out var box))
         {
             sizes = default;
             return false;
@@ -1047,7 +1088,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
     {
         EnsureFresh("offset-metrics");
-        if (!_boxByElement.TryGetValue(element, out var box))
+        if (!BoxByElement.TryGetValue(element, out var box))
         {
             metrics = default;
             return false;
@@ -1061,7 +1102,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         BoxGeometry.AppendFragments(box, _fragmentScratch);
         var first = _fragmentScratch.Count > 0 ? _fragmentScratch[0] : default;
         var bounds = OffsetBounds(_fragmentScratch);
-        if (_splitBoxes.TryGetValue(element, out var pieces))
+        if (SplitBoxes.TryGetValue(element, out var pieces))
         {
             var origin = _geometry.ToLayout(box, 0, 0);
             foreach (var piece in pieces)
@@ -1206,7 +1247,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // scrollbars, so no scrollbar term). The store keeps only sizes,
             // so the per-side insets come from the box itself.
             double clientLeft = 0, clientTop = 0;
-            if (_boxByElement.TryGetValue(element, out var box))
+            if (BoxByElement.TryGetValue(element, out var box))
             {
                 clientLeft = box.Border.Left;
                 clientTop = box.Border.Top;
@@ -1410,7 +1451,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // An animated font on an ancestor or the root changes the
             // element's font-relative values; its laid-out style holds them
             // for the frame.
-            var hasBox = _boxByElement.TryGetValue(element, out var box);
+            var hasBox = BoxByElement.TryGetValue(element, out var box);
             if (includeAnimations && element.OwnerDocument is { } document)
             {
                 var frameBase = hasBox && box!.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed) ? laidOut : computed;
