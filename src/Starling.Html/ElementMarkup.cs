@@ -137,7 +137,7 @@ public static class ElementMarkup
         public static Document ParseHTMLUnsafe(string html)
         {
             ArgumentNullException.ThrowIfNull(html);
-            var document = HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html);
+            var document = HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html, scriptingEnabled: false);
             MarkScriptsStarted(document);
             document.ContentType = "text/html";
             return document;

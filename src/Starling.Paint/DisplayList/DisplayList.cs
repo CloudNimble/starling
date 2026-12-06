@@ -13,6 +13,9 @@ public sealed class DisplayList
         _items.Add(item);
     }
 
+    /// <summary>Inserts <paramref name="item"/> before the item at <paramref name="index"/>.</summary>
+    internal void Insert(int index, DisplayItem item) => _items.Insert(index, item);
+
     /// <summary>Removes the items added after the first <paramref name="count"/>.</summary>
     internal void TruncateTo(int count) => _items.RemoveRange(count, _items.Count - count);
 }

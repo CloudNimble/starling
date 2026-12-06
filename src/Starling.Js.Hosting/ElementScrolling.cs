@@ -68,56 +68,44 @@ public static class ElementScrolling
         return host.TryGetOffsetMetrics(element, out var offsets) ? (vertical ? offsets.OffsetHeight : offsets.OffsetWidth) : 0;
     }
 
+    /// <summary>CSSOM View §7 "scroll an element into view": each scrolling
+    /// box around <paramref name="e"/>, innermost first and the viewport last,
+    /// scrolls to align the element's border box with its scrollport. Each
+    /// step reads the element's position again, so it sees the inner steps.</summary>
     public static void IntoView(ILayoutHost host, Element e, ScrollAlign blockAlign, ScrollAlign inlineAlign)
     {
-        if (!host.TryGetBoundingClientRect(e, out var target))
+        if (!host.TryGetBoundingClientRect(e, out _))
         {
             return;
         }
 
-        // Host rects are document-space at scroll zero, so the target's
-        // *visual* position at each level is its layout rect minus the
-        // (clamped, read-back) offsets of the scrollers already adjusted
-        // further in. Walk inside-out so each level sees the inner result.
-        double accX = 0, accY = 0;
         for (var p = e.ParentElement; p is not null; p = p.ParentElement)
         {
             if (IsDocumentScroller(p))
             {
-                break; // the viewport leg below owns the root
+                break;
             }
 
-            if (!host.TryGetScrollMetrics(p, out var m))
+            if (!host.TryGetScrollMetrics(p, out var m) || !host.TryGetBoundingClientRect(p, out var box)
+                || !host.TryGetBoundingClientRect(e, out var target))
             {
                 continue;
             }
 
-            if (!host.TryGetBoundingClientRect(p, out var box))
-            {
-                continue;
-            }
-            // Target in the scroller's scroll-origin (padding-box) space.
-            var elemX = target.X - accX - (box.X + m.ClientLeft);
-            var elemY = target.Y - accY - (box.Y + m.ClientTop);
-            var nx = ResolveScrollAlign(inlineAlign, m.ScrollLeft, elemX, target.Width, m.ClientWidth);
-            var ny = ResolveScrollAlign(blockAlign, m.ScrollTop, elemY, target.Height, m.ClientHeight);
+            // Target and scrollport in the viewport; a scroll offset is the
+            // element's distance from the scrollport plus the current offset.
+            var portX = box.X + m.ClientLeft;
+            var portY = box.Y + m.ClientTop;
+            var nx = ResolveScrollAlign(inlineAlign, m.ScrollLeft, m.ScrollLeft + target.X - portX, target.Width, m.ClientWidth);
+            var ny = ResolveScrollAlign(blockAlign, m.ScrollTop, m.ScrollTop + target.Y - portY, target.Height, m.ClientHeight);
             host.SetScrollOffset(p, nx, ny);
-            if (host.TryGetScrollMetrics(p, out var after))
-            {
-                accX += after.ScrollLeft;
-                accY += after.ScrollTop;
-            }
         }
 
-        // The document scroller (viewport) is the outermost scrolling box;
-        // its scroll origin is the document origin.
         var root = host.GetRootScrollMetrics();
-        if (root.ClientWidth > 0 || root.ClientHeight > 0)
+        if ((root.ClientWidth > 0 || root.ClientHeight > 0) && host.TryGetBoundingClientRect(e, out var viewTarget))
         {
-            var vx = target.X - accX;
-            var vy = target.Y - accY;
-            var nx = ResolveScrollAlign(inlineAlign, root.ScrollLeft, vx, target.Width, root.ClientWidth);
-            var ny = ResolveScrollAlign(blockAlign, root.ScrollTop, vy, target.Height, root.ClientHeight);
+            var nx = ResolveScrollAlign(inlineAlign, root.ScrollLeft, root.ScrollLeft + viewTarget.X, viewTarget.Width, root.ClientWidth);
+            var ny = ResolveScrollAlign(blockAlign, root.ScrollTop, root.ScrollTop + viewTarget.Y, viewTarget.Height, root.ClientHeight);
             host.SetRootScrollOffset(nx, ny);
         }
     }

@@ -515,6 +515,33 @@ public sealed class CssomCascadeTests
         page.Style.CounterStyles.Render("thumbs", 2).Should().Be("y) ");
     }
 
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#mix-blend-mode")]
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#isolation")]
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#background-blend-mode", section: "3.4.3")]
+    [SpecFact]
+    public async Task Computed_style_reports_blend_modes_and_isolation()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><head><style>
+            #a { mix-blend-mode: color-dodge; isolation: isolate; background-blend-mode: multiply, screen; }
+            #b { --m: luminosity; mix-blend-mode: var(--m); background-blend-mode: var(--m); }
+            #c { mix-blend-mode: plus-lighter; }
+            #d { mix-blend-mode: bogus; isolation: bogus; background-blend-mode: multiply, bogus; }
+            </style></head><body><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div>
+            <p id="out">?</p><script>
+                document.getElementById('out').textContent = ['a', 'b', 'c', 'd', 'e'].map(function (id) {
+                    var cs = getComputedStyle(document.getElementById(id));
+                    return [cs.mixBlendMode, cs.isolation, cs.backgroundBlendMode].join('/');
+                }).join(' | ');
+            </script></body></html>
+            """);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be(
+            "color-dodge/isolate/multiply, screen | luminosity/auto/luminosity | plus-lighter/auto/normal | " +
+            "normal/auto/normal | normal/auto/normal");
+    }
+
     private static readonly (byte, byte, byte) Red = (255, 0, 0);
     private static readonly (byte, byte, byte) Green = (0, 128, 0);
     private static readonly (byte, byte, byte) Blue = (0, 0, 255);
