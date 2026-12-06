@@ -231,6 +231,12 @@ public interface IScriptSession : IDisposable
     /// the promise job that will resolve it.</summary>
     bool HasPendingHostAsyncWork { get; }
 
+    /// <summary>True while host work that delays the document's <c>load</c> event can still enqueue JS jobs:
+    /// frame document loads, font loads, and the fetches of inserted and module scripts, at any frame depth. A
+    /// subset of <see cref="HasPendingHostAsyncWork"/>, which also counts <c>fetch</c>, XMLHttpRequest, socket
+    /// and event stream handshakes, and worker messages.</summary>
+    bool HasPendingLoadDelayingWork { get; }
+
     /// <summary>Completes when the fetches of the script-inserted external
     /// scripts in flight now have finished, whatever their outcome. The next
     /// <see cref="PumpFrame"/> runs those scripts and fires <c>load</c> or <c>error</c>.</summary>
