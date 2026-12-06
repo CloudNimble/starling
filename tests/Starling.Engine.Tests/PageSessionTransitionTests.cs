@@ -82,7 +82,7 @@ public sealed class PageSessionTransitionTests
     {
         using var files = new Pages();
         var url = files.Write("hover.html", $$"""
-            <style>{{Box}}{{transition}}}div:hover{transform:translateX(40px)}</style>
+            <style>{{Box}}{{transition}}}body:hover div{transform:translateX(40px)}</style>
             <div></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
