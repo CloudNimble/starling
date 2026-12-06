@@ -45,7 +45,7 @@ public static class IntersectionObserverBinding
     /// extent). Targets that crossed their threshold get a record delivered to
     /// the callback. Returns true when any record was delivered.
     /// </summary>
-    public static bool UpdateForDocument(Document doc, LayoutRect viewport)
+    public static bool UpdateForDocument(Document doc, ViewportRect viewport)
     {
         ArgumentNullException.ThrowIfNull(doc);
         if (!DocStates.TryGetValue(doc, out var list))
@@ -214,7 +214,7 @@ public static class IntersectionObserverBinding
         };
     }
 
-    private static bool Deliver(IntersectionObserver observer, LayoutRect viewport, ILayoutHost? host)
+    private static bool Deliver(IntersectionObserver observer, ViewportRect viewport, ILayoutHost? host)
     {
         var callback = Callbacks.GetValue(observer, static _ => throw new InvalidOperationException());
         var realm = callback.Realm;
@@ -233,7 +233,7 @@ public static class IntersectionObserverBinding
         return true;
     }
     private static JsValue BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,
-        LayoutRect bounds, LayoutRect inter, LayoutRect root)
+        ViewportRect bounds, ViewportRect inter, ViewportRect root)
     {
         GeometryBindings.InstallWindow(realm);
         return IdlInterfaces.Wrap(realm, new IntersectionObserverEntry
@@ -249,5 +249,5 @@ public static class IntersectionObserverBinding
         });
     }
 
-    private static DomRectReadOnly ToRect(LayoutRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
+    private static DomRectReadOnly ToRect(ViewportRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 }

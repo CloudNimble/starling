@@ -166,9 +166,8 @@ public sealed partial class StarlingEngine
         });
     }
 
-    // The raster formats the native codecs decode. SVG is an XML MIME type, so it loads as an XML document.
-    private static bool IsSupportedImage(MimeTypeRecord type) =>
-        type.Essence is "image/png" or "image/jpeg" or "image/gif" or "image/webp" or "image/bmp" or "image/x-icon" or "image/vnd.microsoft.icon";
+    // SVG is an XML MIME type, so it loads as an XML document before this check.
+    private static bool IsSupportedImage(MimeTypeRecord type) => ImageTypes.IsSupported(type.Essence);
 
     private static NavigationResponse.Download Download(DocumentResponse response, MimeTypeRecord type) =>
         new(new DownloadResponse(response.Url.ToString(), type.Essence,
@@ -183,7 +182,7 @@ public sealed partial class StarlingEngine
             {
                 // The engine runs page JavaScript, so HTML parsing uses the scripting
                 // flag (HTML §13.2): <noscript> contents parse as inert raw text.
-                var document = Html.HtmlParser.Parse(html.Body.Text, scriptingEnabled: true);
+                var document = Html.HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled: true);
                 document.CharacterSet = html.Body.EncodingName;
                 return document;
             }

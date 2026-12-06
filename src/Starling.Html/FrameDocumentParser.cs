@@ -12,7 +12,7 @@ public static class FrameDocumentParser
     {
         var document = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
             ? ParseXml(body.Text)
-            : HtmlParser.Parse(body.Text, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+            : HtmlParser.ParseNavigatedDocument(body.Text, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
         document.ApplySandboxingFlags(sandboxingFlags);
         document.CharacterSet = body.EncodingName;
         return document;
