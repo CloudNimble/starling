@@ -74,7 +74,7 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private Func<Element, (double X, double Y)>? _stickyShifts;
 
-    private Func<Box, ComputedStyle?> _styleOf = static b => b.Style;
+    private TransformInputs _transformInputs = TransformInputs.LayoutStyles;
 
     // CSS 2.1 §14.2 / CSS Backgrounds 3 §2.11.2 — the box whose
     // background-color was promoted to the canvas for this Build pass. Its own
@@ -127,7 +127,9 @@ public sealed partial class DisplayListBuilder
     public DisplayList Build(BlockBox root, Rect? viewport, Func<Box, ComputedStyle?>? styleOverride = null, IImageResolver? images = null, Func<Element, (double X, double Y)>? scrollOffsets = null, Rect? canvasRect = null, Func<Element, (double X, double Y)>? stickyShifts = null)
     {
         _stickyShifts = stickyShifts;
-        _styleOf = styleOverride is null ? static b => b.Style : b => styleOverride(b) ?? b.Style;
+        _transformInputs = new TransformInputs(
+            styleOverride is null ? static b => b.Style : b => styleOverride(b) ?? b.Style,
+            scrollOffsets);
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
@@ -283,15 +285,15 @@ public sealed partial class DisplayListBuilder
         // matrix (BoxTransform). Layout is unaffected: items keep their frame
         // coordinates. A matrix that stays affine on the box's plane is a
         // vector transform bracket; a perspective map needs a warped layer.
-        var styleOf = _styleOf;
-        if (BoxTransform.IsBackFaceHidden(box, styleOf))
+        var transformInputs = _transformInputs;
+        if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
             return;
         }
 
         Matrix2D? transformMatrix = null;
         TransformMatrix? planeMatrix = null;
-        if (BoxTransform.TryGetMatrix(box, styleOf, frameX, frameY) is { } effective)
+        if (BoxTransform.TryGetMatrix(box, transformInputs, frameX, frameY) is { } effective)
         {
             if (!effective.IsAffineOnPlane)
             {
@@ -2528,7 +2530,10 @@ public sealed partial class DisplayListBuilder
     }
 
     private static double EffectiveOpacity(Box box, Func<Box, ComputedStyle?>? styleOverride)
-        => EffectiveStyle(box, styleOverride)?.Get(PropertyId.Opacity) switch
+        => EffectiveStyle(box, styleOverride) is { } style ? OpacityOf(style) : 1d;
+
+    private static double OpacityOf(ComputedStyle style)
+        => style.Get(PropertyId.Opacity) switch
         {
             CssNumber n => Math.Clamp(n.Value, 0d, 1d),
             CssPercentage p => Math.Clamp(p.Value / 100d, 0d, 1d),
@@ -2560,7 +2565,20 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        Emit(list, new DrawBackdropFilter(bounds, radii, filters), bounds, current, cull);
+        // The element's own blend group and filter-and-opacity group, which
+        // Visit opens around everything the element paints.
+        var ownGroups = 0;
+        if (BlendModes.FromCss(style.Get(PropertyId.MixBlendMode)) != BlendMode.Normal)
+        {
+            ownGroups++;
+        }
+
+        if (OpacityOf(style) < 1 || ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color)) is not null)
+        {
+            ownGroups++;
+        }
+
+        Emit(list, new DrawBackdropFilter(bounds, radii, filters, ownGroups), bounds, current, cull);
     }
 
     /// <summary>

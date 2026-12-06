@@ -45,6 +45,7 @@ public sealed class ScriptEventSource
 
     private readonly StarlingUrl _url;
     private readonly CancellationTokenSource _closed = new();
+    private FetchReferrer _referrer = new(null, ReferrerPolicy.Unset);
     private EventSourceReadyState _state = EventSourceReadyState.Connecting;
 
     // Read and written only by the network loop.
@@ -76,11 +77,14 @@ public sealed class ScriptEventSource
     }
 
     /// <summary>Starts fetching the stream. <paramref name="origin"/> is the
-    /// document's serialized origin, <paramref name="csp"/> its CSP list and
-    /// <paramref name="localFiles"/> its local file guard. <paramref name="dispatch"/> runs in posted tasks and fires the event on
+    /// document's serialized origin, <paramref name="csp"/> its CSP list,
+    /// <paramref name="localFiles"/> its local file guard and <paramref name="referrer"/>
+    /// its URL and referrer policy. <paramref name="dispatch"/> runs in posted tasks and fires the event on
     /// the script object.</summary>
-    public void Connect(ScriptTaskHost host, Origin origin, CspList csp, LocalFileGuard localFiles, Action<EventSourceEvent> dispatch)
+    public void Connect(ScriptTaskHost host, Origin origin, CspList csp, LocalFileGuard localFiles, FetchReferrer referrer, Action<EventSourceEvent> dispatch)
     {
+        ArgumentNullException.ThrowIfNull(referrer);
+        _referrer = referrer;
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(csp);
@@ -298,9 +302,10 @@ public sealed class ScriptEventSource
             Headers = headers,
             Body = null,
             Origin = documentOrigin,
-            Referrer = null,
-            ReferrerPolicy = ReferrerPolicy.Unset,
+            Referrer = _referrer.Url,
+            ReferrerPolicy = _referrer.Policy,
             Mode = RequestMode.Cors,
+            Trigger = RequestTrigger.Page,
             Credentials = WithCredentials ? RequestCredentials.Include : RequestCredentials.SameOrigin,
             Redirect = RequestRedirect.Follow,
             Cache = RequestCache.NoStore,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Net.Fetch;
 
 namespace Starling.Js.Hosting;
 
@@ -16,6 +17,9 @@ public abstract record DocumentNavigationRequest
     public sealed record Load(string Url, bool Replace) : DocumentNavigationRequest
     {
         public FormPostBody? Post { get; init; }
+
+        /// <summary>The document that started the navigation, whose URL and policy decide the referrer.</summary>
+        public required NavigationInitiator Initiator { get; init; }
     }
 
     /// <summary>Load the current entry's URL again.</summary>
@@ -28,3 +32,10 @@ public abstract record DocumentNavigationRequest
 /// <summary>The encoded entries of a POST form submission. <paramref name="ContentType"/> includes any
 /// multipart boundary.</summary>
 public sealed record FormPostBody(IReadOnlyList<FormEntry> Entries, ReadOnlyMemory<byte> Body, string ContentType);
+
+/// <summary>The document that starts a navigation, as HTML "navigate" records it in the request.</summary>
+/// <param name="Origin">The document's origin, which <c>Origin</c> and <c>Sec-Fetch-Site</c> report.</param>
+/// <param name="Referrer">The document's URL, or null when it is not an HTTP(S) URL and so sends no referrer.</param>
+/// <param name="ReferrerPolicy">The policy of the element that started the navigation, else the document's.</param>
+/// <param name="UserActivation">True when a user activation started the navigation, as a click on a link does.</param>
+public sealed record NavigationInitiator(Url.Origin Origin, Url.Url? Referrer, ReferrerPolicy ReferrerPolicy, bool UserActivation);

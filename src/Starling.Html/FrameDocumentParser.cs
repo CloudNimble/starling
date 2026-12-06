@@ -21,7 +21,7 @@ public static class FrameDocumentParser
     /// <summary>Parses <paramref name="body"/> as a namespace-aware XML
     /// document. A well-formedness error gives a document whose only child is a
     /// <c>parsererror</c> element.</summary>
-    internal static Document ParseXml(string body)
+    public static Document ParseXml(string body)
     {
         var doc = new Document { IsHtml = false };
         try

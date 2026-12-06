@@ -77,6 +77,10 @@ internal sealed partial class ImageSharpBackend
     {
         private readonly List<IDisposable> _items = [];
 
+        /// <summary>The surfaces a backdrop can read, or null when no backdrop
+        /// in the render reads past the surface it paints on.</summary>
+        public BackdropSurfaces? Backdrops { get; init; }
+
         public void Add(IDisposable item)
             => _items.Add(item);
 

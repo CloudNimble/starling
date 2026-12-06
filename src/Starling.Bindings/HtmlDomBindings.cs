@@ -2,6 +2,8 @@
 using Starling.Css.Cssom;
 using Starling.Css.TypedOm;
 using Starling.Dom;
+using Starling.Dom.Editing;
+using Starling.Html;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
@@ -116,8 +118,8 @@ internal static partial class HtmlDomBindings
     private static string? EffectiveDomain(JsRealm realm, Document self) =>
         WindowBinding.DocumentHasBrowsingContext(realm, self) ? DocumentAddress.For(self)?.EffectiveDomain : null;
 
-    // No navigation records a referrer, and requests send no Referer header.
-    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper) => JsValue.String("");
+    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper) =>
+        JsValue.String(Js.Hosting.DocumentReferrers.ReferrerOf(self));
 
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));
@@ -313,13 +315,23 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
     private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
 
-    // execCommand §"Methods to query and execute commands": Starling has no
-    // editing, and a command that does nothing must not be supported. Each
-    // method then answers as for an unsupported command.
-    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) => JsValue.False;
-    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
-    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
-    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
-    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
-    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.String(string.Empty);
+    // execCommand draft §"Methods to query and execute commands". The editor runs the command;
+    // insertHTML markup is parsed here because Starling.Dom cannot reach the HTML parser. Script
+    // listeners run inside this call, so events dispatch directly.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) =>
+        JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
+
+    private static DocumentFragment ParseEditingFragment(Element context, string markup) =>
+        HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument!);
+
+    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
+        JsValue.Boolean(self.Editor.QueryCommandEnabled(commandId));
+    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
+        JsValue.Boolean(self.Editor.QueryCommandIndeterm(commandId));
+    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
+        JsValue.Boolean(self.Editor.QueryCommandState(commandId));
+    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
+        JsValue.Boolean(Editor.QueryCommandSupported(commandId));
+    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
+        JsValue.String(self.Editor.QueryCommandValue(commandId));
 }

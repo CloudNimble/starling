@@ -10,8 +10,8 @@ public enum NavigatorCompatibility
     WebKit,
 }
 
-public sealed class WindowNavigator(string? userAgent, UserActivation userActivation, SessionClipboard clipboard, LockManager locks,
-    StorageManager storage)
+public sealed class WindowNavigator(string? userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
+    LockManager locks, StorageManager storage)
 {
     public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
 
@@ -44,7 +44,11 @@ public sealed class WindowNavigator(string? userAgent, UserActivation userActiva
     /// <summary>Gecko mode only.</summary>
     public bool TaintEnabled() => false;
 
-    public string Language => "en-US";
+    /// <summary>The user's preferred languages, most preferred first: the list the
+    /// page's HTTP client names in <c>Accept-Language</c>.</summary>
+    public IReadOnlyList<string> Languages { get; } = languages.Count > 0 ? languages : throw new ArgumentException("At least one language is required.", nameof(languages));
+
+    public string Language => Languages[0];
     public bool OnLine => true;
     public bool CookieEnabled => true;
 

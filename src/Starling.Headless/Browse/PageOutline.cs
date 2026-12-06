@@ -46,7 +46,8 @@ internal sealed record OutlineRow(int Depth, AccessibilityRole Role, string Name
     public string FieldText => Kind is RowKind.Field editable ? editable.Value : "";
 }
 
-internal sealed record PageOutline(string Title, string Url, IReadOnlyList<OutlineRow> Rows);
+// HttpStatus is null when the page did not come over HTTP.
+internal sealed record PageOutline(string Title, string Url, IReadOnlyList<OutlineRow> Rows, int? HttpStatus);
 
 internal abstract record DriveResult
 {

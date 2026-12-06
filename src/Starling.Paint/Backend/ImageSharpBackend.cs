@@ -14,6 +14,7 @@ using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using Starling.Paint.Compositing;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using LayoutRect = Starling.Layout.Rect;
@@ -182,26 +183,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             // Mutate/Paint scope unwinds, so disposing image sources inside
             // the closure throws ObjectDisposedException from ImageBrushRenderer.
             // Stage them in a bag that is disposed after rasterization/readback.
-            using var pendingImageSources = new DisposableBag();
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
 
             using (StarlingTelemetry.Span("paint", "raster.command_record"))
             {
-                if (ContainsTopLevelBackdropFilter(list.Items))
-                {
-                    // backdrop-filter needs the pixels already painted under the
-                    // element, which the lazily-rasterizing canvas cannot give
-                    // mid-replay — replay in segments and snapshot between them.
-                    ReplayListCpuSegmented(image, list, width, height, scale, viewportTransform, pendingImageSources);
-                }
-                else
-                {
-                    // The CPU image is allocated pre-filled with the background color, so
-                    // the replay must not clear it again (clearWhite: false). ImageSharp
-                    // rasterizes lazily when the Paint scope unwinds — no explicit flush.
-                    image.Mutate(x => x.Paint(canvas =>
-                        ReplayList(canvas, list, width, height, scale, viewportTransform,
-                            clearWhite: false, pendingImageSources, flush: false)));
-                }
+                // The CPU image is allocated pre-filled with the background
+                // color, so the replay does not clear it again. ImageSharp
+                // rasterizes each paint scope when it unwinds.
+                PaintSurface(image, list.Items, 0, list.Items.Count, viewportTransform,
+                    new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
             }
 
             byte[] pixels;
@@ -231,7 +222,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         using (target)
         {
-            using var pendingImageSources = new DisposableBag();
+            // The WebGPU page surface cannot be read mid-replay, so a backdrop
+            // that reads it is skipped.
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix3x2.Identity));
 
             DrawingCanvas canvas;
             using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
@@ -458,19 +452,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
         var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
         var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
-        layer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushPlane, layer, Matrix3x2.Identity))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerTransform, scale) });
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
-
-            c.Restore();
-        }));
+            PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
+        }
 
         var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible);
         pendingImageSources.Add(warped);
@@ -608,20 +593,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
 
-        contentLayer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushMask, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerViewportTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerViewportTransform, scale) });
-
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
-
-            c.Restore();
-        }));
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+        }
 
         // The mask layer covers the same window at the same resolution.
         var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
@@ -835,12 +810,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case PushPlane:
             case PopPlane:
                 break;
-            // backdrop-filter needs the pixels already painted UNDER the item,
-            // which a recording DrawingCanvas cannot read back mid-replay. The
-            // flat CPU path handles it via the segmented replay in
-            // ReplayListCpuSegmented; here (offscreen groups and the WebGPU
-            // canvas path) it is skipped.
-            case DrawBackdropFilter:
+            case DrawBackdropFilter backdrop:
+                ApplyBackdropFilter(canvas, backdrop, transforms.Peek(), scale, target, pendingImageSources);
                 break;
         }
     }
@@ -2512,10 +2483,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             // Nothing filterable (or an absurdly large surface) — replay the
             // bracketed items inline so the content still paints.
-            var j = start;
-            while (j < end)
+            using (EnterSurface(pendingImageSources, pushFilter, null, Matrix3x2.Identity))
             {
-                j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                var j = start;
+                while (j < end)
+                {
+                    j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                }
             }
 
             return;
@@ -2534,21 +2508,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var contentLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        contentLayer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerViewportTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerViewportTransform, scale) });
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+        }
 
-            c.Restore();
-        }));
-
-        var filtered = ApplyFilterChain(contentLayer, filters, scale);
+        var filtered = ApplyFilterChain(contentLayer, filters, scale, BlurEdge.Transparent);
         if (!ReferenceEquals(filtered, contentLayer))
         {
             pendingImageSources.Add(filtered); // canvas.DrawImage rasterizes lazily
@@ -2630,7 +2595,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// returned image may differ from the input; intermediates are disposed
     /// here, the caller owns the input and the returned image.
     /// </summary>
-    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale)
+    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
     {
         var original = layer;
         for (var i = 0; i < filters.Count; i++)
@@ -2640,11 +2605,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             {
                 case FilterFunctionKind.Blur:
                     {
-                        var sigma = (float)(FilterFunction.BlurSigma(f.Amount) * scale);
-                        if (sigma > 0)
-                        {
-                            layer.Mutate(ctx => ctx.GaussianBlur(sigma));
-                        }
+                        LayerBlur.Blur(layer, (float)(FilterFunction.BlurSigma(f.Amount) * scale), edge);
 
                         break;
                     }
@@ -2771,11 +2732,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
         });
 
-        var sigma = (float)(FilterFunction.ShadowSigma(f.Amount) * scale);
-        if (sigma > 0)
-        {
-            shadow.Mutate(ctx => ctx.GaussianBlur(sigma));
-        }
+        LayerBlur.Blur(shadow, (float)(FilterFunction.ShadowSigma(f.Amount) * scale), BlurEdge.Transparent);
 
         var dx = (int)Math.Round(f.OffsetX * scale);
         var dy = (int)Math.Round(f.OffsetY * scale);
@@ -2789,220 +2746,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return result;
     }
 
-    /// <summary>
-    /// True when the list carries a <see cref="DrawBackdropFilter"/> outside
-    /// any mask, filter or blend offscreen group — only those can read the real canvas
-    /// (a nested one would snapshot the group's transparent layer; skipped).
-    /// </summary>
-    private static bool ContainsTopLevelBackdropFilter(IReadOnlyList<DisplayItem> items)
+    /// <summary>Maps device pixels of a layer that renders <paramref name="bounds"/>
+    /// upright, as <see cref="BlitLayerWindow"/> draws it, to the device pixels of the surface below.</summary>
+    private static Matrix3x2 LayerToParent(LayoutRect bounds, int px, int py, Rectangle window, Matrix2D current, float scale)
     {
-        var groupDepth = 0;
-        for (var i = 0; i < items.Count; i++)
-        {
-            switch (items[i])
-            {
-                case PushMask or PushFilter or PushBlendGroup or PushPlane:
-                    groupDepth++;
-                    break;
-                case PopMask or PopFilter or PopBlendGroup or PopPlane:
-                    if (groupDepth > 0)
-                    {
-                        groupDepth--;
-                    }
-
-                    break;
-                case DrawBackdropFilter when groupDepth == 0:
-                    return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// CPU replay that supports `backdrop-filter` (Filter Effects 2 §6). The
-    /// DrawingCanvas records lazily inside one Mutate/Paint scope, so canvas
-    /// pixels under an element cannot be read mid-replay; instead the list is
-    /// replayed in segments. Everything before a top-level
-    /// <see cref="DrawBackdropFilter"/> is rasterized into the image, the
-    /// region under the element's border box (plus blur halo) is snapshotted,
-    /// filtered, and drawn back clipped to the rounded border box, then replay
-    /// continues — the element's own background/content paints over the
-    /// filtered patch in the next segment. Transform/clip brackets still open
-    /// at a segment boundary are re-opened at the start of the next segment
-    /// with the matrices they were recorded with.
-    /// <para>
-    /// v1 simplifications: the snapshot reads the FLATTENED canvas painted so
-    /// far (no isolation/backdrop-root grouping); ancestor clips do
-    /// not crop the patch (it is clipped to the element's own border box
-    /// only); the WebGPU canvas path skips backdrop-filter entirely.
-    /// </para>
-    /// </summary>
-    private void ReplayListCpuSegmented(Image<Rgba32> image, PaintList list, int width, int height, float scale,
-        Matrix2D viewportTransform, DisposableBag pendingImageSources)
-    {
-        var items = list.Items;
-        var transforms = new Stack<Matrix2D>();
-        transforms.Push(viewportTransform);
-        var openBrackets = new List<(DisplayItem Item, Matrix2D Matrix)>();
-        var target = new LayoutRect(0, 0, width / scale, height / scale);
-
-        var segmentStart = 0;
-        var groupDepth = 0;
-        var i = 0;
-        while (i < items.Count)
-        {
-            if (groupDepth == 0 && items[i] is DrawBackdropFilter backdrop)
-            {
-                ReplaySegment(image, items, segmentStart, i, scale, viewportTransform, pendingImageSources, transforms, openBrackets, target);
-                ApplyBackdropFilterCpu(image, backdrop, transforms.Peek(), scale);
-                segmentStart = i + 1;
-                i++;
-                continue;
-            }
-            switch (items[i])
-            {
-                case PushMask or PushFilter or PushBlendGroup or PushPlane:
-                    groupDepth++;
-                    break;
-                case PopMask or PopFilter or PopBlendGroup or PopPlane:
-                    if (groupDepth > 0)
-                    {
-                        groupDepth--;
-                    }
-
-                    break;
-            }
-            i++;
-        }
-        ReplaySegment(image, items, segmentStart, items.Count, scale, viewportTransform, pendingImageSources, transforms, openBrackets, target);
-    }
-
-    /// <summary>
-    /// Rasterizes items [start, end) into <paramref name="image"/> through one
-    /// Paint scope, re-opening the brackets left open by the previous segment
-    /// and recording the brackets still open at the end (with the composed
-    /// matrix each was opened under) so the next segment can re-open them.
-    /// </summary>
-    private void ReplaySegment(Image<Rgba32> image, IReadOnlyList<DisplayItem> items, int start, int end,
-        float scale, Matrix2D viewportTransform, DisposableBag pendingImageSources,
-        Stack<Matrix2D> transforms, List<(DisplayItem Item, Matrix2D Matrix)> openBrackets, LayoutRect target)
-    {
-        if (start >= end)
-        {
-            return;
-        }
-
-        image.Mutate(x => x.Paint(canvas =>
-        {
-            canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(viewportTransform, scale) });
-            for (var b = 0; b < openBrackets.Count; b++)
-            {
-                ReopenBracket(canvas, openBrackets[b].Item, openBrackets[b].Matrix, scale);
-            }
-
-            var i = start;
-            while (i < end)
-            {
-                var item = items[i];
-                var next = ApplyAt(canvas, items, i, scale, pendingImageSources, transforms, target);
-                switch (item)
-                {
-                    // Bracket bookkeeping AFTER Apply so PushTransform records
-                    // the composed matrix (transforms.Peek() now includes it).
-                    case PushTransform or PushClip or PushClipPath:
-                        openBrackets.Add((item, transforms.Peek()));
-                        break;
-                    case DisplayList.PopTransform or DisplayList.PopClip or DisplayList.PopClipPath:
-                        if (openBrackets.Count > 0)
-                        {
-                            openBrackets.RemoveAt(openBrackets.Count - 1);
-                        }
-
-                        break;
-                }
-                i = next;
-            }
-
-            // Balance this Paint scope's Save stack: one Restore per bracket
-            // still open, plus the viewport Save.
-            for (var b = 0; b < openBrackets.Count; b++)
-            {
-                canvas.Restore();
-            }
-
-            canvas.Restore();
-        }));
-    }
-
-    /// <summary>Re-opens a bracket recorded by <see cref="ReplaySegment"/> in a
-    /// fresh Paint scope, using the composed matrix it was recorded with.</summary>
-    private static void ReopenBracket(DrawingCanvas canvas, DisplayItem item, Matrix2D matrix, float scale)
-    {
-        switch (item)
-        {
-            case PushTransform:
-                // The recorded matrix is already the fully composed transform.
-                canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(matrix, scale) });
-                break;
-            case PushClip pushClip:
-                ApplyPushClip(canvas, pushClip, matrix, scale);
-                break;
-            case PushClipPath pushClipPath:
-                ApplyPushClipPath(canvas, pushClipPath, matrix, scale);
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Snapshots the canvas region under the backdrop item's border box, runs
-    /// the filter chain over the patch, and draws it back clipped to the
-    /// rounded border box. The backdrop is read only inside the border box
-    /// (Filter Effects 2 §6): the blur repeats its edge pixels, so content
-    /// next to the element does not bleed in, as in Chrome. The element's own background /
-    /// content items follow in the next segment and paint over the patch.
-    /// </summary>
-    private static void ApplyBackdropFilterCpu(Image<Rgba32> image, DrawBackdropFilter backdrop, Matrix2D current, float scale)
-    {
-        if (backdrop.Filters.Count == 0)
-        {
-            return;
-        }
-
-        if (backdrop.Bounds.Width <= 0 || backdrop.Bounds.Height <= 0)
-        {
-            return;
-        }
-
-        // Device-space AABB of the border box under the current transform,
-        // clamped to the canvas.
-        var aabb = TransformedAabb(backdrop.Bounds, current);
-        var x0 = Math.Max(0, (int)Math.Floor(aabb.X * scale));
-        var y0 = Math.Max(0, (int)Math.Floor(aabb.Y * scale));
-        var x1 = Math.Min(image.Width, (int)Math.Ceiling(aabb.Right * scale));
-        var y1 = Math.Min(image.Height, (int)Math.Ceiling(aabb.Bottom * scale));
-        if (x1 <= x0 || y1 <= y0)
-        {
-            return;
-        }
-
-        var region = new Rectangle(x0, y0, x1 - x0, y1 - y0);
-        var patch = image.Clone(ctx => ctx.Crop(region));
-        var filtered = ApplyFilterChain(patch, backdrop.Filters, scale);
-        if (!ReferenceEquals(filtered, patch))
-        {
-            patch.Dispose();
-        }
-
-        // Keep only the pixels inside the (rounded) border box: transform the
-        // CSS-px path to device pixels, shift it into patch-local coords, and
-        // zero the alpha outside it.
-        var clipPath = BuildClipPath(backdrop.Bounds, backdrop.Radii)
-            .Transform(ToCanvasMatrix(current, scale))
-            .Translate(-x0, -y0);
-        ApplyClipMask(filtered, clipPath);
-
-        image.Mutate(ctx => ctx.DrawImage(filtered, new Point(x0, y0), 1f));
-        filtered.Dispose(); // image.Mutate rasterizes immediately
+        var ux = (float)(bounds.Width / px);
+        var uy = (float)(bounds.Height / py);
+        var toPage = Matrix3x2.CreateScale(ux, uy)
+            * Matrix3x2.CreateTranslation((float)(bounds.X + window.X * ux), (float)(bounds.Y + window.Y * uy));
+        var m = ToCanvasMatrix(current, scale);
+        return toPage * new Matrix3x2(m.M11, m.M12, m.M21, m.M22, m.M41, m.M42);
     }
 
     public void Dispose()
