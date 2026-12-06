@@ -81,6 +81,7 @@ public sealed partial class PageSession
     // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
     private void FixUpFocus()
     {
+        _input.FixUpPicker();
         var page = RequirePage();
         if (page.Document.FocusedElement is not { } focused)
         {

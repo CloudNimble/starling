@@ -407,6 +407,11 @@ public sealed partial class PageSession : IAsyncDisposable
     // the document comes through here.
     private void ForgetShownDocument()
     {
+        if (_page is { } shown)
+        {
+            HtmlSelectPicker.Close(shown.Document);
+        }
+
         _animationTree = false;
         _displayList.Clear();
         _hitIndex.Clear();

@@ -68,6 +68,12 @@ public static class HtmlKeyboard
             return;
         }
 
+        if (element is not null && HtmlControlKeys.OpensPicker(element, keydown))
+        {
+            HtmlSelectPicker.Show(element);
+            return;
+        }
+
         if (element is not null && !command && HtmlControlKeys.Run(element, key, dispatch))
         {
             return;

@@ -1402,6 +1402,11 @@ public static partial class HtmlFormControls
     private static string OptionValue(Element option)
         => option.GetAttribute("value") ?? OptionText(option);
 
+    /// <summary>[HTML] 4.10.10: the option's label, its <c>label</c> attribute when that is not empty, else its
+    /// text.</summary>
+    public static string OptionLabel(Element option)
+        => option.GetAttribute("label") is { Length: > 0 } label ? label : OptionText(option);
+
     /// <summary>HTML §4.10.10: the option's text, which skips script elements
     /// and strips and collapses ASCII whitespace.</summary>
     public static string OptionText(Element option)

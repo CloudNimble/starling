@@ -514,6 +514,7 @@ public sealed class Document : Node
                 field = value;
                 NoteFocusChange(old);
                 NoteFocusChange(value);
+                HtmlSelectPicker.FocusLeft(this, old);
             }
         }
     }

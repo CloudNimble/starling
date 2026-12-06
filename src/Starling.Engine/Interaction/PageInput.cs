@@ -66,7 +66,9 @@ public sealed partial class PageInput
         ArgumentNullException.ThrowIfNull(controlScrollX);
         ArgumentNullException.ThrowIfNull(clipboard);
         _page = page;
-        _hitTest = hitTest;
+
+        // The picker covers the page under it.
+        _hitTest = (x, y) => Picker() is { } picker && picker.Contains(x, y) ? null : hitTest(x, y);
         _laidOut = laidOut;
         _pageTimeMs = pageTimeMs;
         _hoverChanged = hoverChanged;
@@ -114,6 +116,9 @@ public sealed partial class PageInput
         Hovered = null;
         _hoveredAncestors = [];
         _drag = null;
+        _pickerPress = PickerPress.None;
+        _typeAhead = null;
+        _listBoxAnchor = null;
     }
 
     /// <summary>Moves focus to <paramref name="target"/> as the user's keyboard or pointer would.</summary>
@@ -149,6 +154,11 @@ public sealed partial class PageInput
         {
             var movement = previous is { } from ? (pointer.X - from.X, pointer.Y - from.Y) : (0d, 0d);
             DispatchPointerMove(target, pointer, button: -1, movement, mouse: true);
+        }
+
+        if (Picker() is { } picker)
+        {
+            HighlightAt(picker, pointer.X, pointer.Y);
         }
 
         ExtendDrag(pointer.X, pointer.Y);
@@ -229,6 +239,11 @@ public sealed partial class PageInput
     public bool Wheel(PointerInput pointer, double deltaX, double deltaY)
     {
         MoveIfElsewhere(pointer);
+        if (WheelPicker(pointer.X, pointer.Y, deltaY))
+        {
+            return true;
+        }
+
         if (OutsideInert(_page().Document, _hitTest(pointer.X, pointer.Y)) is not { } target)
         {
             return false;
@@ -269,6 +284,11 @@ public sealed partial class PageInput
     public void Press(PointerInput pointer)
     {
         MoveIfElsewhere(pointer);
+        if (PressPicker(pointer))
+        {
+            return;
+        }
+
         var document = _page().Document;
         var rawHit = PressTarget(pointer.X, pointer.Y);
         var hit = OutsideInert(document, rawHit);
@@ -337,6 +357,29 @@ public sealed partial class PageInput
     public PointerEvent? Release(PointerInput pointer)
     {
         MoveIfElsewhere(pointer);
+        var picker = _pickerPress;
+        _pickerPress = PickerPress.None;
+        if (picker is PickerPress.Inside or PickerPress.Outside)
+        {
+            if (picker == PickerPress.Inside)
+            {
+                ChooseAt(pointer.X, pointer.Y);
+            }
+
+            return null;
+        }
+
+        var click = ReleaseOnPage(pointer);
+        if (picker == PickerPress.Opening)
+        {
+            ChooseAt(pointer.X, pointer.Y);
+        }
+
+        return click;
+    }
+
+    private PointerEvent? ReleaseOnPage(PointerInput pointer)
+    {
         var document = _page().Document;
         var rawHit = PressTarget(pointer.X, pointer.Y);
         var hit = OutsideInert(document, rawHit);
@@ -416,6 +459,18 @@ public sealed partial class PageInput
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         var document = _page().Document;
+
+        // Any key that types nothing ends a type-ahead run.
+        if (!KeyboardKeys.IsCharacter(key))
+        {
+            _typeAhead = null;
+        }
+
+        if (PickerKey(key, modifiers))
+        {
+            return document.FocusedElement;
+        }
+
         var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
@@ -428,6 +483,10 @@ public sealed partial class PageInput
         else
         {
             HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
+            if (!down.DefaultPrevented)
+            {
+                TypeAheadClosed(document.FocusedElement, key, modifiers);
+            }
         }
 
         RevealTextControlCaretAfter(caret);

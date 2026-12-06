@@ -93,16 +93,20 @@ public sealed partial class PageSession
         }
 
         var editing = ResolveEditingPaint(page);
+        var picker = SelectPickerLayout.Of(page);
+        var pickerBounds = picker is null ? (Starling.Layout.Rect?)null
+            : new Starling.Layout.Rect(picker.Bounds.X + viewport.X, picker.Bounds.Y + viewport.Y, picker.Bounds.Width, picker.Bounds.Height);
+        var overlay = picker?.Paint(viewport.X, viewport.Y);
         RenderedBitmap frame;
         byte[]? pixels = null;
 
-        if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage) is { } regions
+        if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage, pickerBounds) is { } regions
             && KeepPaintOrder(retained, inputs, damage!) && RepaintRegions(retained.Pixels))
         {
             pixels = retained.Pixels;
             frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
         }
-        else if (_animationTree && editing is null)
+        else if (_animationTree && editing is null && overlay is null)
         {
             _displayList.ForgetPaintOrder();
             // A frame whose animations change only transforms, opacities, filters, clip paths and
@@ -128,7 +132,7 @@ public sealed partial class PageSession
         {
             _animatedInk.Clear();
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList);
+                paintStyle, editing, _displayList, overlay);
         }
 
         if (pixels is null)
@@ -138,7 +142,10 @@ public sealed partial class PageSession
         }
 
         _retainedFrame = new RetainedFrame(inputs, page.Root, page.DisplayListVersion,
-            inputs.Editing.Selection.Control is { } control ? ControlScrollX(control) : 0, frame.Width, frame.Height, pixels);
+            inputs.Editing.Selection.Control is { } control ? ControlScrollX(control) : 0, frame.Width, frame.Height, pixels)
+        {
+            PickerBounds = pickerBounds,
+        };
 
         _repaintControls.Clear();
         _renderedInputs = inputs;
@@ -157,7 +164,7 @@ public sealed partial class PageSession
             var top = regions.Min(r => r.Y);
             var bounds = new Starling.Layout.Rect(left, top, regions.Max(r => r.X + r.Width) - left, regions.Max(r => r.Y + r.Height) - top);
             return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, target, bounds);
+                paintStyle, editing, _displayList, overlay, target, bounds);
         }
     }
 
@@ -186,7 +193,7 @@ public sealed partial class PageSession
     // and new selection, and a box that took a new paint style repaints its subtree. Null when
     // anything else that paints changed too.
     private List<Starling.Layout.Rect>? ChangedRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs,
-        IReadOnlyList<Starling.Layout.Incremental.PaintDamage>? damage)
+        IReadOnlyList<Starling.Layout.Incremental.PaintDamage>? damage, Starling.Layout.Rect? pickerBounds)
     {
         var before = retained.Inputs;
         if (damage is null || !ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
@@ -196,7 +203,7 @@ public sealed partial class PageSession
                 Hovered = inputs.Layout.Hovered,
                 Active = inputs.Layout.Active,
             })
-            || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing }))
+            || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing, Picker = inputs.Picker }))
         {
             return null;
         }
@@ -264,6 +271,19 @@ public sealed partial class PageSession
 
             area += ink.Width * ink.Height;
             rects.Add(new Starling.Layout.Rect(ink.X + root.OffsetX, ink.Y + root.OffsetY, ink.Width, ink.Height));
+        }
+
+        // A picker that opened, closed or changed repaints where it painted and where it paints now.
+        if (inputs.Picker != before.Picker || retained.PickerBounds != pickerBounds)
+        {
+            foreach (var bounds in (ReadOnlySpan<Starling.Layout.Rect?>)[retained.PickerBounds, pickerBounds])
+            {
+                if (bounds is { } rect)
+                {
+                    area += rect.Width * rect.Height;
+                    rects.Add(rect);
+                }
+            }
         }
 
         // Past the viewport's area, painting the regions costs more than the frame.
@@ -497,7 +517,11 @@ public sealed partial class PageSession
     // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
     // callers may change the bitmap a render returns.
     private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int DisplayListVersion,
-        double TextScrollX, int Width, int Height, byte[] Pixels);
+        double TextScrollX, int Width, int Height, byte[] Pixels)
+    {
+        /// <summary>The page rect the frame painted a select picker over, or null.</summary>
+        public required Starling.Layout.Rect? PickerBounds { get; init; }
+    }
 
     // The page rect of every pixel each element in changing painted, by its subtree, in the last
     // animation frame; the next frame repaints these and the rects it paints now.
@@ -634,6 +658,7 @@ public sealed partial class PageSession
             {
                 Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page), HtmlFocus.HasFocus(page.Document)),
+                Picker = HtmlSelectPicker.Of(page.Document),
             }
             : null;
 
@@ -674,6 +699,8 @@ public sealed partial class PageSession
     private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale, int CanvasVersion, int FrameVersion)
     {
         public required EditingInputs Editing { get; init; }
+
+        public required SelectPicker Picker { get; init; }
     }
 
     // The caret phase is null without a caret, so time alone invalidates a frame only while a caret shows.

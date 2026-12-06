@@ -153,16 +153,19 @@ public sealed class Painter
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
-        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null, paintOrder: null);
+        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null, paintOrder: null,
+            overlay: null);
 
     /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.
     /// A null <paramref name="editing"/> draws no selection, composition or caret. A frame with neither
     /// records its paint order in <paramref name="paintOrder"/> for region repaints of the same boxes;
-    /// any other frame drops the order there.</summary>
+    /// any other frame drops the order there. <paramref name="overlay"/> paints over the whole page, in page
+    /// coordinates, as a select's picker does; null paints nothing more.</summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
-        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder)
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
+        IReadOnlyList<DisplayItem>? overlay)
     {
         ArgumentNullException.ThrowIfNull(root);
         PaintList list;
@@ -182,15 +185,29 @@ public sealed class Painter
                 stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         }
 
+        AddOverlay(list, overlay);
         using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
         return backend.Render(list, viewport, scale);
+    }
+
+    private static void AddOverlay(PaintList list, IReadOnlyList<DisplayItem>? overlay)
+    {
+        if (overlay is null)
+        {
+            return;
+        }
+
+        foreach (var item in overlay)
+        {
+            list.Add(item);
+        }
     }
 
     // Device pixels a region repaint draws past the region's right and bottom edges and discards.
     private const int RegionGuardPixels = 16;
 
     /// <summary>
-    /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?)"/>
+    /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?, IReadOnlyList{DisplayItem}?)"/>
     /// for an animation frame whose display list <paramref name="displayList"/>
     /// takes from the last frame when <paramref name="builtFrom"/> and
     /// <paramref name="changing"/> allow; see <see cref="RetainedDisplayList.Frame"/>.
@@ -213,7 +230,7 @@ public sealed class Painter
     /// <summary>
     /// Paints again, into <paramref name="pixels"/>, the device pixels of a CPU viewport frame that
     /// <paramref name="region"/> touches, and leaves the others. <paramref name="pixels"/> holds the RGBA of
-    /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?)"/>
+    /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?, IReadOnlyList{DisplayItem}?)"/>
     /// painted at the same viewport and scale; the caller guarantees nothing outside the region changed
     /// since. <paramref name="region"/> is in page coordinates. Returns false, leaving the pixels as they
     /// were, when the region paints an effect that reads pixels outside it, so only a full paint is exact.
@@ -222,7 +239,7 @@ public sealed class Painter
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
-        byte[] pixels, LayoutRect region)
+        IReadOnlyList<DisplayItem>? overlay, byte[] pixels, LayoutRect region)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(pixels);
@@ -255,11 +272,12 @@ public sealed class Painter
                 scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
                 canvasRect: viewport,
                 stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        AddOverlay(list, overlay);
         return RasterRegion(list, viewport, scale, webFonts, pixels, region);
     }
 
     /// <summary>
-    /// <see cref="RepaintCpuViewportRegion(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?, byte[], LayoutRect)"/>
+    /// <see cref="RepaintCpuViewportRegion(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?, IReadOnlyList{DisplayItem}?, byte[], LayoutRect)"/>
     /// for an animation frame, from the display list <paramref name="displayList"/> takes from the last
     /// frame; see <see cref="RetainedDisplayList.Frame"/>.
     /// </summary>

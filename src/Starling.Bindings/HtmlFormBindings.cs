@@ -122,12 +122,13 @@ internal static partial class HtmlDomBindings
             throw DomExceptionBinding.Throw(elementRealm, "NotSupportedError", "Failed to execute 'showPicker': the select is not being rendered.");
         }
 
+        HtmlSelectPicker.Show(self);
         return JsValue.Undefined;
     }
 
     // HTML §4.10.5.4 showPicker(). The cross-origin SecurityError step is not taken: Starling has
-    // no top-level origin to compare a frame with. The last step, "show the picker, if
-    // applicable", does nothing because Starling has no picker UI.
+    // no top-level origin to compare a frame with. An input's last step, "show the picker, if
+    // applicable", does nothing because Starling has no picker for inputs; a select shows its own.
     private static JsValue ShowPicker(JsRealm realm, Element self)
     {
         RequirePickerAllowed(RelevantRealm(realm, self), self);

@@ -592,9 +592,10 @@ public static class SelectorMatcher
                 && (selector.Argument is null || (selector.Argument is SelectorList hostArgument && MatchesOutside(hostArgument, element, context))),
             "host-context" => ReferenceEquals(context.ShadowHost, element)
                 && selector.Argument is SelectorList contextArgument && MatchesHostContext(contextArgument, element, context),
-            // HTML §16.4.4: details and dialog elements with the open attribute.
-            "open" => element.Namespace == Element.HtmlNamespace && element.LocalName is "details" or "dialog"
-                && element.HasAttribute("open"),
+            // HTML §16.4.4: details and dialog elements with the open attribute, and a select whose picker shows.
+            "open" => element.Namespace == Element.HtmlNamespace
+                && (element.LocalName is "details" or "dialog" ? element.HasAttribute("open")
+                    : element.LocalName == "select" && HtmlSelectPicker.IsOpen(element)),
             "any-link" => IsAnyLink(element),
             "link" => IsAnyLink(element) && !IsVisited(element, context),
             "visited" => false, // privacy default: never match

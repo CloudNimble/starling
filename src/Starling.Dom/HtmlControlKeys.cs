@@ -31,6 +31,24 @@ internal static class HtmlControlKeys
         };
     }
 
+    /// <summary>True when <paramref name="keydown"/> opens the picker of a focused drop-down select: Space, F4, or
+    /// Alt with ArrowDown or ArrowUp, as in Chrome on Windows and Linux.</summary>
+    public static bool OpensPicker(Element control, KeyboardEvent keydown)
+    {
+        if (control is not { LocalName: "select", Namespace: Element.HtmlNamespace } || !HtmlSelectPicker.CanShow(control)
+            || keydown.CtrlKey || keydown.MetaKey)
+        {
+            return false;
+        }
+
+        return keydown.Key switch
+        {
+            " " or "F4" => !keydown.AltKey,
+            "ArrowDown" or "ArrowUp" => keydown.AltKey,
+            _ => false,
+        };
+    }
+
     // [HTML] 4.10.5.1.18 radio button state: the arrow keys move focus through the group and check the button
     // they reach, wrapping at the ends and skipping disabled buttons.
     private static bool RunRadio(Element radio, string key, Action<EventTarget, Event> dispatch)
@@ -182,29 +200,18 @@ internal static class HtmlControlKeys
             return false;
         }
 
-        var options = HtmlFormControls.Options(select);
-        var current = HtmlFormControls.SelectedIndex(select);
-        var forward = key is "ArrowDown" or "Home";
-        var start = key switch
+        var current = HtmlFormControls.SelectedOptions(select) is [var selected, ..] ? selected : null;
+        var target = key switch
         {
-            "Home" => -1,
-            "End" => options.Count,
-            _ => current,
+            "ArrowDown" => HtmlSelectPicker.Step(select, current, 1),
+            "ArrowUp" => current is null ? null : HtmlSelectPicker.Step(select, current, -1),
+            "Home" => HtmlSelectPicker.Step(select, null, 1),
+            _ => HtmlSelectPicker.Step(select, null, -1),
         };
-        for (var i = start + (forward ? 1 : -1); i >= 0 && i < options.Count; i += forward ? 1 : -1)
+        if (target is not null && !ReferenceEquals(target, current))
         {
-            if (HtmlFormControls.IsOptionDisabled(options[i]))
-            {
-                continue;
-            }
-
-            if (i != current)
-            {
-                HtmlFormControls.SetSelectedIndex(select, i);
-                HtmlActivation.FireInputAndChange(select, dispatch);
-            }
-
-            break;
+            HtmlFormControls.SetSelectedIndex(select, HtmlFormControls.OptionIndex(target));
+            HtmlActivation.FireInputAndChange(select, dispatch);
         }
 
         return true;

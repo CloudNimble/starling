@@ -196,4 +196,81 @@ public sealed class RetainedFrameRepaintTests
 
         frame.GetPixel(150, 150).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the background propagates to the whole canvas");
     }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element", "4.10.7")]
+    [TestMethod]
+    [DataRow(1.0, 10, "")]
+    [DataRow(1.5, 10, "")]
+    [DataRow(1.0, 240, "")]
+    [DataRow(1.0, 10, "dialog")]
+    [DataRow(1.0, 10, "animation")]
+    public async Task Opening_highlighting_and_closing_a_select_picker_match_full_paints(double scale, int top, string twist)
+    {
+        var html = new StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif }")
+            .Append("#s { position: absolute; left: 30px; top: ").Append(top).Append("px; width: 120px }")
+            .Append("li:nth-child(odd) { background-color: rgb(220, 240, 220) }")
+            .Append("@keyframes k { to { background-color: rgb(0, 0, 255) } } #spin { width: 20px; height: 20px; animation: k 1s linear infinite }")
+            .Append("</style>")
+            .Append(twist == "dialog" ? "<dialog id=top style='margin: 0; padding: 0; border: 0; inset: 0 auto auto 0; width: 300px; height: 300px'>" : "")
+            .Append("<ul>");
+        for (var i = 0; i < 12; i++)
+        {
+            html.Append("<li>row ").Append(i).Append("</li>");
+        }
+
+        html.Append("</ul>").Append(twist == "animation" ? "<div id=spin></div>" : "")
+            .Append("<select id=s>");
+        for (var i = 0; i < 30; i++)
+        {
+            html.Append("<option").Append(i == 3 ? " disabled" : "").Append(">option ").Append(i).Append("</option>");
+        }
+
+        html.Append("</select>").Append(twist == "dialog" ? "</dialog><script>document.getElementById('top').showModal()</script>" : "");
+        var path = Path.Combine(Path.GetTempPath(), "starling-picker-repaint-" + Guid.NewGuid() + ".html");
+        await File.WriteAllTextAsync(path, html.ToString());
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
+        try
+        {
+            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        using (await session.RenderAsync())
+        {
+        }
+
+        var below = top < 100;
+        var row = below ? top + 40 : top - 40;
+        var clock = 0L;
+        var steps = new (string Name, Func<Task> Act)[]
+        {
+            ("a press opens", () => session.ClickAsync(60, top + 10)),
+            ("ArrowDown highlights", () => session.PressKeyAsync("ArrowDown")),
+            ("ArrowDown skips the disabled option", () => session.PressKeyAsync("ArrowDown")),
+            ("End scrolls", () => session.PressKeyAsync("End")),
+            ("Home scrolls back", () => session.PressKeyAsync("Home")),
+            ("the pointer highlights", () => session.MoveAsync(60, row)),
+            ("the wheel scrolls", () => session.ScrollAsync(60, row, 0, 60)),
+            ("Escape closes", () => session.PressKeyAsync("Escape")),
+            ("Space opens again", () => session.PressKeyAsync(" ")),
+            ("a click chooses", async () => await session.ClickAsync(60, row)),
+        };
+        foreach (var (name, act) in steps)
+        {
+            await act();
+            if (twist == "animation")
+            {
+                clock += 16;
+                await session.AdvanceAsync(clock);
+            }
+
+            using var frame = await session.RenderAsync();
+            await session.SetDeviceScaleAsync(scale);
+            using var full = await session.RenderAsync();
+            frame.Rgba.Should().Equal(full.Rgba, $"the frame after '{name}' matches a full paint");
+        }
+    }
 }
