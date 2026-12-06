@@ -117,6 +117,7 @@ public static class UaStyleSheet
         dd { margin-left: 40px; }
         dir, menu, ol, ul { padding-left: 40px; }
         ol { list-style-type: decimal; }
+        dir, menu, ol, ul { counter-reset: list-item; }
         dir, menu, ul { list-style-type: disc; }
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }

@@ -8,6 +8,8 @@ using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Js.Modules;
+using Starling.Js.Parse;
 using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
@@ -33,7 +35,8 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<Net.Csp.CspList> _documentCsp;
     private readonly Func<Net.LocalFileGuard> _localFiles;
-    private readonly Action<StarlingUrl, string, Element> _runModule;
+    private readonly Func<Element, ModuleEntry, PendingModuleScript?> _startModule;
+    private readonly ModuleLoader _modules;
     private readonly CancellationToken _lifetime;
 
     // HTML "list of scripts that will execute in order as soon as possible".
@@ -43,14 +46,23 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly List<PreparedScript> _asSoonAsPossible = [];
 
     // Started scripts not prepared yet, in the order they started.
-    private readonly List<(Element Script, bool ParserInserted)> _unprepared = [];
+    private readonly List<Started> _unprepared = [];
+
+    // HTML "list of scripts that will execute when the document has finished
+    // parsing", for the scripts that document.write inserted, each with the
+    // page parser script that wrote it, or null for a script-created parser.
+    private readonly List<(Element? Writer, PreparedScript Script)> _afterParsing = [];
+
+    // A script-created parser has finished: the steps that follow its deferred scripts.
+    private Action? _afterParsingDone;
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
         ScriptFetcherDelegate fetch,
         Func<Net.Csp.CspList> documentCsp,
         Func<Net.LocalFileGuard> localFiles,
-        Action<StarlingUrl, string, Element> runModule,
+        Func<Element, ModuleEntry, PendingModuleScript?> startModule,
+        ModuleLoader modules,
         CancellationToken lifetime)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -61,36 +73,67 @@ internal sealed class StarlingDynamicScriptRunner
         _fetch = fetch;
         _documentCsp = documentCsp;
         _localFiles = localFiles;
-        _runModule = runModule;
+        _startModule = startModule;
+        _modules = modules;
         _lifetime = lifetime;
     }
 
     /// <summary>True while a prepared script has not run yet, whether its
-    /// fetch is still in flight or has finished.</summary>
-    public bool HasPending => _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0;
+    /// fetch is still in flight or has finished. The scripts that the page
+    /// parser's writes deferred wait for <see cref="RunWrittenDeferredAsync"/>
+    /// instead and do not count.</summary>
+    public bool HasPending =>
+        _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null;
 
-    /// <summary>Hook target wired into <see cref="ScriptSrcHook"/>: prepare a
-    /// script whose <c>src</c> was just set, unless it already started.</summary>
-    public void OnSrcSet(Element script)
+    /// <summary>Queue a script-inserted external classic script or module
+    /// script that the session has marked started. Its async state, read when
+    /// it is prepared, picks its queue.</summary>
+    public void StartInserted(Element script) => _unprepared.Add(new Started.Inserted(script));
+
+    /// <summary>Queue a parser-inserted script for the set of scripts that will
+    /// execute as soon as possible.</summary>
+    public void StartParserAsync(Element script) => _unprepared.Add(new Started.ParserAsync(script));
+
+    /// <summary>Queue a parser-inserted script for the list of scripts that will
+    /// execute when the document has finished parsing.</summary>
+    public void StartParserDeferred(Element script, Element? writer) => _unprepared.Add(new Started.ParserDeferred(script, writer));
+
+    /// <summary>HTML §13.2.7 "the end" for a script-created parser: run its
+    /// deferred scripts in order, each once ready, then <paramref name="then"/>.
+    /// With none, <paramref name="then"/> runs now.</summary>
+    public void FinishScriptCreatedParsing(Action then)
     {
-        if (script.ScriptAlreadyStarted)
+        PrepareStarted();
+        if (_afterParsing.Exists(static entry => entry.Writer is null))
         {
+            _afterParsingDone = then;
             return;
         }
 
-        script.ScriptAlreadyStarted = true;
-        _unprepared.Add((script, false));
+        then();
     }
 
-    /// <summary>Prepare a script-inserted external <c>&lt;script&gt;</c>. Idempotent.</summary>
-    public void EnqueueInjectedExternal(Element script) => OnSrcSet(script);
+    /// <summary>Run, in order and each once its fetch finishes, the deferred
+    /// scripts that <paramref name="writer"/>'s writes inserted. The page
+    /// parser's list reaches them at the writer's place.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
+    public async Task RunWrittenDeferredAsync(Element writer, CancellationToken ct)
+    {
+        PrepareStarted();
+        while (_afterParsing.FindIndex(entry => ReferenceEquals(entry.Writer, writer)) is var index and >= 0)
+        {
+            var script = _afterParsing[index].Script;
+            while (!script.IsReady)
+            {
+                await Task.WhenAny(script.Fetch, _modules.WhenFetchCompletes()).WaitAsync(ct).ConfigureAwait(false);
+                RunModuleFetches();
+            }
 
-    /// <summary>Prepare a script-inserted module script. Idempotent.</summary>
-    public void EnqueueInjectedModule(Element script) => OnSrcSet(script);
-
-    /// <summary>Prepare a parser-inserted <c>async</c> or <c>defer</c> script
-    /// that the parser has already marked started.</summary>
-    public void EnqueueParserInserted(Element script) => _unprepared.Add((script, true));
+            ct.ThrowIfCancellationRequested();
+            _afterParsing.RemoveAt(index);
+            Execute(script);
+        }
+    }
 
     /// <summary>Fetch and run a parser-blocking script before returning, then
     /// fire load or error at it (HTML §13.2.6.4.8). The fetch finishes on
@@ -119,14 +162,40 @@ internal sealed class StarlingDynamicScriptRunner
     public bool RunReady()
     {
         PrepareStarted();
-        var ran = false;
+        var ran = RunModuleFetches();
         while (TakeReady() is { } next)
         {
             Execute(next);
             ran = true;
         }
 
-        return ran;
+        return RunScriptCreatedDeferred() || ran;
+    }
+
+    private bool RunScriptCreatedDeferred()
+    {
+        if (_afterParsingDone is not { } done)
+        {
+            return false;
+        }
+
+        var ran = false;
+        while (_afterParsing.FindIndex(static entry => entry.Writer is null) is var index and >= 0)
+        {
+            var script = _afterParsing[index].Script;
+            if (!script.IsReady)
+            {
+                return ran;
+            }
+
+            _afterParsing.RemoveAt(index);
+            Execute(script);
+            ran = true;
+        }
+
+        _afterParsingDone = null;
+        done();
+        return true;
     }
 
     /// <summary>Block until a prepared script can run, so a load-time pump does
@@ -140,10 +209,15 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        var waits = new List<Task>(_asSoonAsPossible.Count + 1);
+        var waits = new List<Task>(_asSoonAsPossible.Count + 2);
         if (_inOrder.TryPeek(out var head))
         {
             waits.Add(head.Fetch);
+        }
+
+        if (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is { Script: { } deferred })
+        {
+            waits.Add(deferred.Fetch);
         }
 
         foreach (var script in _asSoonAsPossible)
@@ -153,6 +227,9 @@ internal sealed class StarlingDynamicScriptRunner
 
         if (waits.Count > 0)
         {
+            // A module graph becomes ready only when this thread takes up its
+            // fetches, so a finished module fetch ends the wait too.
+            waits.Add(_modules.WhenFetchCompletes());
             Task.WaitAny([.. waits], ct);
             ct.ThrowIfCancellationRequested();
         }
@@ -163,6 +240,11 @@ internal sealed class StarlingDynamicScriptRunner
     public Task WhenFetchesSettle()
     {
         PrepareStarted();
+        if (_modules.HasCompletedFetches)
+        {
+            return Task.CompletedTask;
+        }
+
         List<Task>? fetches = null;
         foreach (var script in _inOrder)
         {
@@ -174,6 +256,16 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, script);
         }
 
+        foreach (var (_, script) in _afterParsing)
+        {
+            AddInFlight(ref fetches, script);
+        }
+
+        if (_modules.HasFetchesInFlight)
+        {
+            (fetches ??= []).Add(_modules.WhenFetchesSettle());
+        }
+
         return fetches is null
             ? Task.CompletedTask
             : Task.WhenAll(fetches).ContinueWith(static _ => { }, CancellationToken.None,
@@ -181,7 +273,8 @@ internal sealed class StarlingDynamicScriptRunner
 
         static void AddInFlight(ref List<Task>? fetches, PreparedScript script)
         {
-            if (script.Fetch is { IsCompleted: false } fetch)
+            // The loader's own fetches stand for a module script's readiness.
+            if (script is not PreparedScript.Module && script.Fetch is { IsCompleted: false } fetch)
             {
                 (fetches ??= []).Add(fetch);
             }
@@ -189,7 +282,8 @@ internal sealed class StarlingDynamicScriptRunner
     }
 
     private bool HasReady =>
-        (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady);
+        (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady)
+        || (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is not { Script.IsReady: false });
 
     private PreparedScript? TakeReady()
     {
@@ -218,31 +312,30 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        foreach (var (script, parserInserted) in _unprepared)
+        foreach (var started in _unprepared)
         {
-            // HTML "prepare the script element": a script-inserted script whose
-            // "force async" flag and async attribute are both clear runs in order.
-            Enqueue(script, inOrder: parserInserted ? !script.HasAttribute("async") : !script.Async);
+            if (Prepare(started.Script) is not { } prepared)
+            {
+                continue;
+            }
+
+            switch (started)
+            {
+                // HTML "prepare the script element": a script-inserted script whose
+                // "force async" flag and async attribute are both clear runs in order.
+                case Started.Inserted when !started.Script.Async:
+                    _inOrder.Enqueue(prepared);
+                    break;
+                case Started.Inserted or Started.ParserAsync:
+                    _asSoonAsPossible.Add(prepared);
+                    break;
+                case Started.ParserDeferred deferred:
+                    _afterParsing.Add((deferred.Writer, prepared));
+                    break;
+            }
         }
 
         _unprepared.Clear();
-    }
-
-    private void Enqueue(Element script, bool inOrder)
-    {
-        if (Prepare(script) is not { } prepared)
-        {
-            return;
-        }
-
-        if (inOrder)
-        {
-            _inOrder.Enqueue(prepared);
-        }
-        else
-        {
-            _asSoonAsPossible.Add(prepared);
-        }
     }
 
     // The parts of "prepare the script element" that read the element: its
@@ -276,13 +369,22 @@ internal sealed class StarlingDynamicScriptRunner
         return new PreparedScript.Classic(script, absolute, fetch, CompileWhenFetched(fetch));
     }
 
+    // HTML "prepare the script element" for a module script: starts fetching
+    // its graph, which is ready once nothing in it is left to fetch.
     private PreparedScript? PrepareModule(Element script)
     {
         var src = script.GetAttribute("src");
         if (src is null)
         {
             var inline = script.TextContent;
-            return string.IsNullOrWhiteSpace(inline) ? null : new PreparedScript.InlineModule(script, inline);
+            if (string.IsNullOrWhiteSpace(inline))
+            {
+                return null;
+            }
+
+            return _startModule(script, new ModuleEntry.Inline(inline)) is { } inlineModule
+                ? new PreparedScript.Module(script, inlineModule)
+                : null;
         }
 
         var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
@@ -296,21 +398,32 @@ internal sealed class StarlingDynamicScriptRunner
         var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
             ? CorsSettings.UseCredentials
             : CorsSettings.Anonymous;
-        var fetch = StartFetch(absolute, cors, script);
-        var cache = _runtime.SourceCache;
-        var lifetime = _lifetime;
-        _ = fetch.ContinueWith(
-            done =>
+        var entry = new ModuleEntry.External(absolute, SourceText(StartFetch(absolute, cors, script), _runtime.SourceCache, _lifetime));
+        return _startModule(script, entry) is { } module ? new PreparedScript.Module(script, module) : null;
+
+        static async Task<string?> SourceText(Task<ScriptSource?> fetch, ParsedSourceCache cache, CancellationToken lifetime)
+        {
+            var text = (await fetch.ConfigureAwait(false))?.Text;
+            if (text is not null)
             {
-                if (done.IsCompletedSuccessfully && done.Result is { } source)
-                {
-                    BackgroundCompile.ParseModule(cache, source.Text, lifetime);
-                }
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        return new PreparedScript.ExternalModule(script, absolute, fetch);
+                BackgroundCompile.ParseModule(cache, text, lifetime);
+            }
+
+            return text;
+        }
+    }
+
+    // The networking task for module fetches that finished; true when one was taken up.
+    private bool RunModuleFetches()
+    {
+        if (!_modules.HasCompletedFetches)
+        {
+            return false;
+        }
+
+        var ran = false;
+        _runtime.WithActiveVm(() => ran = _modules.RunCompletedFetches());
+        return ran;
     }
 
     private Task<ScriptSource?> StartFetch(StarlingUrl url, CorsSettings cors, Element script)
@@ -360,15 +473,8 @@ internal sealed class StarlingDynamicScriptRunner
                 }
 
                 break;
-            case PreparedScript.ExternalModule module:
-                if (Fetched(module) is { } moduleSource)
-                {
-                    RunModuleEntry(module.Url, moduleSource.Text, module.Script, module.Url.ToString());
-                }
-
-                break;
-            case PreparedScript.InlineModule inline:
-                RunModuleEntry(_baseUrl, inline.Text, inline.Script, "<inserted inline module>");
+            case PreparedScript.Module module:
+                RunModule(module);
                 break;
         }
     }
@@ -456,16 +562,17 @@ internal sealed class StarlingDynamicScriptRunner
     // HTML §4.12.1.1 for a script-inserted module script, which runs as soon
     // as its graph is ready. The session fires error when the graph cannot be
     // fetched and load after an external module runs.
-    private void RunModuleEntry(StarlingUrl url, string source, Element script, string label)
+    private void RunModule(PreparedScript.Module module)
     {
         try
         {
-            _runModule(url, source, script);
+            module.Pending.Run();
         }
         catch (ScriptThrow ex)
         {
             StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
-            StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(_jsConsoleLog, label, ex.Message);
+            StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(_jsConsoleLog,
+                module.Script.GetAttribute("src") ?? "<inserted inline module>", ex.Message);
         }
     }
 
@@ -498,6 +605,16 @@ internal sealed class StarlingDynamicScriptRunner
         return parsed.IsOk ? parsed.Value : null;
     }
 
+    /// <summary>A started script, by the way it entered the runner.</summary>
+    private abstract record Started(Element Script)
+    {
+        public sealed record Inserted(Element Script) : Started(Script);
+
+        public sealed record ParserAsync(Element Script) : Started(Script);
+
+        public sealed record ParserDeferred(Element Script, Element? Writer) : Started(Script);
+    }
+
     /// <summary>A prepared script waiting for its turn to run.</summary>
     private abstract record PreparedScript(Element Script)
     {
@@ -509,7 +626,11 @@ internal sealed class StarlingDynamicScriptRunner
         /// <summary>A script whose preparation failed. It fires error when its turn comes.</summary>
         public sealed record Failed(Element Script) : PreparedScript(Script);
 
-        public sealed record InlineModule(Element Script, string Text) : PreparedScript(Script);
+        /// <summary>A module script, ready once its graph has loaded.</summary>
+        public sealed record Module(Element Script, PendingModuleScript Pending) : PreparedScript(Script)
+        {
+            public override Task Fetch => Pending.Ready;
+        }
 
         public abstract record External(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : PreparedScript(Script)
         {
@@ -520,8 +641,6 @@ internal sealed class StarlingDynamicScriptRunner
         /// compile of the fetched text, or null when the fetch failed.</summary>
         public sealed record Classic(Element Script, StarlingUrl Url, Task<ScriptSource?> Source, Task<PendingCompile<Chunk>?> Compile)
             : External(Script, Url, Source);
-
-        public sealed record ExternalModule(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : External(Script, Url, Source);
     }
 }
 

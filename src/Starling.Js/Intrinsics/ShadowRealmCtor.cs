@@ -40,7 +40,14 @@ public static class ShadowRealmCtor
                 if (realm.ModuleLoader is { } loader)
                 {
                     // The constructor publishes the loader on the child realm.
-                    _ = new ModuleLoader(child, loader.Host);
+                    // Its finished fetches are taken up by a job in the caller
+                    // realm's queue, which the host's event loop runs.
+                    var childLoader = new ModuleLoader(child, loader.Host);
+                    childLoader.FetchCompleted = () => realm.Microtasks.Enqueue(() => InRealm(child.Realm, _ =>
+                    {
+                        childLoader.RunCompletedFetches();
+                        return JsValue.Undefined;
+                    }));
                 }
 
                 return JsValue.Object(new JsShadowRealm(instProto, child));
