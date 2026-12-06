@@ -101,6 +101,24 @@ public sealed class InlineSvgComputedStyleTests
     }
 
     [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/linking.html#URLReference", "16.1.6")]
+    [DataRow("""<clipPath id="x"><rect width="50" height="100"/></clipPath>""", """<rect width="100" height="100" fill="#ff0000" clip-path="url(#x)"/>""")]
+    [DataRow("""<linearGradient id="x"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#ff0000"/></linearGradient>""", """<rect width="50" height="100" fill="url(#x)"/>""")]
+    [DataRow("""<rect id="x" width="50" height="100" fill="#ff0000"/>""", """<use href="#x"/>""")]
+    public async Task A_reference_reaches_a_resource_in_another_svg(string resource, string shape)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $"""
+            <svg width="0" height="0" style="position:absolute"><defs>{resource}</defs></svg>
+            <svg width="100" height="100">{shape}</svg>
+            """);
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(25, 50).Should().Be(Red);
+        frame.GetPixel(75, 50).Should().Be(White);
+    }
+
+    [SpecFact]
     [Spec("fill-stroke-3", "https://www.w3.org/TR/fill-stroke-3/#stroke-dasharray", "5.4")]
     public async Task Stroke_properties_come_from_the_style_sheet()
     {
