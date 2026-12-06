@@ -42,9 +42,9 @@ internal sealed class BoxTreeBuilder
         _textMap = textMap;
     }
 
-    // The frame styles whose font differs from the cascade's; their
-    // descendants' font-relative values follow the frame's font.
-    private Dictionary<Element, ComputedStyle>? _fontFrames;
+    // The frame styles that give children other values than the cascade's;
+    // their children inherit from the frame and follow its font.
+    private Dictionary<Element, ComputedStyle>? _parentFrames;
 
     // The root element's font for this frame when it differs from the cascade's.
     private RootFontFrame? _rootFrame;
@@ -58,16 +58,17 @@ internal sealed class BoxTreeBuilder
 
         ComputedStyle? parentFrame = null;
         var parent = FlatTree.InheritanceParent(el);
-        if (_fontFrames is not null && parent is not null)
+        if (_parentFrames is not null && parent is not null)
         {
-            _fontFrames.TryGetValue(parent, out parentFrame);
+            _parentFrames.TryGetValue(parent, out parentFrame);
         }
 
         var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame, _rootFrame);
-        if (StyleEngine.FontDiffers(frame, _style.Compute(el, context: null, cache)))
+        var staticStyle = _style.Compute(el, context: null, cache);
+        if (StyleEngine.FrameDiffers(frame, staticStyle))
         {
-            (_fontFrames ??= [])[el] = frame;
-            if (parent is null)
+            (_parentFrames ??= [])[el] = frame;
+            if (parent is null && StyleEngine.FontDiffers(frame, staticStyle))
             {
                 _rootFrame = StyleEngine.RootFontOf(frame);
             }
@@ -76,8 +77,8 @@ internal sealed class BoxTreeBuilder
         return frame;
     }
 
-    // A subtree rebuilt alone under an ancestor whose font animates follows
-    // that ancestor's frame, which its parent box already holds.
+    // A subtree rebuilt alone under an ancestor whose frame it inherits from
+    // follows that frame, which its parent box already holds.
     private void SeedParentFontFrame(Element element, ComputedStyle? parentStyle, CascadeCache cache)
     {
         if (_nowMs is null || parentStyle is null || FlatTree.InheritanceParent(element) is not { } parent)
@@ -85,9 +86,9 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (StyleEngine.FontDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
+        if (StyleEngine.FrameDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
         {
-            (_fontFrames ??= [])[parent] = parentStyle;
+            (_parentFrames ??= [])[parent] = parentStyle;
         }
 
         if (element.OwnerDocument?.DocumentElement is { } root && _elementMap?.TryGetValue(root, out var rootBox) == true
