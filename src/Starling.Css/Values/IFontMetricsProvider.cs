@@ -1,4 +1,4 @@
-using Starling.Css.FontLoading;
+using Starling.Common.Text;
 
 namespace Starling.Css.Values;
 

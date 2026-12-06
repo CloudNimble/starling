@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Starling.Common.Text;
 using Starling.Css.Cascade;
 using Starling.Css.FontLoading;
 using Starling.Css.Properties;
@@ -122,7 +123,7 @@ public sealed record FontSpec(
     public static FontSelection ExtractSelection(ComputedStyle style)
     {
         ArgumentNullException.ThrowIfNull(style);
-        return FontSelection.FromComputed(style.Get(PropertyId.FontWeight), style.Get(PropertyId.FontStretch), style.Get(PropertyId.FontStyle));
+        return ComputedFontSelection.From(style.Get(PropertyId.FontWeight), style.Get(PropertyId.FontStretch), style.Get(PropertyId.FontStyle));
     }
 
     /// <summary>

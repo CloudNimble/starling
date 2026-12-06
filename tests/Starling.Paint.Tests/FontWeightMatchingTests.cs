@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using SixLabors.Fonts;
+using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Html;
+using Starling.Html.Canvas;
+using Starling.Paint.Canvas;
 using LayoutSize = Starling.Layout.Size;
 using Starling.Spec;
 
@@ -90,6 +93,25 @@ public sealed class FontWeightMatchingTests
 
         Find(root, "condensed").Frame.Width.Should().BeApproximately(10 * Advance(300, "0", 100), 0.5);
         Find(root, "normal").Frame.Width.Should().BeApproximately(10 * Advance(700, "0", 100), 0.5);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/canvas.html", "#dom-context-2d-font")]
+    public void Canvas_text_uses_the_face_its_font_stretch_and_weight_select()
+    {
+        using var registry = new FontFaceRegistry();
+        AddFace(registry, file: 300, new FontFaceTraits(FontRange.Single(400), FontRange.Single(75), FontFaceSlope.Upright));
+        AddFace(registry, file: 500, new FontFaceTraits(FontRange.Single(400), FontRange.Single(100), FontFaceSlope.Upright));
+        AddFace(registry, file: 700, new FontFaceTraits(FontRange.Single(700), FontRange.Single(100), FontFaceSlope.Upright));
+        var rasterizer = new ImageSharpCanvasRasterizer(registry);
+        var options = new CanvasTextOptions(RightToLeft: false, LetterSpacing: 0, WordSpacing: 0, Kerning: true);
+
+        double Measure(string font) =>
+            rasterizer.MeasureText("0000", CanvasCssSyntax.ParseFont(font, () => CanvasFontBase.Default)!.Font, options).Advance;
+
+        Measure("condensed 100px Probe").Should().BeApproximately(Advance(300, "0000", 100), 0.5);
+        Measure("100px Probe").Should().BeApproximately(Advance(500, "0000", 100), 0.5);
+        Measure("650 100px Probe").Should().BeApproximately(Advance(700, "0000", 100), 0.5);
     }
 
     private static void AddFace(FontFaceRegistry registry, int file, FontFaceTraits traits) =>

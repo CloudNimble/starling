@@ -2070,7 +2070,7 @@ public sealed class StyleEngine
         double fontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, CssValue[] values, (double Width, double Height) container)
     {
         var family = ExtractFontFamily(values);
-        var selection = FontSelection.FromComputed(
+        var selection = ComputedFontSelection.From(
             values[(int)PropertyId.FontWeight], values[(int)PropertyId.FontStretch], values[(int)PropertyId.FontStyle]);
         var metrics = FontMetrics.Resolve(family, fontPx, selection, ExtractOpticalSize(values, fontPx));
         var lineHeightCtx = CssResolutionContext.Default with

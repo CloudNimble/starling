@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp.Drawing.Text;
+using Starling.Common.Text;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Layout.Text;

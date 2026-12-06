@@ -1,7 +1,7 @@
 using AwesomeAssertions;
+using Starling.Common.Text;
 using Starling.Css;
 using Starling.Css.Cascade;
-using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Layout.Text;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using Starling.Common.Text;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 

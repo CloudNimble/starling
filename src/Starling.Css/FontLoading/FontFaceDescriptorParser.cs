@@ -2,6 +2,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
+using Starling.Common.Text;
 using Starling.Css.Cssom;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;

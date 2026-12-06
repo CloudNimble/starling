@@ -2,6 +2,8 @@
 using System.Globalization;
 using System.Text;
 using Starling.Common.Canvas;
+using Starling.Common.Text;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
@@ -21,7 +23,7 @@ public readonly record struct CanvasFontBase(double FontSizePx, double RootFontS
 /// <summary>A parsed canvas <c>font</c> value and its serialization.</summary>
 public sealed record CanvasFontValue(CanvasFont Font, string Serialized)
 {
-    public static CanvasFontValue Default { get; } = new(new CanvasFont(["sans-serif"], 10, 400, false), "10px sans-serif");
+    public static CanvasFontValue Default { get; } = new(new CanvasFont(["sans-serif"], 10, FontSelection.Default), "10px sans-serif");
 }
 
 /// <summary>A parsed <c>letterSpacing</c> value: its length in pixels and its serialization.</summary>
@@ -91,7 +93,8 @@ public static class CanvasCssSyntax
         ArgumentNullException.ThrowIfNull(fontBase);
         var values = Significant(new CssParser(text).ParseComponentValueList());
         string? style = null, variant = null, weightText = null, stretch = null;
-        var weight = 400;
+        var weight = 400f;
+        var slope = FontStyleRequest.Normal;
         var index = 0;
         double size = -1;
         for (; index < values.Count; index++)
@@ -110,9 +113,22 @@ public static class CanvasCssSyntax
                         continue;
                     }
 
-                    if (keyword is "italic" or "oblique" && style is null)
+                    if (keyword == "italic" && style is null)
                     {
                         style = keyword;
+                        slope = FontStyleRequest.Italic;
+                    }
+                    else if (keyword == "oblique" && style is null)
+                    {
+                        // CSS Fonts 4 §2.4: oblique takes an optional angle.
+                        style = keyword;
+                        slope = FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle);
+                        if (index + 1 < values.Count && ObliqueAngle(values[index + 1]) is { } angle)
+                        {
+                            slope = FontStyleRequest.Oblique(angle.Degrees);
+                            style = angle.Degrees == FontStyleRequest.DefaultObliqueAngle ? keyword : $"oblique {angle.Serialized}";
+                            index++;
+                        }
                     }
                     else if (keyword == "small-caps" && variant is null)
                     {
@@ -120,8 +136,8 @@ public static class CanvasCssSyntax
                     }
                     else if (keyword is "bold" or "bolder" or "lighter" && weightText is null)
                     {
-                        weight = keyword == "lighter" ? 100 : 700;
-                        weightText = keyword == "bold" ? "bold" : weight.ToString(CultureInfo.InvariantCulture);
+                        weight = keyword == "lighter" ? 100f : 700f;
+                        weightText = keyword == "bold" ? "bold" : FormatNumber(weight);
                     }
                     else if (IsStretch(keyword) && stretch is null)
                     {
@@ -134,8 +150,8 @@ public static class CanvasCssSyntax
 
                     break;
                 case CssTokenValue { Token.Type: CssTokenType.Number } number when weightText is null && number.Token.Number is >= 1 and <= 1000:
-                    weight = (int)Math.Round(number.Token.Number);
-                    weightText = weight == 400 ? null : number.Token.Number.ToString(CultureInfo.InvariantCulture);
+                    weight = (float)number.Token.Number;
+                    weightText = weight == 400f ? null : FormatNumber(number.Token.Number);
                     break;
                 default:
                     return null;
@@ -177,7 +193,7 @@ public static class CanvasCssSyntax
         serialized.Append(FormatNumber(size)).Append("px ");
         serialized.AppendJoin(", ", families.Select(f => f.Serialized));
         return new CanvasFontValue(
-            new CanvasFont([.. families.Select(f => f.Name)], size, weight, style is not null),
+            new CanvasFont([.. families.Select(f => f.Name)], size, new FontSelection(weight, StretchPercent(stretch), slope)),
             serialized.ToString());
     }
 
@@ -283,8 +299,29 @@ public static class CanvasCssSyntax
         _ => false,
     };
 
-    private static bool IsStretch(string keyword) => keyword is "ultra-condensed" or "extra-condensed" or "condensed"
-        or "semi-condensed" or "semi-expanded" or "expanded" or "extra-expanded" or "ultra-expanded";
+    private static bool IsStretch(string keyword) => keyword != "normal" && ComputedFontSelection.StretchKeywordPercent(keyword) is not null;
+
+    private static float StretchPercent(string? keyword) =>
+        keyword is null ? 100f : ComputedFontSelection.StretchKeywordPercent(keyword) ?? 100f;
+
+    // An <angle> from -90deg to 90deg, as font-style: oblique accepts.
+    private static (float Degrees, string Serialized)? ObliqueAngle(CssComponentValue value)
+    {
+        if (value is not CssTokenValue { Token.Type: CssTokenType.Dimension } token)
+        {
+            return null;
+        }
+
+        double? degrees = token.Token.Unit.ToLowerInvariant() switch
+        {
+            "deg" => token.Token.Number,
+            "grad" => token.Token.Number * 0.9,
+            "rad" => token.Token.Number * 180 / Math.PI,
+            "turn" => token.Token.Number * 360,
+            _ => null,
+        };
+        return degrees is >= -90 and <= 90 ? ((float)degrees.Value, FormatNumber(degrees.Value) + "deg") : null;
+    }
 
     private static List<(string Name, string Serialized)>? ParseFamilies(List<CssComponentValue> values, int index)
     {

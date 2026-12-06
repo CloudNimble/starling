@@ -1,6 +1,6 @@
 using AwesomeAssertions;
+using Starling.Common.Text;
 using Starling.Css.Cascade;
-using Starling.Css.FontLoading;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;

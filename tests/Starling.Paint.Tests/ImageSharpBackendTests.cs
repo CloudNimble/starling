@@ -1,5 +1,5 @@
 using AwesomeAssertions;
-using Starling.Css.FontLoading;
+using Starling.Common.Text;
 using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout.Text;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
+using Starling.Common.Text;
 using Starling.Css.FontLoading;
 
 namespace Starling.Paint;

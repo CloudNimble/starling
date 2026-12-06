@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using SixLabors.Fonts;
 using SixLabors.Fonts.Unicode;
+using Starling.Common.Text;
 using Starling.Css.FontLoading;
 using Starling.Layout.Text;
 

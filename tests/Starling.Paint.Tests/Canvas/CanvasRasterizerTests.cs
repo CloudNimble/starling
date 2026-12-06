@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Common.Canvas;
+using Starling.Common.Text;
 using Starling.Common.Image;
 using Starling.Paint.Canvas;
 using Starling.Spec;
@@ -212,7 +213,7 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-measuretext", section: "4.12.5.1.10")]
     public void Measured_advance_grows_with_the_text()
     {
-        var font = new CanvasFont(["sans-serif"], 20, 400, false);
+        var font = new CanvasFont(["sans-serif"], 20, FontSelection.Default);
         var options = new CanvasTextOptions(RightToLeft: false, LetterSpacing: 0, WordSpacing: 0, Kerning: true);
 
         var one = Rasterizer.MeasureText("W", font, options);
@@ -229,7 +230,7 @@ public sealed class CanvasRasterizerTests
     public void Fill_text_paints_glyph_ink()
     {
         var surface = Rasterizer.CreateSurface(40, 30, opaque: false);
-        var run = new CanvasTextRun("H", new CanvasFont(["sans-serif"], 24, 400, false),
+        var run = new CanvasTextRun("H", new CanvasFont(["sans-serif"], 24, FontSelection.Default),
             new CanvasTextOptions(RightToLeft: false, LetterSpacing: 0, WordSpacing: 0, Kerning: true), 5, 25, 1);
 
         surface.FillText(run, Solid(0, 0, 0), State());

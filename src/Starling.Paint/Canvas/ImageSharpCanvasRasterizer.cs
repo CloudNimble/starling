@@ -11,7 +11,6 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
-using Starling.Css.FontLoading;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Canvas;
@@ -193,8 +192,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     // The font at its outline size, and the factor from that size to the requested one.
     private (Font Font, double Factor) ResolveFont(CanvasFont font)
     {
-        var selection = new FontSelection(font.Weight, 100f, font.Italic ? FontStyleRequest.Italic : FontStyleRequest.Normal);
-        var spec = new FontSpec(font.Families, selection, []);
+        var spec = new FontSpec(font.Families, font.Selection, []);
         var size = (float)Math.Min(font.SizePx, MaxOutlineSize);
         return (FontSelector.For(_webFonts).Resolve(spec, size), font.SizePx / size);
     }

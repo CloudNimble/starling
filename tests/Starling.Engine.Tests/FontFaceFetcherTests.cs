@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Text;
 using Starling.Css.FontFace;
-using Starling.Css.FontLoading;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Media;

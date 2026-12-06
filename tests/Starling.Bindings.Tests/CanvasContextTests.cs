@@ -381,6 +381,20 @@ public sealed class CanvasContextTests
     }
 
     [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-font", "4.12.5.1.10")]
+    public void Font_keeps_numeric_weights_stretch_and_oblique_angles()
+    {
+        Run("""
+            var ctx = document.createElement('canvas').getContext('2d');
+            var out = [];
+            ctx.font = 'oblique 10deg 450.5 condensed 20px serif'; out.push(ctx.font);
+            ctx.font = 'oblique 14deg 20px serif'; out.push(ctx.font);
+            ctx.font = 'oblique 100deg 20px serif'; out.push(ctx.font);
+            log(out.join('|'));
+            """).Should().Equal("oblique 10deg 450.5 condensed 20px serif|oblique 20px serif|oblique 20px serif");
+    }
+
+    [SpecFact]
     [Spec("html", Canvas + "#dom-context-2d-filltext", "4.12.5.1.10")]
     public void FillText_draws_glyphs_at_the_baseline()
     {

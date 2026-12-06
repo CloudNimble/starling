@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Text;
+
 namespace Starling.Common.Canvas;
 
 /// <summary>
-/// A resolved canvas font. <see cref="SizePx"/> is positive and finite and
-/// <see cref="Weight"/> is in 1..1000. <see cref="Families"/> may hold CSS
-/// generic family names.
+/// A resolved canvas font. <see cref="SizePx"/> is non-negative and finite.
+/// <see cref="Families"/> may hold CSS generic family names.
+/// <see cref="Selection"/> picks the face as CSS text does.
 /// </summary>
-public sealed record CanvasFont(IReadOnlyList<string> Families, double SizePx, int Weight, bool Italic);
+public sealed record CanvasFont(IReadOnlyList<string> Families, double SizePx, FontSelection Selection);
 
 /// <summary>Text layout settings that do not belong to the font. Spacing is
 /// in CSS pixels.</summary>
