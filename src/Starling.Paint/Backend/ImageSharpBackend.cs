@@ -67,7 +67,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontCollection _fontCollection;
     private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
     private readonly BoxShadowRasterCache _boxShadowCache;
-    private readonly BackgroundTileCache _backgroundTiles = new();
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -79,6 +78,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         _fontCollection = ImageSharpFontLookup.LoadCollection(webFonts);
         _boxShadowCache = new BoxShadowRasterCache();
     }
+
+    /// <summary>
+    /// Background tile rasters. A backend made for one frame takes its
+    /// owner's cache so the next frame reuses the rasters.
+    /// </summary>
+    internal BackgroundTileCache BackgroundTiles { get; init; } = new(BackgroundTileCache.DefaultBudgetBytes);
 
     public string Name => _useWebGpu ? "imagesharp-webgpu" : "imagesharp";
 
@@ -610,7 +615,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             switch (pushMask.Source)
             {
                 case MaskSource.Tiled tiled:
-                    c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, _backgroundTiles, _resampler), ToRectPath(bounds));
+                    c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, _resampler), ToRectPath(bounds));
                     break;
                 case MaskSource.Glyphs glyphs:
                     DrawGlyphCoverage(c, glyphs.Runs);
@@ -1093,7 +1098,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, _backgroundTiles, _resampler);
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, _resampler);
         var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
         FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
     }
@@ -1119,7 +1124,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
 
             var window = new TileWindow(region.Slice, item.ImageWidth, item.ImageHeight);
-            var brush = new BackgroundLayerBrush(item.Image, region.Tiling, _backgroundTiles, _resampler, window);
+            var brush = new BackgroundLayerBrush(item.Image, region.Tiling, BackgroundTiles, _resampler, window);
             FillTiled(canvas, brush, area, ToRectPath(area), current, scale, target, pendingImageSources);
         }
     }
