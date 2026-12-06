@@ -95,14 +95,26 @@ public sealed partial class PageSession
         else if (_animationTree && editing is null)
         {
             // A frame whose animations change only transforms, opacities and
-            // filters takes the last frame's display list with the new values.
+            // filters repaints where those elements painted and now paint, or
+            // takes the last frame's display list with the new values.
             var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
-            frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                page.WebFonts, page.ScrollState, page.FrameStyleLookup);
+            if (AnimationDamage(page, inputs, changing) is { } region && _retainedFrame is { } last
+                && _painter.RepaintCpuViewportRegion(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region))
+            {
+                pixels = last.Pixels;
+                frame = new RenderedBitmap(last.Width, last.Height, pixels.ToArray());
+            }
+            else
+            {
+                frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup);
+            }
         }
         else
         {
+            _animatedInk.Clear();
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
                 paintStyle, editing);
         }
@@ -113,7 +125,7 @@ public sealed partial class PageSession
             Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
         }
 
-        _retainedFrame = new RetainedFrame(inputs, page.Root,
+        _retainedFrame = new RetainedFrame(inputs, page.Root, page.DisplayListVersion,
             inputs.Editing.Selection.Control is { } control ? ControlScrollX(control) : 0, frame.Width, frame.Height, pixels);
 
         _repaintControls.Clear();
@@ -280,7 +292,7 @@ public sealed partial class PageSession
     // before: each box's border box and each text fragment, widened by the outline and by a font
     // size for glyph overhang. Null when a shadow or filter can paint past those bounds.
     private static Starling.Layout.Rect? SubtreeInk(BoxGeometry geometry, Starling.Layout.Box.Box box,
-        Starling.Css.Cascade.ComputedStyle before)
+        Starling.Css.Cascade.ComputedStyle before, Stack<Starling.Layout.Box.Box>? pending = null)
     {
         if (Reach(before) is not { } beforeReach)
         {
@@ -289,7 +301,8 @@ public sealed partial class PageSession
 
         double left = double.PositiveInfinity, top = double.PositiveInfinity;
         double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
-        var pending = new Stack<Starling.Layout.Box.Box>();
+        pending ??= new Stack<Starling.Layout.Box.Box>();
+        pending.Clear();
         pending.Push(box);
         while (pending.TryPop(out var current))
         {
@@ -421,8 +434,84 @@ public sealed partial class PageSession
 
     // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
     // callers may change the bitmap a render returns.
-    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, double TextScrollX, int Width,
-        int Height, byte[] Pixels);
+    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int DisplayListVersion,
+        double TextScrollX, int Width, int Height, byte[] Pixels);
+
+    // The page rect of every pixel each element in changing painted, by its subtree, in the last
+    // animation frame; the next frame repaints these and the rects it paints now.
+    private Dictionary<Element, Starling.Layout.Rect> _animatedInk = [];
+    private Dictionary<Element, Starling.Layout.Rect> _nextAnimatedInk = [];
+    private readonly Stack<Starling.Layout.Box.Box> _inkPending = new();
+
+    // The page rect covering every pixel that changed since the retained frame, when that frame was
+    // the last animation frame and only the animation clock moved: the old and new ink of each
+    // element whose transform, opacity or filter changes. Null when the same elements did not
+    // change in both frames, or when a shadow or filter paints past what the subtree bounds hold.
+    // Records this frame's ink for the next.
+    private Starling.Layout.Rect? AnimationDamage(LaidOutPage page, FrameInputs inputs, IReadOnlySet<Element>? changing)
+    {
+        var previous = _animatedInk;
+        var next = _nextAnimatedInk;
+        next.Clear();
+        var complete = changing is not null && page.LayoutSessionIfAny is { } session;
+        if (complete)
+        {
+            var geometry = new BoxGeometry(page.ScrollState, page.FrameStyleLookup);
+            var root = page.ScrollState.Root;
+            foreach (var element in changing!)
+            {
+                if (page.LayoutSessionIfAny!.BoxOf(element) is not { } box || !IsIn(page.Root, box)
+                    || SubtreeInk(geometry, box, page.FrameStyleLookup(box) ?? box.Style!, _inkPending) is not { } ink)
+                {
+                    complete = false;
+                    break;
+                }
+
+                next[element] = new Starling.Layout.Rect(ink.X + root.OffsetX, ink.Y + root.OffsetY, ink.Width, ink.Height);
+            }
+        }
+
+        (_animatedInk, _nextAnimatedInk) = (next, previous);
+        if (!complete)
+        {
+            next.Clear();
+            return null;
+        }
+
+        if (_retainedFrame is not { } retained || !ReferenceEquals(retained.Root, page.Root)
+            || retained.DisplayListVersion != page.DisplayListVersion
+            || retained.Inputs != (inputs with { Layout = inputs.Layout with { AnimationTimeMs = retained.Inputs.Layout.AnimationTimeMs } })
+            || previous.Count != next.Count)
+        {
+            return null;
+        }
+
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var (element, now) in next)
+        {
+            if (!previous.TryGetValue(element, out var before))
+            {
+                return null;
+            }
+
+            left = Math.Min(left, Math.Min(before.X, now.X));
+            top = Math.Min(top, Math.Min(before.Y, now.Y));
+            right = Math.Max(right, Math.Max(before.X + before.Width, now.X + now.Width));
+            bottom = Math.Max(bottom, Math.Max(before.Y + before.Height, now.Y + now.Height));
+        }
+
+        if (left > right)
+        {
+            return new Starling.Layout.Rect(0, 0, 0, 0);
+        }
+
+        // Past half the viewport, one full paint costs less than the region's.
+        var area = (right - left) * (bottom - top);
+        return area * 2 >= page.Viewport.Width * page.Viewport.Height
+            ? null
+            : new Starling.Layout.Rect(left, top, right - left, bottom - top);
+    }
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)
     {
