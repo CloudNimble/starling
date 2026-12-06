@@ -56,4 +56,13 @@ public sealed class WindowPerformance
     public void ClearMarks(string? markName) => Timeline.ClearMarks(markName);
 
     public void ClearMeasures(string? measureName) => Timeline.ClearMeasures(measureName);
+
+    // The timeline records no resource entries, so their buffer has nothing to clear or resize.
+    public void ClearResourceTimings()
+    {
+    }
+
+    public void SetResourceTimingBufferSize(int maxSize)
+    {
+    }
 }

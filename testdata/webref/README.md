@@ -39,7 +39,7 @@ cp ed/idl/{dom,css-*,cssom*,web-animations*,font-*,geometry*}.idl $REPO/testdata
 for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
     resize-observer intersection-observer performance-timeline pointerevents pointerlock webidl \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
-    navigation-timing user-timing webcrypto SVG trusted-types web-locks notifications \
+    navigation-timing resource-timing user-timing webcrypto SVG trusted-types web-locks notifications \
     IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events; do
   cp ed/idl/$spec.idl $REPO/testdata/webref/idl/
 done

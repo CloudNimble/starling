@@ -24,6 +24,7 @@
     "PerformanceObserver.constructor", "PerformanceObserver.observe", "PerformanceObserver.disconnect", "PerformanceObserver.takeRecords"
   ],
   "notImplemented": [
+    "Performance.onresourcetimingbufferfull",
     "PerformanceEntry.id", "PerformanceObserver.supportedEntryTypes",
     "PerformanceNavigationTiming.notRestoredReasons", "PerformanceNavigationTiming.confidence"
   ]

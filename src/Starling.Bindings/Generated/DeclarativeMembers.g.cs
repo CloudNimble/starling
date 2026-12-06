@@ -1603,6 +1603,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("contextrestored", reflectWindow: false);
         }
 
+        if (m.Interface("Performance"))
+        {
+            m.Handler("resourcetimingbufferfull", reflectWindow: false);
+        }
+
         if (m.Interface("PerformanceNavigation"))
         {
             m.Constant("TYPE_NAVIGATE", 0);
@@ -2575,6 +2580,11 @@ internal static class DeclarativeMembersGenerated
         {
             m.Handler("contextlost", reflectWindow: false);
             m.Handler("contextrestored", reflectWindow: false);
+        }
+
+        if (m.Interface("Performance"))
+        {
+            m.Handler("resourcetimingbufferfull", reflectWindow: false);
         }
 
         if (m.Interface("WebSocket"))

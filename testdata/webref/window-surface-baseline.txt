@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 405 of 493
-# members: 3672 of 4236
+# objects: 405 of 494
+# members: 3675 of 4268
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -2744,6 +2744,7 @@ Path2D.prototype.roundRect
 Performance
 Performance.prototype.clearMarks
 Performance.prototype.clearMeasures
+Performance.prototype.clearResourceTimings
 Performance.prototype.getEntries
 Performance.prototype.getEntriesByName
 Performance.prototype.getEntriesByType
@@ -2751,6 +2752,8 @@ Performance.prototype.mark
 Performance.prototype.measure
 Performance.prototype.navigation
 Performance.prototype.now
+Performance.prototype.onresourcetimingbufferfull
+Performance.prototype.setResourceTimingBufferSize
 Performance.prototype.timeOrigin
 Performance.prototype.timing
 Performance.prototype.toJSON

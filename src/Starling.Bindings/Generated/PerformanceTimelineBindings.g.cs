@@ -76,6 +76,20 @@ internal static partial class PerformanceTimelineBindings
             var arg1 = value1.IsUndefined ? null : IdlMarshal.ToDomString(realm, value1);
             return PerformanceGetEntriesByName(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Operation(realm, prototype, "clearResourceTimings", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "clearResourceTimings");
+            self.ClearResourceTimings();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "setResourceTimingBufferSize", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "setResourceTimingBufferSize");
+            IdlMarshal.RequireArguments(realm, args, 1, "Performance", "setResourceTimingBufferSize");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            self.SetResourceTimingBufferSize(arg0);
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Operation(realm, prototype, "mark", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "mark");

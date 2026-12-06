@@ -246,6 +246,19 @@ public sealed class PerformanceTests
         """).AsString.Should().Be("mark,measure,navigation|true|true");
     }
 
+    [SpecFact]
+    [Spec("resource-timing", "https://w3c.github.io/resource-timing/#sec-extensions-performance-interface", "3.5 Extensions to the Performance interface")]
+    public void Resource_timing_buffer_methods_run_with_no_resource_entries()
+    {
+        var (runtime, _) = BuildTimelineEnv();
+        Eval(runtime, """
+            var err = f => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+            result = [performance.clearResourceTimings(), performance.setResourceTimingBufferSize(250),
+                      err(() => performance.setResourceTimingBufferSize()), performance.onresourcetimingbufferfull === null,
+                      performance.getEntriesByType('resource').length].join('|');
+        """).AsString.Should().Be("||TypeError|true|0");
+    }
+
     // A window whose performance.now() reads the event-loop clock, with timers
     // installed so queued tasks run when the test advances the loop.
     private static (JsRuntime Runtime, WebEventLoop Loop) BuildTimelineEnv()
