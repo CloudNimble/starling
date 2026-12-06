@@ -144,6 +144,11 @@ internal sealed class InlineLayout
         UnbreakableWords? openWords = null;
         var endEdges = new List<(InlineBox Box, int FragmentCount)>();
 
+        // The inline boxes open at the cursor: the text placed before each
+        // began and where its content starts, so a box that closes without
+        // text of its own gets an anchor.
+        var openBoxes = new Stack<(int Fragments, double X, double Y)>();
+
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
@@ -217,9 +222,21 @@ internal sealed class InlineLayout
                     {
                         line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right);
                     }
+
+                    edge.Box.EmptyAnchor = null;
+                    openBoxes.Push((fragments.Count, cursorX, cursorY));
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
+                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count && outOfFlowDepth == 0)
+                    {
+                        // Content on one line, such as an image, spans the
+                        // anchor; content that wrapped leaves it at the end.
+                        var sameLine = before.Y.Equals(cursorY);
+                        var anchorX = sameLine ? before.X : cursorX;
+                        PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
+                    }
+
                     var end = metrics.Padding.Right + metrics.Border.Right;
                     if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
                     {
@@ -412,7 +429,7 @@ internal sealed class InlineLayout
         // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
         // measuring/shaping so the produced glyphs and advances match the
         // transformed string the painter will draw.
-        var text = TextTransformer.Apply(run.Text, TextTransformer.Resolve(style));
+        var text = TextTransforms.Apply(run.Text, style);
         Token[][] segments = [];
         if (text.Length > 0)
         {
@@ -977,61 +994,6 @@ internal sealed class InlineLayout
         }
     }
 
-    /// <summary>CSS Text 3 §2.1 — <c>text-transform</c> kinds.</summary>
-    private static class TextTransformer
-    {
-        public enum Kind { None, Uppercase, Lowercase, Capitalize }
-
-        public static Kind Resolve(ComputedStyle? style)
-            => style?.Get(PropertyId.TextTransform) is CssKeyword k
-                ? k.Name switch
-                {
-                    "uppercase" => Kind.Uppercase,
-                    "lowercase" => Kind.Lowercase,
-                    "capitalize" => Kind.Capitalize,
-                    _ => Kind.None,
-                }
-                : Kind.None;
-
-        public static string Apply(string text, Kind kind)
-        {
-            if (kind == Kind.None || text.Length == 0)
-            {
-                return text;
-            }
-
-            switch (kind)
-            {
-                case Kind.Uppercase:
-                    return text.ToUpperInvariant();
-                case Kind.Lowercase:
-                    return text.ToLowerInvariant();
-                case Kind.Capitalize:
-                    var chars = text.ToCharArray();
-                    var atWordStart = true;
-                    for (var i = 0; i < chars.Length; i++)
-                    {
-                        if (char.IsWhiteSpace(chars[i]))
-                        {
-                            atWordStart = true;
-                        }
-                        else
-                        {
-                            if (atWordStart && char.IsLetter(chars[i]))
-                            {
-                                chars[i] = char.ToUpperInvariant(chars[i]);
-                            }
-
-                            atWordStart = false;
-                        }
-                    }
-                    return new string(chars);
-                default:
-                    return text;
-            }
-        }
-    }
-
     /// <summary>
     /// Place an inline-block box atomically on the current line. Resolves its
     /// own box model, lays its children out within its content box, and sets
@@ -1375,7 +1337,7 @@ internal sealed class InlineLayout
                 {
                     // A text control's value keeps every character, one fragment character per value
                     // character, so caret and selection offsets index the fragment directly.
-                    var value = TextTransformer.Apply(PreserveControlWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                    var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(tb.Text), tb.Style ?? box.Style);
                     if (value.Length == 0)
                     {
                         continue;
@@ -1388,7 +1350,7 @@ internal sealed class InlineLayout
                     continue;
                 }
 
-                var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                var text = TextTransforms.Apply(NormalizeWhitespace(tb.Text), tb.Style ?? box.Style);
                 if (text.Length == 0)
                 {
                     continue;
@@ -1904,6 +1866,28 @@ internal sealed class InlineLayout
         }
 
         return flat ? (Math.Min(minH * w / h, maxW), minH) : (w, h);
+    }
+
+    /// <summary>
+    /// Marks the content of an inline box that holds no text with an empty
+    /// fragment from <paramref name="x"/>, <paramref name="width"/> wide, on
+    /// the baseline its own font would set there (CSS 2.2 §10.6.1: the
+    /// content area comes from the font, not from replaced content inside).
+    /// Line alignment moves it like text.
+    /// </summary>
+    private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double width, double y, double lineHeight)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var ascent = _measurer.Baseline(fontSize, spec);
+        var baseline = ascent + HalfLeading(ResolveLineHeight(box.Style, fontSize, spec), fontSize, spec);
+        var anchor = new TextBox(string.Empty, box.Style)
+        {
+            ContentAreaAscent = ascent,
+            ContentAreaHeight = _measurer.NormalLineHeight(fontSize, spec),
+        };
+        box.EmptyAnchor = anchor;
+        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
     }
 
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)

@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
@@ -16,9 +17,10 @@ namespace Starling.Css.FontFace;
 /// <remarks>
 /// Fail-soft: a rule missing the required <c>font-family</c> or <c>src</c>
 /// descriptors is skipped silently (per CSS Fonts 3 §4.1, such a rule must
-/// not be applied). Unsupported descriptors (<c>unicode-range</c>,
-/// <c>font-variation-settings</c>, <c>font-feature-settings</c>, etc.) are
-/// ignored — variable-font axes and Unicode-range coverage are later work.
+/// not be applied). The rule keeps <c>font-weight</c>, <c>font-stretch</c>,
+/// <c>font-style</c>, <c>unicode-range</c> and <c>font-display</c>; a
+/// descriptor value that does not parse leaves the earlier value. Other
+/// descriptors are ignored.
 /// </remarks>
 public static class FontFaceParser
 {
@@ -97,8 +99,10 @@ public static class FontFaceParser
 
         string? family = null;
         List<FontFaceSource> sources = [];
-        var bold = false;
-        var italic = false;
+        var weight = string.Empty;
+        var stretch = string.Empty;
+        var style = string.Empty;
+        var display = FontDisplay.Auto;
         UnicodeRangeSet? unicodeRange = null;
 
         foreach (var decl in rule.Declarations)
@@ -118,10 +122,21 @@ public static class FontFaceParser
 
                     break;
                 case "font-weight":
-                    bold = ParseBold(decl.Value);
+                    weight = FontFaceDescriptorParser.Parse(FontFaceDescriptor.Weight, decl.Value) ?? weight;
+                    break;
+                case "font-stretch":
+                case "font-width":
+                    stretch = FontFaceDescriptorParser.Parse(FontFaceDescriptor.Stretch, decl.Value) ?? stretch;
                     break;
                 case "font-style":
-                    italic = ParseItalic(decl.Value);
+                    style = FontFaceDescriptorParser.Parse(FontFaceDescriptor.Style, decl.Value) ?? style;
+                    break;
+                case "font-display":
+                    if (FontFaceDescriptorParser.Parse(FontFaceDescriptor.Display, decl.Value) is { } displayKeyword)
+                    {
+                        display = ParseDisplay(displayKeyword);
+                    }
+
                     break;
                 case "unicode-range":
                     unicodeRange = ParseUnicodeRange(decl.Value);
@@ -134,9 +149,23 @@ public static class FontFaceParser
             return false;
         }
 
-        fontFace = new FontFaceRule(family, sources, bold, italic, unicodeRange);
+        fontFace = new FontFaceRule(family, sources, DeclaredFontFaceTraits.FromDescriptors(weight, stretch, style), unicodeRange)
+        {
+            Display = display,
+        };
         return true;
     }
+
+    /// <summary>The <c>font-display</c> value a serialized descriptor names;
+    /// <c>auto</c> for an empty or unknown value.</summary>
+    public static FontDisplay ParseDisplay(string serialized) => serialized.ToLowerInvariant() switch
+    {
+        "block" => FontDisplay.Block,
+        "swap" => FontDisplay.Swap,
+        "fallback" => FontDisplay.Fallback,
+        "optional" => FontDisplay.Optional,
+        _ => FontDisplay.Auto,
+    };
 
     private static UnicodeRangeSet? ParseUnicodeRange(IReadOnlyList<CssComponentValue> value)
     {
@@ -569,47 +598,5 @@ public static class FontFaceParser
         {
             yield return current;
         }
-    }
-
-    private static bool ParseBold(IReadOnlyList<CssComponentValue> value)
-    {
-        // font-weight inside @font-face: bold | <number> | "<number> <number>".
-        // Anything ≥ 600 (CSS bold threshold) marks the face as bold. A range
-        // ("100 700") flips bold on if the *upper* bound clears the threshold,
-        // matching what variable-font browsers do when the requested weight
-        // falls inside the range.
-        var top = 0d;
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue token)
-            {
-                if (token.Token.Type == CssTokenType.Ident &&
-                    string.Equals(token.Token.Value, "bold", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                if (token.Token.Type == CssTokenType.Number && token.Token.Number > top)
-                {
-                    top = token.Token.Number;
-                }
-            }
-        }
-        return top >= 600;
-    }
-
-    private static bool ParseItalic(IReadOnlyList<CssComponentValue> value)
-    {
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue token &&
-                token.Token.Type == CssTokenType.Ident &&
-                (string.Equals(token.Token.Value, "italic", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(token.Token.Value, "oblique", StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 }

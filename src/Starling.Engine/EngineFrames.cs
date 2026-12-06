@@ -331,7 +331,7 @@ public sealed partial class StarlingEngine
                     {
                         await _stylesheets.FetchAllAsync(Document, ct).ConfigureAwait(false);
                         var outcomes = await _fontFaces
-                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, ct)
+                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, _owner._engine.FontUsesOf(Document, _stylesheets, options), ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(Document, outcomes);
                     }
