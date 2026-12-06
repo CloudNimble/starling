@@ -64,7 +64,9 @@ internal static class Program
             var inputDir = Directory.CreateTempSubdirectory("starling-input-");
             try
             {
-                await (args[0] == "typing" ? TypingBench.RunAsync(inputDir.FullName) : InteractionFrameBench.RunAsync(inputDir.FullName))
+                await (args[0] == "typing" ? TypingBench.RunAsync(inputDir.FullName) : InteractionFrameBench.RunAsync(inputDir.FullName,
+                    args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : null, args.Length > 2 ? args[2] : null,
+                    args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 40))
                     .ConfigureAwait(false);
             }
             finally

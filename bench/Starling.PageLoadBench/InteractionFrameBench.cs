@@ -13,14 +13,17 @@ namespace Starling.PageLoadBench;
 /// </summary>
 internal static class InteractionFrameBench
 {
-    private const int Warmup = 10;
-    private const int Inputs = 40;
+    private const int Warmup = 40;
+    private static int s_inputs = 40;
 
-    public static async Task RunAsync(string dir)
+    /// <summary>Runs every action at both sizes, or only <paramref name="only"/> at <paramref name="size"/>
+    /// for <paramref name="inputs"/> inputs, which suits a profiler.</summary>
+    public static async Task RunAsync(string dir, int? size = null, string? only = null, int inputs = 40)
     {
-        foreach (var items in (int[])[1_000, 10_000])
+        s_inputs = inputs;
+        foreach (var items in size is { } one ? [one] : (int[])[1_000, 10_000])
         {
-            await MeasureAsync(dir, items).ConfigureAwait(false);
+            await MeasureAsync(dir, items, only).ConfigureAwait(false);
         }
     }
 
@@ -47,7 +50,7 @@ internal static class InteractionFrameBench
             """).ToString();
     }
 
-    private static async Task MeasureAsync(string dir, int items)
+    private static async Task MeasureAsync(string dir, int items, string? only)
     {
         var name = $"{items} items";
         var path = Path.Combine(dir, $"interaction-{items}.html");
@@ -62,14 +65,24 @@ internal static class InteractionFrameBench
 
         (await session.RenderAsync().ConfigureAwait(false)).Dispose();
         var flip = false;
-        await TimeAsync(session, name, "hover", () =>
+        (string Name, Func<Task> Input)[] actions =
+        [
+            ("hover", () =>
+            {
+                flip = !flip;
+                return session.MoveAsync(5, flip ? 50 : 90);
+            }),
+            ("item class", () => session.ClickAsync(5, 130)),
+            ("body class", () => session.ClickAsync(1000, 10)),
+            ("frame only", () => Task.CompletedTask),
+        ];
+        foreach (var (action, input) in actions)
         {
-            flip = !flip;
-            return session.MoveAsync(5, flip ? 50 : 90);
-        }).ConfigureAwait(false);
-        await TimeAsync(session, name, "item class", () => session.ClickAsync(5, 130)).ConfigureAwait(false);
-        await TimeAsync(session, name, "body class", () => session.ClickAsync(1000, 10)).ConfigureAwait(false);
-        await TimeAsync(session, name, "frame only", () => Task.CompletedTask).ConfigureAwait(false);
+            if (only is null || only.Split(',').Contains(action))
+            {
+                await TimeAsync(session, name, action, input).ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task TimeAsync(PageSession session, string name, string action, Func<Task> input)
@@ -83,14 +96,14 @@ internal static class InteractionFrameBench
         GC.Collect();
         var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var sw = Stopwatch.StartNew();
-        for (var i = 0; i < Inputs; i++)
+        for (var i = 0; i < s_inputs; i++)
         {
             await input().ConfigureAwait(false);
             (await session.RenderAsync().ConfigureAwait(false)).Dispose();
         }
 
-        var ms = sw.Elapsed.TotalMilliseconds / Inputs;
-        var bytes = (GC.GetTotalAllocatedBytes(precise: true) - allocated) / Inputs;
+        var ms = sw.Elapsed.TotalMilliseconds / s_inputs;
+        var bytes = (GC.GetTotalAllocatedBytes(precise: true) - allocated) / s_inputs;
         Console.WriteLine($"{name} {action}: {ms:F2} ms and {bytes / 1024d / 1024d:F2} MB per input, with a frame");
     }
 }

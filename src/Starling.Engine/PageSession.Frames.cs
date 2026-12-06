@@ -81,11 +81,21 @@ public sealed partial class PageSession
         var viewport = new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height);
         var scale = (float)_options.DeviceScaleFactor;
         Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>? paintStyle = _animationTree ? page.FrameStyleLookup : null;
-        var editing = ResolveEditingPaint(page);
         var inputs = CurrentFrameInputs()!.Value;
         var damage = page.LayoutSessionIfAny is { } session ? session.TakePaintDamage() : [];
+
+        // Nothing that paints changed, so neither did the editing paint or the control scroll it keeps.
+        if (_retainedFrame is { } same && same.Inputs == inputs && ReferenceEquals(same.Root, page.Root)
+            && same.DisplayListVersion == page.DisplayListVersion && damage is { Count: 0 } && _repaintControls.Count == 0)
+        {
+            _renderedInputs = inputs;
+            return new RenderedBitmap(same.Width, same.Height, same.Pixels.ToArray());
+        }
+
+        var editing = ResolveEditingPaint(page);
         RenderedBitmap frame;
         byte[]? pixels = null;
+
         if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage) is { } regions
             && RepaintRegions(retained.Pixels))
         {

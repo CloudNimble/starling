@@ -437,6 +437,7 @@ public sealed class LayoutSession
             _scrollCachesCoherent = false;
             var firstPass = true;
             var restyledOnly = false;
+            var geometryKept = false;
             var expectedDrains = _frameDrains + 1;
             var root = QueryContainers.Layout(document, _style, retainStyles: true, pass =>
             {
@@ -453,9 +454,16 @@ public sealed class LayoutSession
                 _frameStyles = pass.Cache;
                 if (restyledOnly)
                 {
+                    // A restyle that changed paint alone leaves every frame where the last layout put it.
+                    if (_framePaintOnly is not null && !_root!.SubtreeDirty)
+                    {
+                        geometryKept = true;
+                        return new QueryContainers.PassLayout(_root, GeometryKept: true);
+                    }
+
                     RunLayout(measurer, viewport, abort, incremental: true,
                         scrollSink: scroll is not null && cachesWereCoherent ? _relaidScrollers : null);
-                    return _root!;
+                    return new QueryContainers.PassLayout(_root!, GeometryKept: false);
                 }
 
                 ResetScrollQueue();
@@ -467,7 +475,7 @@ public sealed class LayoutSession
                 _countersInUse = builder.CountersRead;
                 pass.Cache.TakeRestyled();
                 RunLayout(measurer, viewport, abort, incremental: true);
-                return _root;
+                return new QueryContainers.PassLayout(_root, GeometryKept: false);
             });
 
             _frameDrains = document.StyleChangeDrains;
@@ -482,7 +490,13 @@ public sealed class LayoutSession
             }
 
             RecordAnimated(nowMs);
-            if (restyledOnly)
+            if (geometryKept)
+            {
+                // Scroll extents and sticky constraints were measured from the same geometry.
+                FrameRestyles++;
+                _scrollCachesCoherent = cachesWereCoherent;
+            }
+            else if (restyledOnly)
             {
                 FrameRestyles++;
                 if (scroll is not null && cachesWereCoherent)
@@ -493,14 +507,16 @@ public sealed class LayoutSession
                 {
                     MeasureScroll(scroll, viewport);
                 }
+
+                _scrollCachesCoherent = scroll is not null;
             }
             else
             {
                 FrameRebuilds++;
                 MeasureScroll(scroll, viewport);
+                _scrollCachesCoherent = scroll is not null;
             }
 
-            _scrollCachesCoherent = scroll is not null;
             if (VerifyAgainstFullRebuild)
             {
                 Verify(document, viewport, measurer, nowMs, abort);
@@ -1521,7 +1537,7 @@ public sealed class LayoutSession
             _countersInUse = builder.CountersRead;
             builtStyles = cache;
             RunLayout(measurer, viewport, abort, incremental: true);
-            return _root;
+            return new QueryContainers.PassLayout(_root, GeometryKept: false);
         });
         return builtStyles!;
     }
