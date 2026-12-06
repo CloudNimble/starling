@@ -63,6 +63,21 @@ public class ConsoleTests
     }
 
     [TestMethod]
+    public void Errors_print_their_name_message_and_stack()
+    {
+        var capture = Run(@"
+            function fail() { throw new TypeError('boom'); }
+            try { fail(); } catch (e) { console.error('caught', e); }
+            console.log({ cause: new RangeError('never thrown') });
+        ");
+
+        capture.Should().HaveCount(2);
+        capture[0].Level.Should().Be(ConsoleLevel.Error);
+        capture[0].Message.Should().StartWith("caught TypeError: boom\n").And.Contain("at fail");
+        capture[1].Message.Should().Be("{ cause: RangeError: never thrown }");
+    }
+
+    [TestMethod]
     public void Objects_are_pretty_printed_for_log_dir_and_circular_references()
     {
         var capture = Run(@"

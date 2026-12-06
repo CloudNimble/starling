@@ -252,6 +252,12 @@ public static class ConsoleObj
             return fn.ToString();
         }
 
+        // An error's name, message and stack are not enumerable, so its keys alone would print as empty.
+        if (obj.IsErrorExotic)
+        {
+            return JsRuntime.DescribeRejectionReason(value);
+        }
+
         if (!seen.Add(obj))
         {
             return "[Circular]";
