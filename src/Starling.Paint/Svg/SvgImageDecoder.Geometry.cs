@@ -3,6 +3,9 @@ using System.Numerics;
 using System.Xml.Linq;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
+using SixLabors.ImageSharp.Drawing.Processing;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using Starling.Dom.Svg;
 
 namespace Starling.Paint.Svg;
@@ -72,6 +75,13 @@ public static partial class SvgImageDecoder
     internal static Matrix3x2? UserToViewport(SvgImage image, XElement node, float width, float height)
     {
         var (viewportTransform, viewport) = ViewportOf(image, width, height, 1f);
+        return ChainTransform(image, node, viewportTransform, new SvgRenderContext(new SvgStyleSheet(), NoElements, NoElements, viewport));
+    }
+
+    // Composes the transforms and nested viewports from the root down to
+    // node, onto start. Null when node is not in the image's tree.
+    private static Matrix3x2? ChainTransform(SvgImage image, XElement node, Matrix3x2 start, SvgRenderContext ctx)
+    {
         var chain = new List<XElement>();
         for (var current = node; current is not null; current = current.Parent)
         {
@@ -83,8 +93,7 @@ public static partial class SvgImageDecoder
             return null;
         }
 
-        var ctx = new SvgRenderContext(new SvgStyleSheet(), NoElements, NoElements, viewport);
-        var transform = viewportTransform;
+        var transform = start;
         for (var i = chain.Count - 1; i >= 0; i--)
         {
             var element = chain[i];
@@ -283,6 +292,103 @@ public static partial class SvgImageDecoder
             }
         }
     }
+
+    /// <summary>
+    /// Draws the part of <paramref name="image"/> that <paramref name="changed"/>,
+    /// in the root's user space, bounds into <paramref name="rgba"/>, which
+    /// holds the image as <see cref="Render"/> drew it before the change.
+    /// Every shape that reaches the region draws again from a transparent
+    /// region, so the result equals a full draw. False, with
+    /// <paramref name="rgba"/> unspecified, when the region is most of the
+    /// raster or the content there draws outside its shapes' bounds.
+    /// </summary>
+    internal static bool RenderRegion(SvgImage image, Span<byte> rgba, int width, int height, float scale, RectangleF changed)
+    {
+        var (viewportTransform, viewport) = ViewportOf(image, width, height, scale);
+        var device = TransformBounds(changed, viewportTransform);
+        var x0 = Math.Max(0, (int)MathF.Floor(device.Left) - 1);
+        var y0 = Math.Max(0, (int)MathF.Floor(device.Top) - 1);
+        var x1 = Math.Min(width, (int)MathF.Ceiling(device.Right) + 1);
+        var y1 = Math.Min(height, (int)MathF.Ceiling(device.Bottom) + 1);
+        if (x1 <= x0 || y1 <= y0)
+        {
+            return true;
+        }
+
+        var (regionWidth, regionHeight) = (x1 - x0, y1 - y0);
+        if ((long)regionWidth * regionHeight * 2 > (long)width * height)
+        {
+            return false;
+        }
+
+        var document = image.Document;
+        var ctx = new SvgRenderContext(document.Sheet, document.PaintServers, document.ElementsById, viewport)
+        {
+            DeviceWidth = regionWidth,
+            DeviceHeight = regionHeight,
+            Cull = new RectangleF(0, 0, regionWidth, regionHeight),
+        };
+        var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };
+        var transform = viewportTransform * Matrix3x2.CreateTranslation(-x0, -y0);
+        using var region = new Image<Rgba32>(regionWidth, regionHeight, new Rgba32(0, 0, 0, 0));
+        region.Mutate(imageCtx => imageCtx.Paint(canvas => RenderElement(canvas, image.Root, rootStyle, transform, ctx)));
+        foreach (var disposable in ctx.Pending)
+        {
+            disposable.Dispose();
+        }
+
+        if (ctx.NeedsFullDraw)
+        {
+            return false;
+        }
+
+        var pixels = new byte[regionWidth * regionHeight * 4];
+        region.CopyPixelDataTo(pixels);
+        var row = regionWidth * 4;
+        for (var y = 0; y < regionHeight; y++)
+        {
+            pixels.AsSpan(y * row, row).CopyTo(rgba.Slice(((y0 + y) * width + x0) * 4, row));
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The bounds of <paramref name="node"/>'s painted outline in the root's
+    /// user space, padded by <paramref name="pad"/> user units of its own;
+    /// empty when it has no geometry. Null when the image has no fixed user
+    /// space or the node is not in its tree.
+    /// </summary>
+    internal static RectangleF? RootBounds(SvgImage image, XElement node, float pad)
+    {
+        var natural = image.Natural;
+        Vector2 viewport;
+        if (image.ViewBox is { } box)
+        {
+            viewport = new Vector2((float)box.Width, (float)box.Height);
+        }
+        else if (natural.Width is { } nw && natural.Height is { } nh)
+        {
+            viewport = new Vector2((float)nw, (float)nh);
+        }
+        else
+        {
+            return null;
+        }
+
+        var ctx = new SvgRenderContext(new SvgStyleSheet(), image.Document.PaintServers, image.Document.ElementsById, viewport);
+        if (ChainTransform(image, node, Matrix3x2.Identity, ctx) is not { } transform)
+        {
+            return null;
+        }
+
+        return ObjectBoundingBox(node, ctx, depth: 0) is { } bounds
+            ? TransformBounds(Pad(bounds, pad), transform)
+            : RectangleF.Empty;
+    }
+
+    private static RectangleF Pad(RectangleF rect, float pad)
+        => new(rect.X - pad, rect.Y - pad, rect.Width + (2 * pad), rect.Height + (2 * pad));
 
     // A nested svg's own viewport: its x and y, then its view box.
     private static Matrix3x2 NestedViewport(XElement el, SvgRenderContext ctx)

@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// An animated registered custom property paints and reads back through
+/// <c>getComputedStyle</c> on every frame, and its transitions fire events
+/// that name it.
+/// </summary>
+[TestClass]
+[Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#animation-behavior-of-custom-properties", "2.6")]
+public sealed class PageSessionCustomPropertyAnimationTests
+{
+    [SpecFact]
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#conic-gradients", "3.3")]
+    public async Task An_animated_angle_turns_a_conic_gradient()
+    {
+        using var files = new Pages();
+        var url = files.Write("conic.html", """
+            <style>
+            @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+            @keyframes spin { to { --angle: 360deg } }
+            body { margin: 0 }
+            div { width: 40px; height: 40px; animation: spin 1s linear infinite;
+                  background: conic-gradient(from var(--angle), #ff0000 0deg 180deg, #0000ff 180deg 360deg) }
+            </style>
+            <div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.AdvanceAsync(10);
+        using (var start = await session.RenderAsync())
+        {
+            // Red fills the right half while the gradient starts near 0deg.
+            Dominant(start.GetPixel(35, 20)).Should().Be('r');
+            Dominant(start.GetPixel(5, 20)).Should().Be('b');
+        }
+
+        await session.AdvanceAsync(500);
+        using var half = await session.RenderAsync();
+        // Half a turn later the halves swap.
+        Dominant(half.GetPixel(35, 20)).Should().Be('b');
+        Dominant(half.GetPixel(5, 20)).Should().Be('r');
+    }
+
+    [SpecFact]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle")]
+    public async Task Computed_style_reads_the_animated_value()
+    {
+        using var files = new Pages();
+        var url = files.Write("read.html", """
+            <style>
+            @property --x { syntax: "<length>"; inherits: true; initial-value: 0px; }
+            @keyframes grow { from { --x: 0px } to { --x: 100px } }
+            section { animation: grow 1s linear infinite }
+            div { width: var(--x); height: 10px }
+            </style>
+            <section><div></div></section>
+            <script>
+            document.addEventListener('click', function(){
+              var s = getComputedStyle(document.querySelector('section'));
+              var d = getComputedStyle(document.querySelector('div'));
+              document.title = [s.getPropertyValue('--x'), d.getPropertyValue('--x'), d.width].join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(250);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("25px 25px 25px");
+    }
+
+    [SpecFact]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#processing-a-keyframes-argument", "6.6.4")]
+    public async Task A_script_animation_sets_a_custom_property_by_its_exact_name()
+    {
+        using var files = new Pages();
+        var url = files.Write("script.html", """
+            <style>@property --Len { syntax: "<length>"; inherits: false; initial-value: 0px; }</style>
+            <div></div>
+            <script>
+            var div = document.querySelector('div');
+            var animation = div.animate({ '--Len': ['0px', '100px'], '--tag': ['a', 'b'] }, 1000);
+            document.addEventListener('click', function(){
+              var s = getComputedStyle(div);
+              var frames = animation.effect.getKeyframes().map(function(k){ return k['--Len'] + '/' + k['--tag']; });
+              document.title = [s.getPropertyValue('--Len'), s.getPropertyValue('--len') || 'none', s.getPropertyValue('--tag')].concat(frames).join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(250);
+
+        await session.ClickAsync(5, 5);
+
+        // An unregistered property flips at the midpoint; the registered one interpolates.
+        (await session.GetStateAsync()).Title.Should().MatchRegex(@"^2\d(\.\d+)?px none a 0px/a 100px/b$");
+    }
+
+    [SpecFact]
+    public async Task An_animated_length_lays_out_the_descendant_that_reads_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("width.html", """
+            <style>
+            @property --x { syntax: "<length>"; inherits: true; initial-value: 0px; }
+            @keyframes grow { from { --x: 0px } to { --x: 100px } }
+            body { margin: 0 }
+            section { animation: grow 1s linear infinite }
+            div { width: var(--x); height: 20px; background: #ff0000 }
+            </style>
+            <section><div></div></section>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.AdvanceAsync(100);
+        using (var narrow = await session.RenderAsync())
+        {
+            Dominant(narrow.GetPixel(40, 10)).Should().NotBe('r');
+        }
+
+        await session.AdvanceAsync(500);
+        using var wide = await session.RenderAsync();
+        Dominant(wide.GetPixel(40, 10)).Should().Be('r');
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", "https://www.w3.org/TR/css-transitions-1/#transition-events", "6")]
+    public async Task A_custom_property_transition_fires_events_with_its_name()
+    {
+        using var files = new Pages();
+        var url = files.Write("events.html", """
+            <style>
+            @property --x { syntax: "<length>"; inherits: false; initial-value: 0px; }
+            div { --x: 0px; width: 20px; height: 20px; transition: --x 100ms linear }
+            div.on { --x: 50px }
+            </style>
+            <div></div>
+            <script>
+            var seen = [];
+            var div = document.querySelector('div');
+            ['transitionrun', 'transitionstart', 'transitionend'].forEach(function(type){
+              div.addEventListener(type, function(e){ seen.push(e.type + ':' + e.propertyName); document.title = seen.join(' '); });
+            });
+            document.addEventListener('click', function(){ div.className = 'on'; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(100);
+
+        (await session.GetStateAsync()).Title.Should().Be("transitionrun:--x transitionstart:--x transitionend:--x");
+    }
+
+    private static char Dominant((byte R, byte G, byte B, byte A) pixel)
+        => pixel.R > 200 && pixel.B < 60 ? 'r' : pixel.B > 200 && pixel.R < 60 ? 'b' : '?';
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-custom-property-animations-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}

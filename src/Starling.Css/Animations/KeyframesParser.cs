@@ -90,6 +90,14 @@ public static class KeyframesParser
                     continue;
                 }
 
+                // Web Animations 1 §5.3.2: a custom property animates its
+                // tokens, which may hold var(). Its name keeps its case.
+                if (decl.Name.StartsWith("--", StringComparison.Ordinal))
+                {
+                    declarations.Add(new KeyframeDeclaration(decl.Name, new CssCustomPropertyValue(decl.Value)));
+                    continue;
+                }
+
                 // CSS Animations 1 §4.1: !important is ignored inside keyframes.
                 CssValue value;
                 try { value = CssValueParser.Parse(decl.Value); }

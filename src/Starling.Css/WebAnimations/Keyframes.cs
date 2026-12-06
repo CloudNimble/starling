@@ -51,9 +51,15 @@ public sealed class KeyframeProperty
 
     private static List<KeyframeLonghand> ParseLonghands(string name, string text)
     {
-        if (name.StartsWith("--", StringComparison.Ordinal) || text.Length == 0)
+        if (text.Length == 0)
         {
             return [];
+        }
+
+        if (AnimatedProperty.IsCustomName(name))
+        {
+            var tokens = new CssParser(text).ParseComponentValueList();
+            return tokens.Count == 0 ? [] : [new KeyframeLonghand(new AnimatedProperty.Custom(name), new CssCustomPropertyValue(tokens))];
         }
 
         try

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.PropertiesValues;
@@ -166,6 +168,97 @@ internal sealed class CustomPropertySyntax
         return value;
     }
 
+    /// <summary>
+    /// The value <paramref name="progress"/> of the way from
+    /// <paramref name="from"/> to <paramref name="to"/>, two computed values of
+    /// this syntax (§2.6): each item interpolates by its data type when both
+    /// match the same alternative with as many items. Null when the pair has no
+    /// interpolation, which makes it discrete: the universal syntax, an ident,
+    /// a <c>&lt;custom-ident&gt;</c>, <c>&lt;string&gt;</c>,
+    /// <c>&lt;url&gt;</c> or <c>&lt;image&gt;</c>, different alternatives or
+    /// list lengths.
+    /// </summary>
+    public IReadOnlyList<CssComponentValue>? Interpolate(
+        IReadOnlyList<CssComponentValue> from, IReadOnlyList<CssComponentValue> to, double progress)
+        => Combine(from, to, (component, a, b) => component.Interpolate(a, b, progress));
+
+    /// <summary>
+    /// <paramref name="value"/> added to <paramref name="underlying"/> for
+    /// the <c>add</c> or, with <paramref name="accumulate"/>, the
+    /// <c>accumulate</c> composite operation. Null when the pair has no
+    /// addition, so <paramref name="value"/> replaces the underlying value.
+    /// </summary>
+    public IReadOnlyList<CssComponentValue>? Add(
+        IReadOnlyList<CssComponentValue> underlying, IReadOnlyList<CssComponentValue> value, bool accumulate)
+        => Combine(underlying, value, (component, a, b) => component.Add(a, b, accumulate));
+
+    private SourcedComponentValues? Combine(
+        IReadOnlyList<CssComponentValue> first,
+        IReadOnlyList<CssComponentValue> second,
+        Func<Component, TypedValue, TypedValue, string?> combine)
+    {
+        if (IsUniversal || Typed(first) is not { } a || Typed(second) is not { } b || a.Alternative != b.Alternative)
+        {
+            return null;
+        }
+
+        return combine(_alternatives[a.Alternative], a, b) is { } text
+            ? new SourcedComponentValues(new CssParser(text).ParseComponentValueList(), text)
+            : null;
+    }
+
+    // Keyframe and transition endpoints keep their token lists while they
+    // run, so each is typed once instead of on every frame.
+    private static readonly ConditionalWeakTable<IReadOnlyList<CssComponentValue>, TypedValue> TypedValues = new();
+
+    private TypedValue? Typed(IReadOnlyList<CssComponentValue> value)
+    {
+        if (TypedValues.TryGetValue(value, out var cached) && ReferenceEquals(cached.Syntax, this))
+        {
+            return cached;
+        }
+
+        for (var i = 0; i < _alternatives.Length; i++)
+        {
+            if (!_alternatives[i].Matches(value))
+            {
+                continue;
+            }
+
+            var items = new List<CssComponentValue>(value.Count);
+            foreach (var item in value)
+            {
+                if (item is not CssTokenValue { Token.Type: CssTokenType.Whitespace or CssTokenType.Comma })
+                {
+                    items.Add(item);
+                }
+            }
+
+            var parsed = new CssValue?[items.Count];
+            for (var k = 0; k < items.Count; k++)
+            {
+                try
+                {
+                    parsed[k] = CssValueParser.Parse([items[k]]);
+                }
+                catch (FormatException)
+                {
+                    parsed[k] = null;
+                }
+            }
+
+            var typed = new TypedValue(this, i, [.. items], parsed);
+            TypedValues.AddOrUpdate(value, typed);
+            return typed;
+        }
+
+        return null;
+    }
+
+    /// <summary>A value split into the items of the alternative it matches,
+    /// each also parsed as a CSS value.</summary>
+    private sealed record TypedValue(CustomPropertySyntax Syntax, int Alternative, CssComponentValue[] Items, CssValue?[] Parsed);
+
     private static string Format(double value)
         => Math.Round(value, 6).ToString(CultureInfo.InvariantCulture);
 
@@ -276,6 +369,40 @@ internal sealed class CustomPropertySyntax
         }
 
         protected abstract string ComputeOne(CssComponentValue item, CssResolutionContext context);
+
+        public virtual string? Interpolate(TypedValue from, TypedValue to, double progress)
+            => CombineItems(from, to, (a, aParsed, b, bParsed) => InterpolateOne(a, aParsed, b, bParsed, progress));
+
+        public virtual string? Add(TypedValue underlying, TypedValue value, bool accumulate)
+            => CombineItems(underlying, value, (a, aParsed, b, bParsed) => AddOne(a, aParsed, b, bParsed, accumulate));
+
+        private string? CombineItems(
+            TypedValue first,
+            TypedValue second,
+            Func<CssComponentValue, CssValue?, CssComponentValue, CssValue?, string?> combine)
+        {
+            if (first.Items.Length != second.Items.Length)
+            {
+                return null;
+            }
+
+            var pieces = new string[first.Items.Length];
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                if (combine(first.Items[i], first.Parsed[i], second.Items[i], second.Parsed[i]) is not { } piece)
+                {
+                    return null;
+                }
+
+                pieces[i] = piece;
+            }
+
+            return string.Join(multiplier == Multiplier.CommaSeparated ? ", " : " ", pieces);
+        }
+
+        protected virtual string? InterpolateOne(CssComponentValue from, CssValue? fromValue, CssComponentValue to, CssValue? toValue, double progress) => null;
+
+        protected virtual string? AddOne(CssComponentValue underlying, CssValue? underlyingValue, CssComponentValue value, CssValue? valueValue, bool accumulate) => null;
     }
 
     private sealed class IdentComponent(string ident, Multiplier multiplier) : Component(multiplier)
@@ -326,6 +453,26 @@ internal sealed class CustomPropertySyntax
                 _ => AsSpecified(item),
             };
         }
+
+        public override string? Interpolate(TypedValue from, TypedValue to, double progress)
+            => type is DataType.TransformList or DataType.TransformFunction
+                ? TransformItems.Interpolate(from.Items, to.Items, progress)
+                : base.Interpolate(from, to, progress);
+
+        public override string? Add(TypedValue underlying, TypedValue value, bool accumulate)
+            => type is DataType.TransformList or DataType.TransformFunction
+                ? TransformItems.Add(underlying.Items, value.Items, accumulate)
+                : base.Add(underlying, value, accumulate);
+
+        protected override string? InterpolateOne(CssComponentValue from, CssValue? fromValue, CssComponentValue to, CssValue? toValue, double progress)
+            => type == DataType.Color
+                ? fromValue is CssColor a && toValue is CssColor b ? Animations.Interpolator.InterpolateColor(a, b, progress).ToString() : null
+                : NumericValues.Combine(type, fromValue, toValue, (a, b) => a + ((b - a) * progress));
+
+        protected override string? AddOne(CssComponentValue underlying, CssValue? underlyingValue, CssComponentValue value, CssValue? valueValue, bool accumulate)
+            => type == DataType.Color
+                ? underlyingValue is CssColor a && valueValue is CssColor b ? Animations.Interpolator.AddColors(a, b).ToString() : null
+                : NumericValues.Combine(type, underlyingValue, valueValue, static (a, b) => a + b);
 
         private static double Px(CssLength length, CssResolutionContext context)
             => length.Unit.IsAbsolute() ? length.Unit.AbsoluteToPx(length.Value) : length.Value;
@@ -388,5 +535,218 @@ internal sealed class CustomPropertySyntax
 
         private static bool IsCalc(CssValue value, NumericType numericType)
             => value is CssCalc calc && calc.Expression.Type == numericType;
+    }
+
+    /// <summary>Interpolation and addition of numeric items, which hold
+    /// computed values: lengths in px, angles in deg, times in s and
+    /// resolutions in dppx.</summary>
+    private static class NumericValues
+    {
+        public static string? Combine(DataType type, CssValue? a, CssValue? b, Func<double, double, double> combine)
+        {
+            switch (type)
+            {
+                case DataType.Length when TryPx(a, out var x) && TryPx(b, out var y):
+                    return Format(combine(x, y)) + "px";
+                case DataType.Number when a is CssNumber x && b is CssNumber y:
+                    return Format(combine(x.Value, y.Value));
+                case DataType.Integer when a is CssNumber x && b is CssNumber y:
+                    // §2.6: an integer rounds to the nearest, halves toward positive infinity.
+                    return Format(Math.Floor(combine(x.Value, y.Value) + 0.5));
+                case DataType.Percentage when a is CssPercentage x && b is CssPercentage y:
+                    return Format(combine(x.Value, y.Value)) + "%";
+                case DataType.LengthPercentage when TrySplit(a, out var ax, out var ap, out var aParts) && TrySplit(b, out var bx, out var bp, out var bParts):
+                    return LengthPercentage(combine(ax, bx), combine(ap, bp), aParts | bParts);
+                case DataType.Angle when a is CssAngle x && b is CssAngle y:
+                    return Format(combine(x.InDegrees, y.InDegrees)) + "deg";
+                case DataType.Time when a is CssTime x && b is CssTime y:
+                    return Format(combine(x.InSeconds, y.InSeconds)) + "s";
+                case DataType.Resolution when a is CssResolution x && b is CssResolution y:
+                    return Format(combine(x.InDppx, y.InDppx)) + "dppx";
+                default:
+                    return null;
+            }
+        }
+
+        [Flags]
+        private enum Parts
+        {
+            None = 0,
+            Length = 1,
+            Percentage = 2,
+        }
+
+        // A sum keeps both parts in calc(), as CSS Values 4 §10.12 serializes it.
+        private static string LengthPercentage(double px, double percent, Parts parts) => parts switch
+        {
+            Parts.Percentage => Format(percent) + "%",
+            Parts.Length or Parts.None => Format(px) + "px",
+            _ => px < 0
+                ? $"calc({Format(percent)}% - {Format(-px)}px)"
+                : $"calc({Format(percent)}% + {Format(px)}px)",
+        };
+
+        private static bool TryPx(CssValue? value, out double px)
+        {
+            switch (value)
+            {
+                case CssLength length when length.Unit.IsAbsolute():
+                    px = length.Unit.AbsoluteToPx(length.Value);
+                    return true;
+                case CssNumber { Value: 0 }:
+                    px = 0;
+                    return true;
+                default:
+                    px = 0;
+                    return false;
+            }
+        }
+
+        // A computed <length-percentage> is a length, a percentage or their sum in calc().
+        private static bool TrySplit(CssValue? value, out double px, out double percent, out Parts parts)
+        {
+            px = 0;
+            percent = 0;
+            parts = Parts.None;
+            switch (value)
+            {
+                case CssPercentage percentage:
+                    percent = percentage.Value;
+                    parts = Parts.Percentage;
+                    return true;
+                case CssCalc calc:
+                    return TrySplit(calc.Expression, 1, ref px, ref percent, ref parts);
+                default:
+                    parts = Parts.Length;
+                    return TryPx(value, out px);
+            }
+        }
+
+        private static bool TrySplit(CalcNode node, double sign, ref double px, ref double percent, ref Parts parts)
+        {
+            switch (node)
+            {
+                case CalcLength length when length.Unit.IsAbsolute():
+                    px += sign * length.Unit.AbsoluteToPx(length.Value);
+                    parts |= Parts.Length;
+                    return true;
+                case CalcPercentage percentage:
+                    percent += sign * percentage.Value;
+                    parts |= Parts.Percentage;
+                    return true;
+                case CalcNumber { Value: 0 }:
+                    return true;
+                case CalcNegate negate:
+                    return TrySplit(negate.Operand, -sign, ref px, ref percent, ref parts);
+                case CalcBinary { Op: CalcOperator.Add or CalcOperator.Subtract } binary:
+                    return TrySplit(binary.Left, sign, ref px, ref percent, ref parts)
+                        && TrySplit(binary.Right, binary.Op == CalcOperator.Add ? sign : -sign, ref px, ref percent, ref parts);
+                default:
+                    return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Interpolation and addition of computed transform functions. Lists
+    /// whose functions pair up by name and argument kinds interpolate per
+    /// argument and keep their names; other lists interpolate as the
+    /// <c>transform</c> property does (CSS Transforms 1 §10).
+    /// </summary>
+    private static class TransformItems
+    {
+        public static string? Interpolate(CssComponentValue[] from, CssComponentValue[] to, double progress)
+        {
+            if (TryPairwise(from, to, (a, b) => a + ((b - a) * progress)) is { } pairwise)
+            {
+                return pairwise;
+            }
+
+            return AsList(from) is { } a && AsList(to) is { } b
+                ? TransformInterpolation.InterpolateTransform(a, b, progress)?.ToString()
+                : null;
+        }
+
+        public static string? Add(CssComponentValue[] underlying, CssComponentValue[] value, bool accumulate)
+        {
+            if (!accumulate)
+            {
+                // CSS Transforms 2 §16: addition appends the lists.
+                return string.Join(" ", underlying.Concat(value).Select(AsSpecified));
+            }
+
+            return AsList(underlying) is { } a && AsList(value) is { } b
+                ? TransformInterpolation.AccumulateTransform(a, b)?.ToString()
+                : null;
+        }
+
+        private static string? TryPairwise(CssComponentValue[] from, CssComponentValue[] to, Func<double, double, double> combine)
+        {
+            if (from.Length != to.Length)
+            {
+                return null;
+            }
+
+            var functions = new string[from.Length];
+            for (var i = 0; i < from.Length; i++)
+            {
+                if (from[i] is not CssFunction a || to[i] is not CssFunction b
+                    || !a.Name.Equals(b.Name, StringComparison.OrdinalIgnoreCase)
+                    || Arguments(a) is not { } aArguments || Arguments(b) is not { } bArguments
+                    || aArguments.Count != bArguments.Count)
+                {
+                    return null;
+                }
+
+                var arguments = new string[aArguments.Count];
+                for (var k = 0; k < arguments.Length; k++)
+                {
+                    if (CombineArgument(aArguments[k], bArguments[k], combine) is not { } argument)
+                    {
+                        return null;
+                    }
+
+                    arguments[k] = argument;
+                }
+
+                functions[i] = $"{a.Name}({string.Join(", ", arguments)})";
+            }
+
+            return string.Join(" ", functions);
+        }
+
+        private static IReadOnlyList<CssValue>? Arguments(CssFunction function)
+        {
+            try
+            {
+                return CssValueParser.Parse([function]) is CssFunctionValue parsed ? parsed.Arguments : null;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        private static string? CombineArgument(CssValue a, CssValue b, Func<double, double, double> combine) => (a, b) switch
+        {
+            (CssLength x, CssLength y) when x.Unit.IsAbsolute() && y.Unit.IsAbsolute()
+                => Format(combine(x.Unit.AbsoluteToPx(x.Value), y.Unit.AbsoluteToPx(y.Value))) + "px",
+            (CssNumber x, CssNumber y) => Format(combine(x.Value, y.Value)),
+            (CssPercentage x, CssPercentage y) => Format(combine(x.Value, y.Value)) + "%",
+            (CssAngle x, CssAngle y) => Format(combine(x.InDegrees, y.InDegrees)) + "deg",
+            _ => null,
+        };
+
+        private static CssValue? AsList(CssComponentValue[] items)
+        {
+            try
+            {
+                return TransformParser.ToComputedValue(Properties.PropertyId.Transform, CssValueParser.Parse(items));
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
     }
 }
