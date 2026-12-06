@@ -215,7 +215,7 @@ public sealed class IdleCallbackTests
             DevicePixelRatio = 1,
         };
 
-        var session = new StarlingScriptEngineFactory().CreateSession(options);
+        var session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(options);
         var captured = new List<string>();
         session.ConsoleSink = (level, message) =>
         {

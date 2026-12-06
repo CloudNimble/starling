@@ -6,6 +6,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -103,10 +104,10 @@ public sealed class GradientPaintTests
         var gradient = new CssGradient(
             CssGradientKind.Radial,
             Repeating: false,
-            new[] { new CssColorStop(Red), new CssColorStop(Blue) },
-            Shape: CssRadialShape.Circle,
-            Size: CssRadialSize.FarthestCorner,
-            Position: CssGradientPosition.Center);
+            new[] { new CssColorStop(Red), new CssColorStop(Blue) })
+        {
+            Shape = new CssRadialShape.CircleExtent(CssRadialExtent.FarthestCorner),
+        };
 
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 60, 60), gradient));
@@ -440,6 +441,159 @@ public sealed class GradientPaintTests
         // We can't rely on exact values across platforms so we just check they differ.
         BitmapPixels.PixelsEqual(bmpSrgb, bmpOklab)
             .Should().BeFalse("Oklab interpolation must produce different colors than sRGB");
+    }
+
+    // -----------------------------------------------------------------------
+    // CSS Images 3 §3.2 radial ending shapes, sizes and positions
+    // -----------------------------------------------------------------------
+
+    private static readonly (byte, byte, byte, byte) RedPixel = (255, 0, 0, 255);
+    private static readonly (byte, byte, byte, byte) BluePixel = (0, 0, 255, 255);
+
+    private static Starling.Common.Image.RenderedBitmap RenderBox(string background, int width, int height)
+        => RenderDocument($"""<body style="margin:0"><div style="width:{width}px; height:{height}px; background:{background}"></div></body>""", width, height);
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#radial-gradient-syntax", section: "3.2.1")]
+    public void Radial_circle_with_a_length_radius_centres_at_a_length_position()
+    {
+        using var bmp = RenderBox("radial-gradient(circle 20px at 30px 40px, red 50%, blue 50%)", 100, 100);
+
+        bmp.GetPixel(30, 40).Should().Be(RedPixel);
+        bmp.GetPixel(36, 40).Should().Be(RedPixel, "6.5px from the centre is inside the 10px red disc");
+        bmp.GetPixel(44, 40).Should().Be(BluePixel, "14.5px from the centre is outside it");
+        bmp.GetPixel(30, 54).Should().Be(BluePixel);
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#radial-gradient-syntax", section: "3.2.1")]
+    public void Radial_ellipse_takes_explicit_radii()
+    {
+        using var bmp = RenderBox("radial-gradient(40px 10px at 0 0, red 99%, blue 99%)", 100, 40);
+
+        bmp.GetPixel(30, 2).Should().Be(RedPixel);
+        bmp.GetPixel(2, 15).Should().Be(BluePixel, "the vertical radius is 10px");
+        bmp.GetPixel(45, 2).Should().Be(BluePixel, "the horizontal radius is 40px");
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#radial-gradient-syntax", section: "3.2.1")]
+    public void Radial_ellipse_percentages_are_of_the_box_width_and_height()
+    {
+        // 50% 25% of a 100x80 box: radii 50px and 20px around (50, 40).
+        using var bmp = RenderBox("radial-gradient(50% 25%, red 99%, blue 99%)", 100, 80);
+
+        bmp.GetPixel(50, 58).Should().Be(RedPixel);
+        bmp.GetPixel(50, 62).Should().Be(BluePixel);
+        bmp.GetPixel(95, 40).Should().Be(RedPixel);
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#degenerate-radials", section: "3.2.3")]
+    public void Zero_width_ellipse_varies_only_horizontally()
+    {
+        // A very narrow, very tall ellipse: color depends on |x - 50| in px.
+        using var bmp = RenderBox("radial-gradient(0 50px, red 10px, blue 10px)", 100, 40);
+
+        bmp.GetPixel(45, 20).Should().Be(RedPixel);
+        bmp.GetPixel(52, 1).Should().Be(RedPixel, "height does not matter");
+        bmp.GetPixel(65, 20).Should().Be(BluePixel);
+        bmp.GetPixel(30, 38).Should().Be(BluePixel);
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#degenerate-radials", section: "3.2.3")]
+    public void Zero_height_ellipse_paints_the_last_color_or_the_repeating_average()
+    {
+        using var plain = RenderBox("radial-gradient(50px 0, red 50%, blue 50%)", 100, 40);
+        plain.GetPixel(50, 10).Should().Be(BluePixel);
+        plain.GetPixel(10, 30).Should().Be(BluePixel);
+
+        using var repeating = RenderBox("repeating-radial-gradient(50px 0, red 0 10px, blue 10px 20px)", 100, 40);
+        var (r, g, b, _) = repeating.GetPixel(10, 30);
+        ((int)r).Should().BeInRange(120, 135);
+        ((int)g).Should().Be(0);
+        ((int)b).Should().BeInRange(120, 135);
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#degenerate-radials", section: "3.2.3")]
+    public void Zero_radius_circle_stays_a_circle_for_length_stops()
+    {
+        using var bmp = RenderBox("radial-gradient(circle 0, red 10px, blue 10px)", 100, 100);
+
+        bmp.GetPixel(55, 50).Should().Be(RedPixel);
+        bmp.GetPixel(50, 56).Should().Be(RedPixel);
+        bmp.GetPixel(50, 65).Should().Be(BluePixel);
+
+        // closest-side from a centre on the edge is a zero radius too.
+        using var edge = RenderBox("radial-gradient(circle closest-side at 0 50%, red, blue)", 100, 100);
+        edge.GetPixel(50, 50).Should().Be(BluePixel);
+    }
+
+    /// <summary>
+    /// Past the last stop the gradient shows the last stop's color, even when
+    /// an earlier stop shares that position.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#coloring-gradient-line", section: "3.5.1")]
+    public void Color_after_a_shared_last_position_is_the_last_stop()
+    {
+        using var bmp = RenderBox("linear-gradient(90deg, red 0 50%, blue 50%)", 100, 20);
+
+        bmp.GetPixel(25, 10).Should().Be(RedPixel);
+        bmp.GetPixel(75, 10).Should().Be(BluePixel);
+    }
+
+    // -----------------------------------------------------------------------
+    // Conic antialiasing at device scale
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// A hard stop and the seam at the start angle are box-filtered over the
+    /// device pixel: a pixel the edge halves is an even mix, while pixels
+    /// away from the edges keep their pure colors. Repeating layers use the
+    /// cached tile and no-repeat layers sample the gradient per pixel; both
+    /// antialias. At scale 2 the edge sits in the middle of a device pixel.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#conic-gradients", section: "3.3")]
+    [DataRow("red 50%, blue 50%", "repeat", 1f)]
+    [DataRow("red 50%, blue 50%", "no-repeat", 1f)]
+    [DataRow("red 50%, blue 50%", "repeat", 2f)]
+    [DataRow("red 50%, blue 50%", "no-repeat", 2f)]
+    [DataRow("red 0 50%, blue 50% 100%", "repeat", 1f)]
+    [DataRow("red 0 50%, blue 50% 100%", "no-repeat", 2f)]
+    [DataRow("red 0 25%, red 25% 50%, blue 50%", "repeat", 2f)]
+    public void Conic_hard_stop_and_seam_are_antialiased(string stops, string repeat, float scale)
+    {
+        // The centre sits at 50.25px, so at scale 1 the vertical edges cover a
+        // quarter of pixel 50, and at scale 2 half of device pixel 100.
+        var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:100px; height:100px; background:conic-gradient(at 50.25px 50%, {stops}) {repeat}"></div></body>""");
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(100, 100));
+        var list = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutRect(0, 0, 100, 100), scale);
+
+        var edge = scale == 1 ? 50 : 100;
+        var below = (int)(85 * scale);
+        var above = (int)(15 * scale);
+
+        // Below the centre the red half (right) meets the blue half (left).
+        var (r, _, b, _) = bmp.GetPixel(edge, below);
+        var expectedRed = scale == 1 ? 191 : 128;
+        ((int)r).Should().BeInRange(expectedRed - 12, expectedRed + 12, "the hard stop covers the pixel partly");
+        ((int)b).Should().BeInRange(255 - expectedRed - 12, 255 - expectedRed + 12);
+
+        // Above the centre the last stop (blue) meets the first (red) at the seam.
+        var (sr, _, sb, _) = bmp.GetPixel(edge, above);
+        ((int)sr).Should().BeInRange(expectedRed - 12, expectedRed + 12, "the seam at the start angle is antialiased too");
+        ((int)sb).Should().BeInRange(255 - expectedRed - 12, 255 - expectedRed + 12);
+
+        bmp.GetPixel((int)(80 * scale), (int)(50 * scale)).Should().Be(RedPixel);
+        bmp.GetPixel((int)(20 * scale), (int)(50 * scale)).Should().Be(BluePixel);
+        bmp.GetPixel(edge + (int)(3 * scale), below).Should().Be(RedPixel);
+        bmp.GetPixel(edge - (int)(3 * scale), below).Should().Be(BluePixel);
     }
 
     private static Starling.Common.Image.RenderedBitmap RenderDocument(string html, int width, int height)

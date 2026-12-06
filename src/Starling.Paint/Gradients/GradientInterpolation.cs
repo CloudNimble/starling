@@ -4,12 +4,8 @@ using Starling.Css.Values;
 namespace Starling.Paint.Gradients;
 
 /// <summary>
-/// Renderer-neutral CSS Color 4 gradient color-space math (CSS Images 4 §3.1,
-/// CSS Color 4 §12): convert sRGB stop colors into an interpolation space, blend,
-/// and convert back. Pure <c>double</c> math with no rasterizer dependency, so
-/// any paint backend (ImageSharp today, a GPU backend later) can interpolate
-/// gradient stops identically on the CPU. Extracted verbatim from the ImageSharp
-/// adapter so the two backends produce byte-identical gradient output.
+/// CSS Color 4 §12 color-space math for gradient interpolation (CSS Images 4
+/// §3.1): converts sRGB stop colors into an interpolation space and back.
 /// </summary>
 internal static class GradientInterpolation
 {
@@ -22,10 +18,7 @@ internal static class GradientInterpolation
             GradientColorSpace.Oklab or GradientColorSpace.Oklch => ToOklab(r, g, b),
             GradientColorSpace.Hsl or GradientColorSpace.Hwb => RgbToHsl(r, g, b),
             GradientColorSpace.Lab or GradientColorSpace.Lch => ToLab(r, g, b),
-            // Display-P3, A98-RGB, ProPhoto, Rec2020, XYZ spaces: treat as sRGB
-            // (same as the linear/radial brush fallback).
-            // sRGB fallback — these wide-gamut spaces need a matrix transform that
-            // is out of scope for this paint pass; interpolation happens in sRGB.
+            // The wide-gamut and XYZ spaces interpolate in sRGB.
             _ => (r, g, b),
         };
     }

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Common.Image;
+using Starling.Css.Cascade;
 using Starling.Css.Values;
+using Starling.Html;
+using Starling.Layout;
+using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
 using LayoutRect = Starling.Layout.Rect;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -11,16 +16,44 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// CSS Masking 1 §6 — pixel-probe coverage for <see cref="FillMaskedBackground"/>
-/// rasterized through <see cref="ImageSharpBackend"/>. Tests cover:
-/// alpha masking (default), luminance masking, gradient mask sources,
-/// corner-radius clipping, and mask-repeat space/round tiling.
+/// CSS Masking 1 §6 — pixel probes of <see cref="PushMask"/> groups
+/// rasterized through <see cref="ImageSharpBackend"/>: alpha and luminance
+/// masking, gradient mask sources, corner-radius clipping, and mask tiling.
 /// </summary>
 [TestClass]
 public sealed class MaskPaintTests
 {
     private static readonly CssColor Red = new(255, 0, 0);
     private static readonly CssColor Green = new(0, 200, 0);
+
+    /// <summary>A red <paramref name="bounds"/> fill masked by <paramref name="mask"/>.</summary>
+    private static RenderedBitmap RenderMasked(LayoutRect bounds, DecodedImage mask, BackgroundTiling tiling,
+        CornerRadii radii = default, MaskModeKind mode = MaskModeKind.MatchSource)
+        => RenderMasked(bounds, new BackgroundTileImage.Raster(mask), tiling, radii, mode);
+
+    private static RenderedBitmap RenderMasked(LayoutRect bounds, BackgroundTileImage mask, BackgroundTiling tiling,
+        CornerRadii radii = default, MaskModeKind mode = MaskModeKind.MatchSource)
+    {
+        var list = new PaintList();
+        list.Add(new PushMask(bounds, radii, new MaskSource.Tiled(mask, tiling), mode));
+        list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
+        list.Add(PopMask.Instance);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new LayoutSize(bounds.Right, bounds.Bottom));
+    }
+
+    /// <summary>One <paramref name="width"/> x <paramref name="height"/> tile at the origin.</summary>
+    private static BackgroundTiling Once(double width, double height)
+        => new(BackgroundTileAxis.Single(0, width), BackgroundTileAxis.Single(0, height));
+
+    private static RenderedBitmap RenderHtml(string body, int width, int height)
+    {
+        var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
+        var list = new DisplayListBuilder().Build(root);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new LayoutSize(width, height));
+    }
 
     /// <summary>A width×height RGBA8888 mask whose left half is opaque white and
     /// right half is fully transparent.</summary>
@@ -45,27 +78,10 @@ public sealed class MaskPaintTests
     public void Mask_keeps_background_where_opaque_and_removes_it_where_transparent()
     {
         using var mask = LeftOpaqueRightTransparentMask(100, 100);
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 100, 100),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 100,
-            MaskRenderHeight: 100,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat);
 
-        var list = new PaintList();
-        list.Add(item);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         // Canvas clears to opaque white; the red background should remain only on
         // the masked (left) half.
-        using var bmp = backend.Render(list, new LayoutSize(100, 100));
+        using var bmp = RenderMasked(new LayoutRect(0, 0, 100, 100), mask, Once(100, 100));
 
         var (lr, lg, lb, _) = bmp.GetPixel(25, 50); // mask opaque → red survives
         var (rr, rg, rb, _) = bmp.GetPixel(75, 50); // mask transparent → white
@@ -86,25 +102,8 @@ public sealed class MaskPaintTests
         // 10px column repeats opaque(0..5)/clear(5..10). Probe a tile far from
         // the origin to prove tiling reached it.
         using var mask = LeftOpaqueRightTransparentMask(10, 10);
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 100, 100),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 10,
-            MaskRenderHeight: 10,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.Repeat);
-
-        var list = new PaintList();
-        list.Add(item);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutSize(100, 100));
+        var tiling = new BackgroundTiling(new BackgroundTileAxis(0, 10, 10, repeats: true), new BackgroundTileAxis(0, 10, 10, repeats: true));
+        using var bmp = RenderMasked(new LayoutRect(0, 0, 100, 100), mask, tiling);
 
         // Tile starting at x=80: opaque 80..85 (red), transparent 85..90 (white).
         var (or, _, ob, _) = bmp.GetPixel(82, 50);
@@ -139,25 +138,7 @@ public sealed class MaskPaintTests
 
         // 50px uniform radius on a 100px box → circle.
         var radii = CornerRadii.Uniform(50, 50, 50, 50);
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 100, 100),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: radii,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 100,
-            MaskRenderHeight: 100,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat);
-
-        var list = new PaintList();
-        list.Add(item);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutSize(100, 100));
+        using var bmp = RenderMasked(new LayoutRect(0, 0, 100, 100), mask, Once(100, 100), radii);
 
         // Centre: inside the circle → red.
         var (cr, cg, cb, _) = bmp.GetPixel(50, 50);
@@ -204,22 +185,9 @@ public sealed class MaskPaintTests
         }
         using var blackMask = DecodedImage.FromBuffer(40, 40, blackBuf);
 
-        FillMaskedBackground MakeItem(DecodedImage m, MaskModeKind mode) =>
-            new(Bounds: new LayoutRect(0, 0, 40, 40),
-                Gradient: null, Color: Red, BackgroundImage: null, Radii: CornerRadii.None,
-                Mask: m, MaskGradient: null,
-                MaskRenderWidth: 40, MaskRenderHeight: 40,
-                MaskOffsetX: 0, MaskOffsetY: 0,
-                MaskRepeat: MaskRepeatMode.NoRepeat,
-                Mode: mode);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-
         // Alpha mode + white mask → red survives.
         {
-            var list = new PaintList();
-            list.Add(MakeItem(whiteMask, MaskModeKind.Alpha));
-            using var bmp = backend.Render(list, new LayoutSize(40, 40));
+            using var bmp = RenderMasked(new LayoutRect(0, 0, 40, 40), whiteMask, Once(40, 40), mode: MaskModeKind.Alpha);
             var (r, g, b, _) = bmp.GetPixel(20, 20);
             r.Should().BeGreaterThan(200, "alpha mode + white mask = full opacity; red should show");
             g.Should().BeLessThan(60);
@@ -228,9 +196,7 @@ public sealed class MaskPaintTests
 
         // Luminance mode + black mask → blocked (luma=0 → no fill; canvas stays white).
         {
-            var list = new PaintList();
-            list.Add(MakeItem(blackMask, MaskModeKind.Luminance));
-            using var bmp = backend.Render(list, new LayoutSize(40, 40));
+            using var bmp = RenderMasked(new LayoutRect(0, 0, 40, 40), blackMask, Once(40, 40), mode: MaskModeKind.Luminance);
             var (r, g, b, _) = bmp.GetPixel(20, 20);
             r.Should().BeGreaterThan(200, "luminance mode + black mask = luma=0; canvas white should show");
             g.Should().BeGreaterThan(200);
@@ -254,30 +220,8 @@ public sealed class MaskPaintTests
 
         using var whiteMask = DecodedImage.FromBuffer(40, 40, whiteBuf);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-
-        var listAlpha = new PaintList();
-        listAlpha.Add(new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 40, 40), Gradient: null, Color: Red,
-            BackgroundImage: null, Radii: CornerRadii.None,
-            Mask: whiteMask, MaskGradient: null,
-            MaskRenderWidth: 40, MaskRenderHeight: 40,
-            MaskOffsetX: 0, MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat,
-            Mode: MaskModeKind.Alpha));
-
-        var listLuma = new PaintList();
-        listLuma.Add(new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 40, 40), Gradient: null, Color: Red,
-            BackgroundImage: null, Radii: CornerRadii.None,
-            Mask: whiteMask, MaskGradient: null,
-            MaskRenderWidth: 40, MaskRenderHeight: 40,
-            MaskOffsetX: 0, MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat,
-            Mode: MaskModeKind.Luminance));
-
-        using var bmpAlpha = backend.Render(listAlpha, new LayoutSize(40, 40));
-        using var bmpLuma = backend.Render(listLuma, new LayoutSize(40, 40));
+        using var bmpAlpha = RenderMasked(new LayoutRect(0, 0, 40, 40), whiteMask, Once(40, 40), mode: MaskModeKind.Alpha);
+        using var bmpLuma = RenderMasked(new LayoutRect(0, 0, 40, 40), whiteMask, Once(40, 40), mode: MaskModeKind.Luminance);
 
         var (ar, ag, ab, _) = bmpAlpha.GetPixel(20, 20);
         var (lr, lg, lb, _) = bmpLuma.GetPixel(20, 20);
@@ -309,25 +253,7 @@ public sealed class MaskPaintTests
             },
             Line: CssGradientLine.FromAngle(90)); // to right
 
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 100, 40),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: CornerRadii.None,
-            Mask: null,
-            MaskGradient: maskGradient,
-            MaskRenderWidth: 100,
-            MaskRenderHeight: 40,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat);
-
-        var list = new PaintList();
-        list.Add(item);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutSize(100, 40));
+        using var bmp = RenderMasked(new LayoutRect(0, 0, 100, 40), new BackgroundTileImage.Gradient(maskGradient), Once(100, 40));
 
         // Left side: mask is opaque → red survives.
         var (lr, lg, lb, _) = bmp.GetPixel(5, 20);
@@ -358,16 +284,7 @@ public sealed class MaskPaintTests
         var bounds = new LayoutRect(0, 0, 100, 100);
 
         var list = new PaintList();
-        list.Add(new PushMask(
-            Bounds: bounds,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 100,
-            MaskRenderHeight: 100,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat));
+        list.Add(new PushMask(bounds, CornerRadii.None, new MaskSource.Tiled(new BackgroundTileImage.Raster(mask), Once(100, 100)), MaskModeKind.MatchSource));
         // Background fill: red
         list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
         // Simulated "border" fill (green, top strip) — should also be masked.
@@ -409,16 +326,8 @@ public sealed class MaskPaintTests
         var bounds = new LayoutRect(0, 0, 100, 100);
 
         var list = new PaintList();
-        list.Add(new PushMask(
-            Bounds: bounds,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 200_000,
-            MaskRenderHeight: 200_000,
-            MaskOffsetX: 40,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.NoRepeat));
+        var tiling = new BackgroundTiling(BackgroundTileAxis.Single(40, 200_000), BackgroundTileAxis.Single(0, 200_000));
+        list.Add(new PushMask(bounds, CornerRadii.None, new MaskSource.Tiled(new BackgroundTileImage.Raster(mask), tiling), MaskModeKind.MatchSource));
         list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopMask.Instance);
 
@@ -429,88 +338,56 @@ public sealed class MaskPaintTests
         bmp.GetPixel(70, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
     }
 
-    // ---- Fix #5: mask-repeat space and round ----------------------------------
+    // ---- mask-repeat space and round, through the display-list builder ------
+
+    private const string HalfMask = "mask-image: linear-gradient(90deg, black 50%, transparent 50%); mask-size: 10px 10px";
 
     /// <summary>
-    /// mask-repeat: space — an integer number of whole tiles should fill the box
-    /// with even spacing. For a 10px tile in a 100px box: 10 whole tiles fit with
-    /// 0 gap each, so it degenerates to the normal repeat case. Use a 15px box
-    /// so only 6 tiles fit (6×15=90px), leaving 10px of gap spread across 5 gaps
-    /// (2px each). Probe an opaque-tile position and a gap position.
+    /// mask-repeat: space fits whole tiles with the first and last at the box
+    /// edges. Two 10px tiles fit in 25px with one 5px gap: tiles at 0 and 15,
+    /// each opaque on its left half.
     /// </summary>
     [TestMethod]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-mask-repeat", section: "6.5")]
     public void Mask_repeat_space_places_tiles_with_even_gaps()
     {
-        // 10×10 mask, left half opaque — used in a 100px box with space tiling.
-        // 100px / 10px = 10 tiles, no gap; fall back to simpler math: use a 25px
-        // box. 25px / 10px → floor = 2 whole tiles; gap = (25 - 20) / 1 = 5px gap.
-        // Tile 0: x=0..10, Tile 1: x=15..25, gap: x=10..15.
-        using var mask = LeftOpaqueRightTransparentMask(10, 10);
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 25, 20),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 10,
-            MaskRenderHeight: 10,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.Space);
+        using var bmp = RenderHtml($"""<div style="width:25px; height:20px; background:red; {HalfMask}; mask-repeat: space"></div>""", 25, 20);
 
-        var list = new PaintList();
-        list.Add(item);
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutSize(25, 20));
-
-        // x=2 is inside the opaque half of tile 0 → red.
-        var (r0, g0, b0, _) = bmp.GetPixel(2, 10);
-        r0.Should().BeGreaterThan(180, "x=2 is in the opaque half of the first space tile; red should show");
-        g0.Should().BeLessThan(80);
-
-        // x=17 is inside tile 1 opaque half → red.
-        var (r1, g1, b1, _) = bmp.GetPixel(17, 10);
-        r1.Should().BeGreaterThan(180, "x=17 is in the opaque half of the second space tile; red should show");
-        g1.Should().BeLessThan(80);
+        bmp.GetPixel(2, 5).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "x=2 is in the opaque half of the first tile");
+        bmp.GetPixel(7, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "x=7 is in the clear half of the first tile");
+        bmp.GetPixel(12, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "x=12 is in the gap");
+        bmp.GetPixel(17, 5).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "x=17 is in the opaque half of the second tile");
     }
 
     /// <summary>
-    /// mask-repeat: round — tiles are stretched so an integer number fills the box
-    /// exactly. A 10px tile in a 25px box: round(25/10) = 3 tiles, each ≈ 8.3px.
-    /// Probe inside what would be the opaque half of a stretched tile and confirm red.
+    /// mask-repeat: round stretches the tile so a whole number fills the box:
+    /// round(30 / 10) = 3 tiles of 10px in 30px, and round(25 / 10) = 2 tiles
+    /// of 12.5px in 25px, opaque on their left halves.
     /// </summary>
     [TestMethod]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-mask-repeat", section: "6.5")]
     public void Mask_repeat_round_stretches_tiles_to_fill_box()
     {
-        // 10×10 mask: opaque left 5px, transparent right 5px.
-        // round(25/10) = 3 tiles, each ~8.3px wide. Opaque half ≈ first 4px of each tile.
-        using var mask = LeftOpaqueRightTransparentMask(10, 10);
-        var item = new FillMaskedBackground(
-            Bounds: new LayoutRect(0, 0, 25, 20),
-            Gradient: null,
-            Color: Red,
-            BackgroundImage: null,
-            Radii: CornerRadii.None,
-            Mask: mask,
-            MaskGradient: null,
-            MaskRenderWidth: 10,
-            MaskRenderHeight: 10,
-            MaskOffsetX: 0,
-            MaskOffsetY: 0,
-            MaskRepeat: MaskRepeatMode.Round);
+        using var bmp = RenderHtml($"""<div style="width:25px; height:20px; background:red; {HalfMask}; mask-repeat: round"></div>""", 25, 20);
 
-        var list = new PaintList();
-        list.Add(item);
+        bmp.GetPixel(5, 5).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "x=5 is in the opaque half of the first 12.5px tile");
+        bmp.GetPixel(8, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "x=8 is in the clear half of the first tile");
+        bmp.GetPixel(17, 5).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "x=17 is in the opaque half of the second tile");
+        bmp.GetPixel(21, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "x=21 is in the clear half of the second tile");
+    }
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutSize(25, 20));
+    /// <summary>
+    /// A gradient mask is an image without natural size: mask-size sizes it
+    /// and mask-position places it, as for a background layer.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-mask-size", section: "6.7")]
+    public void Gradient_mask_is_sized_and_positioned_like_a_background()
+    {
+        using var bmp = RenderHtml("""<div style="width:100px; height:40px; background:red; mask-image: linear-gradient(black, black); mask-size: 20px 20px; mask-position: 30px 10px; mask-repeat: no-repeat"></div>""", 100, 40);
 
-        // x=1 should be in the opaque part of the first stretched tile → red.
-        var (r, g, b, _) = bmp.GetPixel(1, 10);
-        r.Should().BeGreaterThan(150, "x=1 should be in the opaque half of the first round-tiled mask tile");
-        g.Should().BeLessThan(80);
+        bmp.GetPixel(40, 20).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        bmp.GetPixel(25, 20).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+        bmp.GetPixel(40, 35).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
     }
 }

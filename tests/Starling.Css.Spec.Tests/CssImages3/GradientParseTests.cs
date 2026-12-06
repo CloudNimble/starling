@@ -69,10 +69,8 @@ public sealed class GradientParseTests
     {
         var g = Parse("radial-gradient(circle closest-side at center, red, blue)");
         g.Kind.Should().Be(CssGradientKind.Radial);
-        g.Shape.Should().Be(CssRadialShape.Circle);
-        g.Size.Should().Be(CssRadialSize.ClosestSide);
-        g.Position!.Value.FractionX.Should().Be(0.5);
-        g.Position!.Value.FractionY.Should().Be(0.5);
+        g.Shape.Should().Be(new CssRadialShape.CircleExtent(CssRadialExtent.ClosestSide));
+        g.Position.Should().Be(new BackgroundPosition(BackgroundPositionAxis.Center, BackgroundPositionAxis.Center));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-images-3/#repeating-gradients"/>
