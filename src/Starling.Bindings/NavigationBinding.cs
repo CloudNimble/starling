@@ -754,7 +754,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     {
         var proceed = FirePushReplaceReload(NavigationType.Reload, History.Reload(), false, involvement, null, null,
             navigationState ?? History.CurrentEntry.NavigationState, null, tracker);
-        return proceed ? RequestDocument(new DocumentNavigationRequest.Reload()) : NavigationOutcome.Handled;
+        return proceed ? RequestDocument(new DocumentNavigationRequest.Reload(involvement is UserInvolvement.Activation)) : NavigationOutcome.Handled;
     }
 
     /// <summary>Following a hyperlink. Returns false when the host should load another document.</summary>
@@ -914,7 +914,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             // The host's own back and forward controls load the document themselves.
             return involvement != UserInvolvement.BrowserUI
-                && RequestDocument(new DocumentNavigationRequest.Traverse(delta)) == NavigationOutcome.Handled;
+                && RequestDocument(new DocumentNavigationRequest.Traverse(delta, involvement is UserInvolvement.Activation)) == NavigationOutcome.Handled;
         }
 
         ApplySameDocumentTraversal(target);

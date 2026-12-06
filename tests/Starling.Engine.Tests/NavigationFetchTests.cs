@@ -93,6 +93,168 @@ public sealed class NavigationFetchTests
         request.Header("Sec-Fetch-User").Should().BeNull();
     }
 
+    private const string LinkStyle = "style='display:block;width:100px;height:40px'";
+    private const string ShowReferrer = "<script>document.title = 'ref=' + document.referrer</script>";
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload", "7.4.6.4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
+    public async Task A_host_reload_sends_the_entry_s_original_referrer_and_initiator()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
+        site.Html("/b", "<title></title>" + ShowReferrer);
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+        await session.ClickAsync("a");
+
+        var reloaded = await session.ReloadAsync();
+
+        reloaded.Value.Title.Should().Be("ref=" + site.Url("/a"));
+        site.RequestCount("/b").Should().Be(2);
+        var request = site.Request("/b");
+        request.Header("Referer").Should().Be(site.Url("/a"));
+        request.Header("Sec-Fetch-Site").Should().Be("same-origin");
+        request.Header("Sec-Fetch-User").Should().Be("?1");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-location-reload", "7.2.4")]
+    public async Task A_location_reload_sends_the_original_referrer_without_user_activation()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
+        site.Html("/b", "<title></title>" + ShowReferrer + "<script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+
+        var clicked = await session.ClickAsync("a");
+
+        clicked.Value.Title.Should().Be("ref=" + site.Url("/a"));
+        site.RequestCount("/b").Should().Be(2);
+        var request = site.Request("/b");
+        request.Header("Referer").Should().Be(site.Url("/a"));
+        request.Header("Sec-Fetch-Site").Should().Be("same-origin");
+        request.Header("Sec-Fetch-User").Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-location-reload", "7.2.4")]
+    [Spec("fetch-metadata", "https://w3c.github.io/webappsec-fetch-metadata/#sec-fetch-site-header", "2.4")]
+    public async Task A_script_reload_of_a_host_loaded_page_keeps_sec_fetch_site_none()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/a", "<title>A</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
+        await using var session = new PageSession();
+
+        await session.NavigateAsync(site.Url("/a"));
+
+        site.RequestCount("/a").Should().Be(2);
+        var request = site.Request("/a");
+        request.Header("Referer").Should().BeNull();
+        request.Header("Sec-Fetch-Site").Should().Be("none");
+        request.Header("Sec-Fetch-User").Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step", "7.4.6.3")]
+    public async Task Host_back_and_forward_send_each_entry_s_original_referrer()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
+        site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
+        site.Html("/c", "<title></title>" + ShowReferrer);
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+        await session.ClickAsync("a");
+        await session.ClickAsync("a");
+
+        var back = await session.BackAsync();
+
+        back.Value.Title.Should().Be("ref=" + site.Url("/a"));
+        site.Request("/b").Header("Referer").Should().Be(site.Url("/a"));
+        site.Request("/b").Header("Sec-Fetch-Site").Should().Be("same-origin");
+
+        var forward = await session.ForwardAsync();
+
+        forward.Value.Title.Should().Be("ref=" + site.Url("/b"));
+        site.RequestCount("/c").Should().Be(2);
+        site.Request("/c").Header("Referer").Should().Be(site.Url("/b"));
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-back", "7.2.2")]
+    public async Task History_back_from_script_sends_the_target_entry_s_referrer()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
+        site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
+        site.Html("/c", "<title>C</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; history.back() }</script>");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+        await session.ClickAsync("a");
+
+        var result = await session.ClickAsync("a");
+
+        result.Value.Title.Should().Be("ref=" + site.Url("/a"));
+        site.RequestCount("/b").Should().Be(2);
+        site.Request("/b").Header("Referer").Should().Be(site.Url("/a"));
+        site.Request("/b").Header("Sec-Fetch-User").Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload", "7.4.6.4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-resource", "7.4.1.2")]
+    public async Task Reloading_or_returning_to_a_post_result_posts_the_same_body_again()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
+        site.Html("/submit", $"<title>Done</title><a href=/next {LinkStyle}>next</a>");
+        site.Html("/next", "<title>Next</title>");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/form"));
+        await session.ClickAsync("button");
+
+        (await session.ReloadAsync()).Value.Title.Should().Be("Done");
+
+        site.RequestCount("/submit").Should().Be(2);
+        var reload = site.Request("/submit");
+        reload.Method.Should().Be("POST");
+        reload.Body.Should().Be("q=x");
+        reload.Header("Content-Type").Should().Be("application/x-www-form-urlencoded");
+        reload.Header("Origin").Should().Be(site.Origin);
+        reload.Header("Referer").Should().Be(site.Url("/form"));
+
+        await session.ClickAsync("a");
+        (await session.BackAsync()).Value.Title.Should().Be("Done");
+
+        site.RequestCount("/submit").Should().Be(3);
+        site.Request("/submit").Method.Should().Be("POST");
+        site.Request("/submit").Body.Should().Be("q=x");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
+    public async Task Reloading_the_target_of_a_post_redirected_with_303_uses_get()
+    {
+        using var site = await Site.StartAsync();
+        site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
+        site.Respond("/submit", "303 See Other", null, "", "Location: /done\r\n");
+        site.Html("/done", "<title>Done</title>");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/form"));
+        await session.ClickAsync("button");
+
+        (await session.ReloadAsync()).Value.Title.Should().Be("Done");
+
+        site.RequestCount("/submit").Should().Be(1);
+        site.RequestCount("/done").Should().Be(2);
+        var reload = site.Request("/done");
+        reload.Method.Should().Be("GET");
+        reload.Header("Referer").Should().Be(site.Url("/form"));
+        reload.Header("Origin").Should().BeNull();
+    }
+
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
     public async Task An_error_status_renders_its_body()
