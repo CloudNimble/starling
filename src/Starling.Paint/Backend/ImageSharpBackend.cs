@@ -425,17 +425,22 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             if (!pendingImageSources.PlaneLayers.TryGetValue(shared, out raster!))
             {
                 raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
-                pendingImageSources.Add(raster.Sampler);
+                pendingImageSources.Add(raster);
                 pendingImageSources.PlaneLayers[shared] = raster;
             }
         }
         else
         {
-            raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
-            pendingImageSources.Add(raster.Sampler);
+            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+            DrawWarped(canvas, WarpPlane(whole, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+            return;
         }
 
-        var warped = WarpPlane(raster, toDevice, visible, pushPlane.Clip);
+        DrawWarped(canvas, WarpPlane(raster, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+    }
+
+    private static void DrawWarped(DrawingCanvas canvas, Image<Rgba32> warped, Rectangle visible, DisposableBag pendingImageSources)
+    {
         pendingImageSources.Add(warped);
         canvas.Save(new DrawingOptions());
         try
@@ -546,8 +551,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         continue;
                     }
 
-                    var coverage = SplitCoverage(splits, deviceX + x, deviceY);
-                    if (coverage <= 0)
+                    if (OutsideSplits(splits, deviceX + x, deviceY))
                     {
                         continue;
                     }
@@ -567,7 +571,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     var dvx = (inverse.D - (ly * inverse.G)) * scale;
                     var duy = (inverse.B - (lx * inverse.H)) * scale;
                     var dvy = (inverse.E - (ly * inverse.H)) * scale;
-                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy) * coverage;
+                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
+                    sample *= SplitCoverage(splits, deviceX + x, deviceY, opaque: sample.W >= 1 - (0.5f / 255f));
                     if (sample.W <= 0.5f / 255f)
                     {
                         continue;
@@ -585,27 +590,43 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return result;
     }
 
+    /// <summary>True when the device pixel centred at (<paramref name="x"/>, <paramref name="y"/>) lies wholly outside a split edge.</summary>
+    private static bool OutsideSplits(SplitEdgeLine[] splits, double x, double y)
+    {
+        foreach (var line in splits)
+        {
+            if ((line.A * x) + (line.B * y) + line.C < -0.5)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// The coverage of the device pixel centred at (<paramref name="x"/>,
-    /// <paramref name="y"/>) by the split edges. A piece that paints first
-    /// covers every pixel its edge touches; the piece that paints later
-    /// blends its edge over it by the pixel's distance, so together they
-    /// leave no seam.
+    /// <paramref name="y"/>) by the split edges. Both pieces sample the same
+    /// layer point at a pixel, so they agree on whether it is
+    /// <paramref name="opaque"/>. Over an opaque sample, the piece that
+    /// paints first covers every pixel its edge touches and the later piece
+    /// blends its edge over it by distance, which antialiases exactly. A
+    /// translucent sample would blend twice that way, so the pixel goes
+    /// whole to the piece that holds its centre, the first piece taking ties.
     /// </summary>
-    private static float SplitCoverage(SplitEdgeLine[] splits, double x, double y)
+    private static float SplitCoverage(SplitEdgeLine[] splits, double x, double y, bool opaque)
     {
         var coverage = 1f;
         foreach (var line in splits)
         {
             var distance = (line.A * x) + (line.B * y) + line.C;
-            if (distance < -0.5)
+            if (opaque)
+            {
+                coverage *= line.PaintedFirst ? 1f : (float)Math.Clamp(distance + 0.5, 0, 1);
+            }
+            else if (line.PaintedFirst ? distance < 0 : distance <= 0)
             {
                 return 0;
-            }
-
-            if (!line.PaintedFirst)
-            {
-                coverage *= (float)Math.Min(1, distance + 0.5);
             }
         }
 
@@ -653,7 +674,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             var (x0, y0, _) = toDevice.ProjectPoint(vertices[i].X, vertices[i].Y);
             var (x1, y1, _) = toDevice.ProjectPoint(to.X, to.Y);
             var length = Math.Sqrt(((x1 - x0) * (x1 - x0)) + ((y1 - y0) * (y1 - y0)));
-            var (a, b) = length > 0 ? (-(y1 - y0) / length, (x1 - x0) / length) : (0d, 0d);
+            if (!(length > 1e-9))
+            {
+                // A degenerate edge bounds nothing.
+                continue;
+            }
+
+            var (a, b) = (-(y1 - y0) / length, (x1 - x0) / length);
             var c = -((a * x0) + (b * y0));
             if ((a * centreX) + (b * centreY) + c < 0)
             {
@@ -663,14 +690,17 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             lines[next++] = new SplitEdgeLine(a, b, c, edge is PlaneEdge.SplitPaintedFirst);
         }
 
-        return lines;
+        return next == count ? lines : lines[..next];
     }
 
     /// <summary>a·x + b·y + c is a device pixel's signed distance from a split edge.</summary>
     private readonly record struct SplitEdgeLine(double A, double B, double C, bool PaintedFirst);
 
     /// <summary>A plane's layer, ready to warp: its sampler, extent in plane coordinates, and resolution.</summary>
-    private sealed record PlaneRaster(PlaneSampler Sampler, LayoutRect Bounds, double LayerScale);
+    private sealed record PlaneRaster(PlaneSampler Sampler, LayoutRect Bounds, double LayerScale) : IDisposable
+    {
+        public void Dispose() => Sampler.Dispose();
+    }
 
     /// <summary>
     /// Renders display-list items from <paramref name="start"/> to

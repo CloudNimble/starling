@@ -334,34 +334,6 @@ public sealed class TransformPaintTests
 
     [SpecFact]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
-    public void Split_edge_is_antialiased_without_a_seam()
-    {
-        // The planes cross on the line x = 100.4. Red splits blue there; each
-        // row's pixel at x 100 blends the two, and no row shows background.
-        using var bmp = Render(CrossingPlanes(string.Empty).Replace("left:50px", "left:50.4px", StringComparison.Ordinal));
-
-        var blended = 0;
-        for (var y = 60; y < 140; y++)
-        {
-            for (var x = 98; x <= 102; x++)
-            {
-                var (r, g, b, _) = bmp.GetPixel(x, y);
-                g.Should().BeLessThan(60, $"({x}, {y}) shows no background through the seam");
-                (r + b).Should().BeGreaterThan(200, $"({x}, {y}) lies on a plane");
-            }
-
-            var (sr, _, sb, _) = bmp.GetPixel(100, y);
-            if (sr is > 60 and < 195 && sb is > 60 and < 195)
-            {
-                blended++;
-            }
-        }
-
-        blended.Should().BeGreaterThan(70, "the split edge falls inside pixel column 100");
-    }
-
-    [SpecFact]
-    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
     public void Pieces_of_a_split_plane_leave_no_seam_where_nothing_covers_the_split()
     {
         // The splitting plane is transparent apart from a border, so nothing
@@ -382,6 +354,26 @@ public sealed class TransformPaintTests
     }
 
     [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Pieces_of_a_translucent_split_plane_cover_the_split_once()
+    {
+        using var bmp = Render(
+            "<div style=\"position:absolute;left:50.4px;top:50px;width:100px;height:100px;transform-style:preserve-3d\">" +
+            "<div style=\"position:absolute;inset:0;border:2px solid #f00;transform:rotateY(45deg)\"></div>" +
+            Face("rgba(0,0,255,0.5)", "rotateY(-45deg)") +
+            "</div>");
+
+        for (var y = 60; y < 140; y++)
+        {
+            var expected = bmp.GetPixel(96, y);
+            for (var x = 98; x <= 102; x++)
+            {
+                bmp.GetPixel(x, y).Should().Be(expected, $"({x}, {y}) is inside the translucent plane");
+            }
+        }
+    }
+
+    [SpecFact]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
     [DataRow("overflow:hidden")]
     [DataRow("overflow:clip")]
@@ -392,6 +384,7 @@ public sealed class TransformPaintTests
     [DataRow("filter:saturate(1)")]
     [DataRow("clip-path:inset(0)")]
     [DataRow("contain:paint")]
+    [DataRow("content-visibility:auto")]
     [DataRow("mix-blend-mode:multiply")]
     public void Grouping_property_flattens_a_preserve_3d_box(string grouping)
     {

@@ -6,8 +6,6 @@ namespace Starling.Paint.DisplayList;
 /// <summary>How a <see cref="PlaneClip"/> edge meets the rest of its plane.</summary>
 public enum PlaneEdge
 {
-    Unknown = 0,
-
     /// <summary>The plane's own extent or the near clip; the edge clips exactly.</summary>
     Boundary,
 
