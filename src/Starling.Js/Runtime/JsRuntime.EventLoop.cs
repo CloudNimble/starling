@@ -17,13 +17,18 @@ public sealed partial class JsRuntime
         var loop = owner._eventLoop ??= new SharedEventLoop(owner);
         loop.Add(this);
         _eventLoop = loop;
+        _scriptThread = owner._scriptThread;
     }
 
     /// <summary>Stops sharing an event loop, such as when a frame's window ends.</summary>
     public void LeaveEventLoop()
     {
-        _eventLoop?.Remove(this);
-        _eventLoop = null;
+        if (_eventLoop is { } loop)
+        {
+            loop.Remove(this);
+            _eventLoop = null;
+            _scriptThread = new ScriptThread();
+        }
     }
 
     private void RunOwnCheckpoint()

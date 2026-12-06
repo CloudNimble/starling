@@ -3,7 +3,6 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using Starling.Js.Runtime;
 using WasmConfig = Wasmtime.Config;
 using WasmEngine = Wasmtime.Engine;
@@ -714,14 +713,14 @@ public static class WebAssemblyBinding
         {
             if (NeedsFreshReentrantWasmStack(exportName))
             {
-                return InvokeOnWasmExecutionStack(() =>
+                return InvokeOnWasmExecutionStack(realm, () =>
                     InvokeWasmFunctionCore(state, realm, runtimeErrorProto, function, exportName, args));
             }
 
             return InvokeWasmFunctionCore(state, realm, runtimeErrorProto, function, exportName, args);
         }
 
-        return InvokeOnWasmExecutionStack(() =>
+        return InvokeOnWasmExecutionStack(realm, () =>
             InvokeWasmFunctionCore(state, realm, runtimeErrorProto, function, exportName, args));
     }
 
@@ -729,35 +728,23 @@ public static class WebAssemblyBinding
         StringComparer.Ordinal.Equals(exportName, "mono_wasm_write_managed_pointer_unsafe")
         || StringComparer.Ordinal.Equals(exportName, "mono_wasm_copy_managed_pointer");
 
-    private static T InvokeOnWasmExecutionStack<T>(Func<T> action)
+    // The JS that called the export waits while the export runs on a thread
+    // with a larger stack, which runs script in its place.
+    private static T InvokeOnWasmExecutionStack<T>(JsRealm realm, Func<T> action)
     {
-        T result = default!;
-        ExceptionDispatchInfo? exception = null;
-
-        var thread = new Thread(() =>
+        var runtime = realm.OwnerRuntime ?? throw new InvalidOperationException("A WebAssembly export ran in a realm without a runtime.");
+        return runtime.RunOnDedicatedThread(() =>
         {
             t_onWasmExecutionStack = true;
             try
             {
-                result = action();
-            }
-            catch (Exception ex)
-            {
-                exception = ExceptionDispatchInfo.Capture(ex);
+                return action();
             }
             finally
             {
                 t_onWasmExecutionStack = false;
             }
-        }, WasmExecutionStackSize)
-        {
-            Name = "Starling Wasmtime invocation",
-        };
-
-        thread.Start();
-        thread.Join();
-        exception?.Throw();
-        return result;
+        }, WasmExecutionStackSize, "Starling Wasmtime invocation");
     }
 
     private static JsValue InvokeWasmFunctionCore(
