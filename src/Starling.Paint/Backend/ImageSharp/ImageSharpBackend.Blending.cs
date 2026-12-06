@@ -97,18 +97,7 @@ internal sealed partial class ImageSharpBackend
                 return;
             }
 
-            var source = ArrayPool<Vector4>.Shared.Rent(count);
-            try
-            {
-                var row = source.AsSpan(0, count);
-                PixelOperations<Rgba32>.Instance.ToVector4(
-                    Configuration.Default, _pixels.AsSpan(offset.Y * Width + offset.X, count), row, PixelConversionModifiers.Premultiply);
-                BlendMath.CompositeRow(mode, row, backdrop);
-            }
-            finally
-            {
-                ArrayPool<Vector4>.Shared.Return(source);
-            }
+            LayerComposite.CompositeRow(mode, _pixels.AsSpan((offset.Y * Width) + offset.X, count), backdrop);
         }
 
         public void Dispose()
