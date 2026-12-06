@@ -998,7 +998,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// px, built from the region hit testing also uses. A shape with no area
     /// is an empty path, which clips everything.
     /// </summary>
-    private static IPath ToPath(ClipShape shape) => shape switch
+    internal static IPath ToPath(ClipShape shape) => shape switch
     {
         ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
         ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),

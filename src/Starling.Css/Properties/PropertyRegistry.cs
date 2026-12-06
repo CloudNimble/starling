@@ -129,6 +129,19 @@ public static class PropertyRegistry
         PropertyId.Fill,
         PropertyId.Stroke,
         PropertyId.StrokeWidth,
+        PropertyId.FillOpacity,
+        PropertyId.FillRule,
+        PropertyId.StrokeOpacity,
+        PropertyId.StrokeDasharray,
+        PropertyId.StrokeDashoffset,
+        PropertyId.StrokeLinecap,
+        PropertyId.StrokeLinejoin,
+        PropertyId.StrokeMiterlimit,
+        PropertyId.PaintOrder,
+        PropertyId.MarkerStart,
+        PropertyId.MarkerMid,
+        PropertyId.MarkerEnd,
+        PropertyId.ClipRule,
         PropertyId.BorderSpacing,
     ]);
 
@@ -179,6 +192,10 @@ public static class PropertyRegistry
         PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineOffset,
         // SVG painting — paint-time.
         PropertyId.Fill, PropertyId.Stroke, PropertyId.StrokeWidth, PropertyId.StopColor,
+        PropertyId.FillOpacity, PropertyId.FillRule, PropertyId.StrokeOpacity, PropertyId.StrokeDasharray,
+        PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin, PropertyId.StrokeMiterlimit,
+        PropertyId.StopOpacity, PropertyId.PaintOrder, PropertyId.MarkerStart, PropertyId.MarkerMid, PropertyId.MarkerEnd,
+        PropertyId.ClipRule, PropertyId.FloodColor, PropertyId.FloodOpacity,
     ]);
 
     public static IReadOnlyList<PropertyId> All { get; } = Enum.GetValues<PropertyId>();
@@ -218,7 +235,7 @@ public static class PropertyRegistry
         or PropertyId.BorderInlineStartColor or PropertyId.BorderInlineEndColor
         or PropertyId.BorderBlockStartColor or PropertyId.BorderBlockEndColor
         or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
-        or PropertyId.TextDecorationColor or PropertyId.StopColor;
+        or PropertyId.TextDecorationColor or PropertyId.StopColor or PropertyId.FloodColor;
 
     /// <summary>
     /// True when a change to <paramref name="id"/> can alter box geometry and so
@@ -561,9 +578,18 @@ public static class PropertyRegistry
             PropertyId.BoxOrient => new CssKeyword("inline-axis"),
 
             // SVG 2 painting and gradient stop initial values.
-            PropertyId.Fill or PropertyId.StopColor => CssColor.Black,
+            PropertyId.Fill or PropertyId.StopColor or PropertyId.FloodColor => CssColor.Black,
             PropertyId.Stroke => new CssKeyword("none"),
             PropertyId.StrokeWidth => new CssLength(1, CssLengthUnit.Px),
+            PropertyId.FillOpacity or PropertyId.StrokeOpacity or PropertyId.StopOpacity or PropertyId.FloodOpacity => new CssNumber(1),
+            PropertyId.FillRule or PropertyId.ClipRule => new CssKeyword("nonzero"),
+            PropertyId.StrokeDasharray => new CssKeyword("none"),
+            PropertyId.StrokeDashoffset => CssLength.Zero,
+            PropertyId.StrokeLinecap => new CssKeyword("butt"),
+            PropertyId.StrokeLinejoin => new CssKeyword("miter"),
+            PropertyId.StrokeMiterlimit => new CssNumber(4),
+            PropertyId.PaintOrder => new CssKeyword("normal"),
+            PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
@@ -972,6 +998,13 @@ public static class PropertyRegistry
                     yield return item;
                 }
 
+                break;
+
+            // SVG 2 §13.7.3: marker sets the three marker longhands.
+            case "marker":
+                yield return new PropertyDeclaration(PropertyId.MarkerStart, values[0], important);
+                yield return new PropertyDeclaration(PropertyId.MarkerMid, values[0], important);
+                yield return new PropertyDeclaration(PropertyId.MarkerEnd, values[0], important);
                 break;
 
             // ---- Place-* shorthands ----
@@ -2518,6 +2551,7 @@ public static class PropertyRegistry
         ["grid-row"] = [PropertyId.GridRowStart, PropertyId.GridRowEnd],
         ["grid-area"] = [PropertyId.GridRowStart, PropertyId.GridColumnStart, PropertyId.GridRowEnd, PropertyId.GridColumnEnd],
         ["place-items"] = [PropertyId.AlignItems, PropertyId.JustifyItems],
+        ["marker"] = [PropertyId.MarkerStart, PropertyId.MarkerMid, PropertyId.MarkerEnd],
         ["place-content"] = [PropertyId.AlignContent, PropertyId.JustifyContent],
         ["place-self"] = [PropertyId.AlignSelf, PropertyId.JustifySelf],
         ["margin-inline"] = [PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd],
