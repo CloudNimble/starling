@@ -189,8 +189,9 @@ public sealed partial class PageSession
         var root = page.ScrollState.Root;
         var rects = new List<Starling.Layout.Rect>();
         var area = 0d;
-        foreach (var (box, style) in damage)
+        foreach (var change in damage)
         {
+            var (box, style) = change;
             // The root's and the body's backgrounds can paint the whole canvas.
             if (box.Element is { } element
                 && (ReferenceEquals(element, page.Document.DocumentElement) || ReferenceEquals(element, page.Document.Body)))
@@ -198,7 +199,22 @@ public sealed partial class PageSession
                 return null;
             }
 
-            if (!IsIn(page.Root, box) || SubtreeInk(geometry, box, style) is not { } ink)
+            if (!IsIn(page.Root, box))
+            {
+                return null;
+            }
+
+            Starling.Layout.Rect ink;
+            if (change.Within is { } within)
+            {
+                var mapped = geometry.ToViewport(box, new Starling.Layout.Rect(within.X - 1, within.Y - 1, within.Width + 2, within.Height + 2));
+                ink = new Starling.Layout.Rect(mapped.X, mapped.Y, mapped.Width, mapped.Height);
+            }
+            else if (SubtreeInk(geometry, box, style) is { } subtree)
+            {
+                ink = subtree;
+            }
+            else
             {
                 return null;
             }

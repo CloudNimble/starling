@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -1558,13 +1559,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var deviceScale = scale * DeviceScaleOf(current);
-        var raster = item.Image.Rasterize(
+        // The draw copies the pixels it shows into the images it composites,
+        // so the borrow ends with this method.
+        using var borrowed = item.Image.Borrow(
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
             (float)deviceScale);
-        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
-        pendingImageSources.Add(src);
-
+        var raster = borrowed.Image;
         var unitX = raster.Width / item.ImageRect.Width;
         var unitY = raster.Height / item.ImageRect.Height;
         var x = Math.Clamp((int)Math.Round((item.Bounds.X - item.ImageRect.X) * unitX), 0, raster.Width);
@@ -1576,8 +1577,56 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), ToRectF(item.Bounds), ToCanvasMatrix(current, scale),
+        var dest = ToRectF(item.Bounds);
+        if (VisibleSource(item, current, target, unitX, unitY, new Rectangle(x, y, w, h)) is { } visible
+            && (visible.Width < w || visible.Height < h))
+        {
+            // The part outside the target only feeds resampling taps the
+            // target never shows, so a region repaint copies only the part
+            // it shows, mapped through the same pixel grid.
+            var (perX, perY) = (dest.Width / w, dest.Height / h);
+            dest = new RectangleF(dest.X + ((visible.X - x) * perX), dest.Y + ((visible.Y - y) * perY), visible.Width * perX, visible.Height * perY);
+            var pixels = MemoryMarshal.Cast<byte, Rgba32>(raster.Pixels.Span);
+            var cropped = new Rgba32[visible.Width * visible.Height];
+            for (var row = 0; row < visible.Height; row++)
+            {
+                pixels.Slice(((visible.Y + row) * raster.Width) + visible.X, visible.Width)
+                    .CopyTo(cropped.AsSpan(row * visible.Width, visible.Width));
+            }
+
+            var crop = Image.LoadPixelData<Rgba32>(cropped, visible.Width, visible.Height);
+            pendingImageSources.Add(crop);
+            DrawImageWithinTarget(canvas, crop, new Rectangle(0, 0, visible.Width, visible.Height), dest, ToCanvasMatrix(current, scale),
+                ToDeviceTarget(target, scale), pendingImageSources);
+            return;
+        }
+
+        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
+        pendingImageSources.Add(src);
+        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), dest, ToCanvasMatrix(current, scale),
             ToDeviceTarget(target, scale), pendingImageSources);
+    }
+
+    // The source pixels of a vector raster drawn under an axis-aligned
+    // transform that land in the target, with a margin for resampling taps;
+    // null under rotation or skew.
+    private static Rectangle? VisibleSource(DrawVectorImage item, Matrix2D current, LayoutRect target, double unitX, double unitY,
+        Rectangle drawn)
+    {
+        const int tapMargin = 4;
+        if (current.B != 0 || current.C != 0 || !(current.A > 0) || !(current.D > 0))
+        {
+            return null;
+        }
+
+        var left = (((target.X - current.E) / current.A) - item.ImageRect.X) * unitX;
+        var top = (((target.Y - current.F) / current.D) - item.ImageRect.Y) * unitY;
+        var right = (((target.Right - current.E) / current.A) - item.ImageRect.X) * unitX;
+        var bottom = (((target.Bottom - current.F) / current.D) - item.ImageRect.Y) * unitY;
+        var visible = Rectangle.Intersect(drawn, Rectangle.FromLTRB(
+            (int)Math.Floor(left) - tapMargin, (int)Math.Floor(top) - tapMargin,
+            (int)Math.Ceiling(right) + tapMargin, (int)Math.Ceiling(bottom) + tapMargin));
+        return visible.Width > 0 && visible.Height > 0 ? visible : null;
     }
 
     /// <summary>The larger axis scale of a transform, so a raster drawn

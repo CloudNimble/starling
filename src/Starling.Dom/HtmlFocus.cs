@@ -38,7 +38,7 @@ public static class HtmlFocus
     public static bool IsFocusable(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (HtmlDialog.IsInert(element))
+        if (HtmlDialog.IsInert(element) || DelegatesFocus(element))
         {
             return false;
         }
@@ -79,20 +79,45 @@ public static class HtmlFocus
     public static void FocusFromScript(Element element, FocusOptions options)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (IsFocusable(element))
+        if (FocusableArea(element) is { } area)
         {
-            RunFocusingSteps(element, FocusTrigger.Script, options, CaretPlacement.Keep, EventDispatch.Direct);
+            RunFocusingSteps(area, FocusTrigger.Script, options, CaretPlacement.Keep, EventDispatch.Direct);
         }
     }
+
+    /// <summary>The element the focusing steps give focus to for <paramref name="target"/>: the target when it is
+    /// focusable, else for a host that delegates focus the focused element inside it or its focus delegate, else
+    /// null (HTML "get the focusable area").</summary>
+    internal static Element? FocusableArea(Element target)
+    {
+        if (IsFocusable(target))
+        {
+            return target;
+        }
+
+        if (!DelegatesFocus(target))
+        {
+            return null;
+        }
+
+        if (target.OwnerDocument?.FocusedElement is { } focused && ShadowIncluding.IsInclusiveAncestor(target, focused))
+        {
+            return focused;
+        }
+
+        return FocusDelegate(target);
+    }
+
+    private static bool DelegatesFocus(Element element) => element.ShadowRoot is { DelegatesFocus: true };
 
     /// <summary>The focusing steps that dialogs and popovers run. <paramref name="evenIfNotFocusable"/> focuses a
     /// dialog with nothing focusable inside. Returns true when <paramref name="element"/> holds focus
     /// afterwards.</summary>
     internal static bool Focus(Element element, bool evenIfNotFocusable = false)
     {
-        if (evenIfNotFocusable || IsFocusable(element))
+        if ((evenIfNotFocusable ? element : FocusableArea(element)) is { } area)
         {
-            RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
+            RunFocusingSteps(area, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
         }
 
         return element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element);
@@ -128,7 +153,7 @@ public static class HtmlFocus
             return;
         }
 
-        RunFocusingSteps(target, trigger, default, caret, dispatch);
+        RunFocusingSteps(DelegatesFocus(target) ? FocusableArea(target) ?? target : target, trigger, default, caret, dispatch);
     }
 
     /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
@@ -140,11 +165,11 @@ public static class HtmlFocus
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(dispatch);
         document.InputModality = FocusTrigger.Pointer;
-        for (Node? node = hit; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
+        for (Node? node = hit; node is not null; node = FlatParent(node))
         {
-            if (node is Element candidate && IsFocusable(candidate))
+            if (node is Element candidate && FocusableArea(candidate) is { } area)
             {
-                RunFocusingSteps(candidate, FocusTrigger.Pointer, default, CaretPlacement.End, dispatch);
+                RunFocusingSteps(area, FocusTrigger.Pointer, default, CaretPlacement.End, dispatch);
                 return;
             }
         }
@@ -231,12 +256,12 @@ public static class HtmlFocus
             return;
         }
 
-        foreach (var element in document.DescendantElements())
+        foreach (var node in document.ShadowIncludingDescendants())
         {
-            if (element.HasAttribute("autofocus") && IsFocusable(element))
+            if (node is Element element && element.HasAttribute("autofocus") && FocusableArea(element) is { } area)
             {
                 document.AutofocusProcessed = true;
-                RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
+                RunFocusingSteps(area, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
                 return;
             }
         }
@@ -550,24 +575,14 @@ public static class HtmlFocus
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(dispatch);
-        var order = new List<(Element Element, int Index)>();
-        foreach (var element in document.DescendantElements())
-        {
-            var index = SequentialTabIndex(element);
-            if (index >= 0 && !HtmlDialog.IsInert(element))
-            {
-                order.Add((element, index));
-            }
-        }
-
-        if (order.Count == 0)
+        var sorted = new List<Element>();
+        FlattenScope(document, sorted);
+        sorted.RemoveAll(static element => HtmlDialog.IsInert(element));
+        if (sorted.Count == 0)
         {
             return;
         }
 
-        // A stable sort keeps tree order among equal indexes.
-        var sorted = order.OrderBy(static entry => entry.Index == 0 ? int.MaxValue : entry.Index)
-            .Select(static entry => entry.Element).ToList();
         var focused = document.FocusedElement;
         var current = focused is null ? -1 : sorted.IndexOf(focused);
         var step = backward ? sorted.Count - 1 : 1;
@@ -636,15 +651,152 @@ public static class HtmlFocus
         };
     }
 
-    /// <summary>The first focusable descendant of <paramref name="root"/> with
-    /// an <c>autofocus</c> attribute, or null.</summary>
-    internal static Element? AutofocusDelegate(Element root)
-        => root.DescendantElements().FirstOrDefault(static e => e.HasAttribute("autofocus") && IsFocusable(e));
+    /// <summary>HTML "autofocus delegate": the focusable area of the first descendant of
+    /// <paramref name="root"/>, or of its shadow root when it is a host, that has an <c>autofocus</c> attribute and
+    /// one, or null.</summary>
+    internal static Element? AutofocusDelegate(Node root)
+    {
+        foreach (var descendant in ((root as Element)?.ShadowRoot ?? root).DescendantElements())
+        {
+            if (descendant.HasAttribute("autofocus") && FocusableArea(descendant) is { } area)
+            {
+                return area;
+            }
+        }
 
-    /// <summary>The focus delegate of <paramref name="root"/>: its autofocus
-    /// delegate, else its first focusable descendant, or null.</summary>
+        return null;
+    }
+
+    /// <summary>HTML "focus delegate": the autofocus delegate of <paramref name="root"/>, else its first
+    /// descendant that is focusable (sequentially focusable for a dialog) or is a host whose focus delegate is
+    /// found, or null. A host that does not delegate focus has none.</summary>
     internal static Element? FocusDelegate(Element root)
-        => AutofocusDelegate(root) ?? root.DescendantElements().FirstOrDefault(IsFocusable);
+    {
+        if (root.ShadowRoot is { DelegatesFocus: false })
+        {
+            return null;
+        }
+
+        if (AutofocusDelegate(root) is { } autofocus)
+        {
+            return autofocus;
+        }
+
+        var dialog = root.LocalName == "dialog" && root.Namespace == Element.HtmlNamespace;
+        foreach (var descendant in (root.ShadowRoot ?? (Node)root).DescendantElements())
+        {
+            if (dialog ? SequentialTabIndex(descendant) >= 0 && IsFocusable(descendant) : IsFocusable(descendant))
+            {
+                return descendant;
+            }
+
+            if (descendant.ShadowRoot is not null && FocusDelegate(descendant) is { } inner)
+            {
+                return inner;
+            }
+        }
+
+        return null;
+    }
+
+    // HTML "flattened tabindex-ordered focus navigation scope" of a document, shadow host or slot. A scope owner
+    // that is not focusable is replaced by its scope; a focusable one is followed by it.
+    private static void FlattenScope(Node owner, List<Element> result)
+    {
+        var members = new List<(Element Element, int Index)>();
+        CollectScope(owner, members);
+
+        // A stable sort keeps tree order among equal indexes.
+        foreach (var (member, _) in members.OrderBy(static entry => entry.Index == 0 ? int.MaxValue : entry.Index))
+        {
+            if (!IsScopeOwner(member))
+            {
+                result.Add(member);
+                continue;
+            }
+
+            if (IsFocusable(member) && SequentialTabIndex(member) >= 0)
+            {
+                result.Add(member);
+            }
+
+            FlattenScope(member, result);
+        }
+    }
+
+    // The members of owner's focus navigation scope with their tabindex values: the elements whose associated
+    // focus navigation owner is owner and that are sequentially focusable or own a scope of their own.
+    private static void CollectScope(Node owner, List<(Element Element, int Index)> members)
+    {
+        IEnumerable<Node> starts = owner switch
+        {
+            Element { ShadowRoot: { } shadow } => Children(shadow),
+            Element slot => slot.GetRootNode(default) is ShadowRoot root ? root.AssignedNodes(slot) : [],
+            _ => Children(owner),
+        };
+        foreach (var start in starts)
+        {
+            Collect(start, members);
+        }
+
+        static IEnumerable<Node> Children(Node parent)
+        {
+            for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+            {
+                yield return child;
+            }
+        }
+
+        static void Collect(Node node, List<(Element Element, int Index)> members)
+        {
+            if (node is not Element element)
+            {
+                return;
+            }
+
+            if (IsScopeOwner(element))
+            {
+                var index = ScopeOwnerIndex(element);
+                if (index >= 0)
+                {
+                    members.Add((element, index));
+                }
+
+                // A host's children belong to its slots, and a slot with assigned nodes shows them instead of its
+                // own children.
+                if (element.ShadowRoot is not null || element.GetRootNode(default) is not ShadowRoot root
+                    || root.AssignedNodes(element).Count > 0)
+                {
+                    return;
+                }
+            }
+            else if (SequentialTabIndex(element) is var tabIndex and >= 0)
+            {
+                members.Add((element, tabIndex));
+            }
+
+            for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+            {
+                Collect(child, members);
+            }
+        }
+    }
+
+    // [HTML] a shadow host or a slot in a shadow tree owns a focus navigation scope.
+    private static bool IsScopeOwner(Element element)
+        => element.ShadowRoot is not null
+           || (FlatTree.IsSlotElement(element) && element.GetRootNode(default) is ShadowRoot);
+
+    // A scope owner without a tabindex attribute sits in its parent scope at index 0; a negative tabindex leaves
+    // its whole scope out of the order, as in Chrome and Firefox.
+    private static int ScopeOwnerIndex(Element owner)
+        => owner.GetAttribute("tabindex") is { } attribute
+           && int.TryParse(attribute.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var index)
+            ? index
+            : 0;
+
+    private static Node? FlatParent(Node node)
+        => (Node?)ShadowIncluding.AssignedSlot(node) ?? (node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode);
 
     /// <summary>True when the document's focused element is
     /// <paramref name="element"/> or inside it.</summary>

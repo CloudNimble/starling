@@ -99,7 +99,6 @@ public class MouseEvent : UiEvent
     private double _screenY;
     private short _button;
     private EventModifiers _modifiers;
-    private EventTarget? _relatedTarget;
 
     public MouseEvent(string type, EventInit init = default) : base(type, init) { }
 
@@ -124,7 +123,7 @@ public class MouseEvent : UiEvent
     public bool ShiftKey { get => (_modifiers & EventModifiers.Shift) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Shift, value); }
     public bool AltKey { get => (_modifiers & EventModifiers.Alt) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Alt, value); }
     public bool MetaKey { get => (_modifiers & EventModifiers.Meta) != 0; init => _modifiers = EventModifierKeys.With(_modifiers, EventModifiers.Meta, value); }
-    public EventTarget? RelatedTarget { get => _relatedTarget; init => _relatedTarget = value; }
+    public EventTarget? RelatedTarget { get => RelatedTargetValue; init => RelatedTargetValue = value; }
 
     public bool GetModifierState(string keyArg) => EventModifierKeys.IsActive(_modifiers, keyArg);
 
@@ -145,7 +144,7 @@ public class MouseEvent : UiEvent
         _clientY = clientY;
         _modifiers = EventModifierKeys.FromKeys(ctrlKey, altKey, shiftKey, metaKey);
         _button = button;
-        _relatedTarget = relatedTarget;
+        RelatedTargetValue = relatedTarget;
     }
 }
 
@@ -275,7 +274,7 @@ public class CompositionEvent : UiEvent
 public class FocusEvent : UiEvent
 {
     public FocusEvent(string type, EventInit init = default) : base(type, init) { }
-    public EventTarget? RelatedTarget { get; init; }
+    public EventTarget? RelatedTarget { get => RelatedTargetValue; init => RelatedTargetValue = value; }
 }
 
 /// <summary>SubmitEvent (HTML §4.10.21.3). <see cref="Submitter"/> is null when the form
