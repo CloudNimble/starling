@@ -11,6 +11,7 @@ using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 using StarlingUrl = global::Starling.Url.Url;
@@ -81,8 +82,13 @@ internal sealed class DedicatedWorkerScope
         _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
         DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
-        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
-        _modules = new ModuleLoader(_runtime, _moduleHost);
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http,
+            () => new FetchClient(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset)));
+        _modules = new ModuleLoader(_runtime, _moduleHost)
+        {
+            // A worker has no window event loop, so the take-up runs as a job, which wakes its thread.
+            FetchCompleted = () => WindowEventLoop.Post(Realm, () => _runtime.WithActiveVm(() => _modules!.RunCompletedFetches())),
+        };
         // Violation events fire only in windows.
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
     }

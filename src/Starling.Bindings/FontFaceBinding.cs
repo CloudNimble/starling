@@ -146,7 +146,7 @@ internal static class FontFaceBinding
             }
             finally
             {
-                PostTask(realm, () =>
+                WindowEventLoop.Post(realm, () =>
                 {
                     if (font is null || !face.CompleteLoad(font, accepts))
                     {
@@ -278,11 +278,6 @@ internal static class FontFaceBinding
             ErrorReporting.RunWithVm(realm, task);
         }
     }
-
-    // A thread-pool continuation cannot touch the task queue, so the task
-    // crosses through the thread-safe microtask queue first.
-    private static void PostTask(JsRealm realm, Action task) =>
-        realm.Microtasks.Enqueue(() => QueueTask(realm, task));
 
     /// <summary>The faces of <paramref name="set"/> as a fresh JS <c>Set</c>,
     /// whose iterators back the setlike iteration methods.</summary>

@@ -720,7 +720,7 @@ public static partial class IFrameBinding
                     Js.Hosting.ModuleScriptBody body = src is not null
                         ? new Js.Hosting.ModuleScriptBody.External(ParseUrl(resolved ?? "") ?? throw new IOException($"'{src}' is not a URL."), source)
                         : new Js.Hosting.ModuleScriptBody.Inline(sc.OwnerDocument?.BaseUrl ?? throw new IOException("The frame script has no document."), source);
-                    session.RunModuleScriptAsync(body, sc, ct).GetAwaiter().GetResult();
+                    session.RunModuleScriptNow(body, sc);
                 }
                 else
                 {
