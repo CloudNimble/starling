@@ -388,6 +388,8 @@ internal static partial class FileApiBindings
             RelatedTarget = mouse.RelatedTarget,
             ScreenX = mouse.ScreenX,
             ScreenY = mouse.ScreenY,
+            MovementX = mouse.MovementX,
+            MovementY = mouse.MovementY,
             DataTransfer = dataTransfer,
         };
     }

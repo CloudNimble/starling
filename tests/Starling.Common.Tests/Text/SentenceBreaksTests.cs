@@ -32,4 +32,19 @@ public sealed class SentenceBreaksTests
     {
         Boundaries(text).Should().Equal(expected);
     }
+
+    [SpecFact]
+    [Spec("uax29", "https://www.unicode.org/reports/tr29/#Sentence_Boundary_Rules", "5.1.1")]
+    [DataRow("今日。明日。後。")]
+    [DataRow("U.S.A. etc.The end.Here a.ก b")]
+    [DataRow("x!Y \"Hi.\" Ok? (Yes.)No.")]
+    public void Random_access_finds_the_boundaries_that_iteration_finds(string text)
+    {
+        var boundaries = Boundaries(text);
+        for (var i = 0; i <= text.Length; i++)
+        {
+            SentenceBreaks.Following(text, i).Should().Be(boundaries.FirstOrDefault(b => b > i, text.Length));
+            SentenceBreaks.Preceding(text, i).Should().Be(boundaries.LastOrDefault(b => b < i, 0));
+        }
+    }
 }
