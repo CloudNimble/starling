@@ -243,14 +243,11 @@ public sealed partial class StarlingHttpClient
                     return Blocked(refusal);
                 }
 
-                if (Current.IsData)
+                if (Current.IsData || Current.IsBlob)
                 {
-                    return DataResponse();
-                }
-
-                if (Current.IsBlob)
-                {
-                    return BlobResponse();
+                    // [Fetch] main fetch determines the request's referrer whatever the scheme.
+                    Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
+                    return Current.IsData ? DataResponse() : BlobResponse();
                 }
 
                 if (_tainting == Tainting.Cors && NeedsPreflight() && await PreflightAsync(ct).ConfigureAwait(false) is { } preflightFailure)
@@ -310,9 +307,11 @@ public sealed partial class StarlingHttpClient
         {
             if (request.Mode == RequestMode.Navigate)
             {
-                // A navigation keeps basic tainting: the document takes the origin of its own URL.
+                // A navigation keeps basic tainting: the document takes the origin of its own URL. Only the host
+                // navigates to a data: URL, which gives the document an opaque origin.
                 return !navigation ? "A script cannot make a navigation request."
                     : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
+                    : Current.IsData && request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation ? null
                     : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 

@@ -164,6 +164,13 @@ internal sealed class BackgroundLayerBrush : Brush
             var count = scanline.Length;
             var overlays = workspace.GetOverlays(count);
             var amounts = workspace.GetAmounts(count);
+            if (_b == 0 && _c == 0 && _source.IsRaster)
+            {
+                BlitRow(scanline, x, y, overlays, amounts);
+                _blender.Blend(Configuration, destinationRow, destinationRow, overlays, amounts);
+                return;
+            }
+
             var px = x + 0.5;
             var py = y + 0.5;
             var u = (px * _a) + (py * _c) + _e;
@@ -186,6 +193,49 @@ internal sealed class BackgroundLayerBrush : Brush
             }
 
             _blender.Blend(Configuration, destinationRow, destinationRow, overlays, amounts);
+        }
+
+        // An axis-aligned row over a raster tile: the tile row is found once,
+        // and the column steps through it, wrapping at each tile.
+        private void BlitRow(ReadOnlySpan<float> scanline, int x, int y, Span<TPixel> overlays, Span<float> amounts)
+        {
+            var count = scanline.Length;
+            var tileX = _tiling.X;
+            if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, out var ly))
+            {
+                amounts[..count].Clear();
+                return;
+            }
+
+            var row = _source.Row(ly / _tiling.Y.Size);
+            var columns = row.Length / tileX.Size;
+            var u = ((x + 0.5) * _a) + _e - tileX.Origin;
+            if (tileX.Repeats)
+            {
+                u -= Math.Floor(u / tileX.Step) * tileX.Step;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var coverage = scanline[i];
+                if (coverage <= 0 || u < 0 || u >= tileX.Size)
+                {
+                    amounts[i] = 0;
+                    overlays[i] = default;
+                }
+                else
+                {
+                    var color = row[Math.Min((int)(u * columns), row.Length - 1)];
+                    overlays[i] = TPixel.FromRgba32(color);
+                    amounts[i] = color.A == 0 ? 0 : coverage;
+                }
+
+                u += _a;
+                if (tileX.Repeats && (u >= tileX.Step || u < 0))
+                {
+                    u -= Math.Floor(u / tileX.Step) * tileX.Step;
+                }
+            }
         }
 
         private static bool TryLocal(double coordinate, BackgroundTileAxis axis, out double local)
@@ -233,6 +283,16 @@ internal sealed class TileSource
     /// <summary>The part <paramref name="area"/> of the gradient's box, evaluated per sample; empty when <paramref name="shader"/> is null.</summary>
     public static TileSource FromShader(GradientShader? shader, Layout.Rect area)
         => shader is null ? Empty : new(null, 0, 0, shader, area);
+
+    /// <summary>Whether the tile is a raster, so <see cref="Row"/> applies.</summary>
+    public bool IsRaster => _pixels is not null;
+
+    /// <summary>The raster row at fraction <paramref name="fy"/> (0..1) of the tile.</summary>
+    public ReadOnlySpan<Rgba32> Row(double fy)
+    {
+        var iy = Math.Min((int)(fy * _height), _height - 1);
+        return _pixels.AsSpan(iy * _width, _width);
+    }
 
     /// <summary>The straight-alpha color at fractions <paramref name="fx"/>, <paramref name="fy"/> (0..1) of the tile.</summary>
     public Rgba32 Sample(double fx, double fy)

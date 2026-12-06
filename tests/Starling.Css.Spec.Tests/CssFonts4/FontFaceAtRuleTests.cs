@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 
@@ -119,7 +120,7 @@ public sealed class FontFaceAtRuleTests
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-weight-desc")]
-    public void Font_weight_bold_sets_bold_flag()
+    public void Font_weight_bold_is_weight_700()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
@@ -129,12 +130,12 @@ public sealed class FontFaceAtRuleTests
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeTrue();
+        rule.Traits.Weight.Should().Be(FontRange.Single(700));
     }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-weight-desc")]
-    public void Font_weight_700_sets_bold_flag()
+    public void Font_weight_700_is_kept_as_a_number()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
@@ -144,46 +145,49 @@ public sealed class FontFaceAtRuleTests
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeTrue();
+        rule.Traits.Weight.Should().Be(FontRange.Single(700));
     }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-weight-desc")]
-    public void Font_weight_400_does_not_set_bold_flag()
+    public void Font_weight_300_and_500_faces_keep_their_own_weights()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
                 font-family: "Foo";
-                src: url("foo.ttf");
-                font-weight: 400;
+                src: url("foo-light.ttf");
+                font-weight: 300;
+            }
+            @font-face {
+                font-family: "Foo";
+                src: url("foo-medium.ttf");
+                font-weight: 500;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeFalse();
+        var rules = FontFaceParser.ParseAll(sheet, MediaContext.Default).ToList();
+        rules.Select(r => r.Traits.Weight).Should().Equal(FontRange.Single(300), FontRange.Single(500));
     }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-weight-desc")]
-    public void Font_weight_range_upper_bound_determines_bold()
+    public void Font_weight_range_is_kept_for_a_variable_face()
     {
-        // CSS Fonts 4 §4.9: a range descriptor `100 700` — the upper bound
-        // clears the bold threshold (≥600).
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
                 font-family: "VF";
                 src: url("vf.woff2");
-                font-weight: 100 700;
+                font-weight: 700 100;
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeTrue();
+        rule.Traits.Weight.Should().Be(new FontRange(100, 700));
     }
 
     // ── font-style descriptor ─────────────────────────────────────────────
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-style-desc")]
-    public void Font_style_italic_sets_italic_flag()
+    public void Font_style_italic_is_an_italic_face()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
@@ -193,28 +197,33 @@ public sealed class FontFaceAtRuleTests
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Italic.Should().BeTrue();
+        rule.Traits.Slope.Should().Be(FontFaceSlope.Italic);
     }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-style-desc")]
-    public void Font_style_oblique_sets_italic_flag()
+    public void Font_style_oblique_keeps_its_angle_range()
     {
-        // CSS Fonts 4 §4.9: `oblique` also counts as italic for matching.
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
                 font-family: "Foo";
                 src: url("foo-oblique.ttf");
                 font-style: oblique;
             }
+            @font-face {
+                font-family: "Foo";
+                src: url("foo-slanted.ttf");
+                font-style: oblique 20deg 5deg;
+            }
             """);
-        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Italic.Should().BeTrue();
+        var rules = FontFaceParser.ParseAll(sheet, MediaContext.Default).ToList();
+        rules.Select(r => r.Traits.Slope).Should().Equal(
+            FontFaceSlope.Oblique(FontRange.Single(14)), FontFaceSlope.Oblique(new FontRange(5, 20)));
     }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-style-desc")]
-    public void Font_style_normal_does_not_set_italic_flag()
+    public void Font_style_normal_is_an_upright_face()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
@@ -224,13 +233,13 @@ public sealed class FontFaceAtRuleTests
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Italic.Should().BeFalse();
+        rule.Traits.Slope.Should().Be(FontFaceSlope.Upright);
     }
 
     // ── no-italic / no-bold defaults ──────────────────────────────────────
 
     [SpecFact]
-    public void Default_bold_and_italic_are_false_when_absent()
+    public void Absent_descriptors_take_their_initial_values()
     {
         var sheet = CssParser.ParseStyleSheet("""
             @font-face {
@@ -239,8 +248,8 @@ public sealed class FontFaceAtRuleTests
             }
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
-        rule.Bold.Should().BeFalse();
-        rule.Italic.Should().BeFalse();
+        rule.Traits.Should().Be(FontFaceTraits.Default);
+        rule.Display.Should().Be(FontDisplay.Auto);
     }
 
     // ── required descriptors ──────────────────────────────────────────────

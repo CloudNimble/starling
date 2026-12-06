@@ -79,7 +79,7 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
-        var address = Hosting.DocumentAddress.Attach(document, state.History);
+        var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin);
         document.BaseUrlCheck = DocumentDirectives.AllowsBase;
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
@@ -492,6 +492,7 @@ public static class WindowBinding
 
     private static readonly global::Starling.Url.Url AboutBlankUrl = global::Starling.Url.UrlParser.Parse("about:blank").Value;
 
+
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
     private static readonly ConditionalWeakTable<JsRealm, Func<JsValue>> TopResolvers = new();
 
@@ -759,7 +760,7 @@ public static class WindowBinding
         {
             foreach (var el in root.DescendantElements().ToList())
             {
-                if (IFrameBinding.IsFrameElement(el) && !string.IsNullOrEmpty(el.GetAttribute("src")))
+                if (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc")))
                 {
                     IFrameBinding.LoadSubframeNow(runtime.Realm, el);
                 }

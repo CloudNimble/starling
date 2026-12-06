@@ -27,20 +27,19 @@ public sealed class FontFaceNameKeyTests
     public void Double_quoted_registration_matches_bare_lookup()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("\"TwitterChirp\"", bold: false, italic: false, OpenSansBytes()).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("\"TwitterChirp\""), GeistBytes()).Should().BeTrue();
 
-        registry.TryGet("TwitterChirp", bold: false, italic: false, probeCodepoint: null, out var bytes)
+        Resolves(registry, "TwitterChirp")
             .Should().BeTrue("quotes are CSS syntax, not part of the family name");
-        bytes.Should().NotBeEmpty();
     }
 
     [TestMethod]
     public void Bare_registration_matches_single_quoted_cased_lookup()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("TwitterChirp", bold: false, italic: false, OpenSansBytes()).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("TwitterChirp"), GeistBytes()).Should().BeTrue();
 
-        registry.TryGet("'tWITTERcHIRP'", bold: false, italic: false, probeCodepoint: null, out _)
+        Resolves(registry, "'tWITTERcHIRP'")
             .Should().BeTrue("family matching is ASCII case-insensitive and quote-insensitive");
     }
 
@@ -48,9 +47,9 @@ public sealed class FontFaceNameKeyTests
     public void Padded_quoted_registration_matches_clean_lookup()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("  ' Inter Tight '  ", bold: false, italic: false, OpenSansBytes()).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("  ' Inter Tight '  "), GeistBytes()).Should().BeTrue();
 
-        registry.TryGet("inter tight", bold: false, italic: false, probeCodepoint: null, out _)
+        Resolves(registry, "inter tight")
             .Should().BeTrue("surrounding whitespace inside or outside the quotes is not part of the name");
     }
 
@@ -58,7 +57,7 @@ public sealed class FontFaceNameKeyTests
     public void Quote_only_family_is_rejected()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("''", bold: false, italic: false, OpenSansBytes())
+        registry.TryAdd(ImageSharpFontLookupTests.Face("''"), OpenSansBytes())
             .Should().BeFalse("an empty family name cannot key anything");
     }
 
@@ -75,12 +74,11 @@ public sealed class FontFaceNameKeyTests
     public void Quoted_registration_resolves_via_unquoted_fallback_chain()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("'TwitterChirp'", bold: false, italic: false, GeistBytes()).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("'TwitterChirp'"), GeistBytes()).Should().BeTrue();
 
-        var collection = ImageSharpFontLookup.LoadCollection(registry);
-        var spec = new FontSpec(["TwitterChirp", "-apple-system", "sans-serif"], bold: false, italic: false);
+        var spec = ImageSharpFontLookupTests.Spec(["TwitterChirp", "-apple-system", "sans-serif"]);
 
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = FontSelector.For(registry).Resolve(spec, Size);
 
         font.Family.Name.Should().Contain("Geist",
             "the @font-face-registered family must be matched quote-insensitively before any fallback");
@@ -94,12 +92,11 @@ public sealed class FontFaceNameKeyTests
     public void Fallback_chain_tries_each_family_in_order()
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("TwitterChirp", bold: false, italic: false, GeistBytes()).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("TwitterChirp"), GeistBytes()).Should().BeTrue();
 
-        var collection = ImageSharpFontLookup.LoadCollection(registry);
-        var spec = new FontSpec(["NoSuchFamily12345", "twitterchirp", "sans-serif"], bold: false, italic: false);
+        var spec = ImageSharpFontLookupTests.Spec(["NoSuchFamily12345", "twitterchirp", "sans-serif"]);
 
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = FontSelector.For(registry).Resolve(spec, Size);
 
         font.Family.Name.Should().Contain("Geist",
             "resolution must skip the missing family and take the next (registered, case-variant) one");
@@ -115,10 +112,9 @@ public sealed class FontFaceNameKeyTests
     public void Generic_fallback_still_resolves_without_the_web_font()
     {
         using var registry = new FontFaceRegistry();
-        var collection = ImageSharpFontLookup.LoadCollection(registry);
-        var spec = new FontSpec(["TwitterChirp", "sans-serif"], bold: false, italic: false);
+        var spec = ImageSharpFontLookupTests.Spec(["TwitterChirp", "sans-serif"]);
 
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = FontSelector.For(registry).Resolve(spec, Size);
 
         font.Family.Name.Should().NotContain("Geist",
             "nothing registered TwitterChirp, so it must fall through to the generic expansion");
@@ -147,7 +143,7 @@ public sealed class FontFaceNameKeyTests
         rules[0].FamilyName.Should().Be("TwitterChirp", "the parser strips the quotes");
 
         using var registry = new FontFaceRegistry();
-        registry.TryAdd(rules[0].FamilyName, rules[0].Bold, rules[0].Italic, GeistBytes(), rules[0].UnicodeRange)
+        registry.TryAdd(new WebFontFace(rules[0].FamilyName, rules[0].Declared, rules[0].UnicodeRange, rules[0].Display), GeistBytes())
             .Should().BeTrue();
 
         var engine = new StyleEngine();
@@ -160,12 +156,16 @@ public sealed class FontFaceNameKeyTests
         var spec = FontSpec.FromStyle(engine.Compute(body, context: null));
         spec.Families[0].Should().Be("TwitterChirp", "the cascade preserves the authored family name");
 
-        var collection = ImageSharpFontLookup.LoadCollection(registry);
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = FontSelector.For(registry).Resolve(spec, Size);
 
         font.Family.Name.Should().Contain("Geist",
             "the @font-face family and the cascade's font-family must meet at one registry key");
     }
+
+    // Geist is bundled but no generic family expands to it, so resolving to
+    // it proves the registered face matched.
+    private static bool Resolves(FontFaceRegistry registry, string family) =>
+        FontSelector.For(registry).Resolve(ImageSharpFontLookupTests.Spec([family]), Size).Family.Name.Contains("Geist", StringComparison.Ordinal);
 
     private static byte[] OpenSansBytes() => BundledFontBytes("OpenSans-Regular.ttf");
 
