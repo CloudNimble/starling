@@ -106,15 +106,16 @@ public static class IntersectionObserverBinding
             : (reg.ViewportWidth, reg.ViewportHeight);
     }
 
-    private static (IntersectionRoot Root, IntersectionMargin RootMargin, IReadOnlyList<double> Thresholds) ParseOptions(JsRealm realm, JsValue raw)
+    private static (IntersectionRoot Root, IntersectionMargin RootMargin, IntersectionMargin ScrollMargin, IReadOnlyList<double> Thresholds) ParseOptions(JsRealm realm, JsValue raw)
     {
         IntersectionRoot root = IntersectionRoot.Implicit.Instance;
         var rootMargin = IntersectionMargin.Zero;
+        var scrollMargin = IntersectionMargin.Zero;
         IReadOnlyList<double> thresholds = [0.0];
 
         if (raw.IsUndefined || raw.IsNull)
         {
-            return (root, rootMargin, thresholds);
+            return (root, rootMargin, scrollMargin, thresholds);
         }
 
         if (!raw.IsObject)
@@ -143,6 +144,16 @@ public static class IntersectionObserverBinding
             }
         }
 
+        var sm = AbstractOperations.Get(realm.ActiveVm, o, "scrollMargin");
+        if (!sm.IsUndefined)
+        {
+            var text = IdlMarshal.ToDomString(realm, sm);
+            if (!IntersectionMargin.TryParse(text, out scrollMargin))
+            {
+                throw DomExceptionBinding.Throw(realm, "SyntaxError", $"'{text}' is not a valid scroll margin.");
+            }
+        }
+
         var th = AbstractOperations.Get(realm.ActiveVm, o, "threshold");
         if (!th.IsUndefined)
         {
@@ -161,20 +172,20 @@ public static class IntersectionObserverBinding
             }
         }
 
-        return (root, rootMargin, thresholds);
+        return (root, rootMargin, scrollMargin, thresholds);
     }
 
     private static readonly ConditionalWeakTable<IntersectionObserver, IntersectionObservationBindings.IntersectionObserverCallbackAdapter> Callbacks = new();
 
     internal static Func<IntersectionObserver> Prepare(IntersectionObservationBindings.IntersectionObserverCallbackAdapter callback, JsValue options)
     {
-        var (root, margin, thresholds) = ParseOptions(callback.Realm, options);
+        var (root, margin, scrollMargin, thresholds) = ParseOptions(callback.Realm, options);
         return () =>
         {
             IntersectionObserver observer;
             try
             {
-                observer = new IntersectionObserver(root, margin, thresholds);
+                observer = new IntersectionObserver(root, margin, scrollMargin, thresholds);
             }
             catch (ArgumentOutOfRangeException ex)
             {
