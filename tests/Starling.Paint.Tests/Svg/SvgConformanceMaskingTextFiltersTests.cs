@@ -133,4 +133,39 @@ public sealed class SvgConformanceMaskingTextFiltersTests
         SvgRaster.At(img, 10, 10).A.Should().BeGreaterThan(0, "the source is shifted right by dx=6");
         SvgRaster.At(img, 3, 10).A.Should().Be(0, "and vacates its original position");
     }
+
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#feBlendElement", section: "15.4")]
+    [SpecFact]
+    public void FeBlend_blends_its_input_over_a_named_result()
+    {
+        // The flood is named, then the source blends over it by difference:
+        // |white - red| is cyan.
+        using var img = SvgRaster.Decode(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            "<defs><filter id='f' x='0' y='0' width='1' height='1'>" +
+            "<feFlood flood-color='#ff0000' result='backdrop'/>" +
+            "<feBlend in='SourceGraphic' in2='backdrop' mode='difference'/></filter></defs>" +
+            "<rect width='20' height='20' fill='#ffffff' filter='url(#f)'/></svg>");
+        SvgRaster.At(img, 10, 10).Should().Be(((byte)0, (byte)255, (byte)255, (byte)255));
+    }
+
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#element-attrdef-filter-primitive-in", section: "9.5")]
+    [SpecFact]
+    public void Filter_primitives_chain_through_their_inputs()
+    {
+        // The offset reads the source, not the flood before it, and the blend
+        // takes the offset result over the flood by multiply.
+        using var img = SvgRaster.Decode(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            "<defs><filter id='f'>" +
+            "<feFlood flood-color='#00ff00' result='green'/>" +
+            "<feOffset in='SourceGraphic' dx='0' dy='5'/>" +
+            "<feBlend in2='green' mode='multiply'/></filter></defs>" +
+            "<rect x='0' y='0' width='20' height='20' fill='#808080' filter='url(#f)'/></svg>");
+        SvgRaster.At(img, 10, 2).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255), "the offset vacates the top band, which shows the flood");
+        var blended = SvgRaster.At(img, 10, 10);
+        ((int)blended.R).Should().BeCloseTo(0, 1);
+        ((int)blended.G).Should().BeCloseTo(128, 1, "grey multiplies the green flood");
+        ((int)blended.B).Should().BeCloseTo(0, 1);
+    }
 }
