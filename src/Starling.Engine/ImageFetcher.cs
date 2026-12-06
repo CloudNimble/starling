@@ -492,7 +492,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls, double deviceScale)
     {
         // Prefetch url() images referenced by background-image, mask-image (and
-        // the -webkit-mask-* aliases / mask shorthand), and custom properties.
+        // the -webkit-mask-* aliases / mask shorthand), border-image,
+        // list-style-image, and custom properties.
         // Custom properties are included because a mask-image: var(--x) reads its
         // url() from the --x declaration, not from the mask-image declaration
         // itself, so the raw url() only appears on the custom property.
@@ -525,6 +526,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private static bool WantsImagePrefetch(string name)
         => name.Contains("background", StringComparison.OrdinalIgnoreCase)
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("border-image", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
     private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)

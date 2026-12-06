@@ -237,6 +237,48 @@ public sealed class TransformPaintTests
         BitmapPixels.Count(bmp, IsRed).Should().BeInRange(2300, 2700, "the box covers about 50x50");
     }
 
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-property")]
+    public void Receding_plane_averages_fine_detail_instead_of_aliasing()
+    {
+        // 1px black and white rows on a plane tilted 70deg under perspective.
+        // Near the far edge one device row covers about five layer rows, so
+        // an area filter paints mid grey there. Below y = 152 the rows are
+        // magnified and keep their contrast.
+        using var bmp = Render(
+            "<div style=\"display:flow-root;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"width:200px;height:200px;transform:rotateX(70deg);" +
+            "background-image:repeating-linear-gradient(180deg, #000 0 1px, #fff 1px 2px)\"></div></div>");
+
+        var far = 0;
+        var farGrey = 0;
+        for (var y = 80; y < 88; y++)
+        {
+            for (var x = 90; x < 110; x++)
+            {
+                var (r, _, _, _) = bmp.GetPixel(x, y);
+                far++;
+                if (r is > 70 and < 185)
+                {
+                    farGrey++;
+                }
+            }
+        }
+
+        farGrey.Should().BeGreaterThan(far * 9 / 10, "minified rows average to grey");
+
+        var darkest = 255;
+        var lightest = 0;
+        for (var y = 158; y < 165; y++)
+        {
+            var (r, _, _, _) = bmp.GetPixel(100, y);
+            darkest = Math.Min(darkest, r);
+            lightest = Math.Max(lightest, r);
+        }
+
+        (lightest - darkest).Should().BeGreaterThan(120, "magnified rows keep their contrast");
+    }
+
     private static RenderedBitmap Render(string body)
     {
         var document = HtmlParser.Parse("<body style=\"margin:0\">" + body + "</body>");

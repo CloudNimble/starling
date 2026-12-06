@@ -15,6 +15,10 @@ public sealed class ComputedStyle
     // Parsed once per style: paint reads the layers of every box each frame.
     private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
 
+    // Parsed once per style for the same reason; a style without a border
+    // image keeps the sentinel so the check stays one reference compare.
+    private object? _borderImage;
+
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
@@ -275,6 +279,8 @@ public sealed class ComputedStyle
         PropertyId.BackgroundAttachment => CssBackground.SerializeAttachments(CssBackground.ParseAttachments(Get(property))),
         PropertyId.BackgroundOrigin => CssBackground.SerializeOrigins(CssBackground.ParseOrigins(Get(property))),
         PropertyId.BackgroundClip => CssBackground.SerializeClips(CssBackground.ParseClips(Get(property))),
+        PropertyId.BorderImageSource or PropertyId.BorderImageSlice or PropertyId.BorderImageWidth
+            or PropertyId.BorderImageOutset or PropertyId.BorderImageRepeat => CssBorderImage.Serialize(property, Get(property)),
         _ => null,
     };
 
@@ -290,6 +296,24 @@ public sealed class ComputedStyle
             Get(PropertyId.BackgroundAttachment),
             Get(PropertyId.BackgroundOrigin),
             Get(PropertyId.BackgroundClip));
+
+    /// <summary>The border image (CSS Backgrounds 3 §6), or null when
+    /// <c>border-image-source</c> is <c>none</c>.</summary>
+    public BorderImage? BorderImage
+    {
+        get
+        {
+            _borderImage ??= (object?)CssBorderImage.Resolve(
+                Get(PropertyId.BorderImageSource),
+                Get(PropertyId.BorderImageSlice),
+                Get(PropertyId.BorderImageWidth),
+                Get(PropertyId.BorderImageOutset),
+                Get(PropertyId.BorderImageRepeat)) ?? NoBorderImage;
+            return _borderImage as BorderImage;
+        }
+    }
+
+    private static readonly object NoBorderImage = new();
 
     // CSSOM resolved value and CSS Transforms 2: an element with a box resolves
     // transform to the matrix of its function list; without one it keeps the
