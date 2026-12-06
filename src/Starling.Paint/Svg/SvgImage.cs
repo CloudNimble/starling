@@ -48,15 +48,36 @@ public sealed class SvgImage : VectorImage
         XElement root, SvgImageDecoder.PreparedDocument document, CssColor? currentColor, PixelBudget? budget, int sceneVersion)
         => new(root, document, currentColor, budget) { SceneVersion = sceneVersion };
 
-    /// <summary>Takes in a change to the retained tree: the image measures
-    /// itself again and draws again on its next use.</summary>
-    internal void Refresh(CssColor? currentColor, int sceneVersion)
+    /// <summary>
+    /// Takes in a change to the retained tree: the image measures itself
+    /// again and draws again. <paramref name="changed"/>, in the root's user
+    /// space, bounds every pixel the change can touch; the cached rasters
+    /// redraw that region alone. Null redraws everything on next use.
+    /// </summary>
+    internal void Refresh(CssColor? currentColor, int sceneVersion, SixLabors.ImageSharp.RectangleF? changed)
     {
+        var sameFrame = Equals(CurrentColor, currentColor);
+        var (viewBox, natural) = (ViewBox, _natural);
         Measure(currentColor);
         SceneVersion = sceneVersion;
         ReachesOtherSvgs = false;
-        DropRasters();
+        if (changed is { } region && sameFrame && ViewBox == viewBox && _natural == natural)
+        {
+            _changed = region;
+            RepaintRasters();
+            _changed = null;
+        }
+        else
+        {
+            DropRasters();
+        }
     }
+
+    // The region of the change being drawn, during RepaintRasters.
+    private SixLabors.ImageSharp.RectangleF? _changed;
+
+    protected override bool RenderChange(Span<byte> rgba, int width, int height, float scale)
+        => _changed is { } region && SvgImageDecoder.RenderRegion(this, rgba, width, height, scale, region);
 
     private void Measure(CssColor? currentColor)
     {
