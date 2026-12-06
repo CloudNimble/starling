@@ -9,8 +9,7 @@ namespace Starling.Engine;
 public sealed partial class PageSession
 {
     // A primary press in editable content focuses its editing host. When the pointer is over the
-    // host, the caret goes to the text position under it; a press aimed by selector has no such
-    // point and keeps the caret that focus placed.
+    // host, the caret goes to the text position under it.
     private void PlaceCaretFromPointer(Element target, double x, double y)
     {
         var document = RequirePage().Document;
