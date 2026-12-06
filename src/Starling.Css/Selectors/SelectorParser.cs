@@ -374,21 +374,42 @@ public sealed class SelectorParser
         // Selectors 4 §3.6 / CSS Pseudo-Elements 4 §3: once a pseudo-element appears, only further
         // pseudo-classes (e.g. ::-webkit-scrollbar-thumb:window-inactive, ::before:hover) or chained
         // pseudo-elements may follow. Type/class/id/attribute selectors after a pseudo-element are invalid.
-        var seenPseudoElement = false;
+        PseudoElementSelector? seenPseudoElement = null;
         foreach (var simple in compound.SimpleSelectors)
         {
-            if (simple is PseudoElementSelector)
+            // ::part() and ::slotted() style an element of their own, which the
+            // cascade cannot hand on to a further pseudo-element.
+            if (simple is PseudoElementSelector element)
             {
-                seenPseudoElement = true;
+                if (seenPseudoElement is PartSelector or SlottedSelector)
+                {
+                    throw new FormatException($"'::{element.Name}' after '::{seenPseudoElement.Name}()' is not supported.");
+                }
+
+                seenPseudoElement = element;
                 continue;
             }
-            if (seenPseudoElement && simple is not PseudoClassSelector)
+
+            if (seenPseudoElement is not null && simple is not PseudoClassSelector)
             {
                 throw new FormatException(
                     "Only pseudo-classes or further pseudo-elements may follow a pseudo-element in a compound selector.");
             }
+
+            // CSS Shadow 1 §5.4: only non-structural pseudo-classes may follow
+            // ::part(), and none may follow ::slotted().
+            if (seenPseudoElement is SlottedSelector
+                || (seenPseudoElement is PartSelector && simple is PseudoClassSelector pseudo && IsStructuralPseudoClass(pseudo.Name)))
+            {
+                throw new FormatException($"':{((PseudoClassSelector)simple).Name}' cannot follow '::{seenPseudoElement.Name}()'.");
+            }
         }
     }
+
+    private static bool IsStructuralPseudoClass(string name)
+        => name is "root" or "empty" or "first-child" or "last-child" or "only-child" or "first-of-type" or "last-of-type"
+            or "only-of-type" or "nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" or "has"
+            or "host" or "host-context" or "scope";
 
     private bool TryParseTypeSelector(out SimpleSelector selector)
     {
@@ -502,10 +523,13 @@ public sealed class SelectorParser
             var name = function.Name.ToLowerInvariant();
             if (pseudoElement)
             {
-                // Functional pseudo-elements (e.g. ::part(), ::slotted()) — store name only for now.
-                var element = new PseudoElementSelector(name);
-                RequireKnownPseudoElement(element, functional: true);
-                selector = element;
+                selector = name switch
+                {
+                    "part" => new PartSelector(PartNames(function.Values)),
+                    "slotted" => new SlottedSelector(SlottedArgument(function.Values)),
+                    _ => new PseudoElementSelector(name),
+                };
+                RequireKnownPseudoElement((PseudoElementSelector)selector, functional: true);
             }
             else
             {
@@ -547,6 +571,37 @@ public sealed class SelectorParser
         }
 
         return false;
+    }
+
+    // CSS Shadow 1 §5.4: ::part( <ident>+ ).
+    private static string[] PartNames(IReadOnlyList<CssComponentValue> values)
+    {
+        var names = new List<string>();
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    break;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident } ident }:
+                    names.Add(ident.Value);
+                    break;
+                default:
+                    throw new FormatException("'::part()' takes one or more identifiers.");
+            }
+        }
+
+        return names.Count > 0 ? [.. names] : throw new FormatException("'::part()' takes one or more identifiers.");
+    }
+
+    // CSS Shadow 1 §3.2.4: ::slotted( <compound-selector> ).
+    private CompoundSelector SlottedArgument(IReadOnlyList<CssComponentValue> values)
+    {
+        var list = ParseChild(values, _strict, relative: false);
+        return list.Selectors is [{ Parts: [{ CombinatorFromPrevious: SelectorCombinator.None } only] } complex]
+            && complex.TargetPseudoElement is null
+            ? only.Compound
+            : throw new FormatException("'::slotted()' takes one compound selector.");
     }
 
     private void RequireKnownPseudoElement(PseudoElementSelector selector, bool functional)

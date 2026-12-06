@@ -238,6 +238,99 @@ public static class SelectorMatcher
             return false;
         }
 
+        return MatchesLeftOf(selector, partIndex, element, context);
+    }
+
+    /// <summary>CSS Shadow 1 §3.2.4, §5.4: whether <paramref name="selector"/>,
+    /// whose subject is a <c>::slotted()</c> or <c>::part()</c> pseudo-element,
+    /// selects <paramref name="subject"/> from <paramref name="originating"/>:
+    /// the slot it is assigned to, or the host whose shadow tree maps it to
+    /// <paramref name="partNames"/>. The selector's own tree context is
+    /// <paramref name="context"/>.</summary>
+    internal static bool MatchesShadowPseudoElement(
+        ComplexSelector selector,
+        Element originating,
+        Element subject,
+        IReadOnlyCollection<string>? partNames,
+        SelectorMatchContext context)
+    {
+        var compound = selector.RightmostCompound.SimpleSelectors;
+        var subjectContext = context.WithShadowHost(null);
+        var featureless = ReferenceEquals(originating, context.ShadowHost);
+        var namesHost = false;
+        PseudoElementSelector? pseudo = null;
+        for (var i = 0; i < compound.Count; i++)
+        {
+            var simple = compound[i];
+            if (pseudo is not null)
+            {
+                // Pseudo-classes after the pseudo-element test its subject.
+                if (!MatchesSimple(simple, subject, subjectContext))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (simple is PseudoElementSelector element)
+            {
+                pseudo = element;
+                var matched = element switch
+                {
+                    SlottedSelector slotted => MatchesCompound(slotted.Argument, subject, subjectContext),
+                    PartSelector part => partNames is not null && ContainsAll(partNames, part.Names),
+                    _ => false,
+                };
+                if (!matched)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (featureless)
+            {
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" })
+                {
+                    return false;
+                }
+
+                namesHost = true;
+            }
+
+            if (!MatchesSimple(simple, originating, context))
+            {
+                return false;
+            }
+        }
+
+        return pseudo is not null && (!featureless || namesHost)
+            && MatchesLeftOf(selector, selector.Parts.Count - 1, originating, context);
+    }
+
+    private static bool ContainsAll(IReadOnlyCollection<string> names, IReadOnlyList<string> required)
+    {
+        for (var i = 0; i < required.Count; i++)
+        {
+            if (!names.Contains(required[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The combinators left of the part at partIndex, whose compound matched element.
+    private static bool MatchesLeftOf(
+        ComplexSelector selector,
+        int partIndex,
+        Element element,
+        SelectorMatchContext context)
+    {
+        var part = selector.Parts[partIndex];
         if (partIndex == 0)
         {
             return true;

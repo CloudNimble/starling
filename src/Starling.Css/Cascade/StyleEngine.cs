@@ -411,7 +411,7 @@ public sealed class StyleEngine
     /// Null when the difference can reach other elements: other media, font
     /// metrics or property registrations, a reordered sheet, or a changed sheet with a rule other
     /// than a style rule, <c>@media</c> or <c>@supports</c>, or with a
-    /// <c>::part()</c> selector.
+    /// <c>::part()</c> or <c>::slotted()</c> selector.
     /// </summary>
     public List<Element>? RuleInputChangeRoots(RuleInputs inputs, Document document)
     {
@@ -494,7 +494,7 @@ public sealed class StyleEngine
             {
                 foreach (var part in complex.Parts)
                 {
-                    if (part.Compound.SimpleSelectors.Any(simple => simple is PseudoElementSelector { Kind: PseudoElement.Part }))
+                    if (part.Compound.SimpleSelectors.Any(simple => simple is PartSelector or SlottedSelector))
                     {
                         return false;
                     }
@@ -777,6 +777,15 @@ public sealed class StyleEngine
                     if (simple is AttributeSelector attr)
                     {
                         sink.Add(attr.Name);
+                    }
+                    else if (simple is PartSelector)
+                    {
+                        sink.Add("part");
+                        sink.Add("exportparts");
+                    }
+                    else if (simple is SlottedSelector slotted)
+                    {
+                        CollectReferencedAttributes(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]), sink);
                     }
                     else if (simple is PseudoClassSelector pc)
                     {
@@ -2030,6 +2039,15 @@ public sealed class StyleEngine
             }
         }
 
+        if (context.PseudoElement is null)
+        {
+            GatherSlotted(element, context, matched, selectorScratch, selectorScratchSeen);
+            if (tree is not null && element.GetAttribute("part") is { } part)
+            {
+                GatherParts(element, tree, part, context, matched, selectorScratch, selectorScratchSeen);
+            }
+        }
+
         // A style attribute styles its element only, not the element's
         // pseudo-elements (CSS Style Attributes §3).
         var inlineStyle = context.PseudoElement is null ? element.GetAttribute("style") : null;
@@ -2823,6 +2841,117 @@ public sealed class StyleEngine
         }
     }
 
+    // CSS Shadow 1 §3.2.4: the ::slotted() rules of each shadow tree whose
+    // slot the element is assigned to, after flattening. A deeper slot's tree
+    // comes later in shadow-including tree order, so it is further in.
+    private void GatherSlotted(
+        Element element,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var rank = OwnTreeContextRank;
+        for (var slot = ShadowIncluding.AssignedSlot(element); slot is not null; slot = ShadowIncluding.AssignedSlot(slot))
+        {
+            rank++;
+            if (slot.GetRootNode(default) is ShadowRoot root && _shadowScopes.TryGetValue(root, out var scope))
+            {
+                GatherShadowPseudoElement(
+                    scope.Sheets, scope.Layers, slot, element, partNames: null, context.WithShadowHost(root.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+        }
+    }
+
+    // CSS Shadow 1 §5.4: the ::part() rules that reach the element through its
+    // part attribute and the exportparts of each host around it. The tree
+    // that holds a host comes before the host's shadow tree, so it is further out.
+    private void GatherParts(
+        Element element,
+        ShadowRoot tree,
+        string part,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var names = PartNames.Parse(part);
+        var rank = OwnTreeContextRank;
+        for (var root = tree; names.Count > 0;)
+        {
+            var host = root.Host;
+            if (_shadowScopes.TryGetValue(root, out var inner))
+            {
+                GatherShadowPseudoElement(
+                    inner.Sheets, inner.Layers, host, element, names, context.WithShadowHost(host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            rank--;
+            if (host.GetRootNode(default) is not ShadowRoot outer)
+            {
+                GatherShadowPseudoElement(
+                    _documentSheets, layers: null, host, element, names, context.WithShadowHost(null), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+                return;
+            }
+
+            if (_shadowScopes.TryGetValue(outer, out var outerScope))
+            {
+                GatherShadowPseudoElement(
+                    outerScope.Sheets, outerScope.Layers, host, element, names, context.WithShadowHost(outer.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            names = PartNames.Export(host.GetAttribute("exportparts"), names);
+            root = outer;
+        }
+    }
+
+    private void GatherShadowPseudoElement(
+        List<StyleSheet> sheets,
+        LayerOrder? layers,
+        Element originating,
+        Element subject,
+        IReadOnlyCollection<string>? partNames,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        int contextRank,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var pseudo = partNames is null ? PseudoElement.Slotted : PseudoElement.Part;
+        foreach (var sheet in sheets)
+        {
+            if (!_sheetIndexes.TryGetValue(sheet, out var sheetIndex))
+            {
+                continue;
+            }
+
+            var layerOrder = layers ?? _layerOrders[sheet.Origin];
+            sheetIndex.Selectors.GetCandidates(originating, selectorScratch, selectorScratchSeen, filterPseudoElement: true, pseudo);
+            foreach (var entry in selectorScratch)
+            {
+                var rule = entry.Value;
+                if (!ConditionsMatch(rule.Conditions, subject)
+                    || !SelectorMatcher.MatchesShadowPseudoElement(entry.Selector, originating, subject, partNames, context))
+                {
+                    continue;
+                }
+
+                matched.Add(
+                    rule.Rule.Declarations,
+                    sheet.Origin,
+                    entry.Selector.Specificity,
+                    layerOrder.GetIndex(rule.LayerPath),
+                    rule.LayerPath,
+                    contextRank,
+                    rule.ReadsAttributes);
+            }
+        }
+    }
+
     private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element element)
     {
         foreach (var condition in conditions)
@@ -3613,10 +3742,12 @@ public sealed class StyleEngine
         bool SharesLayerWith(T other);
     }
 
-    // Tree context ranks of the declarations that style one element: its own
-    // tree, and for a host the shadow tree it hosts, which is nested inside.
+    // Tree context ranks of the declarations that style one element, in
+    // shadow-including tree order: the trees of the hosts whose ::part() rules
+    // reach it rank below its own tree, the trees of the slots it is assigned
+    // to above, and the shadow tree it hosts above those.
     private const int OwnTreeContextRank = 0;
-    private const int HostedTreeContextRank = 1;
+    private const int HostedTreeContextRank = 1 << 16;
 
     private static int OriginRank(StyleOrigin origin, bool important)
         => (origin, important) switch

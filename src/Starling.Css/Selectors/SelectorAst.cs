@@ -115,11 +115,21 @@ public enum AttributeOperator
 
 public sealed record PseudoClassSelector(string Name, object? Argument = null) : SimpleSelector;
 
-public sealed record PseudoElementSelector(PseudoElement Kind, string Name) : SimpleSelector
+public record PseudoElementSelector(PseudoElement Kind, string Name) : SimpleSelector
 {
     public PseudoElementSelector(string name)
         : this(PseudoElementHelpers.FromName(name), name.ToLowerInvariant()) { }
 }
+
+/// <summary>CSS Shadow 1 §5.4 <c>::part()</c>: the elements of the
+/// originating host's shadow tree that carry every one of
+/// <paramref name="Names"/> in their part element map.</summary>
+public sealed record PartSelector(IReadOnlyList<string> Names) : PseudoElementSelector(PseudoElement.Part, "part");
+
+/// <summary>CSS Shadow 1 §3.2.4 <c>::slotted()</c>: the elements assigned,
+/// after flattening, to the originating slot that match
+/// <paramref name="Argument"/>.</summary>
+public sealed record SlottedSelector(CompoundSelector Argument) : PseudoElementSelector(PseudoElement.Slotted, "slotted");
 
 public enum PseudoElement
 {
@@ -134,9 +144,7 @@ public enum PseudoElement
     FileSelectorButton,
     DetailsContent,
     Cue,
-    // Functional pseudo-elements (CSS Pseudo 4 / Shadow DOM): ::part(<ident>) and
-    // ::slotted(<compound-selector>). Parsed to a dedicated kind; full matching
-    // requires shadow-tree semantics.
+    // Functional pseudo-elements of CSS Shadow 1, whose subject is a real element.
     Part,
     Slotted,
     Unknown,

@@ -73,6 +73,8 @@ public static class SelectorSerializer
             ClassSelector c => "." + SerializeIdent(c.ClassName),
             AttributeSelector a => SerializeAttribute(a),
             PseudoClassSelector pc => SerializePseudoClass(pc),
+            PartSelector part => "::part(" + string.Join(' ', part.Names.Select(SerializeIdent)) + ")",
+            SlottedSelector slotted => "::slotted(" + Serialize(slotted.Argument) + ")",
             PseudoElementSelector pe => "::" + SerializeIdent(pe.Name),
             _ => string.Empty,
         };

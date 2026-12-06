@@ -93,6 +93,18 @@ internal sealed partial class SelectorDependencies
 
     public bool UsesEmpty { get; private set; }
 
+    /// <summary>Whether a selector uses <c>::part()</c>.</summary>
+    public bool UsesParts { get; private set; }
+
+    /// <summary>Whether a selector uses <c>::slotted()</c>.</summary>
+    public bool UsesSlotted { get; private set; }
+
+    // Pseudo-classes after ::part(), which test the part element itself.
+    private readonly HashSet<string> _partPseudoClasses = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a pseudo-class after <c>::part()</c> tests <paramref name="name"/>.</summary>
+    public bool TestsPartState(string name) => _partPseudoClasses.Contains(name);
+
     public void AddRule(SelectorList selectors)
     {
         foreach (var complex in selectors.Selectors)
@@ -122,6 +134,9 @@ internal sealed partial class SelectorDependencies
         _hasSiblings |= other._hasSiblings;
         _pseudoElements |= other._pseudoElements;
         UsesEmpty |= other.UsesEmpty;
+        UsesParts |= other.UsesParts;
+        UsesSlotted |= other.UsesSlotted;
+        _partPseudoClasses.UnionWith(other._partPseudoClasses);
         _usesFormValidity |= other._usesFormValidity;
         _usesFormValue |= other._usesFormValue;
         _usesFocusWithin |= other._usesFocusWithin;
@@ -599,10 +614,26 @@ internal sealed partial class SelectorDependencies
     {
         var compound = complex.Parts[partIndex].Compound;
         var subject = subjectContext && partIndex == complex.Parts.Count - 1;
+        var afterPart = false;
         foreach (var simple in compound.SimpleSelectors)
         {
+            if (afterPart && simple is PseudoClassSelector { Name: var partState })
+            {
+                _partPseudoClasses.Add(partState);
+            }
+
             switch (simple)
             {
+                case PartSelector:
+                    UsesParts = true;
+                    afterPart = true;
+                    break;
+                case SlottedSelector slotted:
+                    // The argument tests the slotted element, which is the subject.
+                    UsesSlotted = true;
+                    Walk(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]),
+                        has, hasArgument: false, sibling, subject);
+                    break;
                 case ClassSelector c:
                     _classNames.Add(c.ClassName);
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);

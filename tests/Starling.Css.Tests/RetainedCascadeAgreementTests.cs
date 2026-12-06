@@ -303,6 +303,15 @@ public sealed class RetainedCascadeAgreementTests
     [DataRow("", ":host(.y) span { color: rgb(255, 0, 0) }", "h", "class", "x y", "sa")]
     [DataRow("", ":host-context(.z) { color: rgb(255, 0, 0) }", "s", "class", "z", "h")]
     [DataRow("", ":host-context(section.z) span { color: rgb(255, 0, 0) }", "s", "class", "k z", "sa")]
+    [DataRow("#h::part(z) { color: rgb(255, 0, 0) }", "", "sa", "part", "p z", "sa")]
+    [DataRow("#h.y::part(p) { color: rgb(255, 0, 0) }", "", "h", "class", "x y", "sa")]
+    [DataRow("section.z #h::part(p) { color: rgb(255, 0, 0) }", "", "s", "class", "z", "sa")]
+    [DataRow("#h::part(r) { color: rgb(255, 0, 0) }", "", "nh", "exportparts", "q:r", "ni")]
+    [DataRow("", "::slotted(.c) { color: rgb(255, 0, 0) }", "e1", "class", "c", "e1")]
+    [DataRow("", "slot.on::slotted(*) { color: rgb(255, 0, 0) }", "sl", "class", "on", "e1")]
+    [DataRow("", ":host(.y) slot::slotted(em) { color: rgb(255, 0, 0) }", "h", "class", "x y", "e1")]
+    [DataRow("", "#sn::slotted(*) { color: rgb(255, 0, 0) }", "e1", "slot", "n", "e1")]
+    [DataRow("", "#sl::slotted(*) { color: rgb(255, 0, 0) }", "sl", "name", "n", "e2")]
     public void An_attribute_write_restyles_a_retained_cascade_like_a_fresh_one(
         string documentRules, string shadowRules, string target, string name, string? value, string red)
     {
