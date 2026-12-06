@@ -149,7 +149,8 @@ public sealed class InlineSvgScene
     /// <summary>
     /// The geometry of <paramref name="element"/>, a descendant of an inline
     /// svg whose content box is <paramref name="width"/> x
-    /// <paramref name="height"/> CSS px. Null when no sync has reached it.
+    /// <paramref name="height"/> CSS px. Null when no sync has reached it or
+    /// <c>display: none</c> hides it.
     /// </summary>
     public SvgElementGeometry? Geometry(Element element, double width, double height)
     {
@@ -157,6 +158,7 @@ public sealed class InlineSvgScene
         if (OutermostSvg(element) is not { } svg
             || !_images.TryGetValue(svg, out var image)
             || !_nodes.TryGetValue(element, out var node)
+            || !Rendered(node.Xml)
             || SvgImageDecoder.UserToViewport(image, node.Xml, (float)width, (float)height) is not { } toViewport)
         {
             return null;
@@ -164,7 +166,9 @@ public sealed class InlineSvgScene
 
         var box = SvgImageDecoder.BoundingBox(image, node.Xml, (float)width, (float)height) ?? default;
         var path = SvgImageDecoder.ShapePath(image, node.Xml, (float)width, (float)height);
-        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport, path);
+        var style = HitStyle(node.Xml);
+        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport, path,
+            style?.EvenOdd == true, style?.StrokeWidth ?? 1f);
     }
 
     /// <summary>The outermost svg element at or above <paramref name="element"/>, or null outside svg.</summary>
@@ -181,6 +185,19 @@ public sealed class InlineSvgScene
         }
 
         return svg;
+    }
+
+    private bool Rendered(XElement node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (HitStyle(current) is not { Displayed: true })
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private SvgHitStyle? HitStyle(XElement node)
@@ -507,9 +524,26 @@ public sealed class InlineSvgScene
 /// is in the element's user space (SVG 2 §8.10); <see cref="UserToSvg"/> maps
 /// that space to the content box of <see cref="Svg"/>, in CSS px.
 /// <see cref="Path"/> is null for an element that is not a shape.
+/// <see cref="StrokeWidth"/> is in user units.
 /// </summary>
-public sealed record SvgElementGeometry(Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, SixLabors.ImageSharp.Drawing.IPath? Path)
+public sealed record SvgElementGeometry(
+    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
 {
+    /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
+    public double TotalLength => Path is null ? 0 : SvgImageDecoder.OutlineLength(Path);
+
+    /// <summary>The outline point <paramref name="distance"/> along it, clamped to the outline.</summary>
+    public Vector2 PointAtLength(double distance)
+        => Path is not null && SvgImageDecoder.PointAlong(Path, distance) is { } point ? point : Vector2.Zero;
+
+    /// <summary>True when the user-space point is in the fill area by the fill rule.</summary>
+    public bool IsPointInFill(double x, double y)
+        => Path is not null && SvgImageDecoder.FillContains(Path, EvenOdd, new Vector2((float)x, (float)y));
+
+    /// <summary>True when the user-space point is in the stroke area by the stroke width.</summary>
+    public bool IsPointInStroke(double x, double y)
+        => Path is not null && SvgImageDecoder.StrokeContains(Path, StrokeWidth, new Vector2((float)x, (float)y));
+
     /// <summary>The bounding box mapped into the svg's content box, as axis-aligned bounds.</summary>
     public Layout.Rect Bounds
     {

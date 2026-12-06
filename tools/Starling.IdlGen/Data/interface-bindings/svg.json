@@ -80,7 +80,10 @@
     "SVGTransform.setMatrix",
     "SVGTransformList.createSVGTransformFromMatrix",
     "SVGSVGElement.createSVGTransformFromMatrix",
-    "SVGStyleElement.disabled", "SVGStyleElement.sheet"
+    "SVGStyleElement.disabled", "SVGStyleElement.sheet",
+    "SVGGraphicsElement.getBBox", "SVGGraphicsElement.getCTM", "SVGGraphicsElement.getScreenCTM",
+    "SVGGeometryElement.isPointInFill", "SVGGeometryElement.isPointInStroke",
+    "SVGGeometryElement.getTotalLength", "SVGGeometryElement.getPointAtLength"
   ],
   "notImplemented": [
     "SVGAElement.download", "SVGAElement.ping", "SVGAElement.rel", "SVGAElement.relList", "SVGAElement.hreflang",
@@ -89,9 +92,6 @@
     "SVGSVGElement.onafterprint", "SVGSVGElement.onbeforeprint", "SVGSVGElement.onbeforeunload", "SVGSVGElement.onhashchange", "SVGSVGElement.onlanguagechange", "SVGSVGElement.onmessage",
     "SVGSVGElement.onmessageerror", "SVGSVGElement.onoffline", "SVGSVGElement.ononline", "SVGSVGElement.onpagehide", "SVGSVGElement.onpagereveal", "SVGSVGElement.onpageshow",
     "SVGSVGElement.onpageswap", "SVGSVGElement.onpopstate", "SVGSVGElement.onrejectionhandled", "SVGSVGElement.onstorage", "SVGSVGElement.onunhandledrejection", "SVGSVGElement.onunload",
-    "SVGGraphicsElement.getBBox", "SVGGraphicsElement.getCTM", "SVGGraphicsElement.getScreenCTM",
-    "SVGGeometryElement.isPointInFill", "SVGGeometryElement.isPointInStroke",
-    "SVGGeometryElement.getTotalLength", "SVGGeometryElement.getPointAtLength",
     "SVGSVGElement.currentScale", "SVGSVGElement.currentTranslate",
     "SVGSVGElement.getIntersectionList", "SVGSVGElement.getEnclosureList",
     "SVGSVGElement.checkIntersection", "SVGSVGElement.checkEnclosure",

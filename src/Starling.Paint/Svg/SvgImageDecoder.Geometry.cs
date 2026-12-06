@@ -225,6 +225,65 @@ public static partial class SvgImageDecoder
             && Region(path.GenerateOutline(style.StrokeWidth), evenOdd: false, transform).Contains(point.X, point.Y);
     }
 
+    /// <summary>True when <paramref name="point"/>, in the path's space, is in its fill area.</summary>
+    internal static bool FillContains(IPath path, bool evenOdd, Vector2 point)
+        => Region(path, evenOdd, Matrix3x2.Identity).Contains(point.X, point.Y);
+
+    /// <summary>True when <paramref name="point"/>, in the path's space, is in its stroke area.</summary>
+    internal static bool StrokeContains(IPath path, float width, Vector2 point)
+        => width > 0 && Region(path.GenerateOutline(width), evenOdd: false, Matrix3x2.Identity).Contains(point.X, point.Y);
+
+    /// <summary>The length of the flattened outline, closing segments included.</summary>
+    internal static double OutlineLength(IPath path)
+    {
+        var length = 0d;
+        foreach (var (from, to) in Segments(path))
+        {
+            length += Vector2.Distance(from, to);
+        }
+
+        return length;
+    }
+
+    /// <summary>The outline point <paramref name="distance"/> along the flattened
+    /// outline, clamped to its ends; null for an empty outline.</summary>
+    internal static Vector2? PointAlong(IPath path, double distance)
+    {
+        Vector2? last = null;
+        var remaining = Math.Max(0, distance);
+        foreach (var (from, to) in Segments(path))
+        {
+            last ??= from;
+            var length = Vector2.Distance(from, to);
+            if (remaining <= length)
+            {
+                return length == 0 ? from : Vector2.Lerp(from, to, (float)(remaining / length));
+            }
+
+            remaining -= length;
+            last = to;
+        }
+
+        return last;
+    }
+
+    private static IEnumerable<(Vector2 From, Vector2 To)> Segments(IPath path)
+    {
+        foreach (var simple in path.Flatten())
+        {
+            var points = simple.Points.ToArray();
+            for (var i = 1; i < points.Length; i++)
+            {
+                yield return ((Vector2)points[i - 1], (Vector2)points[i]);
+            }
+
+            if (simple.IsClosed && points.Length > 1)
+            {
+                yield return ((Vector2)points[^1], (Vector2)points[0]);
+            }
+        }
+    }
+
     // A nested svg's own viewport: its x and y, then its view box.
     private static Matrix3x2 NestedViewport(XElement el, SvgRenderContext ctx)
     {

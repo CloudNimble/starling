@@ -151,6 +151,61 @@ public sealed class InlineSvgHitTests
         (await OutAsync(session)).Should().Be(expected);
     }
 
+    [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/types.html#InterfaceSVGGraphicsElement", "4.6")]
+    [DataRow("""<rect id="r" x="10" y="20" width="30" height="40" transform="translate(5 5)"/>""", "[b.x, b.y, b.width, b.height]", "10,20,30,40")]
+    [DataRow("""<g id="r"><rect x="10" y="20" width="5" height="5"/><rect x="30" width="5" height="5" transform="translate(0 10)"/></g>""", "[b.x, b.y, b.width, b.height]", "10,10,25,15")]
+    [DataRow("""<rect id="r" width="10" height="10" transform="translate(5 5)"/>""", "[c.a, c.b, c.c, c.d, c.e, c.f]", "2,0,0,2,10,10")]
+    [DataRow("""<rect id="r" width="10" height="10" transform="translate(5 5)"/>""", "[s.a, s.b, s.c, s.d, s.e, s.f]", "2,0,0,2,15,15")]
+    [DataRow("""<path id="r" d="M0 0H30V40"/>""", "[r.getTotalLength()]", "70")]
+    [DataRow("""<circle id="r" r="10"/>""", "[r.getTotalLength()]", "63")]
+    [DataRow("""<path id="r" d="M0 0H30V40"/>""", "[r.getPointAtLength(40).x, r.getPointAtLength(40).y, r.getPointAtLength(99).y]", "30,10,40")]
+    [DataRow("""<rect id="r" x="10" y="20" width="30" height="40"/>""", "[r.isPointInFill({x: 15, y: 25}), r.isPointInFill({x: 5, y: 5})]", "true,false")]
+    [DataRow("""<path id="r" d="M0 0H40V40H0Z M10 10H30V30H10Z" fill-rule="evenodd"/>""", "[r.isPointInFill({x: 20, y: 20}), r.isPointInFill({x: 5, y: 5})]", "false,true")]
+    [DataRow("""<rect id="r" x="10" y="20" width="30" height="40" stroke-width="4"/>""", "[r.isPointInStroke({x: 11, y: 30}), r.isPointInStroke({x: 20, y: 30})]", "true,false")]
+    [DataRow("""<rect id="r" width="10" height="10" display="none"/>""", "[b.width, r.getCTM()]", "0,")]
+    public async Task Geometry_methods_measure_an_element(string content, string expression, string expected)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <div style="padding:5px"><svg width="100" height="100" viewBox="0 0 50 50">{{content}}</svg></div>
+            <script>
+              var r = document.getElementById('r');
+              var b = r.getBBox(), c = r.getCTM(), s = r.getScreenCTM();
+              document.getElementById('out').textContent =
+                {{expression}}.map(function (v) { return typeof v === 'number' ? Math.round(v) : v; }).join(',');
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("intersection-observer", "https://www.w3.org/TR/intersection-observer/#calculate-intersection-rect-algo", "3.2.8")]
+    public async Task An_intersection_observer_sees_a_shape_scroll_into_view()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <div style="height:200px"></div>
+            <svg width="100" height="100"><rect id="r" x="50" y="50" width="20" height="20"/></svg>
+            <div style="height:400px"></div>
+            <script>
+              new IntersectionObserver(function (entries) {
+                var e = entries[entries.length - 1];
+                document.getElementById('out').textContent = e.isIntersecting + ':' + Math.round(e.boundingClientRect.top);
+              }).observe(document.getElementById('r'));
+            </script>
+            """);
+
+        await session.AdvanceAsync();
+        var before = await OutAsync(session);
+        await session.ScrollAsync(10, 10, 0, 200);
+        await session.AdvanceAsync();
+
+        before.Should().Be("false:250");
+        (await OutAsync(session)).Should().Be("true:50");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-svg-hit-" + Guid.NewGuid());
