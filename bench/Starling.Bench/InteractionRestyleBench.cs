@@ -18,7 +18,7 @@ namespace Starling.Bench;
 [MemoryDiagnoser]
 public class InteractionRestyleBench
 {
-    private const string Css =
+    internal const string Css =
         "body { margin: 0; color: #111 } body.dark { background-color: #222 } ul { margin: 0; padding: 0 } "
         + "li { display: block; margin: 2px 4px; color: rgb(1, 2, 3); border: 1px solid #ccc } "
         + "li:hover { background-color: #eef; color: blue } li.on { font-weight: bold } li.on > span { color: red } "

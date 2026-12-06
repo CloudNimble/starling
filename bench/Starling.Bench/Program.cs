@@ -32,6 +32,11 @@ internal static class Program
             return AnimationTraceProgram.Run(args[1..]);
         }
 
+        if (args.Length > 0 && args[0] == "firstcascade")
+        {
+            return FirstCascadeProgram.Run(args[1..]);
+        }
+
         if (args.Length > 0 && args[0] == "github-style-smoke")
         {
             return GitHubStyleSmoke.Run();

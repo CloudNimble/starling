@@ -39,6 +39,17 @@ cache a live page keeps. The changes are a hover move, a class toggle on one
 item and on `<body>`, an attribute write that an attribute selector reads, one
 inserted item, and a class change that a `:has()` argument reads.
 `FirstCascade` styles the page from an empty cache.
+The `firstcascade` mode styles a page from an empty cascade cache 15 times
+and prints the median time, the allocation per cascade, and how many elements
+cascaded or shared a style. Its pages are the same list at 1,000 and 10,000
+items and the github, xcom-nasa and nginx.org snapshots. Pass a page name to
+run one page, and `--types` to print the types the cascades allocate most.
+
+```bash
+dotnet run -c Release --project bench/Starling.Bench -- firstcascade
+dotnet run -c Release --project bench/Starling.Bench -- firstcascade github --types
+```
+
 `CustomPropertyAnimationBench` times one frame of 1,000 elements: tick, layout
 and the retained display list, patched in place or built again from each box's
 sampled style. `Tick`, `TickAndLayout` and `StaticDisplayList` time the parts,

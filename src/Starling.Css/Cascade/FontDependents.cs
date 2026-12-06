@@ -109,17 +109,19 @@ internal sealed record FontDependents(
             return true;
         }
 
-        foreach (var length in Lengths)
+        // Index loops: a foreach over the interface boxes an enumerator, and
+        // the cascade asks once per property of every child.
+        for (var i = 0; i < Lengths.Count; i++)
         {
-            if (length.Key == property)
+            if (Lengths[i].Key == property)
             {
                 return true;
             }
         }
 
-        foreach (var inherited in Inherited)
+        for (var i = 0; i < Inherited.Count; i++)
         {
-            if (inherited == property)
+            if (Inherited[i] == property)
             {
                 return true;
             }

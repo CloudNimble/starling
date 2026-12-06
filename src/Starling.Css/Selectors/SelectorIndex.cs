@@ -75,9 +75,11 @@ public sealed class SelectorIndex<T>
             }
         }
 
-        foreach (var attribute in element.Attributes)
+        // An index loop: the attribute map's enumerator is boxed.
+        var attributes = element.Attributes;
+        for (var i = 0; i < attributes.Count; i++)
         {
-            if (_attributes.TryGetValue(attribute.Name, out var attributeEntries))
+            if (_attributes.TryGetValue(attributes[i].Name, out var attributeEntries))
             {
                 AddEntries(results, seenSequences, attributeEntries, filterPseudoElement, pseudoElement);
             }
