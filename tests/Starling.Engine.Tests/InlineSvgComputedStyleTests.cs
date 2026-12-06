@@ -196,6 +196,25 @@ public sealed class InlineSvgComputedStyleTests
     }
 
     [SpecFact]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+    public async Task A_shape_animation_starts_at_load_like_a_box_animation()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <style>.a{animation:k 1s linear forwards}@keyframes k{from{fill:#000000;background:#000000}to{fill:#ffffff;background:#ffffff}}
+            div{width:20px;height:20px}</style>
+            <div class="a"></div><svg width="100" height="20"><rect class="a" width="100" height="20"/></svg>
+            """);
+
+        await session.AdvanceAsync(500);
+
+        using var frame = await session.RenderAsync();
+        var box = frame.GetPixel(10, 10).Item1;
+        ((int)box).Should().BeCloseTo(128, 8);
+        ((int)frame.GetPixel(50, 30).Item1).Should().BeCloseTo(box, 2, "the shape and the box started together");
+    }
+
+    [SpecFact]
     [Spec("css-transitions-1", "https://www.w3.org/TR/css-transitions-1/#transitions", "2")]
     public async Task A_stroke_width_transition_paints_each_frame()
     {
