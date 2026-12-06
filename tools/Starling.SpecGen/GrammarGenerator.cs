@@ -73,6 +73,8 @@ public static partial class GrammarGenerator
         ["box-orient"] = "horizontal | vertical | inline-axis | block-axis",
         // SVG 2 §13.2.2: stop-color.
         ["stop-color"] = "<color>",
+        // SVG 2 §13.2.2: stop-opacity.
+        ["stop-opacity"] = "<'opacity'>",
         // CSS Gaps 1 §4: the legacy grid gap names alias row-gap and column-gap.
         ["grid-gap"] = "<'row-gap'> <'column-gap'>?",
         ["grid-row-gap"] = "<'row-gap'>",
