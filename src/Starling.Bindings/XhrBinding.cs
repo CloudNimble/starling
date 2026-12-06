@@ -380,7 +380,7 @@ internal static partial class WebXhrBindings
                 result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
             }
 
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
                 if (request.Aborted || !ReferenceEquals(x.Cts, cts))
                 {

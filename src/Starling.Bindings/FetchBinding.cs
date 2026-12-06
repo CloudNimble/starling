@@ -172,7 +172,7 @@ public static class FetchBinding
                 result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, "The fetch was aborted."));
             }
 
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
                 if (settled)
                 {
