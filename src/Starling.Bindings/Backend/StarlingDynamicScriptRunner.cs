@@ -17,8 +17,9 @@ namespace Starling.Bindings.Backend;
 /// for scripts that page script inserts or points at a new <c>src</c>.
 /// </summary>
 /// <remarks>
-/// Every member runs on the thread that holds the session. Preparing a script
-/// starts its fetch. The fetch finishes on another thread, and its finished
+/// Every member runs on the thread that holds the session. A script is
+/// prepared when the session next pumps or waits, after the page script that
+/// inserted it has set its other attributes. Preparing starts its fetch. The fetch finishes on another thread, and its finished
 /// task is the queued task: the session's pump finds it there and runs the
 /// script. No continuation of a fetch touches the realm or the document.
 /// </remarks>
@@ -39,6 +40,9 @@ internal sealed class StarlingDynamicScriptRunner
 
     // HTML "set of scripts that will execute as soon as possible", in preparation order.
     private readonly List<PreparedScript> _asSoonAsPossible = [];
+
+    // Started scripts not prepared yet, in the order they started.
+    private readonly List<(Element Script, bool ParserInserted)> _unprepared = [];
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime,
@@ -61,7 +65,7 @@ internal sealed class StarlingDynamicScriptRunner
 
     /// <summary>True while a prepared script has not run yet, whether its
     /// fetch is still in flight or has finished.</summary>
-    public bool HasPending => _inOrder.Count > 0 || _asSoonAsPossible.Count > 0;
+    public bool HasPending => _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0;
 
     /// <summary>Hook target wired into <see cref="ScriptSrcHook"/>: prepare a
     /// script whose <c>src</c> was just set, unless it already started.</summary>
@@ -73,10 +77,7 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         script.ScriptAlreadyStarted = true;
-
-        // HTML "prepare the script element": a script-inserted script whose
-        // "force async" flag and async attribute are both clear runs in order.
-        Enqueue(script, inOrder: !script.Async);
+        _unprepared.Add((script, false));
     }
 
     /// <summary>Prepare a script-inserted external <c>&lt;script&gt;</c>. Idempotent.</summary>
@@ -87,7 +88,7 @@ internal sealed class StarlingDynamicScriptRunner
 
     /// <summary>Prepare a parser-inserted <c>async</c> or <c>defer</c> script
     /// that the parser has already marked started.</summary>
-    public void EnqueueParserInserted(Element script) => Enqueue(script, inOrder: !script.HasAttribute("async"));
+    public void EnqueueParserInserted(Element script) => _unprepared.Add((script, true));
 
     /// <summary>Fetch and run a parser-blocking script before returning, then
     /// fire load or error at it (HTML §13.2.6.4.8). The fetch finishes on
@@ -115,6 +116,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// run here too once ready. Returns true when a script ran or fired an event.</summary>
     public bool RunReady()
     {
+        PrepareStarted();
         var ran = false;
         while (TakeReady() is { } next)
         {
@@ -130,6 +132,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
     public void WaitUntilReady(CancellationToken ct)
     {
+        PrepareStarted();
         if (!HasPending || HasReady)
         {
             return;
@@ -157,6 +160,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// scripts then wait for the next pump.</summary>
     public Task WhenFetchesSettle()
     {
+        PrepareStarted();
         List<Task>? fetches = null;
         foreach (var script in _inOrder)
         {
@@ -203,6 +207,23 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         return null;
+    }
+
+    private void PrepareStarted()
+    {
+        if (_unprepared.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (script, parserInserted) in _unprepared)
+        {
+            // HTML "prepare the script element": a script-inserted script whose
+            // "force async" flag and async attribute are both clear runs in order.
+            Enqueue(script, inOrder: parserInserted ? !script.HasAttribute("async") : !script.Async);
+        }
+
+        _unprepared.Clear();
     }
 
     private void Enqueue(Element script, bool inOrder)

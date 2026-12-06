@@ -564,24 +564,39 @@ public static partial class IFrameBinding
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
-        ExecuteFrameScripts(ctx, parent, url, session, ct);
-        if (session is not null)
+        var afterParsing = new List<Element>();
+        var asSoonAsPossible = new List<Element>();
+        ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, ct);
+        if (session is null)
         {
-            session.SetDocumentReadiness(DocumentReadyState.Interactive);
-            session.FireDomContentLoaded();
-            session.SetDocumentReadiness(DocumentReadyState.Complete);
-            session.FireLoad();
+            return;
         }
+
+        // HTML §13.2.7 "the end". The fetches are synchronous, so every async
+        // script is ready once DOMContentLoaded has fired, and runs in document order.
+        session.SetDocumentReadiness(DocumentReadyState.Interactive);
+        foreach (var script in afterParsing)
+        {
+            RunFrameScript(ctx, parent, url, session, script, ct);
+        }
+
+        session.FireDomContentLoaded();
+        foreach (var script in asSoonAsPossible)
+        {
+            RunFrameScript(ctx, parent, url, session, script, ct);
+        }
+
+        session.SetDocumentReadiness(DocumentReadyState.Complete);
+        session.FireLoad();
     }
 
-    /// <summary>Walk the parsed iframe document for <c>&lt;script&gt;</c>
-    /// elements and execute them in document order. External scripts are
-    /// fetched synchronously through the parent's HTTP client; inline
-    /// scripts run directly. Modules, defer, and async aren't honoured —
-    /// the WPT iframe pattern (a couple of inline + external classic
-    /// scripts) doesn't need them.</summary>
+    /// <summary>HTML §4.12.1.1 "prepare the script element" for each parser-inserted script of a frame document,
+    /// in document order. Parser-blocking scripts run here. Deferred classic scripts and non-async modules go to
+    /// <paramref name="afterParsing"/>; async scripts go to <paramref name="asSoonAsPossible"/>. External scripts
+    /// are fetched synchronously through the parent's HTTP client.</summary>
     private static void ExecuteFrameScripts(
-        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, CancellationToken ct)
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session,
+        List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct)
     {
         // HTML "prepare the script element": a script of a document whose scripting is
         // disabled is not fetched or run.
@@ -590,70 +605,161 @@ public static partial class IFrameBinding
             return;
         }
 
-        foreach (var sc in FrameDocumentParser.ClassicScripts(ctx.Document))
+        // A snapshot: the scripts run while the walk goes on and may change the tree.
+        var scripts = new List<Element>();
+        foreach (var node in ctx.Document.Descendants())
         {
-            string source;
-            string label;
-            var src = sc.GetAttribute("src");
-            if (!string.IsNullOrEmpty(src))
+            if (node is Element { LocalName: "script" } script)
             {
-                var resolved = ResolveAgainstDocument(sc, src);
-                if (!MayEmbed(ctx.Runtime.Realm, sc, resolved))
-                {
-                    IFrameBindingLog.SubframeRefused(parent.Log, resolved);
-                    continue;
-                }
-
-                try
-                {
-                    source = FetchFrameScript(ctx, parent, frameUrl, resolved, sc, ct);
-                    label = resolved;
-                }
-                catch (Exception ex)
-                {
-                    IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved);
-                    continue;
-                }
+                scripts.Add(script);
             }
-            else
+        }
+
+        foreach (var sc in scripts)
+        {
+            var kind = ScriptElementType.KindOf(sc);
+            if (kind == ScriptElementKind.None || sc.ScriptAlreadyStarted)
             {
-                source = sc.TextContent;
-                label = "<inline:" + frameUrl + ">";
-                if (!InlineCsp.AllowsScript(sc, source))
-                {
-                    continue;
-                }
+                continue;
             }
 
-            if (session is not null)
+            if (kind == ScriptElementKind.ImportMap)
             {
-                try
+                // The session registers an inline map and starts the element.
+                session?.OnScriptElementConnected(sc);
+                continue;
+            }
+
+            var hasSrc = sc.HasAttribute("src");
+            if (!hasSrc && sc.TextContent.Length == 0)
+            {
+                continue;
+            }
+
+            sc.ScriptAlreadyStarted = true;
+            // Without a session modules cannot run, so a nomodule fallback still does.
+            if (ScriptElementType.StopsAfterStart(sc, kind) && (session is not null || !sc.HasAttribute("nomodule")))
+            {
+                continue;
+            }
+
+            if (kind == ScriptElementKind.Module)
+            {
+                if (session is not null)
                 {
-                    session.RunClassicScript(source, label, sc);
-                    session.MarkScriptStarted(sc);
-                }
-                catch (Js.Hosting.ScriptThrow ex)
-                {
-                    IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
+                    (sc.HasAttribute("async") ? asSoonAsPossible : afterParsing).Add(sc);
                 }
 
                 continue;
             }
 
+            if (hasSrc && sc.HasAttribute("async"))
+            {
+                asSoonAsPossible.Add(sc);
+            }
+            else if (hasSrc && sc.HasAttribute("defer"))
+            {
+                afterParsing.Add(sc);
+            }
+            else
+            {
+                RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
+            }
+        }
+    }
+
+    private static void RunFrameScript(
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
+        CancellationToken ct)
+    {
+        var isModule = ScriptElementType.KindOf(sc) == ScriptElementKind.Module;
+        string source;
+        string label;
+        var src = sc.GetAttribute("src");
+        string? resolved = null;
+        if (src is not null)
+        {
+            resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
+            if (resolved is not null && !MayEmbed(ctx.Runtime!.Realm, sc, resolved))
+            {
+                IFrameBindingLog.SubframeRefused(parent.Log, resolved);
+                session?.DispatchEvent(sc, new Event("error"));
+                return;
+            }
+
             try
             {
-                var program = ParsedSourceCache.Shared.ParseScript(source);
-                var chunk = JsCompiler.Compile(program);
-                ctx.Runtime.WithActiveVm(() =>
-                {
-                    var vm = ctx.Runtime.Realm.ActiveVm!;
-                    vm.Run(chunk);
-                });
+                source = FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
+                label = resolved!;
             }
             catch (Exception ex)
             {
+                IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved ?? "");
+                // HTML "execute the script element": a script whose fetch failed fires error.
+                session?.DispatchEvent(sc, new Event("error"));
+                return;
+            }
+        }
+        else
+        {
+            source = sc.TextContent;
+            label = "<inline:" + frameUrl + ">";
+            if (!isModule && !InlineCsp.AllowsScript(sc, source))
+            {
+                return;
+            }
+        }
+
+        if (session is not null)
+        {
+            try
+            {
+                if (isModule)
+                {
+                    // The session checks an inline module's CSP.
+                    Js.Hosting.ModuleScriptBody body = src is not null
+                        ? new Js.Hosting.ModuleScriptBody.External(ParseUrl(resolved ?? "") ?? throw new IOException($"'{src}' is not a URL."), source)
+                        : new Js.Hosting.ModuleScriptBody.Inline(sc.OwnerDocument?.BaseUrl ?? throw new IOException("The frame script has no document."), source);
+                    session.RunModuleScriptAsync(body, sc, ct).GetAwaiter().GetResult();
+                }
+                else
+                {
+                    session.RunClassicScript(source, label, sc);
+                    if (src is not null)
+                    {
+                        session.DispatchEvent(sc, new Event("load"));
+                    }
+                }
+            }
+            catch (Js.Hosting.ScriptThrow ex)
+            {
+                IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
+                if (!isModule && src is not null)
+                {
+                    session.DispatchEvent(sc, new Event("load"));
+                }
+            }
+            catch (IOException ex)
+            {
                 IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
             }
+
+            return;
+        }
+
+        try
+        {
+            var program = ParsedSourceCache.Shared.ParseScript(source);
+            var chunk = JsCompiler.Compile(program);
+            ctx.Runtime!.WithActiveVm(() =>
+            {
+                var vm = ctx.Runtime.Realm.ActiveVm!;
+                vm.Run(chunk);
+            });
+        }
+        catch (Exception ex)
+        {
+            IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
         }
     }
 

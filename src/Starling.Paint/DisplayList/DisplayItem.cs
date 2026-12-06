@@ -1,4 +1,5 @@
 using Starling.Common.Image;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -75,6 +76,22 @@ public sealed record PushTransform(Matrix2D Matrix) : DisplayItem;
 public sealed record PopTransform : DisplayItem
 {
     public static PopTransform Instance { get; } = new();
+}
+
+/// <summary>
+/// Opens a group painted on a plane that <paramref name="Matrix"/> maps with
+/// perspective, so no 2D matrix can draw it. The backend renders the items up
+/// to the matching <see cref="PopPlane"/> flat into a layer covering
+/// <paramref name="Bounds"/> and the items' painted extent, then warps the
+/// layer onto the canvas through <c>current × Matrix</c>. Points behind the
+/// viewer paint nothing.
+/// </summary>
+public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem;
+
+/// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
+public sealed record PopPlane : DisplayItem
+{
+    public static PopPlane Instance { get; } = new();
 }
 
 /// <summary>

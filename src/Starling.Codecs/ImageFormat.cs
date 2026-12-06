@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Starling.Codecs;
 
 /// <summary>The container formats <see cref="NativeImageDecoder"/> recognises.</summary>
@@ -16,12 +18,18 @@ internal enum ImageFormat
     /// routes SVG to the pure-managed rasterizer in <c>Starling.Paint</c>.
     /// </summary>
     Svg,
+    /// <summary>A Windows icon or cursor (ICO or CUR) directory.</summary>
+    Ico,
+    /// <summary>AV1 Image File Format: an ISO base media file whose file type
+    /// box names the <c>avif</c> or <c>avis</c> brand.</summary>
+    Avif,
 }
 
 /// <summary>
-/// Classifies an encoded image by its leading magic bytes. The platform
-/// backends (especially Linux, which binds a separate library per codec) use
-/// this to pick the right decode path without trial-and-error.
+/// Classifies an encoded image by its content, never by its URL or declared
+/// type. [Spec] MIME Sniffing §6.1 "matching an image type pattern" gives the
+/// raster signatures. The specification has no AVIF row, so AVIF follows the
+/// ISO base media file type box rule of §6.2.1 with the AVIF brands.
 /// </summary>
 internal static class ImageFormatSniffer
 {
@@ -46,12 +54,23 @@ internal static class ImageFormatSniffer
             return ImageFormat.Jpeg;
         }
 
-        // WebP: "RIFF" .... "WEBP"
-        if (bytes.Length >= 12 &&
-            bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
-            bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+        // WebP: "RIFF" .... "WEBPVP"
+        if (bytes.Length >= 14 &&
+            bytes[..4].SequenceEqual("RIFF"u8) &&
+            bytes[8..14].SequenceEqual("WEBPVP"u8))
         {
             return ImageFormat.Webp;
+        }
+
+        // ICO and CUR: 00 00 01 00 and 00 00 02 00.
+        if (bytes.Length >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] is 1 or 2 && bytes[3] == 0)
+        {
+            return ImageFormat.Ico;
+        }
+
+        if (HasAvifBrand(bytes))
+        {
+            return ImageFormat.Avif;
         }
 
         // GIF: "GIF87a" / "GIF89a"
@@ -154,6 +173,41 @@ internal static class ImageFormatSniffer
 
         return false;
     }
+
+    /// <summary>The file type box test of MIME Sniffing §6.2.1 with the AVIF
+    /// image brand <c>avif</c> and sequence brand <c>avis</c> in place of
+    /// <c>mp4</c>. HEIF files with only HEVC brands do not match.</summary>
+    private static bool HasAvifBrand(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 12)
+        {
+            return false;
+        }
+
+        var boxSize = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        if (boxSize < 16 || bytes.Length < boxSize || boxSize % 4 != 0 || !bytes[4..8].SequenceEqual("ftyp"u8))
+        {
+            return false;
+        }
+
+        if (IsAvifBrand(bytes[8..12]))
+        {
+            return true;
+        }
+
+        for (var at = 16; at + 4 <= boxSize; at += 4)
+        {
+            if (IsAvifBrand(bytes.Slice(at, 4)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAvifBrand(ReadOnlySpan<byte> brand) =>
+        brand.SequenceEqual("avif"u8) || brand.SequenceEqual("avis"u8);
 
     private static bool ContainsSvgRoot(ReadOnlySpan<char> head)
         // After an XML prologue the root may not fit in the prefix window; the

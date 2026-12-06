@@ -350,7 +350,7 @@ internal sealed partial class ImageFetcher
                     if (child is not Element { LocalName: "source", Namespace: Element.HtmlNamespace } source
                         || source.GetAttribute("srcset") is not { } sourceSet
                         || (source.GetAttribute("media") is { } media && !MatchesMedia(media, context.Media))
-                        || (source.GetAttribute("type") is { } type && !IsSupportedType(type)))
+                        || (source.GetAttribute("type") is { } type && !ImageTypes.IsSupported(type)))
                     {
                         continue;
                     }
@@ -386,14 +386,6 @@ internal sealed partial class ImageFetcher
             var sheet = CssParser.ParseStyleSheet($"@media {query} {{ }}");
             return sheet.Rules.Count > 0 && sheet.Rules[0] is AtRule at
                 && MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(at.Prelude), media);
-        }
-
-        // The image MIME types the decoders read.
-        private static bool IsSupportedType(string type)
-        {
-            var essence = type.Split(';')[0].Trim();
-            return essence.ToLowerInvariant() is "image/png" or "image/jpeg" or "image/jpg" or "image/gif" or "image/webp"
-                or "image/bmp" or "image/svg+xml" or "image/x-icon" or "image/vnd.microsoft.icon";
         }
     }
 }

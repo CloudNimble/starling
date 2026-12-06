@@ -133,6 +133,41 @@ public sealed class StackingContextResolverTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms")]
+    [DataRow("translate:10px")]
+    [DataRow("scale:2")]
+    [DataRow("rotate:45deg")]
+    [DataRow("perspective:100px")]
+    [DataRow("transform-style:preserve-3d")]
+    [DataRow("transform:translateZ(1px)")]
+    public void Transforms_2_properties_set_transform_bit(string declaration)
+    {
+        ResolveFor($"""<div id="t" style="{declaration}">x</div>""", "t")
+            .Should().HaveFlag(LayerHint.Transform3D);
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms")]
+    [DataRow("translate:none;scale:none;rotate:none;perspective:none;transform-style:flat")]
+    [DataRow("translate:10px 20px 30px 40px")]
+    public void Initial_or_invalid_transforms_2_values_set_no_bit(string declaration)
+    {
+        ResolveFor($"""<div id="t" style="{declaration}">x</div>""", "t")
+            .Should().Be(LayerHint.None);
+    }
+
+    [TestMethod]
+    [Spec("css-will-change-1", "https://www.w3.org/TR/css-will-change-1/#will-change")]
+    [DataRow("translate")]
+    [DataRow("transform-style")]
+    [DataRow("perspective")]
+    public void Will_change_naming_a_transforms_2_property_sets_will_change_bit(string property)
+    {
+        ResolveFor($"""<div id="t" style="will-change:{property}">x</div>""", "t")
+            .Should().HaveFlag(LayerHint.WillChange);
+    }
+
+    [TestMethod]
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-rendering", section: "5")]
     public void Transform_none_sets_no_bit()
     {
