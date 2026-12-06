@@ -12,9 +12,6 @@ namespace Starling.Bindings;
 
 public static partial class IFrameBinding
 {
-    // The fetches of one frame load that block the page's event loop end after this long.
-    private static readonly TimeSpan BlockingFetchLimit = TimeSpan.FromSeconds(10);
-
     private static readonly ConditionalWeakTable<Element, CancellationTokenSource> FrameFetches = new();
     private static readonly Lock FrameFetchLock = new();
 
@@ -88,17 +85,8 @@ public static partial class IFrameBinding
             ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
-    // The page's event loop waits for a frame load's blocking fetches, so they
-    // share one deadline, whatever the server does.
-    private static CancellationTokenSource BlockingDeadline(CancellationToken ct)
-    {
-        var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(BlockingFetchLimit);
-        return deadline;
-    }
-
-    // A script of a frame document, fetched for the frame's own origin while
-    // the event loop waits. ct carries the load's blocking deadline.
+    // A script of a frame document that no fetch started before its turn: a
+    // file: script, which the local file guard reads, or one whose src changed.
     private static string FetchFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct) =>
         FetchFrameScriptAsync(ctx, parent, frameUrl, url, script, mode, ct).GetAwaiter().GetResult();

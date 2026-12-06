@@ -646,6 +646,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         pending.Run();
     }
 
+    /// <summary>Runs <paramref name="then"/> from a task of the event loop once
+    /// <paramref name="fetch"/> has completed, whatever its outcome. The host
+    /// waits for the fetch as for an inserted script's.</summary>
+    internal void RunAfterFetch(Task fetch, Action then) => _dynamicRunner.RunAfterFetch(fetch, then);
+
     /// <summary>Runs a module script, then <paramref name="then"/>. A graph
     /// that loads at once runs before this returns. Otherwise the event loop
     /// runs the script and <paramref name="then"/> once the graph has loaded.</summary>

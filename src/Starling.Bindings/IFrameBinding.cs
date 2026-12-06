@@ -644,61 +644,50 @@ public static partial class IFrameBinding
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
         var afterParsing = new List<Element>();
         var asSoonAsPossible = new List<Element>();
-        // The deadline also bounds the deferred and async fetches that start here,
-        // so it lives until the document's load.
-        var deadline = BlockingDeadline(lifetime);
-        try
+        ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, lifetime, () =>
         {
-            ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, deadline.Token);
-        }
-        catch
-        {
-            deadline.Dispose();
-            throw;
-        }
-
-        if (session is null)
-        {
-            deadline.Dispose();
-            loaded();
-            return;
-        }
-
-        // HTML §13.2.7 "the end". Classic fetches are synchronous, so every
-        // async script is ready once DOMContentLoaded has fired, and runs in
-        // document order. A module script whose graph is still loading holds
-        // the scripts after it, and the load, until the event loop runs it.
-        session.SetDocumentReadiness(DocumentReadyState.Interactive);
-        RunFrameScriptsInOrder(ctx, parent, url, session, afterParsing, 0, lifetime, () =>
-        {
-            session.FireDomContentLoaded();
-            RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, () =>
+            if (session is null)
             {
-                deadline.Dispose();
-                session.SetDocumentReadiness(DocumentReadyState.Complete);
-                session.FireLoad();
                 loaded();
+                return;
+            }
+
+            // HTML §13.2.7 "the end". The async scripts run in document order
+            // once DOMContentLoaded has fired. A script still on the network, or
+            // a module script whose graph is still loading, holds the scripts
+            // after it, and the load, until the event loop runs it.
+            session.SetDocumentReadiness(DocumentReadyState.Interactive);
+            RunFrameScriptsInOrder(ctx, parent, url, session, afterParsing, 0, lifetime, () =>
+            {
+                session.FireDomContentLoaded();
+                RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, () =>
+                {
+                    session.SetDocumentReadiness(DocumentReadyState.Complete);
+                    session.FireLoad();
+                    loaded();
+                });
             });
         });
     }
 
     private static void RunFrameScriptsInOrder(
         BrowsingContext ctx, ParentEnv parent, string url, Backend.StarlingScriptSession session,
-        List<Element> scripts, int index, CancellationToken lifetime, Action then)
+        List<Element> scripts, int index, CancellationToken ct, Action then)
     {
         for (; index < scripts.Count; index++)
         {
-            Js.Hosting.ModuleScriptBody? module;
-            using (var deadline = BlockingDeadline(lifetime))
+            if (FrameScriptFetch(ctx, parent, url, scripts[index], ct) is { IsCompleted: false } fetch)
             {
-                module = RunFrameScript(ctx, parent, url, session, scripts[index], deadline.Token);
+                var waiting = index;
+                session.RunAfterFetch(fetch, () => RunFrameScriptsInOrder(ctx, parent, url, session, scripts, waiting, ct, then));
+                return;
             }
 
-            if (module is { } waiting)
+            if (RunFrameScript(ctx, parent, url, session, scripts[index], ct) is { } module)
             {
                 var next = index + 1;
-                session.RunModuleScriptThen(waiting, scripts[index],
-                    () => RunFrameScriptsInOrder(ctx, parent, url, session, scripts, next, lifetime, then));
+                session.RunModuleScriptThen(module, scripts[index],
+                    () => RunFrameScriptsInOrder(ctx, parent, url, session, scripts, next, ct, then));
                 return;
             }
         }
@@ -707,17 +696,18 @@ public static partial class IFrameBinding
     }
 
     /// <summary>HTML §4.12.1.1 "prepare the script element" for each parser-inserted script of a frame document,
-    /// in document order. Parser-blocking scripts run here. Deferred classic scripts and non-async modules go to
-    /// <paramref name="afterParsing"/>; async scripts go to <paramref name="asSoonAsPossible"/>. External scripts
-    /// are fetched synchronously through the parent's HTTP client.</summary>
+    /// in document order, then <paramref name="then"/>. Parser-blocking scripts run here, and the parser waits
+    /// for each one's fetch while the page's event loop runs. Deferred classic scripts and non-async modules go to
+    /// <paramref name="afterParsing"/>; async scripts go to <paramref name="asSoonAsPossible"/>.</summary>
     private static void ExecuteFrameScripts(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session,
-        List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct)
+        List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
     {
         // HTML "prepare the script element": a script of a document whose scripting is
         // disabled is not fetched or run.
         if (ctx.Runtime is null || DocumentSandboxing.ScriptingDisabled(ctx.Document))
         {
+            then();
             return;
         }
 
@@ -739,8 +729,16 @@ public static partial class IFrameBinding
             }
         }
 
-        foreach (var sc in scripts)
+        ParseFrameScripts(ctx, parent, frameUrl, session, scripts, 0, afterParsing, asSoonAsPossible, ct, then);
+    }
+
+    private static void ParseFrameScripts(
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, List<Element> scripts,
+        int index, List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
+    {
+        for (; index < scripts.Count; index++)
         {
+            var sc = scripts[index];
             var kind = ScriptElementType.KindOf(sc);
             if (kind == ScriptElementKind.None || sc.ScriptAlreadyStarted)
             {
@@ -785,12 +783,47 @@ public static partial class IFrameBinding
             {
                 afterParsing.Add(sc);
             }
+            else if (session is not null && FrameScriptFetch(ctx, parent, frameUrl, sc, ct) is { IsCompleted: false } fetch)
+            {
+                // HTML §13.2.6.4.8: the parser waits for the parser-blocking script's fetch.
+                var next = index + 1;
+                session.RunAfterFetch(fetch, () =>
+                {
+                    _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
+                    ParseFrameScripts(ctx, parent, frameUrl, session, scripts, next, afterParsing, asSoonAsPossible, ct, then);
+                });
+                return;
+            }
             else
             {
                 // Parser-blocking scripts are classic, so none waits for a module graph.
                 _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
             }
         }
+
+        then();
+    }
+
+    // The fetch of sc's source: the one started before its turn, or, for a module script from the
+    // network, one started now. A completed task when RunFrameScript reads the source itself.
+    private static Task FrameScriptFetch(BrowsingContext ctx, ParentEnv parent, string frameUrl, Element sc, CancellationToken ct)
+    {
+        if (s_frameScriptStarts.TryGetValue(sc, out var started))
+        {
+            return started.Url is null ? Task.CompletedTask : started.Source;
+        }
+
+        var src = sc.GetAttribute("src");
+        var resolved = string.IsNullOrEmpty(src) ? null : ResolveAgainstDocument(sc, src);
+        // The local file guard decides a file: script at its turn.
+        if (ScriptElementType.KindOf(sc) != ScriptElementKind.Module || resolved is null || ParseUrl(resolved) is null or { IsFile: true })
+        {
+            return Task.CompletedTask;
+        }
+
+        var source = FetchFrameScriptAsync(ctx, parent, frameUrl, resolved, sc, Net.Fetch.CorsSettings.Anonymous, ct);
+        s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(resolved, source, Task.FromResult<PendingCompile<Chunk>?>(null)));
+        return source;
     }
 
     /// <summary>A classic script of a frame document, fetched and compiling before its turn, as a page's
@@ -884,12 +917,18 @@ public static partial class IFrameBinding
 
             try
             {
-                source = !isModule && resolved is not null && s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
+                // A started fetch has completed by the script's turn.
+                source = resolved is not null && s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
                     ? started.Source.GetAwaiter().GetResult()
                     : FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
                 label = resolved!;
             }
-            catch (Exception ex)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The frame went away or navigated, so its script does not run.
+                return null;
+            }
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
                 IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved ?? "");
                 // HTML "execute the script element": a script whose fetch failed fires error.

@@ -63,6 +63,7 @@ internal sealed class StarlingDynamicScriptRunner
 
     // Module scripts whose document load waits for them, each with the step that continues the load.
     private readonly List<(PreparedScript.Module Script, Action Then)> _loadWaits = [];
+    private readonly List<(Task Fetch, Action Then)> _fetchWaits = [];
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime,
@@ -91,7 +92,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// instead and do not count.</summary>
     public bool HasPending =>
         _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null
-        || _blockedParser is not null || _loadWaits.Count > 0;
+        || _blockedParser is not null || _loadWaits.Count > 0 || _fetchWaits.Count > 0;
 
     /// <summary>Queue a script-inserted external classic script or module
     /// script that the session has marked started. Its async state, read when
@@ -170,6 +171,10 @@ internal sealed class StarlingDynamicScriptRunner
     public void RunModuleThen(Element script, PendingModuleScript pending, Action then) =>
         _loadWaits.Add((new PreparedScript.Module(script, pending), then));
 
+    /// <summary>Run <paramref name="then"/> from <see cref="RunReady"/> once
+    /// <paramref name="fetch"/> has completed.</summary>
+    public void RunAfterFetch(Task fetch, Action then) => _fetchWaits.Add((fetch, then));
+
     /// <summary>Run the module script of <paramref name="pending"/>, whose
     /// graph has loaded, and log an uncaught error.</summary>
     public void RunModuleNow(Element script, PendingModuleScript pending) =>
@@ -218,6 +223,14 @@ internal sealed class StarlingDynamicScriptRunner
             var (module, then) = _loadWaits[waitIndex];
             _loadWaits.RemoveAt(waitIndex);
             RunModule(module);
+            then();
+            ran = true;
+        }
+
+        while (_fetchWaits.FindIndex(static wait => wait.Fetch.IsCompleted) is var fetchIndex and >= 0)
+        {
+            var then = _fetchWaits[fetchIndex].Then;
+            _fetchWaits.RemoveAt(fetchIndex);
             then();
             ran = true;
         }
@@ -288,6 +301,14 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, blocked.Script);
         }
 
+        foreach (var (fetch, _) in _fetchWaits)
+        {
+            if (!fetch.IsCompleted)
+            {
+                (fetches ??= []).Add(fetch);
+            }
+        }
+
         if (_modules.HasFetchesInFlight)
         {
             (fetches ??= []).Add(_modules.WhenFetchesSettle());
@@ -315,7 +336,8 @@ internal sealed class StarlingDynamicScriptRunner
         || _inOrder.Any(static script => !script.IsReady) || _asSoonAsPossible.Exists(static script => !script.IsReady)
         || _afterParsing.Exists(static entry => !entry.Script.IsReady)
         || _blockedParser is { Script.IsReady: false }
-        || _loadWaits.Exists(static wait => !wait.Script.IsReady);
+        || _loadWaits.Exists(static wait => !wait.Script.IsReady)
+        || _fetchWaits.Exists(static wait => !wait.Fetch.IsCompleted);
 
     private bool HasReady =>
         (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady)
