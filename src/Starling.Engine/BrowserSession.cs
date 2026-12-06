@@ -42,12 +42,21 @@ public sealed class BrowserSession : IDisposable
         _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient);
     }
 
-    public SessionHistory History { get; private set; } = new();
+    public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);
+
+    /// <summary>The most session history entries the session keeps, <see cref="SessionHistory.DefaultMaxEntries"/>
+    /// unless set. A navigation past the limit drops the oldest entry.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+    public int MaxHistoryEntries
+    {
+        get => History.MaxEntries;
+        init => History = new SessionHistory(value);
+    }
     public CookieJar Cookies { get; }
 
     private (RenderOptions Options, Action Commit) BeginNavigation(RenderOptions options, DocumentRequest request)
     {
-        var pending = new SessionHistory();
+        var pending = new SessionHistory(History.MaxEntries);
         SessionHistory OpenDocument(string url)
         {
             pending.Navigate(url, request);
