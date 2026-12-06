@@ -161,11 +161,11 @@ Each action fires a trusted, cancelable `copy`, `cut` or `paste` `ClipboardEvent
 
 Paste inserts by target:
 
-| Target | Inserts |
-|---|---|
-| Rich editing host | `text/html`, sanitized, else `text/plain` with a `<br>` per line break |
-| `plaintext-only` host | `text/plain` |
-| Text control | `text/plain`. A single-line control turns each line break into a space |
+| Target | Inserts | `beforeinput` and `input` carry |
+|---|---|---|
+| Rich editing host | `text/html`, sanitized, else `text/plain` with a `<br>` per line break | `dataTransfer`: a read-only copy of the clipboard; `data` is null |
+| `plaintext-only` host | `text/plain` | `dataTransfer` with that `text/plain`; `data` is null |
+| Text control | `text/plain`. A single-line control turns each line break into a space | `data` with the inserted text; `dataTransfer` is null |
 
 The sanitizer keeps text, list, table, heading and image elements with presentational attributes. It drops `script`, `style`, frames, plugins, form controls, SVG and MathML with their content, unwraps other elements, removes every `on*` attribute, and keeps only `http`, `https`, `mailto` and relative URLs, plus `data:` raster images. A paste runs no script.
 
@@ -384,7 +384,7 @@ A primary-button press that the page does not cancel at `mousedown` focuses the 
 
 `ClickAsync(selector)` scrolls each scroll container of the first match, then the page, to centre it on any axis where it is not fully visible. It then clicks the centre of the part that shows. It returns an error when no part shows. `ClickAsync(selector, offsetX, offsetY)` scrolls the same way and clicks that many CSS pixels from the top-left corner of the match's border box instead. It returns an error, and clicks nothing, when that point is outside the viewport. It also returns an error when another element covers that point, after sending the click. A press, release or click at a point away from the pointer moves the pointer there first. `mousedown`, `mouseup`, `click` and `auxclick` carry the click count in `detail`. A press of the same button within 500 ms of session frame time and 4 pixels on each axis of the last press counts up. `dblclick` fires after the second primary click. `click` and `auxclick` go to the nearest common ancestor of the press and release targets. `pointermove` and `mousemove` report `movementX` and `movementY` from the last pointer position. Other events report 0. `screenX` and `screenY` equal `clientX` and `clientY`. `:active` matches the element a primary press targets, its ancestors and the control of an active label, until the release. `ScrollAsync` first fires a cancelable `wheel` at the element under the point, with pixel deltas. A cancelled `wheel` scrolls nothing. Otherwise the innermost container that can scroll that way scrolls, then its ancestors, and `scroll` fires at the next `AdvanceAsync`.
 
-Focus, mouse button and key input rebuild layout. The rebuild styles each element once under the current hover, focus, active and target state, and shares styles between alike siblings. It does not yet restyle only the elements that the change reaches. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
+Focus, mouse button and key input rebuild layout. The page keeps each element's computed style between layouts. Before a layout, the selectors of the page's sheets decide which elements a change can restyle. The changes they place are hover, focus, active and target moves, attribute and class writes, inline style writes, child list and text changes, custom element and popover state, and changed style sheets. Only those elements match their selectors again. An element whose style comes out unchanged keeps it, and so do its descendants. An id write, a media, font or property registration change, a form control state change, or a change the document's style change log cannot describe makes every element match again. The layout itself still builds every box again. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
 
 ## Content Security Policy
 

@@ -464,6 +464,10 @@ public sealed partial class PageSession : IAsyncDisposable
     private Element First(string selector)
         => Query(selector).FirstOrDefault() ?? throw new InvalidOperationException($"No element matches '{selector}'.");
 
+    /// <summary>The cascade work of the page's style engine so far.</summary>
+    internal Task<Starling.Css.Cascade.StyleWorkCounts> StyleWorkCountsAsync(CancellationToken ct = default)
+        => ReadAsync(() => RequirePage().Style.WorkCounts, ct);
+
     /// <summary>The page's frame windows at all depths, and the frames whose documents it paints.</summary>
     internal Task<(int Windows, int Painted)> CountFramesAsync(CancellationToken ct = default)
         => ReadAsync(() => (RequirePage().Scripting?.FrameWindowCount ?? 0, RequirePage().Images.FrameCount), ct);
