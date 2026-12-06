@@ -47,9 +47,11 @@ public sealed class AnimationCompositor
     /// <paramref name="staticStyle"/> unchanged when no animation /
     /// transition is in flight for <paramref name="element"/>.
     /// <paramref name="parentFrame"/>, when given, is the parent's style for
-    /// this frame, whose animated font the element's font-relative values follow.
+    /// this frame, whose animated font the element's font-relative values
+    /// follow, and <paramref name="rootFrame"/> the root's font for this
+    /// frame, which its rem and rlh values follow.
     /// </summary>
-    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs, ComputedStyle? parentFrame = null)
+    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs, ComputedStyle? parentFrame = null, RootFontFrame? rootFrame = null)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(staticStyle);
@@ -90,7 +92,7 @@ public sealed class AnimationCompositor
 
         // 3. Overlay the animation and transition samples. A transition
         //    applies at the transition origin and wins (§3.2).
-        return Overlay(element, parentFrame is null ? staticStyle : FontFrame.FollowParent(staticStyle, parentFrame));
+        return Overlay(element, FontFrame.FollowParent(staticStyle, parentFrame, rootFrame), rootFrame);
     }
 
 
@@ -113,15 +115,20 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(baseStyle);
 
-        return Overlay(element, baseStyle);
+        return Overlay(element, baseStyle, rootFrame: null);
     }
 
-    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle)
+    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, RootFontFrame? rootFrame)
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var resolver = new KeyframeValueResolver(element, baseStyle);
         var animated = _animations.ActiveProperties(element);
         var transitioned = _transitions.ActiveProperties(element);
+        var isRoot = FlatTree.InheritanceParent(element) is null;
+        if (rootFrame is { } root && !isRoot)
+        {
+            resolver.LengthContext = baseStyle.LengthContext with { RootFontSizePx = root.FontSizePx, RootLineHeightPx = root.LineHeightPx };
+        }
 
         // The font samples first, so the element's font-relative lengths,
         // static or in keyframes, resolve against the font this frame paints with.
@@ -130,7 +137,7 @@ public sealed class AnimationCompositor
         if (fontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
         {
             overrides = [];
-            lengthContext = FontFrame.Resolve(baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides);
+            lengthContext = FontFrame.Resolve(baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, rootFrame, isRoot);
             resolver.LengthContext = lengthContext;
         }
 
@@ -139,7 +146,7 @@ public sealed class AnimationCompositor
         {
             overrides ??= [];
             var fontPxValue = fontSize is CssLength { Unit: CssLengthUnit.Px } f ? f.Value : baseStyle.LengthContext.FontSizePx;
-            lengthContext = FontFrame.Resolve(baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides);
+            lengthContext = FontFrame.Resolve(baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides, rootFrame, isRoot);
             overrides[PropertyId.LineHeight] = lineHeight;
             resolver.LengthContext = lengthContext;
         }
