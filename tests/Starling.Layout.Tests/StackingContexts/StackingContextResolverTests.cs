@@ -133,6 +133,21 @@ public sealed class StackingContextResolverTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transformable-element")]
+    [DataRow("transform:rotate(45deg)")]
+    [DataRow("translate:10px")]
+    [DataRow("perspective:100px")]
+    [DataRow("transform-style:preserve-3d")]
+    public void Transform_on_a_non_atomic_inline_sets_no_bit(string declaration)
+    {
+        var document = HtmlParser.Parse($"""<body><span id="t" style="{declaration}">x</span></body>""");
+        var element = FindElementById(document.DocumentElement!, "t")!;
+        var style = new StyleEngine().Compute(element);
+
+        StackingContextResolver.Resolve(new InlineBox(style, element), style).Should().NotHaveFlag(LayerHint.Transform3D);
+    }
+
+    [TestMethod]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms")]
     [DataRow("translate:10px")]
     [DataRow("scale:2")]

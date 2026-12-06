@@ -187,6 +187,98 @@ public sealed class TransformPaintTests
         IsRed(bmp.GetPixel(155, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
     }
 
+    [SpecFact]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transformable-element")]
+    public void Transform_on_a_non_atomic_inline_is_ignored_and_on_an_inline_block_applies()
+    {
+        using var inline = Render(
+            "<div style=\"font-size:20px;line-height:20px\"><span style=\"background-color:#ff0000;transform:translateX(100px)\">XX</span></div>");
+        IsRed(inline.GetPixel(5, 10)).Should().BeTrue("an inline box is not transformable, so it paints in place");
+        IsRed(inline.GetPixel(110, 10)).Should().BeFalse("an inline box is not transformable");
+
+        using var block = Render(
+            "<div style=\"font-size:20px;line-height:20px\"><span style=\"display:inline-block;width:20px;height:20px;background-color:#ff0000;transform:translateX(100px)\"></span></div>");
+        IsRed(block.GetPixel(110, 10)).Should().BeTrue("an inline-block is transformable");
+        IsRed(block.GetPixel(5, 10)).Should().BeFalse("an inline-block is transformable");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-box")]
+    [DataRow("content-box", 20)]
+    [DataRow("fill-box", 20)]
+    [DataRow("border-box", 40)]
+    [DataRow("stroke-box", 40)]
+    [DataRow("view-box", 40)]
+    public void Transform_box_sets_the_percentage_basis_of_an_html_box(string box, int shift)
+    {
+        // An 80px border box around a 40px content box.
+        using var bmp = Render(
+            $"<div style=\"padding:0 20px;width:40px;height:20px;background-color:#ff0000;transform-box:{box};transform:translateX(50%)\"></div>");
+
+        IsRed(bmp.GetPixel(shift + 2, 10)).Should().BeTrue($"{box} moves the box by {shift}px");
+        IsRed(bmp.GetPixel(shift - 2, 10)).Should().BeFalse($"{box} moves the box by {shift}px");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-origin-property")]
+    public void Transform_origin_z_offset_moves_the_rotation_axis_in_depth()
+    {
+        // Rotating 180deg about an axis 100px behind the plane sends it to
+        // z -200. Under perspective 200px from (100, 100) the 100px box shrinks
+        // to 50px about the centre: 75..125.
+        using var bmp = Render(
+            "<div style=\"display:flow-root;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"margin:50px;width:100px;height:100px;background-color:#ff0000;" +
+            "transform-origin:50% 50% -100px;transform:rotateY(180deg)\"></div></div>");
+
+        IsRed(bmp.GetPixel(100, 100)).Should().BeTrue("the centre stays put");
+        IsRed(bmp.GetPixel(80, 80)).Should().BeTrue("the receded box spans 75..125");
+        IsRed(bmp.GetPixel(70, 100)).Should().BeFalse("the receded box spans 75..125");
+        BitmapPixels.Count(bmp, IsRed).Should().BeInRange(2300, 2700, "the box covers about 50x50");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-property")]
+    public void Receding_plane_averages_fine_detail_instead_of_aliasing()
+    {
+        // 1px black and white rows on a plane tilted 70deg under perspective.
+        // Near the far edge one device row covers about five layer rows, so
+        // an area filter paints mid grey there. Below y = 152 the rows are
+        // magnified and keep their contrast.
+        using var bmp = Render(
+            "<div style=\"display:flow-root;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"width:200px;height:200px;transform:rotateX(70deg);" +
+            "background-image:repeating-linear-gradient(180deg, #000 0 1px, #fff 1px 2px)\"></div></div>");
+
+        var far = 0;
+        var farGrey = 0;
+        for (var y = 80; y < 88; y++)
+        {
+            for (var x = 90; x < 110; x++)
+            {
+                var (r, _, _, _) = bmp.GetPixel(x, y);
+                far++;
+                if (r is > 70 and < 185)
+                {
+                    farGrey++;
+                }
+            }
+        }
+
+        farGrey.Should().BeGreaterThan(far * 9 / 10, "minified rows average to grey");
+
+        var darkest = 255;
+        var lightest = 0;
+        for (var y = 158; y < 165; y++)
+        {
+            var (r, _, _, _) = bmp.GetPixel(100, y);
+            darkest = Math.Min(darkest, r);
+            lightest = Math.Max(lightest, r);
+        }
+
+        (lightest - darkest).Should().BeGreaterThan(120, "magnified rows keep their contrast");
+    }
+
     private static RenderedBitmap Render(string body)
     {
         var document = HtmlParser.Parse("<body style=\"margin:0\">" + body + "</body>");

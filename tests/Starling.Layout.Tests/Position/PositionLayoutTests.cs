@@ -225,6 +225,22 @@ public sealed class PositionLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transformable-element")]
+    public void Transformed_non_atomic_inline_is_not_the_containing_block_for_fixed_descendants()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="height:50px"></div>
+            <div style="margin-left:100px"><span style="transform:translateX(10px); will-change:transform">x
+              <span id="f" style="position:fixed; left:5px; top:3px; width:20px; height:10px"></span></span>
+            </div></body>
+            """, new Size(800, 600));
+
+        var rect = DocumentRectOf(ById(root, "f")!);
+        rect.X.Should().BeApproximately(5, 0.5, "an inline box is not transformable");
+        rect.Y.Should().BeApproximately(3, 0.5, "an inline box is not transformable");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#containing-block-for-all-descendants", section: "2")]
     public void Positioned_box_inside_a_transformed_box_is_the_nearer_containing_block()
     {

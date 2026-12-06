@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
@@ -36,6 +37,28 @@ internal sealed class CaptureAnalysis
     private readonly Dictionary<(object Params, object Body), FunctionFacts> _freeNames =
         new(FunctionKeyComparer.Instance);
 
+    /// <summary>The facts every compile of one syntax tree has found, or null.
+    /// A cached tree compiles once per load, and its nested functions' facts
+    /// do not change between loads.</summary>
+    private readonly ConcurrentDictionary<(object Params, object Body), FunctionFacts>? _treeFacts;
+
+    internal CaptureAnalysis()
+    {
+    }
+
+    /// <summary>An analysis that reads and adds to the facts of one tree.</summary>
+    internal CaptureAnalysis(ConcurrentDictionary<(object Params, object Body), FunctionFacts> treeFacts)
+    {
+        _treeFacts = treeFacts;
+    }
+
+    /// <summary>A store for <see cref="CaptureAnalysis(ConcurrentDictionary{ValueTuple{object, object}, FunctionFacts})"/>.</summary>
+    internal static ConcurrentDictionary<(object Params, object Body), FunctionFacts> NewTreeFacts() =>
+        new(FunctionKeyComparer.Instance);
+
+    private bool TryGetFacts((object Params, object Body) key, out FunctionFacts facts) =>
+        _treeFacts is null ? _freeNames.TryGetValue(key, out facts) : _treeFacts.TryGetValue(key, out facts);
+
     /// <summary>What a nested function needs from the scopes around it.</summary>
     /// <param name="FreeNames">The names the function references that its own
     /// parameters and declarations do not bind, nested functions included.
@@ -52,7 +75,8 @@ internal sealed class CaptureAnalysis
     internal FunctionFacts Describe(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
         FreeNames(parameters, body);
-        return _freeNames[(parameters, BodyKey(body))];
+        TryGetFacts((parameters, BodyKey(body)), out var facts);
+        return facts;
     }
 
     // An expression-bodied arrow or a field initializer gets a new wrapper
@@ -1528,7 +1552,7 @@ internal sealed class CaptureAnalysis
     private HashSet<string> FreeNames(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
         var bodyKey = BodyKey(body);
-        if (_freeNames.TryGetValue((parameters, bodyKey), out var cached))
+        if (TryGetFacts((parameters, bodyKey), out var cached))
         {
             _sawEvalCall |= cached.CallsEval;
             return cached.FreeNames;
@@ -1574,7 +1598,15 @@ internal sealed class CaptureAnalysis
             InnerExpression(p, scopes, free);
         }
 
-        _freeNames.Add((parameters, bodyKey), new FunctionFacts(free, _sawEvalCall));
+        var facts = new FunctionFacts(free, _sawEvalCall);
+        if (_treeFacts is null)
+        {
+            _freeNames.Add((parameters, bodyKey), facts);
+        }
+        else
+        {
+            _treeFacts.TryAdd((parameters, bodyKey), facts);
+        }
         _sawEvalCall |= enclosingSawEvalCall;
         return free;
     }
