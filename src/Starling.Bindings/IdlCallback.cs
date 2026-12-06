@@ -34,13 +34,9 @@ internal abstract class IdlCallbackFunction(JsRealm realm, JsValue value, string
                 callbackRealm = AbstractOperations.GetFunctionRealm(Realm, _function.AsObject);
                 AbstractOperations.Call(Realm.ActiveVm, _function, thisValue, arguments(callbackRealm));
             }
-            catch (JsThrow ex)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
-                ErrorReporting.Report(callbackRealm, ex.Value, ex, $"Uncaught (in {name})");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                callbackRealm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in {name}) {ex.Message}");
+                ErrorReporting.ReportCallbackException(callbackRealm, ex, $"Uncaught (in {name})");
             }
         });
     }

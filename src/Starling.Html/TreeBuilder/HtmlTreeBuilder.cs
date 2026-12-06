@@ -66,10 +66,6 @@ public sealed partial class HtmlTreeBuilder
     // have put them rather than after content it parsed later.
     private readonly Dictionary<Node, Node?>? _resumeAnchors;
 
-    // HTML §13.2.6.4.4: the document's "allow declarative shadow roots" for a
-    // document parse, or the fragment parser's flag of the same name.
-    private bool _allowDeclarativeShadowRoots;
-
     public HtmlTreeBuilder(HtmlTokenizer tokenizer,
         CountingParseErrorSink? errorCounter = null, bool scriptingEnabled = false)
         : this(tokenizer, new Document(), errorCounter, scriptingEnabled)
@@ -86,9 +82,9 @@ public sealed partial class HtmlTreeBuilder
         _scriptingEnabled = scriptingEnabled;
     }
 
-    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext,
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext, Document fragmentDocument,
         CountingParseErrorSink? errorCounter, bool scriptingEnabled)
-        : this(tokenizer, errorCounter, scriptingEnabled)
+        : this(tokenizer, fragmentDocument, errorCounter, scriptingEnabled)
     {
         _fragmentContext = fragmentContext;
     }
@@ -192,10 +188,8 @@ public sealed partial class HtmlTreeBuilder
         var tokenizer = new HtmlTokenizer(errorCounter);
         tokenizer.Feed(html);
         tokenizer.EndOfInput();
-        var builder = new HtmlTreeBuilder(tokenizer, errorCounter, scriptingEnabled)
-        {
-            _allowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
-        };
+        var document = new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
+        var builder = new HtmlTreeBuilder(tokenizer, document, errorCounter, scriptingEnabled);
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.Run();
     }
@@ -228,10 +222,9 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.Feed(markup);
         tokenizer.EndOfInput();
 
-        var builder = new HtmlTreeBuilder(tokenizer, contextElement, errorCounter, scriptingEnabled)
-        {
-            _allowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
-        };
+        // §13.4 step 1: the fragment parser's own document carries its "allow declarative shadow roots".
+        var fragmentDocument = new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
+        var builder = new HtmlTreeBuilder(tokenizer, contextElement, fragmentDocument, errorCounter, scriptingEnabled);
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.RunFragment(ownerDocument);
     }
