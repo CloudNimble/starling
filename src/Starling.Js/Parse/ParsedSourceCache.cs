@@ -22,7 +22,10 @@ namespace Starling.Js.Parse;
 /// from the source at the function's first call. See
 /// <see cref="JsParser.PreParseFunctions"/>.</para>
 /// <para>An entry costs the bytes its parse allocated, less those of the
-/// function bodies it did not keep, plus the source text. When the trees held
+/// function bodies it did not keep, plus the source text. A function body
+/// parsed again at a first call is kept in the tree and added to the entry's
+/// cost, so a later load of the source parses it neither time; a body that
+/// does not fit is parsed again at each load. When the trees held
 /// pass the budget, the trees unused for longest leave first. A source that fails to parse is not kept. Threads that ask for a
 /// source that is being parsed wait for that parse instead of starting their
 /// own.</para>
@@ -36,7 +39,7 @@ public sealed class ParsedSourceCache
     /// <summary>A shorter source parses about as fast as it is looked up.</summary>
     private const int MinCachedLength = 1024;
 
-    private enum Goal
+    internal enum Goal
     {
         Unset = 0,
         Script,
@@ -45,7 +48,7 @@ public sealed class ParsedSourceCache
 
     /// <summary>The hash is computed once per lookup, so a multi-megabyte
     /// source is hashed once and compared in full only on a hash match.</summary>
-    private readonly struct Key(Goal goal, string source) : IEquatable<Key>
+    internal readonly struct Key(Goal goal, string source) : IEquatable<Key>
     {
         public Goal Goal { get; } = goal;
 
@@ -62,7 +65,7 @@ public sealed class ParsedSourceCache
     }
 
     /// <summary>A tree being parsed, or a parsed tree in the use list.</summary>
-    private sealed class Entry(Key key)
+    internal sealed class Entry(Key key)
     {
         public Key Key { get; } = key;
 
@@ -70,10 +73,32 @@ public sealed class ParsedSourceCache
         /// failed and each waiter must parse for itself.</summary>
         public TaskCompletionSource<Program?> Parsed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>Null while the parse runs.</summary>
+        /// <summary>Null while the parse runs and once the entry is evicted.</summary>
         public LinkedListNode<Entry>? Use { get; set; }
 
         public long Bytes { get; set; }
+    }
+
+    /// <summary>Charges the function bodies that a cached tree keeps after
+    /// their first call to the entry that holds the tree.</summary>
+    internal sealed class BodyBudget
+    {
+        private readonly ParsedSourceCache _cache;
+        private readonly Entry _entry;
+
+        internal BodyBudget(ParsedSourceCache cache, Entry entry)
+        {
+            _cache = cache;
+            _entry = entry;
+        }
+
+        /// <summary>Add <paramref name="bytes"/> to the entry, evicting the
+        /// trees unused for longest. False when the entry is no longer held or
+        /// the bytes do not fit; nothing is charged then.</summary>
+        public bool TryCharge(long bytes) => _cache.TryGrow(_entry, bytes);
+
+        /// <summary>Take back bytes that <see cref="TryCharge"/> charged.</summary>
+        public void Refund(long bytes) => _cache.Shrink(_entry, bytes);
     }
 
     private readonly Lock _gate = new();
@@ -144,7 +169,7 @@ public sealed class ParsedSourceCache
         ArgumentNullException.ThrowIfNull(source);
         if (source.Length < MinCachedLength || SourceBytes(source) > BudgetBytes)
         {
-            return ParseNow(goal, source).Program;
+            return ParseNow(goal, source, budget: null).Program;
         }
 
         var key = new Key(goal, source);
@@ -175,7 +200,7 @@ public sealed class ParsedSourceCache
 
         // Another thread is parsing this source. A failure there may come from
         // that thread's stack depth, so this thread parses for itself.
-        return inFlight!.Parsed.Task.GetAwaiter().GetResult() ?? ParseNow(goal, source).Program;
+        return inFlight!.Parsed.Task.GetAwaiter().GetResult() ?? ParseNow(goal, source, budget: null).Program;
     }
 
     private Program ParseAndKeep(Entry entry)
@@ -185,7 +210,7 @@ public sealed class ParsedSourceCache
         try
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
-            (program, var discarded) = ParseNow(entry.Key.Goal, entry.Key.Source);
+            (program, var discarded) = ParseNow(entry.Key.Goal, entry.Key.Source, new BodyBudget(this, entry));
             allocated = GC.GetAllocatedBytesForCurrentThread() - before - discarded;
         }
         catch
@@ -227,6 +252,40 @@ public sealed class ParsedSourceCache
             _byUse.RemoveLast();
             _entries.Remove(oldest.Value.Key);
             _heldBytes -= oldest.Value.Bytes;
+            oldest.Value.Use = null;
+        }
+    }
+
+    private bool TryGrow(Entry entry, long bytes)
+    {
+        lock (_gate)
+        {
+            // The entry is moved to the front first, so making room evicts
+            // only other entries.
+            if (entry.Use is not { } use || entry.Bytes + bytes > _budgetBytes)
+            {
+                return false;
+            }
+
+            _byUse.Remove(use);
+            _byUse.AddFirst(use);
+            EvictUntilFits(bytes);
+
+            entry.Bytes += bytes;
+            _heldBytes += bytes;
+            return true;
+        }
+    }
+
+    private void Shrink(Entry entry, long bytes)
+    {
+        lock (_gate)
+        {
+            if (entry.Use is not null)
+            {
+                entry.Bytes -= bytes;
+                _heldBytes -= bytes;
+            }
         }
     }
 
@@ -234,9 +293,9 @@ public sealed class ParsedSourceCache
 
     /// <summary>The tree, and the bytes the parse allocated for function
     /// bodies it did not keep.</summary>
-    private static (Program Program, long DiscardedBytes) ParseNow(Goal goal, string source)
+    private static (Program Program, long DiscardedBytes) ParseNow(Goal goal, string source, BodyBudget? budget)
     {
-        var parser = new JsParser(source) { PreParseFunctions = true };
+        var parser = new JsParser(source) { PreParseFunctions = true, BodyBudget = budget };
         var program = goal switch
         {
             Goal.Script => parser.ParseProgram(),

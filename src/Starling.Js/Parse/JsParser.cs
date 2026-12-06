@@ -152,6 +152,10 @@ public ref partial struct JsParser
     /// <see cref="PreParsedFunctionBody"/> for that body.</summary>
     public bool PreParseFunctions { get; init; }
 
+    /// <summary>Where the function bodies parsed again at a first call are
+    /// charged when they are kept in the tree; null to keep none.</summary>
+    internal ParsedSourceCache.BodyBudget? BodyBudget { get; init; }
+
     /// <summary>The bytes the parse allocated for function bodies it did not
     /// keep. A tree retains about the bytes its parse allocated less these.</summary>
     internal long DiscardedBytes { get; private set; }
