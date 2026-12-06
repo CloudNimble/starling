@@ -67,6 +67,7 @@ public sealed partial class StarlingEngine
             _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
         {
             RequestNavigation = options.NavigationRequested,
+            Keepalive = options.Keepalive?.NewGroup(),
         };
     }
 
@@ -798,6 +799,7 @@ public sealed partial class StarlingEngine
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
             var doc = CreateDocument(fetched.Source, u);
+            doc.InitializeVisibilityState(options.Visibility);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -2352,6 +2354,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
+
+    /// <summary>The host's visibility, which a new document starts with.</summary>
+    internal DocumentVisibilityState Visibility { get; init; }
+
+    /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
+    internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 
