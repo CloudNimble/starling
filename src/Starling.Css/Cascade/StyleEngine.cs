@@ -1236,10 +1236,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(cache);
         context ??= InteractionContext;
-
-        // Interactive cascades (hover/focus) are per-element and the cache
-        // bypass kicks in inside Compute. Nothing to pre-cache.
-        if (context is not null)
+        if (!cache.IsFor(context))
         {
             return;
         }
@@ -1261,12 +1258,12 @@ public sealed class StyleEngine
             {
                 foreach (var el in level)
                 {
-                    Compute(el, context: null, cache);
+                    Compute(el, context, cache);
                 }
             }
             else
             {
-                Parallel.ForEach(level, el => Compute(el, context: null, cache));
+                Parallel.ForEach(level, el => Compute(el, context, cache));
             }
         }
     }
@@ -1308,10 +1305,9 @@ public sealed class StyleEngine
     /// Pass a <see cref="CascadeCache"/> when computing styles for many
     /// elements that share ancestors (e.g. during box-tree construction) to
     /// avoid recomputing each ancestor's cascade once per descendant. The
-    /// cache is bypassed when <paramref name="context"/> is non-null because
-    /// pseudo-class state (<c>:hover</c>/<c>:focus</c>/<c>:active</c>) is part
-    /// of the selector-match input and would otherwise contaminate entries
-    /// computed under a different context.
+    /// cache is bypassed when <paramref name="context"/> is not the context
+    /// it holds styles for, because pseudo-class state is part of the
+    /// selector-match input.
     /// </remarks>
     /// <summary>
     /// Compute under an interactive pseudo-class context WITH a caller-owned
@@ -1328,19 +1324,14 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(cache);
         var elementsStyled = 0;
-        return ComputeWithAncestors(element, context, cache, ref elementsStyled);
+        return ComputeWithAncestors(element, context, cache.IsFor(context) ? cache : null, ref elementsStyled);
     }
 
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
         ArgumentNullException.ThrowIfNull(element);
         context ??= InteractionContext;
-
-        // Interactive cascades are skipped — see remarks. Treating the cache
-        // as a miss is the safest option: it keeps callers that share a cache
-        // across a hover/focus pass correct without forcing them to build a
-        // separate cache for each pseudo-class state.
-        var effectiveCache = context is null ? cache : null;
+        var effectiveCache = cache is not null && cache.IsFor(context) ? cache : null;
 
         try
         {

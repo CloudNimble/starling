@@ -342,7 +342,7 @@ Entering or leaving a text-only inline link styled with `.menu a:hover { text-de
 
 A primary-button press that the page does not cancel at `mousedown` focuses the nearest focusable element at or above the hit element. A press with no focusable element there blurs the focused element. A click on a label focuses its control, which then gets a trusted `click`. Removing the focused element, or an ancestor of it, moves focus to the body without `blur`. `AdvanceAsync` blurs a focused element that has become disabled, inert or unrendered, and fires `blur` and `focusout` for it.
 
-Focus, mouse button and key input rebuild layout. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
+Focus, mouse button and key input rebuild layout. The rebuild styles each element once under the current hover, focus, active and target state, and shares styles between alike siblings. It does not yet restyle only the elements that the change reaches. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
 
 ## Content Security Policy
 
