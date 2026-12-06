@@ -299,7 +299,7 @@ public static partial class IFrameBinding
         }
         else
         {
-            runtime = new JsRuntime();
+            runtime = new JsRuntime { SourceCache = parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared };
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {
@@ -747,7 +747,7 @@ public static partial class IFrameBinding
 
         try
         {
-            var program = ParsedSourceCache.Shared.ParseScript(source);
+            var program = ctx.Runtime!.SourceCache.ParseScript(source);
             var chunk = JsCompiler.Compile(program);
             ctx.Runtime!.WithActiveVm(() =>
             {

@@ -14,7 +14,7 @@ using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
-using Starling.Paint.Gradients;
+using Starling.Paint.Compositing;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using LayoutRect = Starling.Layout.Rect;
@@ -67,7 +67,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontCollection _fontCollection;
     private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
     private readonly BoxShadowRasterCache _boxShadowCache;
-    private readonly ConicLayerCache _conicCache = new();
     private readonly BackgroundTileCache _backgroundTiles = new();
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
@@ -184,26 +183,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             // Mutate/Paint scope unwinds, so disposing image sources inside
             // the closure throws ObjectDisposedException from ImageBrushRenderer.
             // Stage them in a bag that is disposed after rasterization/readback.
-            using var pendingImageSources = new DisposableBag();
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
 
             using (StarlingTelemetry.Span("paint", "raster.command_record"))
             {
-                if (ContainsTopLevelBackdropFilter(list.Items))
-                {
-                    // backdrop-filter needs the pixels already painted under the
-                    // element, which the lazily-rasterizing canvas cannot give
-                    // mid-replay — replay in segments and snapshot between them.
-                    ReplayListCpuSegmented(image, list, width, height, scale, viewportTransform, pendingImageSources);
-                }
-                else
-                {
-                    // The CPU image is allocated pre-filled with the background color, so
-                    // the replay must not clear it again (clearWhite: false). ImageSharp
-                    // rasterizes lazily when the Paint scope unwinds — no explicit flush.
-                    image.Mutate(x => x.Paint(canvas =>
-                        ReplayList(canvas, list, width, height, scale, viewportTransform,
-                            clearWhite: false, pendingImageSources, flush: false)));
-                }
+                // The CPU image is allocated pre-filled with the background
+                // color, so the replay does not clear it again. ImageSharp
+                // rasterizes each paint scope when it unwinds.
+                PaintSurface(image, list.Items, 0, list.Items.Count, viewportTransform,
+                    new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
             }
 
             byte[] pixels;
@@ -233,7 +222,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         using (target)
         {
-            using var pendingImageSources = new DisposableBag();
+            // The WebGPU page surface cannot be read mid-replay, so a backdrop
+            // that reads it is skipped.
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix3x2.Identity));
 
             DrawingCanvas canvas;
             using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
@@ -460,19 +452,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
         var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
         var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
-        layer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushPlane, layer, Matrix3x2.Identity))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerTransform, scale) });
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
-
-            c.Restore();
-        }));
+            PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
+        }
 
         var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible);
         pendingImageSources.Add(warped);
@@ -610,85 +593,38 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
 
-        contentLayer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushMask, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerViewportTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerViewportTransform, scale) });
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+        }
 
-            var i = start;
-            while (i < end)
+        // The mask layer covers the same window at the same resolution.
+        var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
+        pendingImageSources.Add(maskLayer);
+        var toLayer = PageToLayer(bounds, px, py, window);
+        maskLayer.Mutate(ctx => ctx.Paint(c =>
+        {
+            c.Save(new DrawingOptions { Transform = toLayer });
+            switch (pushMask.Source)
             {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
+                case MaskSource.Tiled tiled:
+                    c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, _backgroundTiles, _resampler), ToRectPath(bounds));
+                    break;
+                case MaskSource.Glyphs glyphs:
+                    DrawGlyphCoverage(c, glyphs.Runs);
+                    break;
             }
 
             c.Restore();
         }));
 
-        // Build the mask layer at the same device resolution.
-        var tileW = pushMask.MaskRenderWidth * scale;
-        var tileH = pushMask.MaskRenderHeight * scale;
-
-        if (tileW > 0 && tileH > 0 && (pushMask.Mask is not null || pushMask.MaskGradient is not null))
+        if (pushMask.Mode == MaskModeKind.Luminance)
         {
-            var device = new RectangleF(-window.X, -window.Y, px, py);
-            var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-            pendingImageSources.Add(maskLayer);
-
-            if (pushMask.MaskGradient is { } maskGrad)
-            {
-                if (maskGrad.Kind == CssGradientKind.Conic)
-                {
-                    var cacheKey = new ConicCacheKey(maskGrad, px, py, window);
-                    if (_conicCache.TryGet(cacheKey, out var conicCached))
-                    {
-                        maskLayer.Mutate(ctx => ctx.DrawImage(conicCached, new Point(0, 0), 1f));
-                    }
-                    else
-                    {
-                        FillConicPixels(maskLayer, maskGrad, px, py, window.Location);
-                        // Not added to the cache here because maskLayer is used as a
-                        // mask (will be read but not mutated after this point, so it is
-                        // safe to cache). However, the Put signature requires
-                        // pendingImageSources which we have.
-                        var masklayerCopy = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-                        pendingImageSources.Add(masklayerCopy);
-                        masklayerCopy.Mutate(ctx => ctx.DrawImage(maskLayer, new Point(0, 0), 1f));
-                        _conicCache.Put(cacheKey, masklayerCopy, pendingImageSources);
-                    }
-                }
-                else
-                {
-                    maskLayer.Mutate(ctx => ctx.Paint(c =>
-                    {
-                        var brush = BuildGradientBrush(maskGrad, device);
-                        if (brush is not null)
-                        {
-                            c.Fill(brush, new RectanglePolygon(0, 0, window.Width, window.Height));
-                        }
-                    }));
-                }
-            }
-            else
-            {
-                var mask = pushMask.Mask!;
-                var maskSrc = Image.LoadPixelData<Rgba32>(mask.Pixels.Span, mask.Width, mask.Height);
-                pendingImageSources.Add(maskSrc);
-                var maskSrcRect = new Rectangle(0, 0, mask.Width, mask.Height);
-                maskLayer.Mutate(ctx => ctx.Paint(c =>
-                    TileMaskSource(c, maskSrc, maskSrcRect, tileW, tileH, px, py,
-                        pushMask.MaskOffsetX * scale, pushMask.MaskOffsetY * scale,
-                        pushMask.MaskRepeat, window, pendingImageSources)));
-            }
-
-            if (pushMask.Mode == MaskModeKind.Luminance)
-            {
-                MultiplyAlphaByLuminanceMask(contentLayer, maskLayer);
-            }
-            else
-            {
-                MultiplyAlphaByMask(contentLayer, maskLayer);
-            }
+            MultiplyAlphaByLuminanceMask(contentLayer, maskLayer);
+        }
+        else
+        {
+            MultiplyAlphaByMask(contentLayer, maskLayer);
         }
 
         // Corner-radius clipping.
@@ -701,6 +637,37 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         BlitLayerWindow(canvas, contentLayer, bounds, px, py, window, current, target, scale, pendingImageSources);
+    }
+
+    /// <summary>
+    /// Page CSS px to the pixels of an offscreen layer that renders
+    /// <paramref name="bounds"/> at <paramref name="px"/> x <paramref name="py"/>
+    /// device pixels and holds only its <paramref name="window"/>.
+    /// </summary>
+    private static Matrix4x4 PageToLayer(LayoutRect bounds, int px, int py, Rectangle window)
+        => Matrix4x4.CreateTranslation((float)-bounds.X, (float)-bounds.Y, 0)
+            * Matrix4x4.CreateScale((float)(px / bounds.Width), (float)(py / bounds.Height), 1)
+            * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
+
+    /// <summary>Draws <paramref name="runs"/> in opaque white, positioned in page CSS px.</summary>
+    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs)
+    {
+        var brush = Brushes.Solid(Color.White);
+        foreach (var run in runs)
+        {
+            if (string.IsNullOrEmpty(run.Text))
+            {
+                continue;
+            }
+
+            var spec = new FontSpec(run.FontFamilies, run.Bold, run.Italic, run.Variations);
+            var size = (float)run.FontSize;
+            var font = ResolveFont(spec, FirstCodepoint(run.Text), size);
+            var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
+                ? shaped.TextBlock
+                : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
+            canvas.DrawText(textBlock, new PointF((float)run.X, (float)run.BaselineY), -1, brush, null);
+        }
     }
 
     /// <summary>
@@ -827,12 +794,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case DrawBackgroundLayer layer:
                 DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
                 break;
-            case FillBackgroundTextClip clip:
-                FillBackgroundTextClip(canvas, clip, scale, transforms.Peek(), target, pendingImageSources);
-                break;
-            case FillMaskedBackground masked:
-                FillMaskedBackground(canvas, masked, scale, transforms.Peek(), target, pendingImageSources);
-                break;
             // PushMask / PopMask are processed by ApplyAt / ApplyMaskGroup.
             // They should never arrive in the Apply dispatch (Apply is only called
             // for non-mask items), but guard defensively.
@@ -849,12 +810,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case PushPlane:
             case PopPlane:
                 break;
-            // backdrop-filter needs the pixels already painted UNDER the item,
-            // which a recording DrawingCanvas cannot read back mid-replay. The
-            // flat CPU path handles it via the segmented replay in
-            // ReplayListCpuSegmented; here (offscreen groups and the WebGPU
-            // canvas path) it is skipped.
-            case DrawBackdropFilter:
+            case DrawBackdropFilter backdrop:
+                ApplyBackdropFilter(canvas, backdrop, transforms.Peek(), scale, target, pendingImageSources);
                 break;
         }
     }
@@ -1161,803 +1118,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     }
 
     /// <summary>
-    /// Rasterize a conic gradient across the whole of <paramref name="layer"/>,
-    /// which holds the window at <paramref name="origin"/> of a
-    /// <paramref name="boxWidth"/> x <paramref name="boxHeight"/> device-pixel
-    /// fill box. Shared by the plain
-    /// conic background fill and the masked-background path so both sweep the hue
-    /// identically.
-    /// <para>
-    /// Antialiasing: 2×2 jittered supersample per pixel. Each pixel takes four
-    /// quarter-pixel samples at offsets (±0.25, ±0.25) and averages them in
-    /// premultiplied space. This eliminates aliased hard edges at stop boundaries
-    /// and the seam at the origin angle. The cost is 4× the per-pixel work, which
-    /// is still negligible vs the per-frame layer allocation.
-    /// </para>
-    /// <para>
-    /// Color interpolation: honors <c>CssGradient.Interpolation</c> for the
-    /// conic per-pixel path. Oklab, OKLCh, HSL, HWB, Lab, LCH and all other
-    /// CSS Color 4 spaces are supported. Linear/radial gradients use the
-    /// ImageSharp brush and are documented as an sRGB fallback there.
-    /// </para>
-    /// <para>
-    /// Transition hints: <see cref="CssColorStop.IsHint"/> entries between two
-    /// real stops shift the interpolation midpoint by applying a power-curve per
-    /// CSS Images 4 §3.4.
-    /// </para>
-    /// </summary>
-    private static void FillConicPixels(Image<Rgba32> layer, CssGradient gradient, int boxWidth, int boxHeight, Point origin)
-    {
-        var pw = layer.Width;
-        var ph = layer.Height;
-
-        // Stop ratios are fractions of one full turn; percentages and angle
-        // stops both resolve through ResolveStopRatios (line length is unused
-        // for percent/angle, so pass the nominal 360deg turn).
-        var ratios = ResolveStopRatios(gradient, 360.0);
-        var n = ratios.Length;
-
-        // Choose the color space to interpolate in.
-        var cs = gradient.Interpolation?.ColorSpace ?? GradientColorSpace.Srgb;
-        var hueMethod = gradient.Interpolation?.HueMethod ?? HueInterpolationMethod.Shorter;
-
-        // Precompute stop channels in the chosen interpolation space, stored as
-        // 4-component (ch0,ch1,ch2,alpha) doubles. For premultiplied spaces the
-        // color channels are pre-multiplied by alpha before interpolation.
-        var ch0 = new double[n];
-        var ch1 = new double[n];
-        var ch2 = new double[n];
-        var al = new double[n];
-
-        for (var i = 0; i < n; i++)
-        {
-            if (gradient.Stops[i].IsHint)
-            {
-                // Transition hint — channels are dummy; only the ratio matters.
-                continue;
-            }
-            var c = gradient.Stops[i].Color.ToSrgb();
-            var a = c.A / 255.0;
-            var r = c.R / 255.0;
-            var g = c.G / 255.0;
-            var b = c.B / 255.0;
-            al[i] = a;
-            (ch0[i], ch1[i], ch2[i]) = GradientInterpolation.SrgbToSpace(r, g, b, cs);
-            // Pre-multiply color channels by alpha for perceptually-correct blending.
-            // Hue channels in polar spaces are NOT premultiplied (they are angles).
-            if (!GradientInterpolation.IsPolarSpace(cs))
-            {
-                ch0[i] *= a;
-                ch1[i] *= a;
-                ch2[i] *= a;
-            }
-        }
-
-        // Build the hint adjacency table: for each stop index that is a hint,
-        // record its position ratio (already in ratios[]).
-        var hasHints = gradient.Stops.Any(s => s.IsHint);
-
-        var pos = gradient.Position ?? CssGradientPosition.Center;
-        // The layer may hold only a window of the box; the centre is placed
-        // in box space and shifted by the window origin.
-        var cx = pos.FractionX * boxWidth - origin.X;
-        var cy = pos.FractionY * boxHeight - origin.Y;
-        var fromRad = (gradient.Line?.AngleDegrees ?? 0.0) * Math.PI / 180.0;
-        var repeating = gradient.Repeating;
-        var firstRatio = ratios[0];
-        var lastRatio = ratios[n - 1];
-        var period = lastRatio - firstRatio;
-
-        // 2×2 supersample offsets (quarter-pixel jitter grid).
-        const double A0 = -0.25, A1 = 0.25;
-
-        layer.ProcessPixelRows(accessor =>
-        {
-            for (var y = 0; y < ph; y++)
-            {
-                var row = accessor.GetRowSpan(y);
-                var baseY = y + 0.5 - cy;
-
-                for (var x = 0; x < pw; x++)
-                {
-                    var baseX = x + 0.5 - cx;
-
-                    // 2×2 supersample: accumulate 4 samples.
-                    double sumR = 0, sumG = 0, sumB = 0, sumA = 0;
-                    for (var sy = 0; sy < 2; sy++)
-                    {
-                        var dy = baseY + (sy == 0 ? A0 : A1);
-                        for (var sx = 0; sx < 2; sx++)
-                        {
-                            var dx = baseX + (sx == 0 ? A0 : A1);
-                            var t = ComputeConicT(dx, dy, fromRad, repeating, firstRatio, lastRatio, period);
-                            var (sr, sg, sb, sa) = SampleStopsColor(t, ratios, ch0, ch1, ch2, al, cs, hueMethod, hasHints, gradient.Stops);
-                            sumR += sr; sumG += sg; sumB += sb; sumA += sa;
-                        }
-                    }
-                    // Average the 4 samples.
-                    row[x] = ToStraightAlpha(sumR * 0.25, sumG * 0.25, sumB * 0.25, sumA * 0.25, cs);
-                }
-            }
-        });
-    }
-
-    /// <summary>
-    /// Compute the conic gradient turn fraction for position (dx, dy) relative
-    /// to the center. Applies the repeating/clamping logic from the spec.
-    /// </summary>
-    private static double ComputeConicT(double dx, double dy, double fromRad, bool repeating, double firstRatio, double lastRatio, double period)
-    {
-        var ang = Math.Atan2(dx, -dy) - fromRad;
-        var t = ang / (2.0 * Math.PI);
-        t -= Math.Floor(t); // normalize to [0,1)
-
-        if (repeating && period > 0)
-        {
-            t = firstRatio + (t - firstRatio - Math.Floor((t - firstRatio) / period) * period);
-        }
-        else if (t <= firstRatio)
-        {
-            t = firstRatio;
-        }
-        else if (t >= lastRatio)
-        {
-            t = lastRatio;
-        }
-
-        return t;
-    }
-
-    /// <summary>
-    /// Sample the gradient stops at fraction <paramref name="t"/>, interpolating
-    /// in the requested color space and applying transition hints. Returns
-    /// (ch0, ch1, ch2, alpha) in the working space (premultiplied for
-    /// non-polar spaces).
-    /// </summary>
-    private static (double ch0, double ch1, double ch2, double a) SampleStopsColor(
-        double t,
-        double[] ratios,
-        double[] ch0, double[] ch1, double[] ch2, double[] al,
-        GradientColorSpace cs,
-        HueInterpolationMethod hueMethod,
-        bool hasHints,
-        IReadOnlyList<CssColorStop> stops)
-    {
-        var n = ratios.Length;
-
-        // Find the high-side real stop index (skip hints for bracketing).
-        var hi = 1;
-        while (hi < n - 1 && ratios[hi] < t)
-        {
-            hi++;
-        }
-        // Step hi past any hint to find the next real stop.
-        while (hi < n - 1 && stops[hi].IsHint)
-        {
-            hi++;
-        }
-
-        var lo = hi - 1;
-        // Step lo back past any hint to the previous real stop.
-        while (lo > 0 && stops[lo].IsHint)
-        {
-            lo--;
-        }
-
-        var span = ratios[hi] - ratios[lo];
-        var f = span > 0 ? (t - ratios[lo]) / span : 0.0;
-        f = Math.Clamp(f, 0.0, 1.0);
-
-        // CSS Images 4 §3.4 — apply transition hint curve if there is a hint
-        // between lo and hi.
-        if (hasHints)
-        {
-            for (var k = lo + 1; k < hi; k++)
-            {
-                if (!stops[k].IsHint)
-                {
-                    continue;
-                }
-                // The hint's normalized position within the [lo..hi] span.
-                var hintSpan = span > 0 ? (ratios[k] - ratios[lo]) / span : 0.5;
-                hintSpan = Math.Clamp(hintSpan, 0.0001, 0.9999);
-                // Apply the log-based power curve: f' = f^(log(0.5)/log(H)).
-                // This passes through (0,0), (H,0.5), (1,1).
-                var logH = Math.Log(hintSpan);
-                if (Math.Abs(logH) > 1e-10)
-                {
-                    f = Math.Pow(f, Math.Log(0.5) / logH);
-                }
-
-                break; // only one hint per interval
-            }
-        }
-
-        // Interpolate in the working space.
-        if (GradientInterpolation.IsPolarSpace(cs))
-        {
-            // Polar: interpolate the hue angle accounting for hue-interpolation-method,
-            // interpolate chroma/lightness linearly, average alpha.
-            var hLo = ch2[lo]; // hue in degrees
-            var hHi = ch2[hi];
-            var hInterp = GradientInterpolation.InterpolateHue(hLo, hHi, f, hueMethod);
-            var c0 = ch0[lo] + (ch0[hi] - ch0[lo]) * f; // L or similar
-            var c1 = ch1[lo] + (ch1[hi] - ch1[lo]) * f; // C or S
-            var a = al[lo] + (al[hi] - al[lo]) * f;
-            return (c0, c1, hInterp, a);
-        }
-        else
-        {
-            // Non-polar: premultiplied linear interpolation.
-            var c0 = ch0[lo] + (ch0[hi] - ch0[lo]) * f;
-            var c1 = ch1[lo] + (ch1[hi] - ch1[lo]) * f;
-            var c2 = ch2[lo] + (ch2[hi] - ch2[lo]) * f;
-            var a = al[lo] + (al[hi] - al[lo]) * f;
-            return (c0, c1, c2, a);
-        }
-    }
-
-    /// <summary>
-    /// Convert a straight-RGBA sRGB value (0..1 each) to the requested
-    /// interpolation color space. Returns (ch0, ch1, ch2) in that space.
-    /// </summary>
-    /// <summary>
-    /// Convert working-space (ch0, ch1, ch2, alpha) back to straight-alpha
-    /// <see cref="Rgba32"/>. The color channels are premultiplied going in
-    /// (for non-polar spaces), so un-premultiply before output.
-    /// </summary>
-    private static Rgba32 ToStraightAlpha(double c0, double c1, double c2, double a, GradientColorSpace cs)
-    {
-        double r, g, b;
-        if (GradientInterpolation.IsPolarSpace(cs))
-        {
-            // Polar: channels are (L, C/S, H) — not premultiplied.
-            (r, g, b) = GradientInterpolation.SpaceToSrgb(c0, c1, c2, cs);
-        }
-        else
-        {
-            // Un-premultiply.
-            if (a > 1e-6)
-            {
-                c0 /= a;
-                c1 /= a;
-                c2 /= a;
-            }
-            (r, g, b) = GradientInterpolation.SpaceToSrgb(c0, c1, c2, cs);
-        }
-        static byte Clamp255(double v) => (byte)Math.Clamp(Math.Round(v * 255.0), 0, 255);
-        return new Rgba32(Clamp255(r), Clamp255(g), Clamp255(b), (byte)Math.Clamp(Math.Round(a * 255.0), 0, 255));
-    }
-
-    /// <summary>
-    /// Sample a premultiplied color at turn fraction <paramref name="t"/> across
-    /// the resolved conic stops, returning a straight-alpha <see cref="Rgba32"/>.
-    /// Ratios are sorted non-decreasing; equal-position stops produce a hard
-    /// transition. Legacy path: only used when the calling code explicitly wants
-    /// sRGB premultiplied interpolation without the 2×2 AA path.
-    /// </summary>
-    private static Rgba32 SampleStops(double t, double[] ratios, double[] rp, double[] gp, double[] bp, double[] ap)
-    {
-        var n = ratios.Length;
-        var hi = 1;
-        while (hi < n - 1 && ratios[hi] < t)
-        {
-            hi++;
-        }
-
-        var lo = hi - 1;
-
-        var span = ratios[hi] - ratios[lo];
-        var f = span > 0 ? (t - ratios[lo]) / span : 0.0;
-        f = Math.Clamp(f, 0.0, 1.0);
-
-        var a = ap[lo] + (ap[hi] - ap[lo]) * f;
-        var rPre = rp[lo] + (rp[hi] - rp[lo]) * f;
-        var gPre = gp[lo] + (gp[hi] - gp[lo]) * f;
-        var bPre = bp[lo] + (bp[hi] - bp[lo]) * f;
-
-        // Un-premultiply: rPre = R*A/255, so R = rPre*255/A.
-        byte r = 0, g = 0, b = 0;
-        if (a > 0)
-        {
-            r = ToByte(rPre * 255.0 / a);
-            g = ToByte(gPre * 255.0 / a);
-            b = ToByte(bPre * 255.0 / a);
-        }
-        return new Rgba32(r, g, b, ToByte(a));
-
-        static byte ToByte(double v) => (byte)Math.Clamp(Math.Round(v), 0, 255);
-    }
-
-    /// <summary>
-    /// Build the ImageSharp gradient brush for <paramref name="gradient"/> sized
-    /// to <paramref name="bounds"/> (CSS Images 3 §3). Returns null when the
-    /// gradient is degenerate (fewer than two stops, zero radius). Used by the
-    /// masked and <c>background-clip: text</c> fills.
-    /// </summary>
-    private static Brush? BuildGradientBrush(CssGradient gradient, RectangleF bounds)
-    {
-        if (gradient.Stops.Count < 2)
-        {
-            return null;
-        }
-        // Conic gradients have no ImageSharp brush; they are rasterized directly
-        // in FillConicGradient. Callers that can only use a brush (e.g.
-        // background-clip: text) get null and fall back to the solid color.
-        if (gradient.Kind == CssGradientKind.Conic)
-        {
-            return null;
-        }
-
-        var stops = ResolveColorStops(gradient, Math.Max(bounds.Width, bounds.Height));
-        if (stops.Length < 2)
-        {
-            return null;
-        }
-
-        var repetition = gradient.Repeating
-            ? GradientRepetitionMode.Repeat
-            : GradientRepetitionMode.None;
-
-        var x = bounds.X;
-        var y = bounds.Y;
-        var w = bounds.Width;
-        var h = bounds.Height;
-
-        if (gradient.Kind == CssGradientKind.Radial)
-        {
-            var pos = gradient.Position ?? CssGradientPosition.Center;
-            var cx = x + (float)(pos.FractionX * w);
-            var cy = y + (float)(pos.FractionY * h);
-            var radius = RadialRadius(gradient, pos, w, h);
-            if (radius <= 0)
-            {
-                return null;
-            }
-
-            return new RadialGradientBrush(new PointF(cx, cy), radius, repetition, stops);
-        }
-
-        // Linear: map the CSS gradient angle to two endpoints on the box.
-        // CSS measures angle clockwise from "to top" (0deg = up). The
-        // gradient line passes through the box center; endpoints sit where
-        // it meets the box edge, with the start offset so the full color
-        // range covers the projected box extent (CSS Images 3 §3.1).
-        var angleDeg = gradient.Line?.ToDegrees(w, h) ?? 180.0;
-        var rad = angleDeg * Math.PI / 180.0;
-        // Direction the gradient progresses (toward the end color).
-        var dx = Math.Sin(rad);
-        var dy = -Math.Cos(rad);
-        // Length of the projected gradient line: |w·sin| + |h·cos| keeps the
-        // 0%/100% stops anchored to the box corners for the cardinal cases.
-        var lineLen = Math.Abs(w * dx) + Math.Abs(h * dy);
-        var ccx = x + w / 2.0;
-        var ccy = y + h / 2.0;
-        var p0 = new PointF((float)(ccx - dx * lineLen / 2.0), (float)(ccy - dy * lineLen / 2.0));
-        var p1 = new PointF((float)(ccx + dx * lineLen / 2.0), (float)(ccy + dy * lineLen / 2.0));
-        return new LinearGradientBrush(p0, p1, repetition, stops);
-    }
-
-    /// <summary>
-    /// CSS Backgrounds 3 §3.8 — paint a box background clipped to its text
-    /// glyphs (<c>background-clip: text</c>). Renders the background (gradient or
-    /// solid color) into one offscreen layer and the element's glyphs (solid
-    /// white) into a second, then multiplies the background's alpha by the glyph
-    /// alpha so the background survives only inside the glyph shapes, and
-    /// composites the masked result onto the canvas. Follows the offscreen
-    /// pattern in <see cref="DrawTextShadow"/>.
-    /// <para>
-    /// Conic gradients: previously <see cref="BuildGradientBrush"/> returned null
-    /// for conic (no ImageSharp brush), causing a fallback to the solid text color.
-    /// The fix rasterizes the conic directly via <see cref="FillConicPixels"/> into
-    /// the fill layer (the same technique <see cref="FillMaskedBackground"/> uses).
-    /// </para>
-    /// </summary>
-    private void FillBackgroundTextClip(DrawingCanvas canvas, FillBackgroundTextClip clip, float scale, Matrix2D current,
-        LayoutRect target, DisposableBag pendingImageSources)
-    {
-        var bounds = clip.Bounds;
-        if (clip.Glyphs.Count == 0)
-        {
-            return;
-        }
-
-        // Render the offscreen layers at device resolution for crisp glyph
-        // edges, limited to the window that reaches the target; DrawImage
-        // blits them back through the canvas transform.
-        if (!TryGetLayerWindow(bounds, scale, current, target, 0, out var px, out var py, out var window)
-            || IsOversizedLayer(window))
-        {
-            return;
-        }
-
-        var device = new RectangleF(0, 0, window.Width, window.Height);
-        var scaleMatrix = Matrix4x4.CreateScale(scale, scale, 1f) * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0f);
-
-        // Fill layer: paint the gradient or solid color at device resolution.
-        var fillLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(fillLayer);
-
-        if (clip.Gradient is { } gradient)
-        {
-            if (gradient.Kind == CssGradientKind.Conic)
-            {
-                // Conic has no ImageSharp brush; rasterize per-pixel into the fill
-                // layer (the same path FillMaskedBackground uses). The fill layer
-                // is already device-size, so FillConicPixels works directly.
-                var cacheKey = new ConicCacheKey(gradient, px, py, window);
-                if (_conicCache.TryGet(cacheKey, out var cached))
-                {
-                    // Blit cached layer into the fill layer.
-                    fillLayer.Mutate(ctx => ctx.DrawImage(cached, new Point(0, 0), 1f));
-                }
-                else
-                {
-                    FillConicPixels(fillLayer, gradient, px, py, window.Location);
-                    // No cache store here — the fill layer will be mutated by the
-                    // text mask below, making it unsuitable for caching.
-                }
-            }
-            else
-            {
-                var layerBounds = new RectangleF(0, 0, (float)bounds.Width, (float)bounds.Height);
-                var brush = BuildGradientBrush(gradient, layerBounds);
-                if (brush is not null)
-                {
-                    fillLayer.Mutate(ctx => ctx.Paint(c =>
-                    {
-                        c.Save(new DrawingOptions { Transform = scaleMatrix });
-                        c.Fill(brush, new RectanglePolygon(layerBounds));
-                        c.Restore();
-                    }));
-                }
-                else if (clip.Color.A > 0)
-                {
-                    fillLayer.Mutate(ctx => ctx.Paint(c =>
-                        c.Fill(Brushes.Solid(ToColor(clip.Color)), new RectanglePolygon(device))));
-                }
-            }
-        }
-        else
-        {
-            if (clip.Color.A == 0)
-            {
-                return;
-            }
-
-            fillLayer.Mutate(ctx => ctx.Paint(c =>
-                c.Fill(Brushes.Solid(ToColor(clip.Color)), new RectanglePolygon(device))));
-        }
-
-        // Glyph mask layer: render each text run in solid white at device resolution.
-        var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(maskLayer);
-
-        var glyphBrush = Brushes.Solid(Color.White);
-        maskLayer.Mutate(ctx => ctx.Paint(c =>
-        {
-            c.Save(new DrawingOptions { Transform = scaleMatrix });
-            foreach (var run in clip.Glyphs)
-            {
-                if (string.IsNullOrEmpty(run.Text))
-                {
-                    continue;
-                }
-
-                var spec = new FontSpec(run.FontFamilies, run.Bold, run.Italic, run.Variations);
-                var size = (float)run.FontSize;
-                var probe = FirstCodepoint(run.Text);
-                var font = ResolveFont(spec, probe, size);
-                var glyphX = (float)(run.X - bounds.X);
-                var glyphY = (float)(run.BaselineY - bounds.Y);
-                var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
-                    ? shaped.TextBlock
-                    : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
-                c.DrawText(textBlock, new PointF(glyphX, glyphY), -1, glyphBrush, null);
-            }
-            c.Restore();
-        }));
-
-        MultiplyAlphaByMask(fillLayer, maskLayer);
-
-        // Composite the masked layer at its place in the box. DrawImage
-        // applies the canvas transform (which includes `scale`), so the blit
-        // maps the device-pixel layer back to CSS px.
-        BlitLayerWindow(canvas, fillLayer, bounds, px, py, window, current, target, scale, pendingImageSources);
-    }
-
-    /// <summary>
-    /// CSS Masking 1 §6 — paint a box background masked by a mask source
-    /// (<c>mask-image</c>). The background (conic/linear/radial gradient,
-    /// background image, or solid color) is rendered into one offscreen layer;
-    /// the mask source (raster image or CSS gradient) is tiled/sized/positioned
-    /// into a second; the background's alpha is multiplied by the resolved mask
-    /// value (alpha channel for <c>alpha</c>/<c>match-source</c>; linearised
-    /// luminance for <c>luminance</c>); the result is clipped to the box's
-    /// corner radii and blitted back through the canvas transform. Mirrors the
-    /// offscreen pattern in <see cref="FillBackgroundTextClip"/>.
-    /// </summary>
-    private void FillMaskedBackground(DrawingCanvas canvas, FillMaskedBackground item, float scale, Matrix2D current,
-        LayoutRect target, DisposableBag pendingImageSources)
-    {
-        var bounds = item.Bounds;
-        // Must have exactly one mask source.
-        if (item.Mask is null && item.MaskGradient is null)
-        {
-            return;
-        }
-
-        if (!TryGetLayerWindow(bounds, scale, current, target, 0, out var px, out var py, out var window)
-            || IsOversizedLayer(window))
-        {
-            return;
-        }
-
-        // The layers hold only the window of the box: `device` is the whole
-        // box in layer pixels, `layerRect` the layer itself.
-        var device = new RectangleF(-window.X, -window.Y, px, py);
-        var layerRect = new Rectangle(0, 0, window.Width, window.Height);
-
-        // Background layer (device resolution). Paint the solid color first, then
-        // a background image, then a gradient on top — the same bottom-to-top
-        // order as `background`. The builder sets at most one of gradient/image,
-        // so this is layering-correct.
-        var fillLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(fillLayer);
-        fillLayer.Mutate(ctx => ctx.Paint(c =>
-        {
-            if (item.Color.A > 0)
-            {
-                c.Fill(Brushes.Solid(ToColor(item.Color)), new RectanglePolygon(layerRect));
-            }
-
-            if (item.BackgroundImage is { Width: > 0, Height: > 0 } bg)
-            {
-                var bgSrc = Image.LoadPixelData<Rgba32>(bg.Pixels.Span, bg.Width, bg.Height);
-                pendingImageSources.Add(bgSrc);
-                DrawImageWithinTarget(c, bgSrc, bgSrc.Bounds, device, Matrix4x4.Identity, layerRect, pendingImageSources);
-            }
-
-            if (item.Gradient is { } gradient)
-            {
-                if (gradient.Kind == CssGradientKind.Conic)
-                {
-                    // Conic has no ImageSharp brush; reuse the cache if available,
-                    // otherwise rasterize into a temp layer and composite it
-                    // (preserves transparent stops over the color/image beneath).
-                    var cacheKey = new ConicCacheKey(gradient, px, py, window);
-                    if (_conicCache.TryGet(cacheKey, out var conicCached))
-                    {
-                        c.DrawImage(conicCached, layerRect, layerRect, _resampler);
-                    }
-                    else
-                    {
-                        var conic = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-                        pendingImageSources.Add(conic);
-                        FillConicPixels(conic, gradient, px, py, window.Location);
-                        _conicCache.Put(cacheKey, conic, pendingImageSources);
-                        c.DrawImage(conic, layerRect, layerRect, _resampler);
-                    }
-                }
-                else
-                {
-                    var brush = BuildGradientBrush(gradient, device);
-                    if (brush is not null)
-                    {
-                        c.Fill(brush, new RectanglePolygon(device));
-                    }
-                }
-            }
-        }));
-
-        // Mask layer (device resolution): render the mask source into it.
-        var tileW = item.MaskRenderWidth * scale;
-        var tileH = item.MaskRenderHeight * scale;
-        if (tileW <= 0 || tileH <= 0)
-        {
-            return;
-        }
-
-        var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(maskLayer);
-
-        if (item.MaskGradient is { } maskGrad)
-        {
-            // Gradient mask source — rasterize directly into maskLayer (no tiling;
-            // gradients are always sized to the mask area per CSS Masking 1 §6.5).
-            if (maskGrad.Kind == CssGradientKind.Conic)
-            {
-                FillConicPixels(maskLayer, maskGrad, px, py, window.Location);
-            }
-            else
-            {
-                maskLayer.Mutate(ctx => ctx.Paint(c =>
-                {
-                    var brush = BuildGradientBrush(maskGrad, device);
-                    if (brush is not null)
-                    {
-                        c.Fill(brush, new RectanglePolygon(device));
-                    }
-                }));
-            }
-        }
-        else
-        {
-            // Raster mask source — tile/position into maskLayer.
-            var mask = item.Mask!;
-            var maskSrc = Image.LoadPixelData<Rgba32>(mask.Pixels.Span, mask.Width, mask.Height);
-            pendingImageSources.Add(maskSrc);
-            var maskSrcRect = new Rectangle(0, 0, mask.Width, mask.Height);
-
-            maskLayer.Mutate(ctx => ctx.Paint(c =>
-                TileMaskSource(c, maskSrc, maskSrcRect, tileW, tileH, px, py,
-                    item.MaskOffsetX * scale, item.MaskOffsetY * scale, item.MaskRepeat, window, pendingImageSources)));
-        }
-
-        // Apply mask: multiply fill alpha by the resolved mask channel.
-        // CSS Masking 1 §6.1: alpha uses alpha directly; luminance converts
-        // each pixel's linear luminance to the mask value (match-source == alpha
-        // for decoded raster images).
-        if (item.Mode == MaskModeKind.Luminance)
-        {
-            MultiplyAlphaByLuminanceMask(fillLayer, maskLayer);
-        }
-        else
-        {
-            MultiplyAlphaByMask(fillLayer, maskLayer);
-        }
-
-        // CSS Backgrounds 3 §5 — clip the masked result to the box's corner
-        // radii so descendants respect border-radius clipping.
-        if (!item.Radii.IsZero)
-        {
-            // The fill layer is in device pixels; the box top-left sits at
-            // minus the window origin.
-            var deviceBounds = new LayoutRect(-window.X, -window.Y, px, py);
-            var scaledRadii = ScaleRadii(item.Radii, scale);
-            var clipPath = BuildClipPath(deviceBounds, scaledRadii);
-
-            // Mask out pixels outside the rounded rect by zeroing alpha where
-            // the clip path does not contain the pixel centre.
-            ApplyClipMask(fillLayer, clipPath);
-        }
-
-        BlitLayerWindow(canvas, fillLayer, bounds, px, py, window, current, target, scale, pendingImageSources);
-    }
-
-    /// <summary>
-    /// Tiles a mask source image (<paramref name="src"/>) into the active
-    /// <paramref name="canvas"/> according to <paramref name="mode"/>. The source
-    /// rectangle is <paramref name="srcRect"/>; the rendered tile size is
-    /// (<paramref name="tileW"/>, <paramref name="tileH"/>); the canvas is
-    /// (<paramref name="canvasW"/> × <paramref name="canvasH"/>) device pixels.
-    /// Offsets are already in device pixels. Shared by
-    /// <see cref="FillMaskedBackground"/> and <see cref="ApplyMaskGroup"/>.
-    /// </summary>
-    private void TileMaskSource(DrawingCanvas canvas, Image<Rgba32> src, Rectangle srcRect,
-        double tileW, double tileH, int canvasW, int canvasH,
-        double offsetX, double offsetY, MaskRepeatMode mode, Rectangle window, DisposableBag pendingImageSources)
-    {
-        // Tiles are laid out over the whole box but only those that reach the
-        // window (the part of the box this layer holds) are drawn, shifted by
-        // the window origin.
-        var layer = new Rectangle(0, 0, window.Width, window.Height);
-        void Tile(double x, double y, double w, double h)
-            => DrawImageWithinTarget(canvas, src, srcRect,
-                new RectangleF((float)(x - window.X), (float)(y - window.Y), (float)w, (float)h),
-                Matrix4x4.Identity, layer, pendingImageSources);
-
-        // First grid index whose cell [start + i * step, + size) reaches lo,
-        // and the index past the last cell that starts before hi.
-        static (int First, int End) Span(double start, double step, double size, int count, double lo, double hi)
-            => ((int)Math.Clamp(Math.Floor((lo - size - start) / step) + 1, 0, count),
-                (int)Math.Clamp(Math.Ceiling((hi - start) / step), 0, count));
-
-        switch (mode)
-        {
-            case MaskRepeatMode.NoRepeat:
-                {
-                    Tile(offsetX, offsetY, tileW, tileH);
-                    break;
-                }
-            case MaskRepeatMode.Space:
-                {
-                    // CSS Masking 1 §6.5 space: fit whole tiles, spread the leftover
-                    // evenly as gaps. If only 1 tile fits, paint it at offset = 0.
-                    var countX = Math.Max(1, (int)Math.Floor(canvasW / tileW));
-                    var countY = Math.Max(1, (int)Math.Floor(canvasH / tileH));
-                    var gapX = countX > 1 ? (canvasW - countX * tileW) / (countX - 1) : 0;
-                    var gapY = countY > 1 ? (canvasH - countY * tileH) / (countY - 1) : 0;
-                    var (x0, x1) = Span(0, tileW + gapX, tileW, countX, window.Left, window.Right);
-                    var (y0, y1) = Span(0, tileH + gapY, tileH, countY, window.Top, window.Bottom);
-                    for (var iy = y0; iy < y1; iy++)
-                    {
-                        for (var ix = x0; ix < x1; ix++)
-                        {
-                            Tile(ix * (tileW + gapX), iy * (tileH + gapY), tileW, tileH);
-                        }
-                    }
-
-                    break;
-                }
-            case MaskRepeatMode.Round:
-                {
-                    // CSS Masking 1 §6.5 round: stretch tiles so an integer count
-                    // fills the box exactly; no gaps.
-                    var countX = Math.Max(1, (int)Math.Round(canvasW / tileW));
-                    var countY = Math.Max(1, (int)Math.Round(canvasH / tileH));
-                    var stretchW = (float)(canvasW / (double)countX);
-                    var stretchH = (float)(canvasH / (double)countY);
-                    var (x0, x1) = Span(0, stretchW, stretchW, countX, window.Left, window.Right);
-                    var (y0, y1) = Span(0, stretchH, stretchH, countY, window.Top, window.Bottom);
-                    for (var iy = y0; iy < y1; iy++)
-                    {
-                        for (var ix = x0; ix < x1; ix++)
-                        {
-                            Tile(ix * stretchW, iy * stretchH, stretchW, stretchH);
-                        }
-                    }
-
-                    break;
-                }
-            case MaskRepeatMode.RepeatX:
-                {
-                    var tilesX = (long)Math.Ceiling(window.Width / tileW) + 2;
-                    if (tilesX > 1_000_000)
-                    {
-                        break;
-                    }
-
-                    for (var tx = FirstTile(offsetX, tileW, window.Left); tx < window.Right; tx += tileW)
-                    {
-                        Tile(tx, offsetY, tileW, tileH);
-                    }
-
-                    break;
-                }
-            case MaskRepeatMode.RepeatY:
-                {
-                    var tilesY = (long)Math.Ceiling(window.Height / tileH) + 2;
-                    if (tilesY > 1_000_000)
-                    {
-                        break;
-                    }
-
-                    for (var ty = FirstTile(offsetY, tileH, window.Top); ty < window.Bottom; ty += tileH)
-                    {
-                        Tile(offsetX, ty, tileW, tileH);
-                    }
-
-                    break;
-                }
-            default: // Repeat
-                {
-                    var tilesX = (long)Math.Ceiling(window.Width / tileW) + 2;
-                    var tilesY = (long)Math.Ceiling(window.Height / tileH) + 2;
-                    if (tilesX * tilesY > 1_000_000)
-                    {
-                        break;
-                    }
-
-                    var startX = FirstTile(offsetX, tileW, window.Left);
-                    for (var ty = FirstTile(offsetY, tileH, window.Top); ty < window.Bottom; ty += tileH)
-                    {
-                        for (var tx = startX; tx < window.Right; tx += tileW)
-                        {
-                            Tile(tx, ty, tileW, tileH);
-                        }
-                    }
-
-                    break;
-                }
-        }
-
-        // Start of the repeated tile that covers lo, on the grid through offset.
-        static double FirstTile(double offset, double tile, double lo)
-            => offset + Math.Floor((lo - offset) / tile) * tile;
-    }
-
-    /// <summary>
     /// Multiply each pixel's alpha in <paramref name="target"/> by the alpha of
     /// the matching pixel in <paramref name="mask"/> (both straight-alpha
     /// Rgba32, identical dimensions). Used by <c>background-clip: text</c> to
@@ -2064,154 +1224,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             r.TopRightX * scale, r.TopRightY * scale,
             r.BottomRightX * scale, r.BottomRightY * scale,
             r.BottomLeftX * scale, r.BottomLeftY * scale);
-
-    /// <summary>
-    /// Resolve a gradient's color stops into ImageSharp <see cref="ColorStop"/>s
-    /// with monotonically increasing ratios in 0..1. Stops without an explicit
-    /// position are evenly distributed between their neighbors per CSS Images 3
-    /// §3.4.3. Transition hint entries (<see cref="CssColorStop.IsHint"/>) are
-    /// skipped — they carry no color and are handled by the conic per-pixel path.
-    /// For the linear/radial brush path the hint skew is not applied (sRGB fallback
-    /// for hint midpoint curve; stop positions are still correct).
-    /// </summary>
-    private static ColorStop[] ResolveColorStops(CssGradient gradient, double lineLengthPx)
-    {
-        var ratios = ResolveStopRatios(gradient, lineLengthPx);
-        var src = gradient.Stops;
-        var realCount = src.Count(s => !s.IsHint);
-        var result = new ColorStop[realCount];
-        var ri = 0;
-        for (var i = 0; i < src.Count; i++)
-        {
-            if (src[i].IsHint)
-            {
-                continue;
-            }
-
-            var c = src[i].Color.ToSrgb();
-            result[ri++] = new ColorStop((float)ratios[i], Color.FromPixel(new Rgba32(c.R, c.G, c.B, c.A)));
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// Resolve a gradient's color-stop positions into monotonically
-    /// non-decreasing ratios in 0..1. Stops without an explicit position are
-    /// evenly distributed between their neighbors per CSS Images 3 §3.4.3. The
-    /// conic rasterizer reuses this so its stops follow the same distribution
-    /// rules as the linear/radial brushes. Transition hints (which always carry a
-    /// position) are resolved alongside real stops — the SampleStopsColor path
-    /// uses the hint index to apply the curve, not skip the entry.
-    /// </summary>
-    private static double[] ResolveStopRatios(CssGradient gradient, double lineLengthPx)
-    {
-        var src = gradient.Stops;
-        var ratios = new double?[src.Count];
-        for (var i = 0; i < src.Count; i++)
-        {
-            if (src[i].Position is { } p)
-            {
-                ratios[i] = Math.Clamp(p.ResolveFraction(lineLengthPx), 0.0, 1.0);
-            }
-        }
-
-        // For first/last defaults, skip hints (first/last real stops default to 0/1).
-        var firstReal = -1;
-        var lastReal = -1;
-        for (var i = 0; i < src.Count; i++)
-        {
-            if (!src[i].IsHint) { if (firstReal < 0) { firstReal = i; } lastReal = i; }
-        }
-        if (firstReal >= 0)
-        {
-            ratios[firstReal] ??= 0.0;
-        }
-
-        if (lastReal >= 0)
-        {
-            ratios[lastReal] ??= 1.0;
-        }
-
-        // Enforce non-decreasing positions (CSS Images 3: a stop's position is
-        // clamped to be >= the previous stop's).
-        var lastKnown = 0.0;
-        for (var i = 0; i < ratios.Length; i++)
-        {
-            if (ratios[i] is { } r)
-            {
-                if (r < lastKnown)
-                {
-                    r = lastKnown;
-                }
-
-                ratios[i] = r;
-                lastKnown = r;
-            }
-        }
-
-        // Interpolate runs of null positions evenly between their bracketing
-        // known stops (handles unpositioned real stops; hints always have positions).
-        var idx = 0;
-        while (idx < ratios.Length)
-        {
-            if (ratios[idx] is not null) { idx++; continue; }
-            var startKnown = idx - 1;            // always >= 0 because [firstReal] is set
-            var end = idx;
-            while (end < ratios.Length && ratios[end] is null)
-            {
-                end++;
-            }
-
-            var endKnown = end;                  // ratios[end] is set (lastReal is set)
-            var startVal = ratios[startKnown]!.Value;
-            var endVal = ratios[endKnown]!.Value;
-            var gap = endKnown - startKnown;
-            for (var k = idx; k < end; k++)
-            {
-                ratios[k] = startVal + (endVal - startVal) * (k - startKnown) / gap;
-            }
-
-            idx = end;
-        }
-
-        var result = new double[src.Count];
-        for (var i = 0; i < src.Count; i++)
-        {
-            result[i] = ratios[i]!.Value;
-        }
-
-        return result;
-    }
-
-    private static float RadialRadius(CssGradient gradient, CssGradientPosition pos, float w, float h)
-    {
-        // Distances from the gradient center to each box edge.
-        var left = pos.FractionX * w;
-        var right = w - left;
-        var top = pos.FractionY * h;
-        var bottom = h - top;
-
-        float closestSide = (float)Math.Min(Math.Min(left, right), Math.Min(top, bottom));
-        float farthestSide = (float)Math.Max(Math.Max(left, right), Math.Max(top, bottom));
-
-        double Corner(Func<double, double, double> pick)
-        {
-            var hx = pick(left, right);
-            var hy = pick(top, bottom);
-            return Math.Sqrt(hx * hx + hy * hy);
-        }
-        float closestCorner = (float)Corner(Math.Min);
-        float farthestCorner = (float)Corner(Math.Max);
-
-        return gradient.Size switch
-        {
-            CssRadialSize.ClosestSide => closestSide,
-            CssRadialSize.ClosestCorner => closestCorner,
-            CssRadialSize.FarthestSide => farthestSide,
-            CssRadialSize.FarthestCorner => farthestCorner,
-            _ => farthestCorner,
-        };
-    }
 
     private void DrawText(DrawingCanvas canvas, DrawText text)
     {
@@ -3471,10 +2483,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             // Nothing filterable (or an absurdly large surface) — replay the
             // bracketed items inline so the content still paints.
-            var j = start;
-            while (j < end)
+            using (EnterSurface(pendingImageSources, pushFilter, null, Matrix3x2.Identity))
             {
-                j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                var j = start;
+                while (j < end)
+                {
+                    j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                }
             }
 
             return;
@@ -3493,21 +2508,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var contentLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        contentLayer.Mutate(ctx => ctx.Paint(c =>
+        using (EnterSurface(pendingImageSources, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            var layerTransforms = new Stack<Matrix2D>();
-            layerTransforms.Push(layerViewportTransform);
-            c.Save(new DrawingOptions { Transform = ToCanvasMatrix(layerViewportTransform, scale) });
-            var i = start;
-            while (i < end)
-            {
-                i = ApplyAt(c, items, i, scale, pendingImageSources, layerTransforms, layerTarget);
-            }
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+        }
 
-            c.Restore();
-        }));
-
-        var filtered = ApplyFilterChain(contentLayer, filters, scale);
+        var filtered = ApplyFilterChain(contentLayer, filters, scale, BlurEdge.Transparent);
         if (!ReferenceEquals(filtered, contentLayer))
         {
             pendingImageSources.Add(filtered); // canvas.DrawImage rasterizes lazily
@@ -3589,7 +2595,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// returned image may differ from the input; intermediates are disposed
     /// here, the caller owns the input and the returned image.
     /// </summary>
-    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale)
+    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
     {
         var original = layer;
         for (var i = 0; i < filters.Count; i++)
@@ -3599,11 +2605,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             {
                 case FilterFunctionKind.Blur:
                     {
-                        var sigma = (float)(FilterFunction.BlurSigma(f.Amount) * scale);
-                        if (sigma > 0)
-                        {
-                            layer.Mutate(ctx => ctx.GaussianBlur(sigma));
-                        }
+                        LayerBlur.Blur(layer, (float)(FilterFunction.BlurSigma(f.Amount) * scale), edge);
 
                         break;
                     }
@@ -3730,11 +2732,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
         });
 
-        var sigma = (float)(FilterFunction.ShadowSigma(f.Amount) * scale);
-        if (sigma > 0)
-        {
-            shadow.Mutate(ctx => ctx.GaussianBlur(sigma));
-        }
+        LayerBlur.Blur(shadow, (float)(FilterFunction.ShadowSigma(f.Amount) * scale), BlurEdge.Transparent);
 
         var dx = (int)Math.Round(f.OffsetX * scale);
         var dy = (int)Math.Round(f.OffsetY * scale);
@@ -3748,220 +2746,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return result;
     }
 
-    /// <summary>
-    /// True when the list carries a <see cref="DrawBackdropFilter"/> outside
-    /// any mask, filter or blend offscreen group — only those can read the real canvas
-    /// (a nested one would snapshot the group's transparent layer; skipped).
-    /// </summary>
-    private static bool ContainsTopLevelBackdropFilter(IReadOnlyList<DisplayItem> items)
+    /// <summary>Maps device pixels of a layer that renders <paramref name="bounds"/>
+    /// upright, as <see cref="BlitLayerWindow"/> draws it, to the device pixels of the surface below.</summary>
+    private static Matrix3x2 LayerToParent(LayoutRect bounds, int px, int py, Rectangle window, Matrix2D current, float scale)
     {
-        var groupDepth = 0;
-        for (var i = 0; i < items.Count; i++)
-        {
-            switch (items[i])
-            {
-                case PushMask or PushFilter or PushBlendGroup or PushPlane:
-                    groupDepth++;
-                    break;
-                case PopMask or PopFilter or PopBlendGroup or PopPlane:
-                    if (groupDepth > 0)
-                    {
-                        groupDepth--;
-                    }
-
-                    break;
-                case DrawBackdropFilter when groupDepth == 0:
-                    return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// CPU replay that supports `backdrop-filter` (Filter Effects 2 §6). The
-    /// DrawingCanvas records lazily inside one Mutate/Paint scope, so canvas
-    /// pixels under an element cannot be read mid-replay; instead the list is
-    /// replayed in segments. Everything before a top-level
-    /// <see cref="DrawBackdropFilter"/> is rasterized into the image, the
-    /// region under the element's border box (plus blur halo) is snapshotted,
-    /// filtered, and drawn back clipped to the rounded border box, then replay
-    /// continues — the element's own background/content paints over the
-    /// filtered patch in the next segment. Transform/clip brackets still open
-    /// at a segment boundary are re-opened at the start of the next segment
-    /// with the matrices they were recorded with.
-    /// <para>
-    /// v1 simplifications: the snapshot reads the FLATTENED canvas painted so
-    /// far (no isolation/backdrop-root grouping); ancestor clips do
-    /// not crop the patch (it is clipped to the element's own border box
-    /// only); the WebGPU canvas path skips backdrop-filter entirely.
-    /// </para>
-    /// </summary>
-    private void ReplayListCpuSegmented(Image<Rgba32> image, PaintList list, int width, int height, float scale,
-        Matrix2D viewportTransform, DisposableBag pendingImageSources)
-    {
-        var items = list.Items;
-        var transforms = new Stack<Matrix2D>();
-        transforms.Push(viewportTransform);
-        var openBrackets = new List<(DisplayItem Item, Matrix2D Matrix)>();
-        var target = new LayoutRect(0, 0, width / scale, height / scale);
-
-        var segmentStart = 0;
-        var groupDepth = 0;
-        var i = 0;
-        while (i < items.Count)
-        {
-            if (groupDepth == 0 && items[i] is DrawBackdropFilter backdrop)
-            {
-                ReplaySegment(image, items, segmentStart, i, scale, viewportTransform, pendingImageSources, transforms, openBrackets, target);
-                ApplyBackdropFilterCpu(image, backdrop, transforms.Peek(), scale);
-                segmentStart = i + 1;
-                i++;
-                continue;
-            }
-            switch (items[i])
-            {
-                case PushMask or PushFilter or PushBlendGroup or PushPlane:
-                    groupDepth++;
-                    break;
-                case PopMask or PopFilter or PopBlendGroup or PopPlane:
-                    if (groupDepth > 0)
-                    {
-                        groupDepth--;
-                    }
-
-                    break;
-            }
-            i++;
-        }
-        ReplaySegment(image, items, segmentStart, items.Count, scale, viewportTransform, pendingImageSources, transforms, openBrackets, target);
-    }
-
-    /// <summary>
-    /// Rasterizes items [start, end) into <paramref name="image"/> through one
-    /// Paint scope, re-opening the brackets left open by the previous segment
-    /// and recording the brackets still open at the end (with the composed
-    /// matrix each was opened under) so the next segment can re-open them.
-    /// </summary>
-    private void ReplaySegment(Image<Rgba32> image, IReadOnlyList<DisplayItem> items, int start, int end,
-        float scale, Matrix2D viewportTransform, DisposableBag pendingImageSources,
-        Stack<Matrix2D> transforms, List<(DisplayItem Item, Matrix2D Matrix)> openBrackets, LayoutRect target)
-    {
-        if (start >= end)
-        {
-            return;
-        }
-
-        image.Mutate(x => x.Paint(canvas =>
-        {
-            canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(viewportTransform, scale) });
-            for (var b = 0; b < openBrackets.Count; b++)
-            {
-                ReopenBracket(canvas, openBrackets[b].Item, openBrackets[b].Matrix, scale);
-            }
-
-            var i = start;
-            while (i < end)
-            {
-                var item = items[i];
-                var next = ApplyAt(canvas, items, i, scale, pendingImageSources, transforms, target);
-                switch (item)
-                {
-                    // Bracket bookkeeping AFTER Apply so PushTransform records
-                    // the composed matrix (transforms.Peek() now includes it).
-                    case PushTransform or PushClip or PushClipPath:
-                        openBrackets.Add((item, transforms.Peek()));
-                        break;
-                    case DisplayList.PopTransform or DisplayList.PopClip or DisplayList.PopClipPath:
-                        if (openBrackets.Count > 0)
-                        {
-                            openBrackets.RemoveAt(openBrackets.Count - 1);
-                        }
-
-                        break;
-                }
-                i = next;
-            }
-
-            // Balance this Paint scope's Save stack: one Restore per bracket
-            // still open, plus the viewport Save.
-            for (var b = 0; b < openBrackets.Count; b++)
-            {
-                canvas.Restore();
-            }
-
-            canvas.Restore();
-        }));
-    }
-
-    /// <summary>Re-opens a bracket recorded by <see cref="ReplaySegment"/> in a
-    /// fresh Paint scope, using the composed matrix it was recorded with.</summary>
-    private static void ReopenBracket(DrawingCanvas canvas, DisplayItem item, Matrix2D matrix, float scale)
-    {
-        switch (item)
-        {
-            case PushTransform:
-                // The recorded matrix is already the fully composed transform.
-                canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(matrix, scale) });
-                break;
-            case PushClip pushClip:
-                ApplyPushClip(canvas, pushClip, matrix, scale);
-                break;
-            case PushClipPath pushClipPath:
-                ApplyPushClipPath(canvas, pushClipPath, matrix, scale);
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Snapshots the canvas region under the backdrop item's border box, runs
-    /// the filter chain over the patch, and draws it back clipped to the
-    /// rounded border box. The backdrop is read only inside the border box
-    /// (Filter Effects 2 §6): the blur repeats its edge pixels, so content
-    /// next to the element does not bleed in, as in Chrome. The element's own background /
-    /// content items follow in the next segment and paint over the patch.
-    /// </summary>
-    private static void ApplyBackdropFilterCpu(Image<Rgba32> image, DrawBackdropFilter backdrop, Matrix2D current, float scale)
-    {
-        if (backdrop.Filters.Count == 0)
-        {
-            return;
-        }
-
-        if (backdrop.Bounds.Width <= 0 || backdrop.Bounds.Height <= 0)
-        {
-            return;
-        }
-
-        // Device-space AABB of the border box under the current transform,
-        // clamped to the canvas.
-        var aabb = TransformedAabb(backdrop.Bounds, current);
-        var x0 = Math.Max(0, (int)Math.Floor(aabb.X * scale));
-        var y0 = Math.Max(0, (int)Math.Floor(aabb.Y * scale));
-        var x1 = Math.Min(image.Width, (int)Math.Ceiling(aabb.Right * scale));
-        var y1 = Math.Min(image.Height, (int)Math.Ceiling(aabb.Bottom * scale));
-        if (x1 <= x0 || y1 <= y0)
-        {
-            return;
-        }
-
-        var region = new Rectangle(x0, y0, x1 - x0, y1 - y0);
-        var patch = image.Clone(ctx => ctx.Crop(region));
-        var filtered = ApplyFilterChain(patch, backdrop.Filters, scale);
-        if (!ReferenceEquals(filtered, patch))
-        {
-            patch.Dispose();
-        }
-
-        // Keep only the pixels inside the (rounded) border box: transform the
-        // CSS-px path to device pixels, shift it into patch-local coords, and
-        // zero the alpha outside it.
-        var clipPath = BuildClipPath(backdrop.Bounds, backdrop.Radii)
-            .Transform(ToCanvasMatrix(current, scale))
-            .Translate(-x0, -y0);
-        ApplyClipMask(filtered, clipPath);
-
-        image.Mutate(ctx => ctx.DrawImage(filtered, new Point(x0, y0), 1f));
-        filtered.Dispose(); // image.Mutate rasterizes immediately
+        var ux = (float)(bounds.Width / px);
+        var uy = (float)(bounds.Height / py);
+        var toPage = Matrix3x2.CreateScale(ux, uy)
+            * Matrix3x2.CreateTranslation((float)(bounds.X + window.X * ux), (float)(bounds.Y + window.Y * uy));
+        var m = ToCanvasMatrix(current, scale);
+        return toPage * new Matrix3x2(m.M11, m.M12, m.M21, m.M22, m.M41, m.M42);
     }
 
     public void Dispose()
@@ -3969,7 +2763,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // FontCollection has no Dispose. Clear cached Font entries so a
         // long-lived host releases per-spec lookup results.
         _boxShadowCache.Dispose();
-        _conicCache.Dispose();
         _fontCache.Clear();
         _ = _fonts;
         _ = _webFonts;
