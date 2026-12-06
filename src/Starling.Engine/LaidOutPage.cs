@@ -153,6 +153,10 @@ public sealed class LaidOutPage : IDisposable
     // another media feature must start a new one.
     internal void DiscardLayoutSession() => _layoutSession = null;
 
+    /// <summary>The layout session's <see cref="LayoutSession.Version"/>, which
+    /// a layout for script moves without a new page; zero without a session.</summary>
+    internal int LayoutVersion => _layoutSession?.Version ?? 0;
+
     /// <summary>Attach the live JS context after construction — used by the
     /// interactive path when the first-paint page is returned unchanged (no
     /// deferred-script DOM mutation), so the already-built page goes live.</summary>

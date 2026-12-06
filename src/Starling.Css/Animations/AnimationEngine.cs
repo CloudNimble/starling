@@ -92,6 +92,8 @@ public sealed class AnimationEngine
         }
     }
 
+    private readonly List<AnimatedProperty> _layoutScratch = [];
+
     /// <summary>The elements with at least one CSS or script animation. Incremental
     /// layout marks these dirty every frame: an animation changes their computed
     /// style off the animation clock, with no DOM mutation to record.</summary>
@@ -101,7 +103,7 @@ public sealed class AnimationEngine
         {
             foreach (var element in Document.Targets.ToArray())
             {
-                foreach (var animation in Document.AnimationsTargeting(element))
+                foreach (var animation in Document.AnimationsOf(element))
                 {
                     if (animation is not CssTransition)
                     {
@@ -244,16 +246,23 @@ public sealed class AnimationEngine
     /// </summary>
     public bool HasLayoutAffectingProperty(Element element)
     {
-        var any = false;
-        foreach (var property in ActiveProperties(element))
+        var properties = _layoutScratch;
+        properties.Clear();
+        Document.CollectAnimatedProperties(element, pseudoElement: null, properties);
+        if (properties.Count == 0)
         {
-            any = true;
+            return true;
+        }
+
+        foreach (var property in properties)
+        {
             if (property.AffectsLayout)
             {
                 return true;
             }
         }
-        return !any;
+
+        return false;
     }
 
     /// <summary>Advance the document clock to <paramref name="nowMs"/> on the

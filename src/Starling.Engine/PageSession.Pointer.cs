@@ -148,8 +148,10 @@ public sealed partial class PageSession
         => _hoverPaintStyles.GetValueOrDefault(box is TextBox { Parent: { } parent } ? parent : box);
 
     // The style PaintFrame paints a box with: a relayout bakes animations
-    // into the tree, and a hover repaint overrides it.
-    private ComputedStyle? PaintStyle(Box box) => HoverPaintStyle(box) ?? box.Style;
+    // into the tree, an animation frame overlays them, and a hover repaint
+    // overrides the box's style.
+    private ComputedStyle? PaintStyle(Box box)
+        => _animationTree ? FrameStyle(_hoverPaintStyles.Count == 0 ? null : HoverPaintStyle, RequirePage())(box) : HoverPaintStyle(box) ?? box.Style;
 
     /// <summary>
     /// Clicks the primary button at a viewport point: the pointer moves there if it is elsewhere, then the button

@@ -330,14 +330,12 @@ public sealed class LayoutSessionTests
     public void Frame_with_no_mutations_reuses_the_whole_tree()
     {
         var doc = Parse("<body><div id=a>alpha</div><div id=b>beta</div></body>");
-        using var metrics = new MetricRecorder();
         var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance);
-        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
-        var baselineRelayout = metrics.CountOf("layout.incremental.relayout");
         var again = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
-        (metrics.CountOf("layout.incremental.relayout") - baselineRelayout).Should().Be(1);
+        again.Should().BeSameAs(first);
         LayoutVerifier.FindFirstDivergence(again, FullRebuild(doc)).Should().BeNull();
     }
 

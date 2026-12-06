@@ -380,7 +380,10 @@ public sealed class CssomImportRule : CssomRule
 
     /// <summary>CSS Cascade 5 §6.4: the imported rules take effect at the
     /// rule's position, under its media, <c>supports()</c> and <c>layer</c>.</summary>
-    internal override CssRule CascadeRule => StyleSheet is { } sheet ? Wrap(sheet.CascadeSheet.Rules) : _source;
+    // CSS Cascade 5 §2: the imported sheet's URLs resolve against its own URL.
+    internal override CssRule CascadeRule => StyleSheet?.CascadeSheet is { } sheet
+        ? Wrap(sheet.BaseUrl is { } baseUrl ? StyleEngine.WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules)
+        : _source;
 
     /// <summary>True once a fetch of the imported sheet failed.</summary>
     internal bool LoadFailed { get; private set; }

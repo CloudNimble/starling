@@ -310,6 +310,14 @@ public sealed partial class DisplayListBuilder
         // coordinates. A matrix that stays affine on the box's plane is a
         // vector transform bracket; a perspective map needs a warped layer.
         var transformInputs = _transformInputs;
+        var patches = _patches is { } recorder && recorder.Records(box) ? recorder : null;
+        if (patches is not null && (_threeD is not null || BoxTransform.IsBackFaceHidden(box, transformInputs)
+            || BoxTransform.EstablishesThreeDContext(box, transformInputs)))
+        {
+            patches.Refuse();
+            patches = null;
+        }
+
         if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
             return false;
@@ -356,8 +364,11 @@ public sealed partial class DisplayListBuilder
         // descendants as one group, after `filter`, so it rides the same
         // bracket as a trailing opacity() function.
         var opacity = EffectiveOpacity(box, styleOverride);
+        var stackingContext = patches is not null
+            && StackingOrder.IsStackingContext(box, EffectiveStyle(box, styleOverride) ?? box.Style!, zIndex: null);
         if (opacity <= 0)
         {
+            patches?.Record(new InvisibleSlot(box, frameX, frameY, stackingContext));
             return false;
         }
 
@@ -379,6 +390,7 @@ public sealed partial class DisplayListBuilder
 
         if (planeMatrix is { } planeMap)
         {
+            patches?.Refuse();
             // Culling maps bounds to the page through a 2D matrix, which a
             // perspective map does not have, so the plane's subtree paints in
             // its own untransformed coordinates without a viewport cull. The
@@ -431,6 +443,10 @@ public sealed partial class DisplayListBuilder
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
 
+            // A patched frame moves the subtree without building it again, so
+            // nothing in it is culled against this frame's matrix.
+            var subtreeCull = patches is null ? cull : null;
+
             // A transform or filter is a containing block for every
             // positioned descendant, so none escapes the clips around it. An
             // opacity or blend group is not: its clips move inside the group,
@@ -438,7 +454,7 @@ public sealed partial class DisplayListBuilder
             if (transformed || clips is null || HasNonOpacityFilter(filterFns))
             {
                 open = SwitchClips(list, open, clips);
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: null, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: null, styleOverride, images);
             }
             else
             {
@@ -446,7 +462,7 @@ public sealed partial class DisplayListBuilder
                 open = SwitchClips(list, open, outside);
                 SwitchClips(scratch, outside, inside);
                 var opened = scratch.Items.Count;
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: inside, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: inside, styleOverride, images);
                 if (scratch.Items.Count == opened)
                 {
                     scratch.TruncateTo(0);
@@ -460,11 +476,18 @@ public sealed partial class DisplayListBuilder
             var group = blendMode != BlendMode.Normal
                 || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
             _unisolatedBlendGroups = blendsBefore;
-            if (scratch.Items.Count > 0)
+            if (scratch.Items.Count == 0)
             {
-                if (transformed)
+                patches?.Record(new EmptySlot(box, frameX, frameY, stackingContext));
+            }
+            else
+            {
+                var pushTransform = transformed ? new PushTransform(transformMatrix!.Value) : null;
+                var pushFilter = filterFns is not null ? new PushFilter(borderBox, filterFns) : null;
+                patches?.Record(new BracketSlot(box, frameX, frameY, stackingContext, pushTransform, pushFilter, HasNonOpacityFilter(filterFns)));
+                if (pushTransform is not null)
                 {
-                    list.Add(new PushTransform(transformMatrix!.Value));
+                    list.Add(pushTransform);
                 }
 
                 if (group)
@@ -472,9 +495,9 @@ public sealed partial class DisplayListBuilder
                     list.Add(new PushBlendGroup(borderBox, blendMode));
                 }
 
-                if (filterFns is not null)
+                if (pushFilter is not null)
                 {
-                    list.Add(new PushFilter(borderBox, filterFns));
+                    list.Add(pushFilter);
                 }
 
                 foreach (var item in scratch.Items)
@@ -506,6 +529,7 @@ public sealed partial class DisplayListBuilder
             return scratch.Items.Count > 0;
         }
 
+        patches?.Record(new PlainSlot(box, frameX, frameY, stackingContext));
         var mark = list.Items.Count;
         var openBefore = open;
         open = SwitchClips(list, open, clips);

@@ -14,6 +14,9 @@ public sealed class CssomStyleSheet : IStyleSheet
     private string _text;
     private bool _disabled;
     private StyleSheet? _cascade;
+
+    // The URL the sheet's relative URLs resolve against; null for the document's base URL.
+    private readonly Starling.Url.Url? _baseUrl;
     private string? _ownerMedia;
 
     public CssomStyleSheet(StyleSheet parsed)
@@ -25,6 +28,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     {
         ArgumentNullException.ThrowIfNull(parsed);
         _text = parsed.Source;
+        _baseUrl = parsed.BaseUrl;
         OwnerNode = ownerNode;
         Href = href;
         OriginClean = originClean;
@@ -55,9 +59,10 @@ public sealed class CssomStyleSheet : IStyleSheet
         Media = ownerRule.Media;
     }
 
-    private CssomStyleSheet(Document constructorDocument, string media, bool disabled)
+    private CssomStyleSheet(Document constructorDocument, string media, bool disabled, Starling.Url.Url? baseUrl)
     {
         _text = string.Empty;
+        _baseUrl = baseUrl;
         ConstructorDocument = constructorDocument;
         _disabled = disabled;
         OriginClean = true;
@@ -71,11 +76,13 @@ public sealed class CssomStyleSheet : IStyleSheet
     public static CssomStyleSheet Construct(Document constructorDocument, bool disabled) =>
         Construct(constructorDocument, string.Empty, disabled);
 
-    /// <summary>A constructed sheet whose media list is <paramref name="media"/>.</summary>
-    public static CssomStyleSheet Construct(Document constructorDocument, string media, bool disabled)
+    /// <summary>A constructed sheet whose media list is <paramref name="media"/>
+    /// and whose URLs resolve against <paramref name="baseUrl"/>, or the
+    /// document's base URL when it is null.</summary>
+    public static CssomStyleSheet Construct(Document constructorDocument, string media, bool disabled, Starling.Url.Url? baseUrl = null)
     {
         ArgumentNullException.ThrowIfNull(constructorDocument);
-        return new(constructorDocument, media ?? string.Empty, disabled);
+        return new(constructorDocument, media ?? string.Empty, disabled, baseUrl);
     }
 
     /// <summary>The <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element of the
@@ -152,6 +159,7 @@ public sealed class CssomStyleSheet : IStyleSheet
         StyleOrigin.Author)
     {
         Media = Media.Length == 0 ? null : Media.MediaText,
+        BaseUrl = _baseUrl,
     };
 
     /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws SyntaxError when

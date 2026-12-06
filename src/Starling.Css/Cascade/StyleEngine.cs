@@ -986,8 +986,9 @@ public sealed class StyleEngine
     }
 
     // A custom property value keeps its sheet's base URL, which a registered
-    // <url> resolves against when it computes.
-    private static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
+    // <url> resolves against when it computes. A value that already has one
+    // came from an imported sheet and keeps it.
+    internal static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
     {
         CssRule[]? rewritten = null;
         for (var i = 0; i < rules.Count; i++)
@@ -1016,7 +1017,8 @@ public sealed class StyleEngine
         for (var i = 0; i < rule.Declarations.Count; i++)
         {
             var declaration = rule.Declarations[i];
-            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && ContainsUrl(declaration.Value))
+            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && declaration.Value is not SourcedComponentValues { BaseUrl: not null }
+                && ContainsUrl(declaration.Value))
             {
                 declarations ??= [.. rule.Declarations];
                 var text = declaration.Value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(declaration.Value);
@@ -2207,7 +2209,8 @@ public sealed class StyleEngine
                 value = ResolveSpecialKeywords(cascaded, property, parentStyle, allCandidates, element, ref substitution);
                 if (cascaded.Value is CssPendingSubstitution pending)
                 {
-                    (varDependents ??= []).Add(new VarDependent(property, pending, VarReferences.Of(pending.Values)));
+                    (varDependents ??= []).Add(new VarDependent(property, pending, VarReferences.Of(pending.Values),
+                        new Rollback(cascaded, allCandidates[property])));
                 }
             }
             else if (PropertyRegistry.Inherits(property) && parentStyle is not null)
@@ -3315,6 +3318,24 @@ public sealed class StyleEngine
 
         // CSS Variables 1 §3.2: invalid at computed-value time acts as unset.
         var value = ArbitrarySubstitution.ResolveForFrame(dependent.Value, customProperties, element) ?? UnsetKeyword;
+
+        // CSS Cascade 5 §7.3.3, §7.3.4: the declaration rolled back to
+        // substitutes the frame's custom properties too.
+        var rollback = dependent.Rollback;
+        while (value is CssKeyword { Name: "revert" or "revert-layer" } revert)
+        {
+            if (rollback.Previous(layerOnly: revert.Name == "revert-layer") is not { } previous)
+            {
+                value = UnsetKeyword;
+                break;
+            }
+
+            rollback = previous;
+            value = previous.Value is CssPendingSubstitution pending
+                ? ArbitrarySubstitution.ResolveForFrame(pending, customProperties, element) ?? UnsetKeyword
+                : previous.Value;
+        }
+
         switch (value)
         {
             case CssKeyword { Name: "initial" }:
@@ -3324,9 +3345,6 @@ public sealed class StyleEngine
                 return parentValue ?? PropertyRegistry.InitialValue(property);
             case CssKeyword { Name: "unset" }:
                 return PropertyRegistry.InitialValue(property);
-            case CssKeyword { Name: "revert" or "revert-layer" }:
-                // Rolling back needs the element's cascade; the frame keeps its value.
-                return style.Get(property);
         }
 
         switch (property)
@@ -3636,7 +3654,30 @@ public sealed class StyleEngine
         }
     }
 
-    private sealed record CascadedValue(
+    /// <summary>A winning declaration and the declarations it beat, which a
+    /// frame rolls back through when its <c>var()</c> substitutes <c>revert</c>.</summary>
+    internal sealed class Rollback
+    {
+        private readonly CascadedValue _declaration;
+        private readonly List<CascadedValue> _competing;
+
+        internal Rollback(CascadedValue declaration, List<CascadedValue> competing)
+        {
+            _declaration = declaration;
+            _competing = competing;
+        }
+
+        /// <summary>The declared value, before substitution.</summary>
+        public CssValue Value => _declaration.Value;
+
+        /// <summary>The declaration that wins once this one's origin, or with
+        /// <paramref name="layerOnly"/> its cascade layer, is removed; null
+        /// when none is left, where the keyword acts as <c>unset</c>.</summary>
+        public Rollback? Previous(bool layerOnly)
+            => RollBack(_competing, _declaration, layerOnly) is { } previous ? new Rollback(previous, _competing) : null;
+    }
+
+    internal sealed record CascadedValue(
         CssValue Value,
         bool Important,
         StyleOrigin Origin,

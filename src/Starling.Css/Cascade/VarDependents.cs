@@ -87,9 +87,14 @@ internal sealed record VarDependents(
     }
 }
 
-/// <summary>A property whose winning declaration holds <c>var()</c>, and
-/// the custom property names the declaration reads, fallbacks included.</summary>
-internal readonly record struct VarDependent(PropertyId Property, CssPendingSubstitution Value, IReadOnlyList<string> References);
+/// <summary>A property whose winning declaration holds <c>var()</c>, the
+/// custom property names the declaration reads, fallbacks included, and the
+/// declarations <c>revert</c> and <c>revert-layer</c> roll back to.</summary>
+internal readonly record struct VarDependent(
+    PropertyId Property,
+    CssPendingSubstitution Value,
+    IReadOnlyList<string> References,
+    StyleEngine.Rollback Rollback);
 
 /// <summary>The custom property names a token list reads through <c>var()</c>,
 /// computed once per list.</summary>

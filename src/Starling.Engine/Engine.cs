@@ -856,10 +856,10 @@ public sealed partial class StarlingEngine
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
                 // first visible frame. Every script fetch starts here either way.
-                // PageSession runs the navigation steps of links, forms and refresh in the script session, so it asks for
-                // one on every document. A frame's document loads into a window, so frames need one too.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.ScriptSessionOnEveryDocument
-                    || HasFrames(doc);
+                // A frame's document loads into a window, so frames need a session too. So do a javascript: URL a
+                // link or form can follow, and an about:blank document, which its opener or the host scripts.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc)
+                    || Js.Hosting.NavigationTargets.HasJavaScriptUrl(doc) || doc.Url.ToString().StartsWith("about:blank", StringComparison.Ordinal);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)
@@ -1213,6 +1213,22 @@ public sealed partial class StarlingEngine
         }
 
         return successor;
+    }
+
+    /// <summary>Lays out the animation frame at <paramref name="nowMs"/> in the
+    /// page's retained box tree: only the elements whose animations move
+    /// geometry, or that stopped animating, are built and laid out again. The
+    /// other animated elements keep their boxes and paint their styles at the
+    /// frame time. Returns <paramref name="page"/> when the tree did not
+    /// change, else its successor, which owns the page's resources.</summary>
+    internal LaidOutPage LayoutAnimationFrame(LaidOutPage page, double nowMs)
+    {
+        page.Document.RecordLayoutMutations = true;
+        var session = page.GetOrCreateLayoutSession(_loggerFactory);
+        var version = session.Version;
+        var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
+        var root = _painter.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts, nowMs);
+        return ReferenceEquals(root, page.Root) && version == session.Version ? page : page.Relayout(root, page.Style, viewport);
     }
 
     /// <summary>Points script reads of <paramref name="page"/> at its own style engine and viewport, replacing
@@ -1642,6 +1658,7 @@ public sealed partial class StarlingEngine
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
         CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
     {
+        using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
         var http = _httpFactory();
 
         // Stand up the JS backend. The session owns the realm, the simulated
@@ -2398,9 +2415,6 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
-
-    /// <summary>Whether a document without script or event handler attributes still gets a script session.</summary>
-    internal bool ScriptSessionOnEveryDocument { get; init; }
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
