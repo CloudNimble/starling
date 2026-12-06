@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// A session that renders an animation frame by frame paints each frame as a
+/// session that loads the page and renders only that time does.
+/// </summary>
+[TestClass]
+[Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+public sealed class AnimationFrameTests
+{
+    // The times include both ends of a loop, where a rotation is the identity,
+    // and the times an opacity reaches 1 and 0.
+    private static readonly long[] Times = [16, 100, 250, 500, 750, 1000];
+
+    [SpecFact]
+    [DataRow("transform", "@keyframes a { to { transform: rotate(360deg) translateX(10px) } } div { animation: a 1s linear infinite }")]
+    [DataRow("opacity", "@keyframes a { 0% { opacity: 1 } 50% { opacity: 0 } 100% { opacity: 1 } } div { animation: a 1s linear infinite }")]
+    [DataRow("filter", "@keyframes a { from { filter: blur(0px) } to { filter: blur(4px) } } div { animation: a 1s linear infinite alternate }")]
+    [DataRow("colour", "@keyframes a { from { background-color: #ff0000 } to { background-color: #0000ff } } div { animation: a 1s linear infinite }")]
+    [DataRow("width", "@keyframes a { from { width: 10px } to { width: 60px } } div { animation: a 1s linear infinite }")]
+    [DataRow("custom property", """
+        @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+        @keyframes a { to { --angle: 360deg } }
+        div { animation: a 1s linear infinite; transform: rotate(var(--angle)) }
+        """)]
+    [DataRow("transition", """
+        div { transition: transform 1s linear, opacity 1s linear }
+        div.moved { transform: translateX(30px) rotate(45deg); opacity: 0.5 }
+        """)]
+    public async Task Each_frame_paints_as_a_render_from_scratch(string name, string css)
+    {
+        _ = name;
+        using var files = new Pages();
+        var transition = name == "transition";
+        var script = transition
+            ? "<script>document.addEventListener('click', function () { for (const d of document.querySelectorAll('div')) d.className = 'moved'; });</script>"
+            : "";
+        var url = files.Write("frames.html", $$"""
+            <style>
+            body { margin: 0 }
+            div { width: 30px; height: 20px; margin: 10px; background-color: #208040; border-top: 4px solid #000 }
+            span { display: inline-block; width: 50px; height: 10px; background: #c0c000 }
+            {{css}}
+            </style>
+            <div></div><div><span></span></div><span></span>
+            {{script}}
+            """);
+        await using var live = await Open(url);
+        if (transition)
+        {
+            await live.AdvanceAsync(5);
+            await live.ClickAsync(1, 1);
+        }
+
+        foreach (var time in Times)
+        {
+            await live.AdvanceAsync(time);
+            using var frame = await live.RenderAsync();
+
+            await using var fresh = await Open(url);
+            if (transition)
+            {
+                await fresh.AdvanceAsync(5);
+                await fresh.ClickAsync(1, 1);
+            }
+
+            await fresh.AdvanceAsync(time);
+            using var reference = await fresh.RenderAsync();
+            frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
+        }
+    }
+
+    private static async Task<PageSession> Open(string url)
+    {
+        var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        return session;
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-animation-frames-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}

@@ -80,6 +80,26 @@ public class CustomPropertyAnimationBench
         _clock = 0;
     }
 
+    // The phases of Frame, so their differences give the style, layout and paint shares.
+    [Benchmark]
+    public int Tick()
+    {
+        _clock += FrameMs;
+        return _style.AnimationEngine.Tick(_clock);
+    }
+
+    [Benchmark]
+    public BlockBox TickAndLayout()
+    {
+        _clock += FrameMs;
+        _style.AnimationEngine.Tick(_clock);
+        return _session.Layout(_doc, Viewport, DefaultTextMeasurer.Instance, _clock);
+    }
+
+    [Benchmark]
+    public int StaticDisplayList()
+        => new DisplayListBuilder().Build(_session.Layout(_doc, Viewport, DefaultTextMeasurer.Instance, _clock)).Items.Count;
+
     [Benchmark]
     public int Frame()
     {
