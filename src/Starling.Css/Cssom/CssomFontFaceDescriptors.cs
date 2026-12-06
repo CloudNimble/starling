@@ -13,7 +13,7 @@ public sealed class CssomFontFaceDescriptors : CssStyleDeclaration
     internal CssomFontFaceDescriptors(IReadOnlyList<CssDeclaration> declarations, CssomFontFaceRule rule)
     {
         _rule = rule;
-        _block = new CssomDeclarationBlock(declarations) { Changed = rule.OnStyleChanged };
+        _block = new CssomDeclarationBlock(declarations, DeclarationContext.FontFace) { Changed = rule.OnStyleChanged };
     }
 
     internal IReadOnlyList<CssDeclaration> Declarations => _block.Declarations;

@@ -7,6 +7,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
 
@@ -60,7 +61,7 @@ public sealed class BackgroundOriginClipPaintTests
     private static PaintList Build(string html, LayoutSize viewport, IImageResolver? resolver = null)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = resolver is null
             ? new LayoutEngine(style, DefaultTextMeasurer.Instance)
             : new LayoutEngine(style, DefaultTextMeasurer.Instance, resolver);

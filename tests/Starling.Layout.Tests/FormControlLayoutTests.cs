@@ -4,6 +4,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -15,7 +16,7 @@ namespace Starling.Layout.Tests;
 [TestClass]
 public sealed class FormControlLayoutTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static LayoutEngine NewEngine() => new(new StyleEngine(new CustomPropertyRegistry()));
 
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);

@@ -5,6 +5,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -31,7 +32,7 @@ public class EndToEndBench
     public int Render_NginxOrg_HtmlToDisplayList()
     {
         Document doc = HtmlParser.Parse(_html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(_css));
         var layout = new LayoutEngine(style).LayoutDocument(doc, Viewport);
         var displayList = new DisplayListBuilder().Build(layout);

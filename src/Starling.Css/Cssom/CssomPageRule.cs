@@ -129,7 +129,7 @@ public sealed class CssomPageDescriptors : CssStyleDeclaration
     internal CssomPageDescriptors(IReadOnlyList<CssDeclaration> declarations, Action changed, CssomPageRule rule)
     {
         _rule = rule;
-        _block = new CssomDeclarationBlock(declarations) { Changed = changed };
+        _block = new CssomDeclarationBlock(declarations, DeclarationContext.Page) { Changed = changed };
     }
 
     internal IReadOnlyList<CssDeclaration> Declarations => _block.Declarations;

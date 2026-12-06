@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.UserAgent;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssLists3;
 
@@ -52,7 +53,7 @@ public sealed class ListStyleTests
         body.AppendChild(ol);
         ol.AppendChild(li);
 
-        var engine = new StyleEngine(); // UA sheet included by default
+        var engine = new StyleEngine(new CustomPropertyRegistry()); // UA sheet included by default
         var liStyle = engine.Compute(li);
         liStyle.Get(PropertyId.Display).Should().Be(new CssKeyword("list-item"));
         liStyle.Get(PropertyId.ListStyleType).Should().Be(new CssKeyword("decimal"));
@@ -68,7 +69,7 @@ public sealed class ListStyleTests
         doc.AppendChild(ul);
         ul.AppendChild(li);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(li).Get(PropertyId.ListStyleType).Should().Be(new CssKeyword("disc"));
     }
 

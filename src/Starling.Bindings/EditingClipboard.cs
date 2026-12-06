@@ -120,7 +120,8 @@ public static class EditingClipboard
             return null;
         }
 
-        return [(PlainText, range.Stringify()), (Html, HtmlSerializer.SerializeChildren(range.CloneContents()))];
+        return [(PlainText, RenderedText.Get(WindowBinding.LayoutHostForDocument(document), range)),
+            (Html, HtmlSerializer.SerializeChildren(range.CloneContents()))];
     }
 
     private static void DeleteSelection(Document document, EditOrigin origin, Action<EventTarget, Event> dispatch)

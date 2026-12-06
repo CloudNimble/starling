@@ -12,6 +12,7 @@
     "Document.getSelection",
     "Selection.getComposedRanges",
     "Selection.modify",
+    "Selection.toString",
     "Window.getSelection"
   ],
   "notImplemented": []

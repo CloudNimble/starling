@@ -334,7 +334,9 @@ internal static class CustomPropertyCascade
             if (CssValueParser.ContainsSubstitutionFunction(value))
             {
                 var substituted = new List<CssComponentValue>(value.Count);
-                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted) ? substituted : null;
+                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted)
+                    ? WithText(value, substituted)
+                    : null;
             }
 
             registrations.TryGetValue(name, out var registration);
@@ -344,6 +346,28 @@ internal static class CustomPropertyCascade
             }
 
             own[name] = value;
+        }
+
+        // CSS Variables 1 §4.1: the substituted value serializes from the
+        // authored text, comments included, with each reference replaced.
+        private IReadOnlyList<CssComponentValue> WithText(IReadOnlyList<CssComponentValue> declared, List<CssComponentValue> substituted)
+        {
+            if (declared is not SourcedComponentValues sourced)
+            {
+                return substituted;
+            }
+
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            CollectVarReferences(declared, names);
+            var referenced = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(names.Count, StringComparer.Ordinal);
+            foreach (var name in names)
+            {
+                referenced[name] = TryGetValue(name, out var value) ? value : null;
+            }
+
+            return new SourcedComponentValues(
+                substituted,
+                () => SubstitutionText.Substitute(sourced.Text, referenced) ?? ComputedStyle.SerializeCustomProperty(substituted));
         }
 
         public bool TryGetValue(string name, [MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
