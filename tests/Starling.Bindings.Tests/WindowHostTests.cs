@@ -516,7 +516,7 @@ public sealed class WindowHostTests
     {
         public double Width { get; set; }
 
-        public bool TryGetBoundingClientRect(Element element, out LayoutRect rect)
+        public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)
         {
             rect = default;
             return false;

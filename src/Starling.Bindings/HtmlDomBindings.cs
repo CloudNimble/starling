@@ -235,10 +235,14 @@ internal static partial class HtmlDomBindings
         WindowBinding.LayoutHostForRealm(realm)?.TryGetOffsetMetrics(self, out var offsets) == true ? offsets : default;
 
     private static partial JsValue HTMLElementOffsetParent(JsRealm realm, Element self, JsObject wrapper) => IdlMarshal.Wrap(realm, Offsets(realm, self).OffsetParent);
-    private static partial JsValue HTMLElementOffsetLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetLeft);
-    private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
-    private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);
-    private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetHeight);
+    private static partial JsValue HTMLElementOffsetLeft(JsRealm realm, Element self, JsObject wrapper) => Long(Offsets(realm, self).OffsetLeft);
+    private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => Long(Offsets(realm, self).OffsetTop);
+    private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => Long(Offsets(realm, self).OffsetWidth);
+    private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => Long(Offsets(realm, self).OffsetHeight);
+
+    // The offset and client metrics are IDL longs; like Chromium and Firefox,
+    // a fractional layout value rounds to the nearest pixel.
+    private static JsValue Long(double value) => JsValue.Number(Math.Floor(value + 0.5));
     private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "top"));
     private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "left"));
 
@@ -262,16 +266,36 @@ internal static partial class HtmlDomBindings
             : 0;
     }
 
-    private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientWidth);
-    private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
+    private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => Long(ClientSize(realm, self, vertical: false));
+    private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => Long(ClientSize(realm, self, vertical: true));
+
+    // CSSOM View §7: the root element in no-quirks mode, or the body in quirks
+    // mode, reports the viewport. Scrollbars overlay it, so none is excluded.
+    private static double ClientSize(JsRealm realm, Element self, bool vertical)
+    {
+        if (self.OwnerDocument is { } document
+            && (document.Mode == QuirksMode.Quirks ? ReferenceEquals(self, document.HtmlBody) : ReferenceEquals(self, document.DocumentElement))
+            && WindowBinding.LayoutHostForRealm(realm) is { } host)
+        {
+            var viewport = host.GetRootScrollMetrics();
+            return vertical ? viewport.ClientHeight : viewport.ClientWidth;
+        }
+
+        var offsets = Offsets(realm, self);
+        return vertical ? offsets.ClientHeight : offsets.ClientWidth;
+    }
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper) =>
         GeometryBindings.WrapRect(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? rect : default);
-    private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper) =>
-        GeometryBindings.WrapRectList(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? [rect] : []);
+    private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var rects = new List<ViewportRect>();
+        WindowBinding.LayoutHostForRealm(realm)?.GetClientRects(self, rects);
+        return GeometryBindings.WrapRectList(realm, rects);
+    }
 
-    private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
-    private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));
+    private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
+    private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));
     private static partial JsValue GetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, false));
     private static partial JsValue GetElementScrollTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, true));
     private static partial void SetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper, JsValue value) => ElementScrolling.WriteOffset(WindowBinding.LayoutHostForRealm(realm), self, false, JsValue.ToNumber(value));
