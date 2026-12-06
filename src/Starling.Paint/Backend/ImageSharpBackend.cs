@@ -1,8 +1,6 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using SixLabors.Fonts;
-using SixLabors.Fonts.Unicode;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
@@ -43,11 +41,9 @@ namespace Starling.Paint.Backend;
 /// creates a block from the resolved font at paint time.
 /// </para>
 /// <para>
-/// Fonts: the backend snapshots a private <see cref="FontCollection"/> at
-/// construction time. It contains the bundled fonts, any registered web fonts,
-/// and system fonts when the host exposes them. Family lookup walks
-/// <see cref="FontSpec.Families"/> against that collection and falls back to
-/// the first registered family when nothing matches.
+/// Fonts: the backend resolves a <see cref="FontSpec"/> through the
+/// <see cref="FontSelector"/> that text measurement uses, so a run paints
+/// with the face layout measured.
 /// </para>
 /// </remarks>
 internal sealed partial class ImageSharpBackend : IPaintBackend
@@ -64,8 +60,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontResolver _fonts;
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
-    private readonly FontCollection _fontCollection;
-    private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
+    private readonly FontSelector _fontSelector;
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -74,7 +69,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         _fonts = fonts;
         _webFonts = webFonts;
         _useWebGpu = useWebGpu;
-        _fontCollection = ImageSharpFontLookup.LoadCollection(webFonts);
+        _fontSelector = FontSelector.For(webFonts);
     }
 
     /// <summary>
@@ -398,17 +393,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// layer, then warps the layer onto the canvas through the plane's
     /// perspective map in one pass over premultiplied pixels. Each
     /// device pixel maps back onto the plane; pixels whose point lies behind
-    /// the viewer or off the layer stay untouched. The active clip still applies.
+    /// the viewer or off the layer stay untouched. The active clip still
+    /// applies. The pieces of a split plane share one layer per render.
     /// </summary>
     private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
         PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushPlane.Bounds);
-        if (pushPlane.Clip is { } clip)
-        {
-            bounds = Intersection(bounds, clip.Bounds);
-        }
-
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
             return;
@@ -421,13 +412,55 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             .Multiply(TransformMatrix.FromAffine(current))
             .Multiply(pushPlane.Matrix);
         var deviceTarget = ToDeviceTarget(target, scale);
-        if (!TryPlaneDeviceWindow(bounds, toDevice, deviceTarget, out var visible))
+        var pieceBounds = pushPlane.Clip is { } clip ? Intersection(bounds, clip.Bounds) : bounds;
+        if (!TryPlaneDeviceWindow(pieceBounds, toDevice, deviceTarget, out var visible))
         {
             return;
         }
 
-        // The layer resolution follows the device scale, reduced when the
-        // layer would exceed the pixel budget; a smaller layer still paints.
+        PlaneRaster raster;
+        if (pushPlane.Layer is { } shared)
+        {
+            pendingImageSources.PlaneLayers ??= new Dictionary<PlaneLayer, PlaneRaster>(ReferenceEqualityComparer.Instance);
+            if (!pendingImageSources.PlaneLayers.TryGetValue(shared, out raster!))
+            {
+                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+                pendingImageSources.Add(raster);
+                pendingImageSources.PlaneLayers[shared] = raster;
+            }
+        }
+        else
+        {
+            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+            DrawWarped(canvas, WarpPlane(whole, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+            return;
+        }
+
+        DrawWarped(canvas, WarpPlane(raster, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+    }
+
+    private static void DrawWarped(DrawingCanvas canvas, Image<Rgba32> warped, Rectangle visible, DisposableBag pendingImageSources)
+    {
+        pendingImageSources.Add(warped);
+        canvas.Save(new DrawingOptions());
+        try
+        {
+            canvas.DrawImage(warped, warped.Bounds, visible);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    /// <summary>
+    /// Renders a plane's items flat into a layer over <paramref name="bounds"/>.
+    /// The layer resolution follows the device scale, reduced when the layer
+    /// would exceed the pixel budget; a smaller layer still paints.
+    /// </summary>
+    private PlaneRaster RasterizePlane(IReadOnlyList<DisplayItem> items, int start, int end, PushPlane pushPlane,
+        LayoutRect bounds, float s, float scale, DisposableBag pendingImageSources)
+    {
         var layerScale = (double)s;
         var area = bounds.Width * bounds.Height * layerScale * layerScale;
         if (area > MaxLayerPixels)
@@ -445,17 +478,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
         }
 
-        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible, pushPlane.Clip);
-        pendingImageSources.Add(warped);
-        canvas.Save(new DrawingOptions());
-        try
-        {
-            canvas.DrawImage(warped, warped.Bounds, visible);
-        }
-        finally
-        {
-            canvas.Restore();
-        }
+        return new PlaneRaster(new PlaneSampler(layer), bounds, layerScale);
     }
 
     /// <summary>
@@ -480,15 +503,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     /// <summary>
     /// Inverse-maps each pixel centre of <paramref name="visible"/> onto the
-    /// plane and resamples <paramref name="layer"/> in premultiplied alpha, so
-    /// edges fade without dark fringes. Where the projection magnifies, the
-    /// sample is bilinear. Where it shrinks the layer, the sample is
-    /// trilinear over a box-filtered mip chain, with up to
-    /// <see cref="PlaneSampler.MaxAnisotropy"/> taps along the longer axis of
-    /// the pixel's footprint. Pixels whose plane point falls outside
-    /// <paramref name="clip"/> stay transparent.
+    /// plane and resamples the layer in premultiplied alpha, so edges fade
+    /// without dark fringes. Where the projection magnifies, the sample is
+    /// bilinear. Where it shrinks the layer, the sample is trilinear over a
+    /// box-filtered mip chain, with up to <see cref="PlaneSampler.MaxAnisotropy"/>
+    /// taps along the longer axis of the pixel's footprint. Pixels whose
+    /// plane point falls outside a boundary edge of <paramref name="clip"/>
+    /// stay transparent; split edges antialias by device distance.
     /// </summary>
-    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
+    private static Image<Rgba32> WarpPlane(PlaneRaster raster, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
     {
         var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
         if (!PlaneInverse.TryCreate(toDevice, out var inverse))
@@ -496,9 +519,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return result;
         }
 
-        using var sampler = new PlaneSampler(layer);
-        var originX = bounds.X;
-        var originY = bounds.Y;
+        var sampler = raster.Sampler;
+        var originX = raster.Bounds.X;
+        var originY = raster.Bounds.Y;
+        var layerScale = raster.LayerScale;
+        var splits = clip is null ? [] : SplitEdgeLines(clip, toDevice);
         result.ProcessPixelRows(target =>
         {
             for (var y = 0; y < target.Height; y++)
@@ -521,10 +546,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
                     var lx = nu / nw;
                     var ly = nv / nw;
-                    if (clip is not null && !clip.Contains(lx, ly))
+                    if (clip is not null && !clip.ContainsWithinBoundaries(lx, ly))
                     {
                         continue;
                     }
+
+                    if (OutsideSplits(splits, deviceX + x, deviceY))
+                    {
+                        continue;
+                    }
+
                     // Layer pixel centres sit at half-pixel offsets.
                     var u = ((lx - originX) * layerScale) - 0.5;
                     var v = ((ly - originY) * layerScale) - 0.5;
@@ -541,6 +572,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     var duy = (inverse.B - (lx * inverse.H)) * scale;
                     var dvy = (inverse.E - (ly * inverse.H)) * scale;
                     var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
+                    sample *= SplitCoverage(splits, deviceX + x, deviceY, opaque: sample.W >= 1 - (0.5f / 255f));
                     if (sample.W <= 0.5f / 255f)
                     {
                         continue;
@@ -556,6 +588,118 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
         });
         return result;
+    }
+
+    /// <summary>True when the device pixel centred at (<paramref name="x"/>, <paramref name="y"/>) lies wholly outside a split edge.</summary>
+    private static bool OutsideSplits(SplitEdgeLine[] splits, double x, double y)
+    {
+        foreach (var line in splits)
+        {
+            if ((line.A * x) + (line.B * y) + line.C < -0.5)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The coverage of the device pixel centred at (<paramref name="x"/>,
+    /// <paramref name="y"/>) by the split edges. Both pieces sample the same
+    /// layer point at a pixel, so they agree on whether it is
+    /// <paramref name="opaque"/>. Over an opaque sample, the piece that
+    /// paints first covers every pixel its edge touches and the later piece
+    /// blends its edge over it by distance, which antialiases exactly. A
+    /// translucent sample would blend twice that way, so the pixel goes
+    /// whole to the piece that holds its centre, the first piece taking ties.
+    /// </summary>
+    private static float SplitCoverage(SplitEdgeLine[] splits, double x, double y, bool opaque)
+    {
+        var coverage = 1f;
+        foreach (var line in splits)
+        {
+            var distance = (line.A * x) + (line.B * y) + line.C;
+            if (opaque)
+            {
+                coverage *= line.PaintedFirst ? 1f : (float)Math.Clamp(distance + 0.5, 0, 1);
+            }
+            else if (line.PaintedFirst ? distance < 0 : distance <= 0)
+            {
+                return 0;
+            }
+        }
+
+        return coverage;
+    }
+
+    /// <summary>
+    /// The split edges of <paramref name="clip"/> as device-space lines whose
+    /// distance is positive inside the piece. A projective map keeps lines
+    /// straight, so the projected end points define them exactly.
+    /// </summary>
+    private static SplitEdgeLine[] SplitEdgeLines(PlaneClip clip, in TransformMatrix toDevice)
+    {
+        var vertices = clip.Vertices;
+        var count = 0;
+        foreach (var vertex in vertices)
+        {
+            count += vertex.EdgeToNext is PlaneEdge.SplitPaintedFirst or PlaneEdge.SplitPaintedLater ? 1 : 0;
+        }
+
+        if (count == 0)
+        {
+            return [];
+        }
+
+        double centreX = 0, centreY = 0;
+        foreach (var vertex in vertices)
+        {
+            var (px, py, _) = toDevice.ProjectPoint(vertex.X, vertex.Y);
+            centreX += px / vertices.Count;
+            centreY += py / vertices.Count;
+        }
+
+        var lines = new SplitEdgeLine[count];
+        var next = 0;
+        for (var i = 0; i < vertices.Count; i++)
+        {
+            var edge = vertices[i].EdgeToNext;
+            if (edge is not (PlaneEdge.SplitPaintedFirst or PlaneEdge.SplitPaintedLater))
+            {
+                continue;
+            }
+
+            var to = vertices[(i + 1) % vertices.Count];
+            var (x0, y0, _) = toDevice.ProjectPoint(vertices[i].X, vertices[i].Y);
+            var (x1, y1, _) = toDevice.ProjectPoint(to.X, to.Y);
+            var length = Math.Sqrt(((x1 - x0) * (x1 - x0)) + ((y1 - y0) * (y1 - y0)));
+            if (!(length > 1e-9))
+            {
+                // A degenerate edge bounds nothing.
+                continue;
+            }
+
+            var (a, b) = (-(y1 - y0) / length, (x1 - x0) / length);
+            var c = -((a * x0) + (b * y0));
+            if ((a * centreX) + (b * centreY) + c < 0)
+            {
+                (a, b, c) = (-a, -b, -c);
+            }
+
+            lines[next++] = new SplitEdgeLine(a, b, c, edge is PlaneEdge.SplitPaintedFirst);
+        }
+
+        return next == count ? lines : lines[..next];
+    }
+
+    /// <summary>a·x + b·y + c is a device pixel's signed distance from a split edge.</summary>
+    private readonly record struct SplitEdgeLine(double A, double B, double C, bool PaintedFirst);
+
+    /// <summary>A plane's layer, ready to warp: its sampler, extent in plane coordinates, and resolution.</summary>
+    private sealed record PlaneRaster(PlaneSampler Sampler, LayoutRect Bounds, double LayerScale) : IDisposable
+    {
+        public void Dispose() => Sampler.Dispose();
     }
 
     /// <summary>
@@ -655,9 +799,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 continue;
             }
 
-            var spec = new FontSpec(run.FontFamilies, run.Bold, run.Italic, run.Variations);
             var size = (float)run.FontSize;
-            var font = ResolveFont(spec, FirstCodepoint(run.Text), size);
+            var font = ResolveFont(run.Font, size);
             var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
                 ? shaped.TextBlock
                 : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
@@ -1263,8 +1406,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)text.FontSize;
-        var probe = FirstCodepoint(text.Text);
-        var font = ResolveFont(text.Font, probe, size);
+        var font = ResolveFont(text.Font, size);
         var color = ToColor(text.Color);
 
         var originX = (float)text.X;
@@ -1298,7 +1440,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)d.FontSize;
-        var font = ResolveFont(d.Font, probeCodepoint: 'x', size);
+        var font = ResolveFont(d.Font, size);
         var fm = font.FontMetrics;
         var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
 
@@ -1416,8 +1558,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)s.FontSize;
-        var probe = FirstCodepoint(s.Text);
-        var font = ResolveFont(s.Font, probe, size);
+        var font = ResolveFont(s.Font, size);
         var color = ToColor(s.Color);
         var brush = Brushes.Solid(color);
 
@@ -1692,32 +1833,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    private readonly record struct FontCacheKey(FontSpec Spec, float Size, int Probe);
-
-    private static int FirstCodepoint(string text)
-    {
-        foreach (var codePoint in text.EnumerateCodePoints())
-        {
-            return codePoint.Value;
-        }
-
-        return 0;
-    }
-
-    private Font ResolveFont(FontSpec spec, int probeCodepoint, float size)
-    {
-        var key = new FontCacheKey(spec, size, probeCodepoint);
-        if (_fontCache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        var font = _fontCache.GetOrAdd(key, k => CreateFont(k.Spec, k.Size));
-        return font;
-    }
-
-    private Font CreateFont(FontSpec spec, float size)
-        => ImageSharpFontLookup.CreateFont(_fontCollection, spec, size);
+    private Font ResolveFont(FontSpec spec, float size) => _fontSelector.Resolve(spec, size);
 
     private static Matrix4x4 ToCanvasMatrix(Matrix2D m, float scale)
     {
@@ -2744,9 +2860,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     public void Dispose()
     {
-        // FontCollection has no Dispose. Clear cached Font entries so a
-        // long-lived host releases per-spec lookup results.
-        _fontCache.Clear();
         _ = _fonts;
         _ = _webFonts;
     }

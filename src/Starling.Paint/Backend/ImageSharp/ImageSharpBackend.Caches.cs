@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Paint.DisplayList;
+
 namespace Starling.Paint.Backend;
 
 /// <summary>
@@ -14,6 +16,9 @@ internal sealed partial class ImageSharpBackend
         /// <summary>The surfaces a backdrop can read, or null when no backdrop
         /// in the render reads past the surface it paints on.</summary>
         public BackdropSurfaces? Backdrops { get; init; }
+
+        /// <summary>The rasterized layer of each split plane, shared by its pieces for this render.</summary>
+        public Dictionary<PlaneLayer, PlaneRaster>? PlaneLayers { get; set; }
 
         public void Add(IDisposable item)
             => _items.Add(item);

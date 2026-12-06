@@ -193,40 +193,8 @@ public static class BoxHitTester
     private static Box? HitThreeDContext(Box root, HitQuery query, double frameX, double frameY)
     {
         var frame = query.Frame;
-        var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)>
-        {
-            (root, frameX, frameY, BoxTransform.TryGetMatrix(root, frame, frameX, frameY) ?? TransformMatrix.Identity),
-        };
-        var steps = new List<PaintStep<HitState>>();
-        for (var i = 0; i < planes.Count; i++)
-        {
-            var (box, x, y, matrix) = planes[i];
-            if (frame.StyleOf(box) is not { } style || !BoxTransform.UsesPreserveThreeD(style))
-            {
-                continue;
-            }
-
-            steps.Clear();
-            StackingOrder.Collect(
-                box,
-                ContentState(box, x, y, clips: null, frame),
-                frame.StyleOf,
-                (b, state) => EnterChildren(b, state, frame),
-                steps);
-            foreach (var (kind, stepBox, received) in steps)
-            {
-                if (kind is not PaintStepKind.StackingContext || !ReferenceEquals(BoxTransform.ThreeDContextParent(stepBox, frame), box))
-                {
-                    continue;
-                }
-
-                var state = Escape(stepBox, received);
-                var stepX = state.OriginX + stepBox.Frame.X;
-                var stepY = state.OriginY + stepBox.Frame.Y;
-                var own = BoxTransform.TryGetMatrix(stepBox, frame, stepX, stepY);
-                planes.Add((stepBox, stepX, stepY, own is { } m ? matrix.Multiply(m) : matrix));
-            }
-        }
+        var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)>();
+        CollectPlanes(root, frameX, frameY, BoxTransform.TryGetMatrix(root, frame, frameX, frameY) ?? TransformMatrix.Identity, frame, planes);
 
         var participants = new HashSet<Box>(ReferenceEqualityComparer.Instance);
         foreach (var plane in planes)
@@ -276,6 +244,41 @@ public static class BoxHitTester
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Adds the plane of <paramref name="box"/>, then depth first the planes
+    /// of the boxes that take part through it, in the painter's order.
+    /// </summary>
+    private static void CollectPlanes(Box box, double frameX, double frameY, TransformMatrix matrix, TransformInputs frame,
+        List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)> planes)
+    {
+        planes.Add((box, frameX, frameY, matrix));
+        if (frame.StyleOf(box) is not { } style || !BoxTransform.UsesPreserveThreeD(style))
+        {
+            return;
+        }
+
+        var steps = new List<PaintStep<HitState>>();
+        StackingOrder.Collect(
+            box,
+            ContentState(box, frameX, frameY, clips: null, frame),
+            frame.StyleOf,
+            (b, state) => EnterChildren(b, state, frame),
+            steps);
+        foreach (var (kind, stepBox, received) in steps)
+        {
+            if (kind is not PaintStepKind.StackingContext || !ReferenceEquals(BoxTransform.ThreeDContextParent(stepBox, frame), box))
+            {
+                continue;
+            }
+
+            var state = Escape(stepBox, received);
+            var stepX = state.OriginX + stepBox.Frame.X;
+            var stepY = state.OriginY + stepBox.Frame.Y;
+            var own = BoxTransform.TryGetMatrix(stepBox, frame, stepX, stepY);
+            CollectPlanes(stepBox, stepX, stepY, own is { } m ? matrix.Multiply(m) : matrix, frame, planes);
+        }
     }
 
     // Matches the distance under which the painter treats planes as coplanar.
@@ -346,7 +349,8 @@ public static class BoxHitTester
 
     private static Box? FindOwnContentHit(Box box, HitQuery query, double frameX, double frameY)
     {
-        if (!IsHitTarget(query.Frame.StyleOf(box)))
+        var style = query.Frame.StyleOf(box);
+        if (!IsHitTarget(style) || (box.Kind is not BoxKind.Text && IsTableColumn(style)))
         {
             return null;
         }
@@ -451,6 +455,11 @@ public static class BoxHitTester
                 || visibility.Name.Equals("visible", StringComparison.OrdinalIgnoreCase))
                && !(style.Get(PropertyId.PointerEvents) is CssKeyword pointerEvents
                     && pointerEvents.Name.Equals("none", StringComparison.OrdinalIgnoreCase)));
+
+    // Columns and column groups have a grid area for script geometry, but
+    // their area belongs to the cells, rows and table drawn over it.
+    private static bool IsTableColumn(ComputedStyle? style)
+        => style?.Get(PropertyId.Display) is CssKeyword { Name: "table-column" or "table-column-group" };
 
     private static bool Contains(Rect rect, double x, double y)
         => x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;

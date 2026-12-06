@@ -5,10 +5,11 @@ using Starling.Url;
 
 namespace Starling.Js.Hosting;
 
-/// <summary>HTML "The Location interface" for one document. <paramref name="navigate"/>
-/// runs "Location-object navigate" with an absolute URL and whether to replace the current
-/// history entry; <paramref name="reload"/> reloads the document.</summary>
-public sealed class WindowLocation(Func<string> currentUrl, Action<string, bool> navigate, Action reload, DomStringList ancestorOrigins)
+/// <summary>HTML "The Location interface" for one document. <paramref name="entryBaseUrl"/>
+/// gives the base URL of the entry settings object, which relative URLs resolve against.
+/// <paramref name="navigate"/> runs "Location-object navigate" with an absolute URL and
+/// whether to replace the current history entry; <paramref name="reload"/> reloads the document.</summary>
+public sealed class WindowLocation(Func<string> currentUrl, Func<Url.Url> entryBaseUrl, Action<string, bool> navigate, Action reload, DomStringList ancestorOrigins)
 {
     private Url.Url? Parsed => UrlParser.Parse(currentUrl()) is { IsOk: true } result ? result.Value : null;
 
@@ -100,7 +101,7 @@ public sealed class WindowLocation(Func<string> currentUrl, Action<string, bool>
     public void Reload() => reload();
 
     private string Resolve(string value) =>
-        UrlParser.Parse(value, Parsed) is { IsOk: true } result
+        UrlParser.Parse(value, entryBaseUrl()) is { IsOk: true } result
             ? result.Value.ToString()
             : throw DomException.Create("SyntaxError", $"'{value}' is not a valid URL.");
 
@@ -138,10 +139,13 @@ public sealed class DocumentAddress
     private readonly SessionHistory _history;
     private readonly Document _document;
 
-    private DocumentAddress(Document document, SessionHistory history)
+    private readonly Url.Origin? _creatorOrigin;
+
+    private DocumentAddress(Document document, SessionHistory history, Url.Origin? creatorOrigin)
     {
         _document = document;
         _history = history;
+        _creatorOrigin = creatorOrigin;
         InitialUrl = history.Reload();
         ParsedInitialUrl = UrlParser.Parse(InitialUrl) is { IsOk: true } result ? result.Value : null;
     }
@@ -150,23 +154,47 @@ public sealed class DocumentAddress
     {
         get;
     }
-    internal Url.Url? ParsedInitialUrl
+    public Url.Url? ParsedInitialUrl
     {
         get;
     }
     public string CurrentUrl => _history.Reload();
 
+    private string? _parsedCurrentText;
+    private Url.Url? _parsedCurrent;
+
+    /// <summary>The current URL, parsed. Null when it does not parse.</summary>
+    public Url.Url? ParsedCurrentUrl
+    {
+        get
+        {
+            var current = CurrentUrl;
+            if (!string.Equals(current, _parsedCurrentText, StringComparison.Ordinal))
+            {
+                _parsedCurrent = UrlParser.Parse(current) is { IsOk: true } result ? result.Value : null;
+                _parsedCurrentText = current;
+            }
+
+            return _parsedCurrent;
+        }
+    }
+
     /// <summary>The serialized effective domain of the document's origin: the host of
     /// its URL. Null when the origin is opaque.</summary>
-    public string? EffectiveDomain => _document.SandboxedOrigin is null && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
+    public string? EffectiveDomain => _document.SandboxedOrigin is null && _creatorOrigin is null
+        && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
 
     /// <summary>HTML §7.1.1 serialization of the document's origin: scheme, host and
     /// non-default port, or "null" when the origin is opaque.</summary>
-    public string Origin => _document.SandboxedOrigin is null && ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
+    public string Origin => _document.SandboxedOrigin is not null ? "null"
+        : _creatorOrigin is { } creator ? creator.Serialize()
+        : ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
-    public static DocumentAddress Attach(Document document, SessionHistory history)
+    /// <summary>Records the address of <paramref name="document"/>. <paramref name="creatorOrigin"/> is the origin
+    /// an about:blank or javascript: result document took from its creator, or null when the URL gives it.</summary>
+    public static DocumentAddress Attach(Document document, SessionHistory history, Url.Origin? creatorOrigin)
     {
-        var address = new DocumentAddress(document, history);
+        var address = new DocumentAddress(document, history, creatorOrigin);
         Addresses.AddOrUpdate(document, address);
         return address;
     }

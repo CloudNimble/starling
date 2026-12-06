@@ -328,6 +328,25 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Coplanar_planes_are_hit_in_painting_order()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div style="position:relative;width:200px;height:200px;transform-style:preserve-3d">
+                <div style="position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(0)">
+                  <div id="grandchild" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform:translateZ(0)"></div>
+                </div>
+                <div id="later" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform:translateZ(0)"></div>
+                <div style="position:absolute;left:0;top:180px;width:20px;height:20px;transform:rotateX(30deg)"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("later");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
     [DataRow("rotateY(0deg)", "front")]
     [DataRow("rotateY(180deg)", "back")]

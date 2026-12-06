@@ -90,6 +90,18 @@ public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayIte
 {
     /// <summary>The part of the plane to paint, in the items' coordinates; null paints all of it.</summary>
     public PlaneClip? Clip { get; init; }
+
+    /// <summary>
+    /// The plane this group is a piece of. Pieces with the same layer hold
+    /// the same items, so a render rasterizes them once; null when the group
+    /// is the whole plane.
+    /// </summary>
+    public PlaneLayer? Layer { get; init; }
+}
+
+/// <summary>Identifies one plane whose pieces share a rendered layer.</summary>
+public sealed class PlaneLayer
+{
 }
 
 /// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
@@ -402,10 +414,7 @@ public readonly record struct ClipGlyphRun(
     double X,
     double BaselineY,
     double FontSize,
-    IReadOnlyList<string> FontFamilies,
-    bool Bold,
-    bool Italic,
-    IReadOnlyList<FontVariation> Variations,
+    FontSpec Font,
     ShapedRun? Shaped);
 
 // ---------------------------------------------------------------------------

@@ -172,6 +172,73 @@ public sealed class EditingPaintSessionTests
         underlined.Should().BeTrue("a row under the composed text is drawn in the text color");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus", "6.6.5")]
+    public async Task A_page_without_system_focus_reports_it_fires_blur_and_paints_an_inactive_selection_without_a_caret()
+    {
+        await using var session = await Open(Base + """
+            <style>#host { caret-color: rgb(255, 0, 0) }</style>
+            <div id=host contenteditable>xy</div><p id=target>abcdef</p>
+            <b id=log></b>
+            """ + Measure + """
+            <script>
+            var log = [];
+            function note(e) {
+              log.push(e.type + ':' + (e.target === window ? 'window' : e.target.id) + ':' + document.hasFocus());
+              document.getElementById('log').textContent = log.join(' ');
+            }
+            ['focus', 'blur', 'focusin', 'focusout'].forEach(function (type) { window.addEventListener(type, note, true); });
+            window.addEventListener('blur', function (e) {
+              if (e.target !== window) { return; }
+              var t = document.getElementById('target').firstChild;
+              getSelection().setBaseAndExtent(t, 2, t, 4);
+              measure(2, 4);
+            });
+            </script>
+            """);
+        await session.AdvanceAsync(1_000_000);
+        await session.ClickAsync("#host");
+        using (var focused = await session.RenderAsync())
+        {
+            Count(focused, 0, 300, 0, 120, IsRed).Should().BePositive("the focused host shows its caret");
+        }
+
+        await session.SetFocusAsync(PageFocus.Unfocused);
+        await session.AdvanceAsync(1_000_000);
+        var (left, right, top, _) = await Rect(session);
+        using (var inactive = await session.RenderAsync())
+        {
+            inactive.GetPixel((left + right) / 2, top + 1).Should().Match<(byte R, byte G, byte B, byte A)>(
+                p => p.R == p.G && p.G == p.B && p.R < 250 && p.R > 150, "the inactive highlight is grey");
+        }
+
+        await session.SetFocusAsync(PageFocus.Focused);
+        using (var active = await session.RenderAsync())
+        {
+            IsHighlight(active.GetPixel((left + right) / 2, top + 1)).Should().BeTrue();
+        }
+
+        (await session.QueryAsync("#log")).Single().Text.Should().EndWith(
+            "blur:host:false focusout:host:false blur:window:false focus:window:true focus:host:true focusin:host:true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus", "6.6.5")]
+    public async Task A_focused_page_hides_the_caret_once_it_loses_system_focus()
+    {
+        await using var session = await Open(Base + """
+            <style>#host { caret-color: rgb(255, 0, 0) }</style>
+            <div id=host contenteditable>xy</div>
+            """);
+        await session.AdvanceAsync(1_000_000);
+        await session.ClickAsync("#host");
+        await session.SetFocusAsync(PageFocus.Unfocused);
+
+        using var frame = await session.RenderAsync();
+
+        Count(frame, 0, 300, 0, 120, IsRed).Should().Be(0);
+    }
+
     private static bool IsRed((byte R, byte G, byte B, byte A) p) => p.R > 200 && p.G < 80 && p.B < 80;
 
     private static bool IsBlue((byte R, byte G, byte B, byte A) p) => p.B > 150 && p.R < 120 && p.G < 120;

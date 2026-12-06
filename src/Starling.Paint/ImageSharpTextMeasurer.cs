@@ -22,9 +22,7 @@ namespace Starling.Paint;
 public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
 {
     private readonly FontResolver _fonts;
-    private readonly FontFaceRegistry? _webFonts;
-    private readonly FontCollection _collection;
-    private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
+    private readonly FontSelector _selector;
     // Per-measurer shape cache. SixLabors.Fonts applies
     // kerning and contextual shaping within the text passed to one Shape call;
     // separate Starling layout runs are shaped independently, so no adjustment
@@ -43,8 +41,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     public ImageSharpTextMeasurer(FontResolver? fonts = null, FontFaceRegistry? webFonts = null)
     {
         _fonts = fonts ?? FontResolver.Default;
-        _webFonts = webFonts;
-        _collection = ImageSharpFontLookup.LoadCollection(webFonts);
+        _selector = FontSelector.For(webFonts);
     }
 
     public double MeasureWidth(string text, double fontSize, FontSpec spec)
@@ -201,18 +198,8 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     private Font GetFont(float size, FontSpec spec)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var key = new FontCacheKey(spec, size);
-        return _fontCache.GetOrAdd(key, static (k, self) => self.CreateFont(k.Spec, k.Size), this);
+        return _selector.Resolve(spec, size);
     }
-
-    private Font CreateFont(FontSpec spec, float size)
-    {
-        // A CSS-connected face loads when text that uses its family is laid out.
-        _webFonts?.NoteRequested(spec.Families);
-        return ImageSharpFontLookup.CreateFont(_collection, spec, size);
-    }
-
-    private readonly record struct FontCacheKey(FontSpec Spec, float Size);
 
     public void Dispose()
     {
@@ -222,7 +209,6 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         }
 
         _disposed = true;
-        _fontCache.Clear();
         _shapeCache.Clear();
     }
 }

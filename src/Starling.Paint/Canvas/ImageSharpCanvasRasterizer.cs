@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Concurrent;
 using System.Numerics;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
@@ -12,6 +11,7 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
+using Starling.Css.FontLoading;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Canvas;
@@ -27,16 +27,13 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     /// scales this outline, so a huge font size costs no more than this one.</summary>
     public const float MaxOutlineSize = 1024;
 
-    private const int MaxCachedFonts = 256;
-
-    private readonly Lazy<FontCollection> _fonts;
-    private readonly ConcurrentDictionary<(FontSpec Spec, float Size), Font> _fontCache = new();
+    private readonly FontFaceRegistry? _webFonts;
 
     /// <summary>Creates a rasterizer that also finds the page's web fonts.</summary>
     /// <param name="webFonts">The page's <c>@font-face</c> fonts, or null for none.</param>
     public ImageSharpCanvasRasterizer(FontFaceRegistry? webFonts)
     {
-        _fonts = new Lazy<FontCollection>(() => ImageSharpFontLookup.LoadCollection(webFonts));
+        _webFonts = webFonts;
     }
 
     public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new ImageSharpCanvasSurface(this, width, height, opaque);
@@ -187,7 +184,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     private static TextOptions TextOptions(Font font, CanvasFont requested, CanvasTextOptions options) => new(font)
     {
         TextBaseline = TextBaseline.Alphabetic,
-        FontFallbackResolver = ImageSharpFontLookup.SystemFallback,
+        FontFallbackResolver = ImageSharpFontLookup.FallbackFor(font),
         TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
         KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
         Tracking = requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0,
@@ -196,15 +193,9 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     // The font at its outline size, and the factor from that size to the requested one.
     private (Font Font, double Factor) ResolveFont(CanvasFont font)
     {
-        var spec = new FontSpec(font.Families, font.Weight >= 600, font.Italic,
-            [new Layout.Text.FontVariation("wght", font.Weight)]);
+        var selection = new FontSelection(font.Weight, 100f, font.Italic ? FontStyleRequest.Italic : FontStyleRequest.Normal);
+        var spec = new FontSpec(font.Families, selection, []);
         var size = (float)Math.Min(font.SizePx, MaxOutlineSize);
-        if (_fontCache.Count >= MaxCachedFonts)
-        {
-            _fontCache.Clear();
-        }
-
-        var resolved = _fontCache.GetOrAdd((spec, size), static (key, fonts) => ImageSharpFontLookup.CreateFont(fonts.Value, key.Spec, key.Size), _fonts);
-        return (resolved, font.SizePx / size);
+        return (FontSelector.For(_webFonts).Resolve(spec, size), font.SizePx / size);
     }
 }

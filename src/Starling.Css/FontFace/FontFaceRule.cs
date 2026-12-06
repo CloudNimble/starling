@@ -1,3 +1,5 @@
+using Starling.Css.FontLoading;
+
 namespace Starling.Css.FontFace;
 
 /// <summary>
@@ -16,9 +18,26 @@ namespace Starling.Css.FontFace;
 public sealed record FontFaceRule(
     string FamilyName,
     IReadOnlyList<FontFaceSource> Sources,
-    bool Bold,
-    bool Italic,
-    UnicodeRangeSet? UnicodeRange = null);
+    DeclaredFontFaceTraits Declared,
+    UnicodeRangeSet? UnicodeRange) : IFontFaceCandidate
+{
+    /// <summary>The traits the face matches with before its data loads; an
+    /// <c>auto</c> axis takes the initial value of the property.</summary>
+    public FontFaceTraits Traits => Declared.Resolve(FontFaceTraits.Default);
+
+    /// <summary>The <c>font-display</c> descriptor.</summary>
+    public FontDisplay Display { get; init; }
+}
+
+/// <summary>The <c>font-display</c> descriptor (CSS Fonts 4 §4.9).</summary>
+public enum FontDisplay
+{
+    Auto = 0,
+    Block,
+    Swap,
+    Fallback,
+    Optional,
+}
 
 /// <summary>A single entry in a <c>@font-face src:</c> list.</summary>
 public abstract record FontFaceSource;

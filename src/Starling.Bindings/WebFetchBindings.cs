@@ -37,7 +37,7 @@ internal static partial class WebFetchBindings
     internal static FetchRequest CreateRequest(JsRealm realm, JsValue input, JsValue initValue, Document document)
     {
         var init = ReadRequestInit(realm, initValue);
-        var baseUrl = UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } b ? b.Value : null;
+        var baseUrl = document.BaseUrl;
         var origin = EnvironmentOrigins.Of(realm, document);
         var inputRequest = IdlInterfaces.Unwrap<FetchRequest>(input);
 
@@ -439,7 +439,7 @@ internal static partial class WebFetchBindings
     private static partial JsValue ResponseStaticRedirect(JsRealm realm, string url, int status)
     {
         var document = WindowBinding.AssociatedDocument(realm);
-        var baseUrl = UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } b ? b.Value : null;
+        var baseUrl = document.BaseUrl;
         var parsed = UrlParser.Parse(url, baseUrl) is { IsOk: true } p
             ? p.Value
             : throw new JsThrow(realm.NewTypeError($"Failed to parse URL from {url}."));

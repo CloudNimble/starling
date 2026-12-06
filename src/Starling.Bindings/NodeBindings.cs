@@ -259,29 +259,6 @@ public static class NodeBindings
 
     // ---- helpers ---------------------------------------------------------
 
-    internal static string DocumentBaseUri(JsRealm realm, Document doc)
-    {
-        var documentUrl = WindowBinding.UrlFor(realm, doc);
-        foreach (var el in doc.GetElementsByTagName("base"))
-        {
-            var href = el.GetAttribute("href");
-            if (string.IsNullOrWhiteSpace(href))
-            {
-                continue;
-            }
-
-            var parent = Starling.Url.UrlParser.Parse(documentUrl).Match(url => url, _ => (Starling.Url.Url?)null);
-            var resolved = Starling.Url.UrlParser.Parse(href, parent);
-            if (resolved.IsOk && DocumentDirectives.AllowsBase(el, resolved.Value))
-            {
-                return resolved.Value.ToString();
-            }
-
-            break;
-        }
-        return documentUrl;
-    }
-
     /// <summary>Build a real <see cref="JsArray"/> snapshot of a DOM result list.
     /// <para>Spec note: <c>Element.children</c>, <c>Element.childNodes</c>,
     /// <c>Document.getElementsByTagName</c>, and
@@ -677,6 +654,12 @@ public static class NodeBindings
     /// browsing-context load (WPT-07).</summary>
     private static void MaybeTriggerScriptSrc(JsRealm realm, Element e, string attrName)
     {
+        if (attrName.Equals("srcdoc", StringComparison.OrdinalIgnoreCase) && e.LocalName == "iframe")
+        {
+            IFrameBinding.OnSrcSet(realm, e);
+            return;
+        }
+
         if (!attrName.Equals("src", StringComparison.OrdinalIgnoreCase))
         {
             return;

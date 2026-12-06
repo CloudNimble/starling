@@ -197,6 +197,76 @@ public sealed class CounterLayoutTests
         LayoutVerifier.FindFirstDivergence(root, new LayoutEngine(style).LayoutDocument(document, Viewport)).Should().BeNull();
     }
 
+    [TestMethod]
+    [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#generated-content", section: "2")]
+    [DataRow("<body><div id=box><p>one</p></div></body>", "box")]
+    [DataRow("<body><div id=box>one</div></body>", "box")]
+    [DataRow("<body><ol><li id=item>x</li></ol></body>", "item")]
+    [DataRow("<body><ul><li id=item><p>x</p></li></ul></body>", "item")]
+    public void Child_list_changes_keep_the_parents_generated_boxes(string html, string id)
+    {
+        var style = new StyleEngine();
+        style.AddStyleSheet(CssParser.ParseStyleSheet(
+            """#box::before { content: "B" } #box::after { content: "A" } li::before { content: "<" } li::after { content: ">" }""", StyleOrigin.Author));
+        var document = HtmlParser.Parse(html);
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(style);
+        var body = FindElementBox(Relayout(session, document), "body");
+
+        {
+            var parent = document.GetElementById(id)!;
+            var appended = document.CreateElement("span");
+            appended.TextContent = "end";
+            parent.AppendChild(appended);
+            Verify();
+
+            var first = document.CreateElement("span");
+            first.TextContent = "start";
+            parent.InsertBefore(first, parent.FirstChild);
+            Verify();
+
+            parent.RemoveChild(first);
+            Verify();
+        }
+
+        void Verify()
+        {
+            var retained = Relayout(session, document);
+            FindElementBox(retained, "body").Should().BeSameAs(body, "the change is spliced, not rebuilt");
+            var fresh = new LayoutEngine(style).LayoutDocument(document, Viewport);
+            LayoutVerifier.FindFirstDivergence(retained, fresh).Should().BeNull();
+            GeneratedTexts(retained).Should().Equal(GeneratedTexts(fresh));
+            MarkerTexts(retained).Should().Equal(MarkerTexts(fresh));
+        }
+    }
+
+    [TestMethod]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#auto-numbering", section: "4")]
+    [DataRow("<body><ol reversed id=list><li>a</li><li>b</li></ol></body>")]
+    [DataRow("<body><ol id=list><li>a</li></ol><p><span id=split>x<div>block</div>y</span></p></body>")]
+    [DataRow("<body><ol id=list><li>a</li></ol><p><span id=split>x<div>block</div>y</span></p><div class=count>z</div></body>")]
+    public void Counter_changes_that_fall_back_agree_with_a_full_build(string html)
+    {
+        var style = new StyleEngine();
+        style.AddStyleSheet(CssParser.ParseStyleSheet(
+            """#split::before { content: counter(list-item) } .count::after { content: counters(list-item, ".") }""", StyleOrigin.Author));
+        var document = HtmlParser.Parse(html);
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(style);
+        Relayout(session, document);
+
+        var list = document.GetElementById("list")!;
+        var item = document.CreateElement("li");
+        item.TextContent = "new";
+        list.InsertBefore(item, list.FirstChild);
+        var retained = Relayout(session, document);
+        var fresh = new LayoutEngine(style).LayoutDocument(document, Viewport);
+
+        LayoutVerifier.FindFirstDivergence(retained, fresh).Should().BeNull();
+        MarkerTexts(retained).Should().Equal(MarkerTexts(fresh));
+        GeneratedTexts(retained).Should().Equal(GeneratedTexts(fresh));
+    }
+
     private static readonly Size Viewport = new(800, 600);
 
     private static BlockBox Relayout(LayoutSession session, Starling.Dom.Document document)
