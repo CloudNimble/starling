@@ -81,6 +81,32 @@ public sealed class StyleEngineResolutionTests
     }
 
     [TestMethod]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/", "#lh")]
+    [DataRow("div { line-height: 30px; padding-top: 1lh; }", 30)]
+    [DataRow("div { font-size: 10px; line-height: 2; padding-top: 1lh; }", 20)]
+    [DataRow("div { font-size: 20px; line-height: 150%; padding-top: 1lh; }", 30)]
+    [DataRow("div { font-size: 10px; line-height: 2em; padding-top: 1lh; }", 20)]
+    [DataRow("html { font-size: 10px; line-height: 3; } div { line-height: 1lh; padding-top: 1lh; }", 30)]
+    [DataRow("html { line-height: 25px; } div { font-size: 1lh; padding-top: 1em; }", 25)]
+    [DataRow("html { line-height: 40px; } div { line-height: 10px; padding-top: 1rlh; }", 40)]
+    [DataRow("html { line-height: 40px; padding-top: 1rlh; }", 19.2)]
+    public void Lh_and_rlh_resolve_against_the_computed_line_height(string css, double expected)
+    {
+        // lh in font-size and line-height names the parent's line height;
+        // rlh on the root element names the initial line height.
+        var doc = new Document();
+        var root = doc.CreateElement("html");
+        var child = doc.CreateElement("div");
+        doc.AppendChild(root);
+        root.AppendChild(child);
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
+
+        var target = css.StartsWith("html", StringComparison.Ordinal) && !css.Contains("div", StringComparison.Ordinal) ? root : child;
+        engine.Compute(target).GetLength(PropertyId.PaddingTop).Value.Should().BeApproximately(expected, 0.001);
+    }
+
+    [TestMethod]
     public void Calc_with_vh_and_px_resolves_to_pixels()
     {
         var (_, el, engine) = Setup("div { height: calc(100vh - 80px); }");

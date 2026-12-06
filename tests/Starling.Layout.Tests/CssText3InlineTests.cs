@@ -628,4 +628,81 @@ public sealed class CssText3InlineTests
 
         LineTexts(Fragments(root)).Should().Equal("aaaa", "bbbb");
     }
+
+    private const string Decorated = "padding:0 10px; border-left:5px solid; border-right:3px solid";
+
+    /// <summary>
+    /// CSS Break 3 §5.4: a cloned inline box starts every line with its start
+    /// padding and border, and keeps room on every line for its end edge. A
+    /// sliced box starts only its first line with them.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
+    [DataRow("box-decoration-break:clone", 15d)]
+    [DataRow("-webkit-box-decoration-break:clone", 15d)]
+    [DataRow("box-decoration-break:slice", 0d)]
+    public void Cloned_inline_box_repeats_its_edges_on_every_line(string decoration, double continuationStart)
+    {
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:80px\"><span style=\"{Decorated}; {decoration}\">aa bb cc dd ee ff</span></p></body>",
+            new Size(600, 600));
+
+        var lines = Fragments(root)
+            .Where(f => !string.IsNullOrWhiteSpace(f.Text))
+            .GroupBy(f => Math.Round(f.Y, 2))
+            .OrderBy(g => g.Key)
+            .ToList();
+        lines.Count.Should().BeGreaterThan(1);
+        lines[0].Min(f => f.X).Should().BeApproximately(15, 0.01);
+        foreach (var line in lines.Skip(1))
+        {
+            line.Min(f => f.X).Should().BeApproximately(continuationStart, 0.01);
+        }
+
+        if (continuationStart > 0)
+        {
+            foreach (var line in lines)
+            {
+                line.Max(f => f.X + f.Width).Should().BeLessThanOrEqualTo(80 - 13 + 0.05, "each line keeps room for the end edge");
+            }
+        }
+    }
+
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
+    public void Cloned_inline_box_fragments_each_carry_both_edges()
+    {
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:80px\"><span style=\"{Decorated}; box-decoration-break:clone\">aa bb cc dd ee ff</span></p></body>",
+            new Size(600, 600));
+        var span = Descendants(root).OfType<InlineBox>().Single(b => b.Element?.LocalName == "span");
+        Starling.Layout.Inline.InlineBoxFragments.IsFragmented(span, out var metrics).Should().BeTrue();
+
+        var fragments = new List<Starling.Layout.Inline.InlineBoxFragment>();
+        Starling.Layout.Inline.InlineBoxFragments.Collect(span, metrics!, fragments);
+
+        fragments.Count.Should().BeGreaterThan(1);
+        fragments.Should().AllSatisfy(f =>
+        {
+            f.HasStartEdge.Should().BeTrue();
+            f.HasEndEdge.Should().BeTrue();
+            f.BorderBox.X.Should().BeApproximately(0, 0.01);
+        });
+
+        var rects = new List<Rect>();
+        Starling.Layout.Inline.InlineBoxFragments.CollectBorderBoxes(span, metrics!, rects);
+        rects.Should().Equal(fragments.Select(f => f.BorderBox));
+    }
+
+    private static IEnumerable<Box.Box> Descendants(Box.Box box)
+    {
+        yield return box;
+        foreach (var child in box.Children)
+        {
+            foreach (var descendant in Descendants(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
 }
