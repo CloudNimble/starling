@@ -361,15 +361,24 @@ public sealed class AnimationCompositor
         }
 
         // The declarations that read an animated custom property, under the
-        // animations and transitions of the properties themselves.
+        // animations and transitions of the properties themselves. With an
+        // animated font they compute after it, against its lengths and the
+        // registered custom properties it resolved (CSS Properties and Values
+        // API 1 §2.4), so neither result replaces the other.
         if (customFrame is not null)
         {
             foreach (var (prop, value) in customFrame.Values)
             {
-                if (prop is not (PropertyId.FontSize or PropertyId.LineHeight))
+                if (prop is PropertyId.FontSize or PropertyId.LineHeight)
                 {
-                    (overrides ??= scratch.Overrides)[prop] = value;
+                    continue;
                 }
+
+                (overrides ??= scratch.Overrides)[prop] = lengthContext is { } frameContext && VarDependentOf(baseStyle, prop) is { } dependent
+                    // The frame's value stands in for the parent's: a value that
+                    // inherits took it, and it does not read this element's font.
+                    ? StyleEngine.ComputeFrameValue(dependent, customProperties, element, baseStyle, frameContext, value)
+                    : value;
             }
         }
 
@@ -420,6 +429,22 @@ public sealed class AnimationCompositor
             : ReferenceEquals(customProperties, baseStyle.CustomProperties)
                 ? baseStyle.WithOverrides(overrides!)
                 : baseStyle.WithFrame(overrides ?? scratch.Overrides, customProperties);
+    }
+
+    private static VarDependent? VarDependentOf(ComputedStyle style, PropertyId property)
+    {
+        if (style.VarDependents is { } dependents)
+        {
+            foreach (var dependent in dependents.Properties)
+            {
+                if (dependent.Property == property)
+                {
+                    return dependent;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static CssValue? FrameValue(CustomPropertyFrame? frame, PropertyId property)

@@ -342,6 +342,13 @@ internal static class FontFrame
         Dictionary<string, IReadOnlyList<CssComponentValue>>? changed = null;
         foreach (var (name, specified) in dependents.CustomLengths)
         {
+            // A custom property the frame animates keeps its animated value.
+            if (customProperties.TryGetValue(name, out var current) && style.CustomProperties.TryGetValue(name, out var own)
+                && !ReferenceEquals(current, own))
+            {
+                continue;
+            }
+
             if (style.Registrations.TryGetValue(name, out var registration))
             {
                 (changed ??= new(StringComparer.Ordinal))[name] = registration.Syntax.Compute(specified, context, CustomPropertyCascade.BaseUrlOf(specified, element.OwnerDocument?.BaseUrl));
