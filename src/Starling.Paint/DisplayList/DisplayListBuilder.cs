@@ -2919,6 +2919,18 @@ public sealed partial class DisplayListBuilder
         return ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color));
     }
 
+    /// <summary>
+    /// How far, in CSS px of the element's own space, the <c>filter</c> of <paramref name="style"/>
+    /// paints past the content it filters: blur tails and drop shadows. 0 for no filter.
+    /// </summary>
+    public static double FilterReach(ComputedStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        return ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color)) is { } filters
+            ? FilterFunction.HaloPadding(filters)
+            : 0;
+    }
+
     private static double EffectiveOpacity(Box box, Func<Box, ComputedStyle?>? styleOverride)
         => EffectiveStyle(box, styleOverride) is { } style ? OpacityOf(style) : 1d;
 

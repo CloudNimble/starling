@@ -84,6 +84,17 @@ public sealed class AnimationFrameTests
     [DataRow("transform", "@keyframes a { to { transform: translateX(60px) rotate(90deg) } }")]
     [DataRow("opacity", "@keyframes a { 0% { opacity: 1 } 50% { opacity: 0.2 } 100% { opacity: 1 } }")]
     [DataRow("transform with outline and text", "@keyframes a { to { transform: translate(40px, 30px) scale(1.5) } } #a { outline: 3px solid #800080 }")]
+    [DataRow("blur", "@keyframes a { 0% { filter: blur(0) } 50% { filter: blur(10px) } 100% { filter: blur(0) } }")]
+    [DataRow("brightness and drop shadow", "@keyframes a { 0% { filter: brightness(1) drop-shadow(0 0 0 #000) } 50% { filter: brightness(1.8) drop-shadow(30px 20px 2px #000) } 100% { filter: brightness(1) drop-shadow(0 0 0 #000) } }")]
+    [DataRow("clip-path", "@keyframes a { 0% { clip-path: inset(0) } 50% { clip-path: inset(5px 2px round 3px) } 100% { clip-path: inset(0) } }")]
+    [DataRow("mask-position", "#a { mask-image: linear-gradient(90deg, #000, transparent); mask-size: 10px 100% } @keyframes a { to { mask-position: 10px 0 } }")]
+    [DataRow("opacity beside a blended static page", "p { mix-blend-mode: multiply } @keyframes a { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }")]
+    [DataRow("transform in a body with a drop shadow", "body { filter: drop-shadow(30px 24px 2px #000) } @keyframes a { to { transform: translate(40px, 20px) } }")]
+    [DataRow("opacity and transform in a rotated clipping body", "html { overflow: hidden } body { overflow: hidden; height: 50px; transform: rotate(4deg) scale(0.9) } @keyframes a { 0% { opacity: 1; transform: none } 50% { opacity: 0.4; transform: translate(30px, 30px) } 100% { opacity: 1; transform: none } }")]
+    [DataRow("width", "@keyframes a { to { width: 70px } }")]
+    [DataRow("margin and top", "@keyframes a { to { margin-left: 20px; top: 40px } }")]
+    [DataRow("font-size", "@keyframes a { to { font-size: 30px } }")]
+    [DataRow("height a pseudo-element inherits", "#a::before { content: ''; display: block; width: 5px; height: inherit; background: #0000ff } @keyframes a { to { height: 40px } }")]
     public async Task Each_frame_of_one_animation_on_a_static_page_paints_as_a_render_from_scratch(string name, string css)
     {
         _ = name;
@@ -123,6 +134,8 @@ public sealed class AnimationFrameTests
         "document.querySelector('span').getAnimations()[0].cancel()")]
     [DataRow("transition read by script ends beside a transform", "@keyframes a { to { transform: rotate(360deg) } } span { animation: a 1s linear infinite } div { transition: width 100ms linear } div.go { width: 80px }",
         "for (const d of document.querySelectorAll('div')) d.className = 'go'; (function f() { document.querySelector('div').offsetWidth; requestAnimationFrame(f); })()")]
+    [DataRow("class change on an element animating width", "@keyframes w { from { width: 10px } to { width: 60px } } div { animation: w 1s linear infinite } div.red { background-color: #c00000; margin-left: 15px }",
+        "document.querySelector('div').className = 'red'")]
     public async Task A_change_between_frames_paints_as_a_render_from_scratch(string name, string css, string onClick)
     {
         _ = name;
@@ -188,6 +201,59 @@ public sealed class AnimationFrameTests
         using var reference = await fresh.RenderAsync();
         (await live.GetStateAsync()).Title.Should().Be("animationend:w");
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the end paints the fill");
+    }
+
+    [SpecFact]
+    [Spec("css-animations-2", "https://drafts.csswg.org/css-animations-2/#event-dispatch", "4.2")]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section", "4.4.11")]
+    [DataRow("element removed", "a.remove()", "cancel animationcancel:w:0.25")]
+    [DataRow("display none", "a.style.display = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("parent display none", "document.body.style.display = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("animation-name changed", "a.style.animationName = 'h'", "cancel animationcancel:w:0.25 animationstart:h:0")]
+    [DataRow("animation-name removed", "a.style.animation = 'none'", "cancel animationcancel:w:0.25")]
+    [DataRow("Animation.cancel()", "a.getAnimations()[0].cancel()", "cancel animationcancel:w:0.25")]
+    [DataRow("cancelled in its delay", "a.style.animationDelay = '1s'; a.getAnimations()[0].cancel()", "cancel animationcancel:w:0")]
+    public async Task An_animation_that_stops_before_it_finishes_fires_animationcancel(string trigger, string stop, string expected)
+    {
+        _ = trigger;
+        using var files = new Pages();
+        var url = files.Write("cancel.html", $$"""
+            <style>
+            body { margin: 0 } div { width: 30px; height: 20px; background-color: #208040 }
+            @keyframes w { to { width: 100px } } @keyframes h { to { height: 40px } }
+            #a { animation: w 1s linear }
+            </style>
+            <div id=a></div>
+            <script>
+            var log = [];
+            var a = document.getElementById('a');
+            var record = function (e) { log.push(e.type + ':' + e.animationName + ':' + Math.round(e.elapsedTime * 1000) / 1000); document.title = log.join(' '); };
+            a.addEventListener('animationcancel', record);
+            a.addEventListener('animationend', record);
+            document.addEventListener('click', function () {
+              log = [];
+              var animation = a.getAnimations()[0];
+              animation.addEventListener('cancel', function () { log.push('cancel'); document.title = log.join(' '); });
+              a.addEventListener('animationstart', record);
+              {{stop}};
+            });
+            </script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        await live.AdvanceAsync(250);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(1, 1);
+        await live.AdvanceAsync(300);
+        await live.AdvanceAsync(350);
+        using (await live.RenderAsync())
+        {
+        }
+
+        (await live.GetStateAsync()).Title.Should().Be(expected);
     }
 
     [SpecFact]

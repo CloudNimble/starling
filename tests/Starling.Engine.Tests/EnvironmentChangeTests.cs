@@ -151,6 +151,40 @@ public sealed class EnvironmentChangeTests
         server.Hits("/blue.svg").Should().Be(1);
     }
 
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>;</script>")]
+    [Spec("css-images-4", "https://drafts.csswg.org/css-images-4/#image-set-notation", "2.2")]
+    public async Task An_image_set_background_selects_again_at_a_new_device_scale(string script)
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/red.svg", 4, 4, "rgb(255,0,0)");
+        server.Svg("/blue.svg", 4, 4, "rgb(0,0,255)");
+        server.Page("/page", """
+            <style>html,body{margin:0;background:#fff}
+            #box{width:20px;height:20px;background-size:20px 20px;
+              background-image:image-set(url(/red.svg) 1x, url(/blue.svg) 2x)}</style>
+            <div id=box></div>
+            """ + script);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        var before = await PixelAsync(session, 10, 10);
+
+        await session.SetDeviceScaleAsync(2);
+        // Paint selects the option, and a selection that is not loaded starts its fetch.
+        using (await session.RenderAsync())
+        {
+        }
+
+        await session.AdvanceAsync();
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
+
+        before.Should().Be("255,0,0");
+        server.Hits("/blue.svg").Should().Be(1);
+        (await PixelAsync(session, 20, 20)).Should().Be("0,0,255");
+    }
+
     [SpecFact]
     [Spec("html", EnvironmentChanges, "4.8.4.3.6")]
     public async Task An_image_without_srcset_is_not_fetched_again()
