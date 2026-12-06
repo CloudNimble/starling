@@ -65,10 +65,12 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             case ChildInsertedChange inserted:
                 Evict(inserted.Child);
                 ChildList(inserted.Parent);
+                CarriedState(inserted.Child, inserted.Parent);
                 break;
             case ChildRemovedChange removed:
                 Evict(removed.Child);
                 ChildList(removed.Parent);
+                CarriedState(removed.Child, removed.Parent);
                 break;
             case TextChange { Text: var text, WasEmpty: var wasEmpty }:
                 if (text.ParentNode is Element holder && dependencies.UsesEmpty && wasEmpty != (text.Data.Length == 0))
@@ -459,6 +461,13 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                 Key(element, SelectorKeyKind.PseudoClass, "modal");
                 break;
             case ElementStatePseudoClass.Focus:
+                // A focused element that already left the tree no longer names
+                // the ancestors that matched :focus-within through it.
+                if (!element.IsConnected && dependencies.UsesPseudoClass("focus-within"))
+                {
+                    Document();
+                }
+
                 Focus(element);
                 break;
             case ElementStatePseudoClass.FormValue:
@@ -536,6 +545,66 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         {
             Key(element, SelectorKeyKind.PseudoClass, "empty");
         }
+    }
+
+    // A subtree that holds the hovered, active, focused or target element takes
+    // that state's ancestor pseudo-classes with it when it enters or leaves
+    // under parent.
+    private void CarriedState(Node child, Node parent)
+    {
+        if (cache.Interaction is not { } state || HostOrSelf(parent) is not { } holder)
+        {
+            return;
+        }
+
+        if (Holds(child, state.Hovered))
+        {
+            Each(ParentChain(holder), "hover");
+        }
+
+        if (Holds(child, state.Active))
+        {
+            Each(ActiveSet(holder), "active");
+        }
+
+        if (Holds(child, state.Focused ?? holder.OwnerDocument?.FocusedElement))
+        {
+            Each(ParentChain(holder), "focus-within");
+        }
+
+        if (Holds(child, state.Target))
+        {
+            Each(ParentChain(holder), "target-within");
+        }
+    }
+
+    private void Each(List<Element> elements, string pseudoClass)
+    {
+        foreach (var element in elements)
+        {
+            Key(element, SelectorKeyKind.PseudoClass, pseudoClass);
+        }
+    }
+
+    private static Element? HostOrSelf(Node node) => node switch
+    {
+        Element element => element,
+        ShadowRoot root => root.Host,
+        _ => null,
+    };
+
+    // Whether element is node or one of its shadow-including descendants.
+    private static bool Holds(Node node, Element? element)
+    {
+        for (Node? current = element; current is not null; current = current.ParentNode ?? (current as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(current, node))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // The node left or entered at a new place: its subtree's styles start over.
