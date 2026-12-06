@@ -58,6 +58,7 @@ public sealed class AnimationTimeline
     /// </summary>
     public void UpdateAnimations()
     {
+        Compositor.ForgetDisconnected();
         Animations.Update();
         Transitions.Update();
     }

@@ -620,6 +620,33 @@ public sealed class AnimationCompositor
         _customFrames.Forget(element);
     }
 
+    /// <summary>Cancels the CSS animations and transitions of each element that has left its document, and forgets
+    /// its compositor state. A removed element has no computed style, so its animations and transitions end
+    /// (CSS Animations 2 §3, CSS Transitions 1 §3), and nothing here keeps it reachable afterwards.</summary>
+    public void ForgetDisconnected()
+    {
+        List<Element>? gone = null;
+        foreach (var element in _lastDecls.Keys.Concat(_transitions.ActiveElements))
+        {
+            if (!element.IsConnected)
+            {
+                (gone ??= []).Add(element);
+            }
+        }
+
+        if (gone is null)
+        {
+            return;
+        }
+
+        foreach (var element in gone)
+        {
+            _animations.Forget(element);
+            _transitions.Forget(element);
+            Forget(element);
+        }
+    }
+
     /// <summary>Reset all per-element state — primarily for tests.</summary>
     public void Reset()
     {
