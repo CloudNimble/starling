@@ -14,11 +14,11 @@ internal static class BorderImageGeometry
     /// The border image area, the image size and the regions to paint.
     /// <paramref name="borderBox"/> and <paramref name="border"/> are in page
     /// CSS px; <paramref name="natural"/> is the image's natural size in CSS
-    /// px, or null for an image without one, such as a gradient, which then
-    /// takes the size of the border image area.
+    /// px, which the default sizing algorithm completes from the border image
+    /// area.
     /// </summary>
     public static (Rect Area, double ImageWidth, double ImageHeight, List<BorderImageRegion> Regions) Layout(
-        BorderImage image, Rect borderBox, Edges border, (double Width, double Height)? natural)
+        BorderImage image, Rect borderBox, Edges border, NaturalSize natural)
     {
         // §6.4: outsets extend the border image area past the border box.
         var outset = image.Outset;
@@ -32,7 +32,9 @@ internal static class BorderImageGeometry
             borderBox.Width + oLeft + oRight,
             borderBox.Height + oTop + oBottom);
 
-        var (iw, ih) = natural is { Width: > 0, Height: > 0 } size ? size : (area.Width, area.Height);
+        // [Spec] CSS Backgrounds 3 §6.2: the image takes the default object
+        // size of the border image area.
+        var (iw, ih) = BackgroundGeometry.DefaultSize(natural, area.Width, area.Height);
         var regions = new List<BorderImageRegion>(9);
         if (!(iw > 0) || !(ih > 0) || !(area.Width > 0) || !(area.Height > 0))
         {
