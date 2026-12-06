@@ -509,20 +509,7 @@ public sealed partial class DisplayListBuilder
         {
             var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
             context.Members[root] = rootMatrix;
-            PaintPlane(root, frameX, frameY, rootMatrix, planes, styleOverride, images);
-
-            // Queued in paint order, so coplanar planes keep it.
-            for (var i = 0; i < context.Pending.Count; i++)
-            {
-                var (box, x, y, parentMatrix) = context.Pending[i];
-                var matrix = BoxTransform.TryGetMatrix(box, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
-                if (inputs.StyleOf(box) is { } style && BoxTransform.UsesPreserveThreeD(style))
-                {
-                    context.Members[box] = matrix;
-                }
-
-                PaintPlane(box, x, y, matrix, planes, styleOverride, images);
-            }
+            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, planes, styleOverride, images);
         }
         finally
         {
@@ -536,16 +523,47 @@ public sealed partial class DisplayListBuilder
             depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
         }
 
+        var layers = new PlaneLayer?[planes.Count];
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
-            var (matrix, borderBox, items) = planes[index];
-            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            var (matrix, _, items) = planes[index];
+
+            // Every piece carries the plane's items, so each is complete on
+            // its own; the shared layer lets a render rasterize them once.
+            var layer = clip is null ? null : layers[index] ??= new PlaneLayer();
+            list.Add(new PushPlane(matrix, depthPlanes[index].Bounds) { Clip = clip, Layer = layer });
             foreach (var item in items)
             {
                 list.Add(item);
             }
 
             list.Add(PopPlane.Instance);
+        }
+    }
+
+    /// <summary>
+    /// Paints the plane of <paramref name="box"/>, then the plane of each box
+    /// that takes part through it, depth first, so the planes come out in
+    /// painting order and coplanar planes keep it.
+    /// </summary>
+    private void PaintPlaneTree(ThreeDContext context, Box box, double frameX, double frameY, TransformMatrix matrix,
+        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var first = context.Pending.Count;
+        PaintPlane(box, frameX, frameY, matrix, planes, styleOverride, images);
+        var queued = context.Pending.GetRange(first, context.Pending.Count - first);
+        context.Pending.RemoveRange(first, queued.Count);
+
+        var inputs = _transformInputs;
+        foreach (var (child, x, y, parentMatrix) in queued)
+        {
+            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+            if (inputs.StyleOf(child) is { } style && BoxTransform.UsesPreserveThreeD(style))
+            {
+                context.Members[child] = childMatrix;
+            }
+
+            PaintPlaneTree(context, child, x, y, childMatrix, planes, styleOverride, images);
         }
     }
 
