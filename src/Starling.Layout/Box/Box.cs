@@ -42,6 +42,14 @@ public abstract class Box
     /// </summary>
     public LayerHint Hints { get; internal set; }
 
+    /// <summary>True for a box of an element in the document's top layer, or of its <c>::backdrop</c>. Such a box
+    /// is a child of the root box and paints above everything else, in top-layer order.</summary>
+    public bool InTopLayer { get; internal set; }
+
+    /// <summary>The element whose <c>::backdrop</c> this box is, or null. A hit on the backdrop is a hit on that
+    /// element.</summary>
+    public Element? BackdropOf { get; internal set; }
+
     /// <summary>
     /// True for a piece of an inline box split around a block-level child
     /// (CSS 2.1 §9.2.1.1). The pieces share one element, so the incremental

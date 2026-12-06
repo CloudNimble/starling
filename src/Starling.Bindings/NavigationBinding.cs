@@ -1332,10 +1332,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         // The focusing steps run for the autofocus delegate, else the body, else the document element. An
         // element with no focusable area leaves focus on the viewport.
+        // The focusing steps do not scroll, unlike focus().
         var target = HtmlFocus.AutofocusDelegate(Document) ?? Document.HtmlBody ?? Document.DocumentElement;
         if (target is not null && HtmlFocus.FocusableArea(target) is not null)
         {
-            HtmlFocus.Focus(target);
+            HtmlFocus.FocusFromScript(target, new FocusOptions(PreventScroll: true, FocusVisible: null));
         }
         else
         {

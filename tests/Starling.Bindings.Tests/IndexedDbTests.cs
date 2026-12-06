@@ -1153,7 +1153,7 @@ public sealed class IndexedDbTests
     // A new window over the same stores, as a reload builds.
     private static WindowState FileWindow(string url, IndexedDbStorage store)
     {
-        var history = new SessionHistory();
+        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
         return new WindowState(new(), new(), new(), new(), history, store, new(), NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
