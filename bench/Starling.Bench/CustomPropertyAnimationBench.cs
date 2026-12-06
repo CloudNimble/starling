@@ -74,7 +74,7 @@ public class CustomPropertyAnimationBench
         _doc.RecordLayoutMutations = true;
         _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(css));
-        _session = new LayoutSession(_style) { VerifyAgainstFullRebuild = false };
+        _session = new LayoutSession(_style) { VerifyAgainstFullRebuild = false, ScrollState = new Starling.Layout.Scroll.ScrollStateStore() };
         _frameStyle = box => box is { Element: { } element, Style: { } style } ? _style.Compositor.Sample(element, style) : box.Style;
         _displayList = new RetainedDisplayList();
         _style.AnimationEngine.Tick(0);
