@@ -7,7 +7,8 @@ using System.Text;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// A loopback HTTP server with fixed routes. A page route answers with its HTML, a redirect route answers 302,
+/// A loopback HTTP server with fixed routes. A page route answers with its HTML, a script route with its JavaScript,
+/// a redirect route answers 302,
 /// and <c>/echo</c> answers with a page whose paragraphs hold the method and path, the Content-Type (or "-") and the
 /// body. A held route answers only once the test releases it. The server counts the requests for each path, query
 /// excluded.
@@ -17,6 +18,7 @@ internal sealed class RoutedHttpServer : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<string, string> _pages = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _scripts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _redirects = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
@@ -40,6 +42,9 @@ internal sealed class RoutedHttpServer : IDisposable
         _pages[path] = "<!doctype html><html><body>" + html + "</body></html>";
         return Url(path);
     }
+
+    /// <summary>Serve <paramref name="source"/> as <c>text/javascript</c> at <paramref name="path"/>.</summary>
+    public void Script(string path, string source) => _scripts[path] = source;
 
     public void Redirect(string path, string location) => _redirects[path] = location;
 
@@ -134,6 +139,7 @@ internal sealed class RoutedHttpServer : IDisposable
         string status;
         string extra = "";
         string html;
+        var contentType = "text/html; charset=utf-8";
         if (_redirects.TryGetValue(path, out var location))
         {
             status = "302 Found";
@@ -149,6 +155,12 @@ internal sealed class RoutedHttpServer : IDisposable
                 + $"<p id=type>{WebUtility.HtmlEncode(Header(head, "Content-Type") ?? "-")}</p>"
                 + $"<pre id=body>{WebUtility.HtmlEncode(body)}</pre>";
         }
+        else if (_scripts.TryGetValue(path, out var script))
+        {
+            status = "200 OK";
+            html = script;
+            contentType = "text/javascript; charset=utf-8";
+        }
         else if (_pages.TryGetValue(path, out var page))
         {
             status = "200 OK";
@@ -162,7 +174,7 @@ internal sealed class RoutedHttpServer : IDisposable
 
         var bytes = Encoding.UTF8.GetBytes(html);
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 {status}\r\n{extra}Content-Type: text/html; charset=utf-8\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"), _stop.Token);
+            $"HTTP/1.1 {status}\r\n{extra}Content-Type: {contentType}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"), _stop.Token);
         await stream.WriteAsync(bytes, _stop.Token);
     }
 

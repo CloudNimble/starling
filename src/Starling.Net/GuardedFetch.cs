@@ -14,7 +14,8 @@ namespace Starling.Net;
 /// <param name="Origin">The document's one origin record, so an opaque origin matches only itself.</param>
 /// <param name="Csp">The document's CSP list, which every fetch checks.</param>
 /// <param name="LocalFiles">Decides, and logs when it refuses, every read of a <c>file:</c> URL for the document.</param>
-public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles);
+/// <param name="ReferrerPolicy">The policy each request takes when it starts: the document's, or the initiating element's.</param>
+public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles, LiveReferrerPolicy ReferrerPolicy);
 
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="GuardedFetch.MaxResponseBytes"/> long.</param>
@@ -236,8 +237,9 @@ public static class GuardedFetch
             Body = null,
             Origin = client.Origin,
             Referrer = client.Url is { IsHttp: true } or { IsHttps: true } ? client.Url : null,
-            ReferrerPolicy = ReferrerPolicy.Unset,
+            ReferrerPolicy = client.ReferrerPolicy.Value,
             Mode = mode,
+            Trigger = RequestTrigger.Page,
             Credentials = credentials,
             Redirect = RequestRedirect.Follow,
             Cache = RequestCache.Default,

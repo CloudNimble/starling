@@ -484,6 +484,33 @@ public sealed class EngineJsExecutionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
+    public async Task Large_external_scripts_keep_their_place_in_document_order()
+    {
+        await using var dir = TempDir.Create();
+        var padding = "var padding = '" + new string('x', 300 * 1024) + "';\n";
+        dir.WriteFile("big-blocking.js", padding + "note('big-blocking');");
+        dir.WriteFile("big-defer.js", padding + "note('big-defer');");
+        dir.WriteFile("defer.js", "note('defer');");
+        var html = @"<!doctype html><html><body>
+            <p id='log'></p>
+            <script>
+                var seen = [];
+                function note(tag) { seen.push(tag); document.getElementById('log').textContent = seen.join(' '); }
+                document.addEventListener('DOMContentLoaded', function () { note('dcl'); });
+            </script>
+            <script defer src='big-defer.js'></script>
+            <script defer src='defer.js'></script>
+            <script src='big-blocking.js'></script>
+            <script>note('inline');</script>
+        </body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+
+        outcome.DisplayText.Should().Contain("big-blocking inline big-defer defer dcl");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#current-document-readiness", "3.1.4")]
     public async Task Document_readyState_moves_from_loading_to_interactive_to_complete_and_fires_readystatechange()
     {

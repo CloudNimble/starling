@@ -196,7 +196,7 @@ internal sealed class CachedPageRenderer
             return true;
         }
 
-        if (box.Style is { } style && (IsScrollContainer(style) || IsSticky(style)))
+        if (box.Style is { } style && (IsScrollContainer(style) || IsSticky(style) || HasFixedBackground(style)))
         {
             return true;
         }
@@ -218,6 +218,21 @@ internal sealed class CachedPageRenderer
     private static bool IsSticky(ComputedStyle style)
         => style.Get(PropertyId.Position) is Starling.Css.Values.CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
+
+    // A fixed background paints at a viewport position, so a cached strip
+    // would bake one scroll position in.
+    private static bool HasFixedBackground(ComputedStyle style)
+    {
+        foreach (var layer in style.BackgroundLayers)
+        {
+            if (layer.Attachment == Starling.Css.Values.BackgroundAttachment.Fixed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsScrollContainer(ComputedStyle style)
         => IsScrollKeyword(style.Get(PropertyId.OverflowX))

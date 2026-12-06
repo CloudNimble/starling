@@ -38,6 +38,9 @@ public sealed record NetworkRequest
 
     public required RequestMode Mode { get; init; }
 
+    /// <summary>What started the request, which the Fetch Metadata headers report.</summary>
+    public required RequestTrigger Trigger { get; init; }
+
     public required RequestCredentials Credentials { get; init; }
 
     public required RequestRedirect Redirect { get; init; }
@@ -61,6 +64,22 @@ public sealed record NetworkRequest
     /// <summary>The local file guard of the request's client. A request for a
     /// <c>file:</c> URL reads through it.</summary>
     public required LocalFileGuard LocalFiles { get; init; }
+}
+
+/// <summary>What started a request. Fetch Metadata reports it in
+/// <c>Sec-Fetch-Site</c> and, for a navigation, <c>Sec-Fetch-User</c>.</summary>
+public enum RequestTrigger
+{
+    Unset = 0,
+
+    /// <summary>A document or worker, without a user activation.</summary>
+    Page,
+
+    /// <summary>A document, during a user activation such as a click on a link.</summary>
+    PageUserActivation,
+
+    /// <summary>The user, through the host rather than a page, as by typing an address.</summary>
+    Host,
 }
 
 /// <summary>Why a fetch returned a network error.</summary>
@@ -158,4 +177,14 @@ public sealed record SubresourceResponse(ResponseType Type, int Status, string? 
 /// <param name="Headers">The response headers, without <c>Set-Cookie</c>.</param>
 /// <param name="Body">The body bytes.</param>
 /// <param name="Url">The last URL after redirects. The document takes its origin from it.</param>
-public sealed record DocumentResponse(int Status, HttpHeaders Headers, byte[] Body, StarlingUrl Url);
+public sealed record DocumentResponse(int Status, HttpHeaders Headers, byte[] Body, StarlingUrl Url)
+{
+    /// <summary>The <c>Referer</c> value the last request sent, or null when it sent none.
+    /// The document reports it as <c>document.referrer</c>.</summary>
+    public required string? Referrer { get; init; }
+
+    public required DocumentFetchTiming Timing { get; init; }
+
+    /// <summary>The security of the connection that carried the response. Null for a <c>blob:</c> URL.</summary>
+    public required ConnectionSecurity? Security { get; init; }
+}

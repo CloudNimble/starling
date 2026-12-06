@@ -76,30 +76,30 @@ public sealed class BackgroundOriginClipPaintTests
         var resolver = new StubResolver { Url = "dot.png", Image = image };
 
         // Control: default origin (padding-box; no border → the box corner).
-        var control = Build("""
+        using var control = Render(Build("""
             <body style="margin:0">
               <div style="width:60px; height:60px; padding:10px;
                           background-image:url(dot.png);
                           background-position:0 0; background-repeat:no-repeat"></div>
             </body>
-            """, new LayoutSize(400, 300), resolver);
-        var controlDraw = control.Items.OfType<DrawImage>().Single();
-        controlDraw.Bounds.X.Should().BeApproximately(0, 0.5);
-        controlDraw.Bounds.Y.Should().BeApproximately(0, 0.5);
+            """, new LayoutSize(400, 300), resolver), 100, 100);
+        control.GetPixel(1, 1).Should().Be(Red);
+        control.GetPixel(19, 19).Should().Be(Red);
+        control.GetPixel(21, 21).Should().Be(White);
 
         // origin: content-box → position 0 0 resolves from the content corner,
-        // i.e. shifted by the 10px padding.
-        var shifted = Build("""
+        // i.e. shifted by the 10px padding, at the same size.
+        using var shifted = Render(Build("""
             <body style="margin:0">
               <div style="width:60px; height:60px; padding:10px;
                           background-image:url(dot.png); background-origin:content-box;
                           background-position:0 0; background-repeat:no-repeat"></div>
             </body>
-            """, new LayoutSize(400, 300), resolver);
-        var shiftedDraw = shifted.Items.OfType<DrawImage>().Single();
-        shiftedDraw.Bounds.X.Should().BeApproximately(10, 0.5, "content-box origin starts after the left padding");
-        shiftedDraw.Bounds.Y.Should().BeApproximately(10, 0.5, "content-box origin starts after the top padding");
-        shiftedDraw.Bounds.Width.Should().BeApproximately(20, 0.5, "origin must not rescale the image");
+            """, new LayoutSize(400, 300), resolver), 100, 100);
+        shifted.GetPixel(9, 9).Should().Be(White, "content-box origin starts after the padding");
+        shifted.GetPixel(11, 11).Should().Be(Red);
+        shifted.GetPixel(29, 29).Should().Be(Red);
+        shifted.GetPixel(31, 31).Should().Be(White, "origin must not rescale the image");
     }
 
     [TestMethod]
@@ -113,17 +113,17 @@ public sealed class BackgroundOriginClipPaintTests
         // bottom-right corner lands on the border box's bottom-right
         // (120,70), so its top-left is (100,50). The default border-box clip
         // keeps the whole image visible.
-        var list = Build("""
+        using var bmp = Render(Build("""
             <body style="margin:0">
               <div style="width:100px; height:50px; border:10px solid transparent;
                           background-image:url(dot.png); background-origin:border-box;
                           background-position:100% 100%; background-repeat:no-repeat"></div>
             </body>
-            """, new LayoutSize(400, 300), resolver);
-        var draw = list.Items.OfType<DrawImage>().Single();
-        draw.Bounds.X.Should().BeApproximately(100, 0.5);
-        draw.Bounds.Y.Should().BeApproximately(50, 0.5);
-        draw.Bounds.Width.Should().BeApproximately(20, 0.5);
+            """, new LayoutSize(400, 300), resolver), 140, 90);
+        bmp.GetPixel(101, 51).Should().Be(Red);
+        bmp.GetPixel(119, 69).Should().Be(Red);
+        bmp.GetPixel(98, 60).Should().Be(White);
+        bmp.GetPixel(110, 48).Should().Be(White);
     }
 
     [TestMethod]
@@ -237,10 +237,10 @@ public sealed class BackgroundOriginClipPaintTests
 
         // The gradient layers keep their own per-layer clip geometry, painted
         // back-to-front (last layer first).
-        var gradients = list.Items.OfType<FillGradient>().ToList();
+        var gradients = list.Items.OfType<DrawBackgroundLayer>().ToList();
         gradients.Should().HaveCount(2);
-        gradients[0].Bounds.Width.Should().BeApproximately(100, 0.5, "the bottom (last) layer clips to the padding box");
-        gradients[1].Bounds.Width.Should().BeApproximately(120, 0.5, "the top (first) layer clips to the border box");
+        gradients[0].PaintingArea.Width.Should().BeApproximately(100, 0.5, "the bottom (last) layer clips to the padding box");
+        gradients[1].PaintingArea.Width.Should().BeApproximately(120, 0.5, "the top (first) layer clips to the border box");
     }
 
     [TestMethod]
@@ -255,11 +255,11 @@ public sealed class BackgroundOriginClipPaintTests
             </body>
             """, new LayoutSize(400, 300));
 
-        var gradient = list.Items.OfType<FillGradient>().Single();
-        gradient.Bounds.X.Should().BeApproximately(10, 0.5);
-        gradient.Bounds.Y.Should().BeApproximately(10, 0.5);
-        gradient.Bounds.Width.Should().BeApproximately(100, 0.5);
-        gradient.Bounds.Height.Should().BeApproximately(50, 0.5);
+        var gradient = list.Items.OfType<DrawBackgroundLayer>().Single();
+        gradient.PaintingArea.X.Should().BeApproximately(10, 0.5);
+        gradient.PaintingArea.Y.Should().BeApproximately(10, 0.5);
+        gradient.PaintingArea.Width.Should().BeApproximately(100, 0.5);
+        gradient.PaintingArea.Height.Should().BeApproximately(50, 0.5);
     }
 
     [TestMethod]
@@ -276,5 +276,15 @@ public sealed class BackgroundOriginClipPaintTests
 
         list.Items.OfType<FillBackgroundTextClip>().Should().ContainSingle(
             "background-clip:text keeps its dedicated glyph-clip path");
+    }
+
+    private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
+
+    private static readonly (byte, byte, byte, byte) White = (255, 255, 255, 255);
+
+    private static RenderedBitmap Render(PaintList list, int width, int height)
+    {
+        using var backend = new Starling.Paint.Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new LayoutSize(width, height));
     }
 }

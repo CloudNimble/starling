@@ -68,7 +68,8 @@ public static partial class IFrameBinding
     private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame) =>
         ParseUrl(parent.DocumentUrl) is { } documentUrl
             ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
-                EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")))
+                EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
+                new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             : null;
 
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
@@ -87,10 +88,10 @@ public static partial class IFrameBinding
         return deadline;
     }
 
-    // A classic script of a frame document, fetched for the frame's own origin
-    // while the event loop waits. ct carries the load's blocking deadline.
+    // A script of a frame document, fetched for the frame's own origin while
+    // the event loop waits. ct carries the load's blocking deadline.
     private static string FetchFrameScript(
-        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CancellationToken ct)
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct)
     {
         if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
         {
@@ -101,10 +102,11 @@ public static partial class IFrameBinding
         var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
         var metadata = new Net.Csp.RequestMetadata(
             Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
-        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document));
+        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document),
+            Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document));
         var fetched = GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-            target, client, CorsSettings.NoCors, "*/*", metadata, ct).GetAwaiter().GetResult();
+            target, client, mode, "*/*", metadata, ct).GetAwaiter().GetResult();
         return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
     }
 
