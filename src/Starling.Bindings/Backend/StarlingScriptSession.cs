@@ -1397,6 +1397,9 @@ public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) :
 
     public PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct)
         => new StarlingPreparedClassicScript(BackgroundCompile.Script(sourceCache, source, label, ct), label);
+
+    public void PrepareModuleScript(string source, CancellationToken ct)
+        => BackgroundCompile.ParseModule(sourceCache, source, ct);
 }
 
 /// <summary>A classic script with its <see cref="PendingCompile{T}"/>.</summary>

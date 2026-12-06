@@ -296,7 +296,21 @@ internal sealed class StarlingDynamicScriptRunner
         var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
             ? CorsSettings.UseCredentials
             : CorsSettings.Anonymous;
-        return new PreparedScript.ExternalModule(script, absolute, StartFetch(absolute, cors, script));
+        var fetch = StartFetch(absolute, cors, script);
+        var cache = _runtime.SourceCache;
+        var lifetime = _lifetime;
+        _ = fetch.ContinueWith(
+            done =>
+            {
+                if (done.IsCompletedSuccessfully && done.Result is { } source)
+                {
+                    BackgroundCompile.ParseModule(cache, source.Text, lifetime);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return new PreparedScript.ExternalModule(script, absolute, fetch);
     }
 
     private Task<ScriptSource?> StartFetch(StarlingUrl url, CorsSettings cors, Element script)

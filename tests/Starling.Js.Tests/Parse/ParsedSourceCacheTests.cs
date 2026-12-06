@@ -172,6 +172,17 @@ public class ParsedSourceCacheTests
     }
 
     [TestMethod]
+    public void A_bundle_of_more_than_a_million_characters_parses_once()
+    {
+        var bundle = "var big = [" + string.Join(",", Enumerable.Range(0, 260_000)) + "];";
+        bundle.Length.Should().BeGreaterThan(1 << 20);
+
+        var first = ParsedSourceCache.Shared.ParseScript(bundle);
+
+        ParsedSourceCache.Shared.ParseScript(new string(bundle.AsSpan())).Should().BeSameAs(first);
+    }
+
+    [TestMethod]
     public void Identical_source_text_gives_the_same_tree()
     {
         var cache = new ParsedSourceCache(1 << 20);
