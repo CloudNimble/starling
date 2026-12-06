@@ -589,24 +589,9 @@ public sealed partial class PageSession
         var focused = page.Document.FocusedElement;
         var previousScroll = _controlScroll is { } kept && ReferenceEquals(kept.Control, focused) ? kept.ScrollX : 0;
         var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, page.ScrollState, CaretPhase(page) == true,
-            previousScroll, BoxLookup(page));
+            previousScroll, CaretGeometry.BoxLookup.Of(page));
         _controlScroll = focused is not null && editing?.ControlScroll is { } scroll ? (focused, scroll.ScrollX) : null;
         return editing;
-    }
-
-    // The boxes of the page's retained tree, so editing paint finds the selected nodes' boxes without
-    // a walk over the tree. Null without a layout session, whose tree has no lookup.
-    private static CaretGeometry.BoxLookup? BoxLookup(LaidOutPage page)
-    {
-        if (page.LayoutSessionIfAny is not { } session || !ReferenceEquals(session.Root, page.Root))
-        {
-            return null;
-        }
-
-        var root = page.Root;
-        return new CaretGeometry.BoxLookup(
-            text => session.BoxOf(text) is { } run && IsIn(root, run) ? run : null,
-            element => session.BoxOf(element) is { } box && IsIn(root, box) ? box : null);
     }
 
     /// <summary>The focused text control's value scroll for hit testing, or 0.</summary>

@@ -40,8 +40,40 @@ internal sealed class CaretGeometry : ICaretLayout
         _lookup = lookup;
     }
 
-    /// <summary>The boxes of a laid-out tree: the run of a text node and the box of an element.</summary>
-    internal sealed record BoxLookup(Func<Text, TextBox?> TextBox, Func<Element, Box?> ElementBox);
+    /// <summary>Caret geometry for <paramref name="page"/>, placed on demand when its layout session can
+    /// find boxes, otherwise collected from the whole tree.</summary>
+    internal static CaretGeometry Of(LaidOutPage page)
+        => BoxLookup.Of(page) is { } lookup ? new CaretGeometry(page.Root, lookup) : new CaretGeometry(page.Root);
+
+    /// <summary>The boxes of a laid-out tree: the run of a text node and the box of an element, each
+    /// null when it is not in the tree.</summary>
+    internal sealed record BoxLookup(Func<Text, TextBox?> TextBox, Func<Element, Box?> ElementBox)
+    {
+        /// <summary>The boxes of the page's retained tree, or null without a layout session that holds it.</summary>
+        public static BoxLookup? Of(LaidOutPage page)
+        {
+            if (page.LayoutSessionIfAny is not { } session || !ReferenceEquals(session.Root, page.Root))
+            {
+                return null;
+            }
+
+            var root = page.Root;
+            return new BoxLookup(
+                text => session.BoxOf(text) is { } run && IsUnder(root, run) ? run : null,
+                element => session.BoxOf(element) is { } box && IsUnder(root, box) ? box : null);
+        }
+
+        private static bool IsUnder(BlockBox root, Box box)
+        {
+            var current = box;
+            while (current.Parent is { } parent)
+            {
+                current = parent;
+            }
+
+            return ReferenceEquals(current, root);
+        }
+    }
 
     /// <summary>The fragments of <paramref name="text"/> in line order, each matched to its DOM offsets.</summary>
     internal IEnumerable<Placed> FragmentsOf(Text text)

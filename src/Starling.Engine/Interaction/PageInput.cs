@@ -456,7 +456,7 @@ public sealed partial class PageInput
         }
     }
 
-    private CaretGeometry CaretLayout() => new(_laidOut().Root);
+    private CaretGeometry CaretLayout() => CaretGeometry.Of(_laidOut());
 
     private Element? PressTarget(double x, double y)
         => _hitTest(x, y) is { } target && !target.HasAttribute("disabled") ? target : null;
