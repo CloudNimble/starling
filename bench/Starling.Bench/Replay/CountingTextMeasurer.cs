@@ -48,6 +48,8 @@ public sealed class CountingTextMeasurer : ITextMeasurer, IDisposable
         return _inner.Shape(text, fontSize, spec);
     }
 
+    public object FontEnvironment => _inner.FontEnvironment;
+
     public double NormalLineHeight(double fontSize, FontSpec spec) => _inner.NormalLineHeight(fontSize, spec);
 
     public double Baseline(double fontSize, FontSpec spec) => _inner.Baseline(fontSize, spec);
