@@ -35,7 +35,7 @@ public sealed class MaskImagePrefetchTests
     {
         var sheet = CssParser.ParseStyleSheet(css, StyleOrigin.Author);
         await fetcher.FetchBackgroundsAsync(
-            document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, CancellationToken.None);
+            document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, deviceScale: 1, CancellationToken.None);
     }
 
     [TestMethod]
@@ -84,5 +84,24 @@ public sealed class MaskImagePrefetchTests
         await PrefetchAsync(fetcher, $".x {{ background-image: image-set(url(\"{uri}\") 1x); }}");
 
         fetcher.TryResolveUrl(uri, out _).Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task Image_set_prefetches_the_option_for_the_device_scale()
+    {
+        // CSS Images 4 §2.4: a 2x display uses the 2x option, and an option
+        // whose type() this host cannot decode is never chosen.
+        var oneX = SvgDataUri();
+        var twoX = "data:image/svg+xml;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8'/></svg>"));
+        using var fetcher = NewFetcher();
+        var sheet = CssParser.ParseStyleSheet(
+            $".x {{ background-image: image-set(url(\"{oneX}\") 1x, url(\"{twoX}\") 2x, url(\"data:image/x-none;base64,AA==\") type(\"image/x-none\") 3x); }}",
+            StyleOrigin.Author);
+        await fetcher.FetchBackgroundsAsync(document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, deviceScale: 3, CancellationToken.None);
+
+        fetcher.TryResolveUrl(twoX, out var image).Should().BeTrue();
+        image.Width.Should().Be(8);
+        fetcher.TryResolveUrl(oneX, out _).Should().BeFalse();
     }
 }

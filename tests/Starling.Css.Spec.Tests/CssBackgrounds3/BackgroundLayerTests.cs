@@ -113,4 +113,17 @@ public sealed class BackgroundLayerTests
         Resolved("background: url(a.png) fixed content-box, url(b.png) local", "background-origin").Should().Be("content-box, padding-box");
         Resolved("background: url(a.png) fixed content-box, url(b.png) local", "background-clip").Should().Be("content-box, border-box");
     }
+
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#image-set-notation", section: "2.4")]
+    [SpecFact]
+    public void Image_set_picks_the_option_for_the_device_scale_and_supported_type()
+    {
+        var image = Compute("""background-image: image-set(url(a.png) 1x, url(b.png) 2x, url(c.avif) type("image/avif") 3x)""").BackgroundLayers[0].Image;
+        var options = image.Should().BeOfType<BackgroundImage.ImageSet>().Subject.Options;
+
+        CssBackground.SelectImageSetOption(options, 1, _ => true).Should().Be(new BackgroundImage.Url("a.png", 1));
+        CssBackground.SelectImageSetOption(options, 1.5, _ => true).Should().Be(new BackgroundImage.Url("b.png", 2));
+        CssBackground.SelectImageSetOption(options, 3, _ => true).Should().Be(new BackgroundImage.Url("c.avif", 3));
+        CssBackground.SelectImageSetOption(options, 3, type => type != "image/avif").Should().Be(new BackgroundImage.Url("b.png", 2));
+    }
 }

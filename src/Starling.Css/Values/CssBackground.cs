@@ -185,7 +185,17 @@ public abstract record BackgroundImage
 
     /// <summary>A gradient, which has no natural size.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundImage;
+
+    /// <summary>An <c>image-set()</c>. The option depends on the device, so paint
+    /// picks it with <see cref="CssBackground.SelectImageSetOption"/>.</summary>
+    public sealed record ImageSet(IReadOnlyList<ImageSetOption> Options) : BackgroundImage;
 }
+
+/// <summary>
+/// One <c>image-set()</c> option (CSS Images 4 §2.4): a url or gradient, its
+/// resolution in dppx, and its <c>type()</c> MIME type, if given.
+/// </summary>
+public sealed record ImageSetOption(BackgroundImage Image, double Resolution, string? Type);
 
 /// <summary>
 /// One painted background layer: the <c>background-*</c> longhands at one
@@ -322,16 +332,12 @@ public static class CssBackground
         }
     }
 
-    // CSS Images 4 §2.4: the UA picks one candidate. The paint resolution is
-    // not known when styles resolve, so the candidate closest to 1dppx wins, as
-    // on a 1x display.
     private static BackgroundImage ParseImageSet(CssFunctionValue set)
     {
-        BackgroundImage best = BackgroundImage.None.Instance;
-        var bestDistance = double.PositiveInfinity;
+        var options = new List<ImageSetOption>(set.Arguments.Count);
         foreach (var argument in set.Arguments)
         {
-            var parts = argument is CssValueList candidate ? candidate.Values : [argument];
+            var parts = argument is CssValueList option ? option.Values : [argument];
             if (parts.Count == 0)
             {
                 continue;
@@ -340,6 +346,7 @@ public static class CssBackground
             var image = parts[0] switch
             {
                 CssString text when text.Value.Length > 0 => new BackgroundImage.Url(text.Value, 1),
+                CssFunctionValue { Name: "image-set" or "-webkit-image-set" } => BackgroundImage.None.Instance,
                 var other => ParseImage(other),
             };
             if (image is BackgroundImage.None)
@@ -348,28 +355,65 @@ public static class CssBackground
             }
 
             var resolution = 1d;
+            string? type = null;
             for (var i = 1; i < parts.Count; i++)
             {
-                if (parts[i] is CssResolution r && r.InDppx > 0)
+                switch (parts[i])
                 {
-                    resolution = r.InDppx;
+                    case CssResolution r when r.InDppx > 0:
+                        resolution = r.InDppx;
+                        break;
+                    case CssFunctionValue { Name: "type", Arguments: [CssString mime] }:
+                        type = mime.Value;
+                        break;
                 }
             }
 
-            if (image is BackgroundImage.Url url)
+            options.Add(new ImageSetOption(image, resolution, type));
+        }
+
+        return options.Count == 0 ? BackgroundImage.None.Instance : new BackgroundImage.ImageSet(options);
+    }
+
+    /// <summary>
+    /// [Spec] CSS Images 4 §2.4: the image of the <c>image-set()</c> option to
+    /// use on a display of <paramref name="deviceScale"/> device pixels per
+    /// CSS px. Options whose <c>type()</c> fails
+    /// <paramref name="isTypeSupported"/> are skipped. Of the rest, the lowest
+    /// resolution at or above the device scale wins, else the highest, as in
+    /// Chrome and Firefox. A url carries the option's resolution. Returns
+    /// null when no option is usable.
+    /// </summary>
+    public static BackgroundImage? SelectImageSetOption(IReadOnlyList<ImageSetOption> options, double deviceScale, Func<string, bool> isTypeSupported)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(isTypeSupported);
+        ImageSetOption? above = null;
+        ImageSetOption? highest = null;
+        foreach (var option in options)
+        {
+            if (option.Type is { } type && !isTypeSupported(type))
             {
-                image = url with { Resolution = resolution };
+                continue;
             }
 
-            var distance = Math.Abs(Math.Log(resolution));
-            if (distance < bestDistance)
+            if (option.Resolution >= deviceScale && (above is null || option.Resolution < above.Resolution))
             {
-                best = image;
-                bestDistance = distance;
+                above = option;
+            }
+
+            if (highest is null || option.Resolution > highest.Resolution)
+            {
+                highest = option;
             }
         }
 
-        return best;
+        return (above ?? highest) switch
+        {
+            null => null,
+            { Image: BackgroundImage.Url url } chosen => url with { Resolution = chosen.Resolution },
+            var chosen => chosen.Image,
+        };
     }
 
     /// <summary>The layers of <c>background-position-x</c> (CSS Backgrounds 4 §3.4).</summary>

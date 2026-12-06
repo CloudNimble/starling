@@ -339,7 +339,7 @@ public sealed partial class StarlingEngine
                         _images.FetchAllAsync(Document, baseUrl: _baseUrl, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                         FetchSheetsThenFontsAsync()).ConfigureAwait(false);
                     await _images
-                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, ct)
+                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, options.DeviceScaleFactor, ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

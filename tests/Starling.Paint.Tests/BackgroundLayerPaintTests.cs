@@ -157,6 +157,36 @@ public sealed class BackgroundLayerPaintTests
     }
 
     [TestMethod]
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#image-set-notation", section: "2.4")]
+    public void Image_set_paints_the_resolvers_option_at_its_resolution()
+    {
+        // A 2x display picks the 2x option, and its 20px bitmap covers 10 CSS px.
+        using var image = Fill(20, 20, 255, 0, 0);
+        var resolver = new Resolver(("two.png", image)) { DeviceScale = 2 };
+
+        using var bmp = Render("""
+            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.png) 2x) no-repeat"></div>
+            """, 40, 40, resolver);
+
+        bmp.GetPixel(5, 5).Should().Be(Red);
+        bmp.GetPixel(15, 5).Should().Be(White);
+    }
+
+    [TestMethod]
+    [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#image-set-notation", section: "2.4")]
+    public void Image_set_skips_options_of_unsupported_type()
+    {
+        using var image = Fill(10, 10, 255, 0, 0);
+        var resolver = new Resolver(("one.png", image)) { DeviceScale = 2 };
+
+        using var bmp = Render("""
+            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.jxl) type("image/x-unsupported") 2x) no-repeat"></div>
+            """, 40, 40, resolver);
+
+        bmp.GetPixel(5, 5).Should().Be(Red);
+    }
+
+    [TestMethod]
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#corner-clipping", section: "4.3")]
     public void Rounded_corners_clip_a_tiled_image_layer()
     {
@@ -436,6 +466,11 @@ public sealed class BackgroundLayerPaintTests
 
     private sealed class Resolver((string Url, DecodedImage Image) entry) : IImageResolver
     {
+        public double DeviceScale { get; init; } = 1;
+
+        public Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options)
+            => Starling.Css.Values.CssBackground.SelectImageSetOption(options, DeviceScale, type => type.StartsWith("image/png", StringComparison.Ordinal));
+
         public bool TryResolve(Element element, out ResolvedImage image)
         {
             image = default;

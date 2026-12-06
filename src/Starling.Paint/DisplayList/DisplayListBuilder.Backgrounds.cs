@@ -143,6 +143,11 @@ public sealed partial class DisplayListBuilder
                 // [Spec] CSS Images 4 §2.2: an image-set() candidate's
                 // resolution divides its natural size.
                 return (new BackgroundTileImage.Raster(decoded), (decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+            case BackgroundImage.ImageSet set:
+                var chosen = images is null
+                    ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)
+                    : images.SelectImageSetOption(set.Options);
+                return chosen is null or BackgroundImage.ImageSet ? null : ResolveTileImage(chosen, images);
             default:
                 return null;
         }

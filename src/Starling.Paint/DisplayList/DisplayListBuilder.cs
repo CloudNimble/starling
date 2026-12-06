@@ -1630,6 +1630,19 @@ public sealed partial class DisplayListBuilder
         }
 
         var maskValue = style.Get(PropertyId.MaskImage);
+        if (maskValue is CssFunctionValue { Name: "image-set" or "-webkit-image-set" }
+            && CssBackground.ParseImages(maskValue) is [BackgroundImage.ImageSet set])
+        {
+            var chosen = images is null
+                ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)
+                : images.SelectImageSetOption(set.Options);
+            maskValue = chosen switch
+            {
+                BackgroundImage.Url url => new CssUrl(url.Value),
+                BackgroundImage.Gradient gradient => gradient.Value,
+                _ => maskValue,
+            };
+        }
 
         DecodedImage? maskImage = null;
         CssGradient? maskGradient = null;
@@ -1651,8 +1664,8 @@ public sealed partial class DisplayListBuilder
                 return null;
             }
         }
-        else if (maskValue is CssFunctionValue maskGradientFn
-                 && CssGradientParser.TryParseFunction(maskGradientFn, out var mg)
+        else if (maskValue is CssFunctionValue or CssGradient
+                 && CssGradientParser.TryParse(maskValue, out var mg)
                  && mg.IsPaintable)
         {
             maskGradient = mg;
