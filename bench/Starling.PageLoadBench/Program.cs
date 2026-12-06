@@ -11,7 +11,7 @@ namespace Starling.PageLoadBench;
 /// Loads pages that carry generated bundles from <c>file:</c> URLs and prints
 /// the time to first paint and to the end of the load, in milliseconds.
 /// Usage: <c>[page] [characters] [passes]</c>. Page is <c>plain</c> (no script),
-/// <c>blocking</c>, <c>defer</c>, <c>module</c>, <c>three</c> or <c>all</c>.
+/// <c>blocking</c>, <c>defer</c>, <c>module</c>, <c>three</c> or <c>all</c>. <c>typing</c> runs <see cref="TypingBench"/> instead.
 /// </summary>
 internal static class Program
 {
@@ -19,6 +19,21 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "typing")
+        {
+            var typingDir = Directory.CreateTempSubdirectory("starling-typing-");
+            try
+            {
+                await TypingBench.RunAsync(typingDir.FullName).ConfigureAwait(false);
+            }
+            finally
+            {
+                typingDir.Delete(recursive: true);
+            }
+
+            return 0;
+        }
+
         var page = args.Length > 0 ? args[0] : "all";
         var characters = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 2 * 1024 * 1024;
         var passes = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 4;
