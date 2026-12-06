@@ -178,7 +178,7 @@ public sealed class PageScripting : IDisposable
     /// IntersectionObserver "update intersection observations" step of a
     /// rendering update. Returns true when an observer callback mutated the DOM.
     /// </summary>
-    public bool UpdateIntersectionObservations(double viewportWidth, double viewportHeight)
+    public bool UpdateIntersectionObservations(double viewportHeight)
     {
         if (_disposed)
         {
@@ -193,7 +193,7 @@ public sealed class PageScripting : IDisposable
                 && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, viewportHeight));
         }
 
-        return _session.UpdateIntersectionObservations(viewportWidth, viewportHeight) | mutated;
+        return _session.UpdateIntersectionObservations() | mutated;
     }
 
     internal int FrameWindowCount => _disposed ? 0 : _session.FrameWindowCount;
