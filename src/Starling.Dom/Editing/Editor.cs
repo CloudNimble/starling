@@ -80,7 +80,7 @@ public sealed class Editor
         if (origin == EditOrigin.User)
         {
             var before = Fire(dispatch, host, "beforeinput", action.InputType, action.Data, isComposing: false,
-                cancelable: true, TargetRanges(host, action));
+                cancelable: true, TargetRanges(host, action), action.Transfer);
             if (before.DefaultPrevented || !IsUsable(host, action))
             {
                 return false;
@@ -91,7 +91,7 @@ public sealed class Editor
         {
             if (StepHistory(undo: action is EditAction.Undo) is { } changed)
             {
-                Fire(dispatch, changed, "input", action.InputType, null, isComposing: false, cancelable: false, []);
+                Fire(dispatch, changed, "input", action.InputType, null, isComposing: false, cancelable: false, [], null);
             }
 
             return true;
@@ -99,7 +99,7 @@ public sealed class Editor
 
         if (Apply(host, action))
         {
-            Fire(dispatch, host, "input", action.InputType, action.Data, isComposing: false, cancelable: false, []);
+            Fire(dispatch, host, "input", action.InputType, action.Data, isComposing: false, cancelable: false, [], action.Transfer);
         }
 
         return true;
@@ -247,10 +247,10 @@ public sealed class Editor
         }
 
         var inputType = undo ? "historyUndo" : "historyRedo";
-        var before = Fire(dispatch, control, "beforeinput", inputType, null, isComposing: false, cancelable: true, []);
+        var before = Fire(dispatch, control, "beforeinput", inputType, null, isComposing: false, cancelable: true, [], null);
         if (!before.DefaultPrevented && StepHistory(undo) is { } changed)
         {
-            Fire(dispatch, changed, "input", inputType, null, isComposing: false, cancelable: false, []);
+            Fire(dispatch, changed, "input", inputType, null, isComposing: false, cancelable: false, [], null);
         }
     }
 
@@ -343,7 +343,7 @@ public sealed class Editor
         new(new StaticRangeInit(start.Node, start.Offset, end.Node, end.Offset));
 
     private InputEvent Fire(Action<EventTarget, Event> dispatch, Element host, string type, string inputType, string? data,
-        bool isComposing, bool cancelable, IReadOnlyList<StaticRange> targetRanges)
+        bool isComposing, bool cancelable, IReadOnlyList<StaticRange> targetRanges, DataTransferStore? dataTransfer)
     {
         var @event = new InputEvent(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))
         {
@@ -351,6 +351,7 @@ public sealed class Editor
             InputType = inputType,
             IsComposing = isComposing,
             TargetRanges = targetRanges,
+            DataTransfer = dataTransfer,
             View = _document.WindowTarget,
             IsTrusted = true,
         };
@@ -422,7 +423,7 @@ public sealed class Editor
         var composition = _composition;
         var target = Static(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset),
             new DomPoint(composition.Range.EndContainer, composition.Range.EndOffset));
-        Fire(dispatch, host, "beforeinput", "insertCompositionText", text, isComposing: true, cancelable: false, [target]);
+        Fire(dispatch, host, "beforeinput", "insertCompositionText", text, isComposing: true, cancelable: false, [target], null);
         if (!host.IsConnectedToDocument)
         {
             return false;
@@ -449,7 +450,7 @@ public sealed class Editor
             _composition = composition with { Transaction = transaction };
         }
 
-        Fire(dispatch, host, "input", "insertCompositionText", text, isComposing: true, cancelable: false, []);
+        Fire(dispatch, host, "input", "insertCompositionText", text, isComposing: true, cancelable: false, [], null);
         return true;
     }
 
@@ -666,7 +667,7 @@ public sealed class Editor
             EditAction history = name == "undo" ? new EditAction.Undo() : new EditAction.Redo();
             if (StepHistory(undo: name == "undo") is { } changed)
             {
-                Fire(dispatch, changed, "input", history.InputType, null, isComposing: false, cancelable: false, []);
+                Fire(dispatch, changed, "input", history.InputType, null, isComposing: false, cancelable: false, [], null);
             }
 
             return true;

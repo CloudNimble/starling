@@ -12,33 +12,62 @@ namespace Starling.Paint.Svg;
 /// </summary>
 public sealed class SvgImage : VectorImage
 {
-    private SvgImage(XElement root, CssColor? currentColor, PixelBudget? budget)
+    private SvgImage(XElement root, SvgImageDecoder.PreparedDocument document, CssColor? currentColor, PixelBudget? budget)
         : base(budget)
     {
         Root = root;
-        CurrentColor = currentColor;
-        Document = SvgImageDecoder.Prepare(root);
-        ViewBox = SvgViewport.ViewBox(SvgImageDecoder.RootAttribute(root, "viewBox"));
-        Natural = NaturalSizeOf(root, ViewBox);
-        // The page's image budget charges the raster at the default size, the
-        // one most uses draw.
-        var (width, height) = Natural.Concrete(300, 150);
-        ByteSize = (long)Math.Ceiling(width) * (long)Math.Ceiling(height) * 4;
+        Document = document;
+        Measure(currentColor);
     }
 
     /// <inheritdoc/>
-    public override NaturalSize Natural { get; }
+    public override NaturalSize Natural => _natural;
 
     /// <inheritdoc/>
-    public override long ByteSize { get; }
+    public override long ByteSize => _byteSize;
+
+    private NaturalSize _natural;
+    private long _byteSize;
 
     internal XElement Root { get; }
 
-    internal CssColor? CurrentColor { get; }
+    internal CssColor? CurrentColor { get; private set; }
 
     internal SvgImageDecoder.PreparedDocument Document { get; }
 
-    internal (double X, double Y, double Width, double Height)? ViewBox { get; }
+    internal (double X, double Y, double Width, double Height)? ViewBox { get; private set; }
+
+    /// <summary>The <see cref="InlineSvgScene"/> version this image last drew from.</summary>
+    internal int SceneVersion { get; private set; }
+
+    /// <summary>True once a reference drew from another svg of the document.</summary>
+    internal bool ReachesOtherSvgs { get; set; }
+
+    /// <summary>An image over a retained tree that <see cref="InlineSvgScene"/> updates.</summary>
+    internal static SvgImage FromTree(
+        XElement root, SvgImageDecoder.PreparedDocument document, CssColor? currentColor, PixelBudget? budget, int sceneVersion)
+        => new(root, document, currentColor, budget) { SceneVersion = sceneVersion };
+
+    /// <summary>Takes in a change to the retained tree: the image measures
+    /// itself again and draws again on its next use.</summary>
+    internal void Refresh(CssColor? currentColor, int sceneVersion)
+    {
+        Measure(currentColor);
+        SceneVersion = sceneVersion;
+        ReachesOtherSvgs = false;
+        DropRasters();
+    }
+
+    private void Measure(CssColor? currentColor)
+    {
+        CurrentColor = currentColor;
+        ViewBox = SvgViewport.ViewBox(SvgImageDecoder.RootAttribute(Root, "viewBox"));
+        _natural = NaturalSizeOf(Root, ViewBox);
+        // The page's image budget charges the raster at the default size, the
+        // one most uses draw.
+        var (width, height) = _natural.Concrete(300, 150);
+        _byteSize = (long)Math.Ceiling(width) * (long)Math.Ceiling(height) * 4;
+    }
 
     /// <summary>
     /// Parses SVG <paramref name="utf8"/> bytes. <paramref name="currentColor"/>
@@ -54,7 +83,8 @@ public sealed class SvgImage : VectorImage
     public static SvgImage ParseText(string svg, CssColor? currentColor, PixelBudget? budget)
     {
         ArgumentNullException.ThrowIfNull(svg);
-        return new SvgImage(SvgImageDecoder.ParseRoot(svg), currentColor, budget);
+        var root = SvgImageDecoder.ParseRoot(svg);
+        return new SvgImage(root, SvgImageDecoder.Prepare(root), currentColor, budget);
     }
 
     /// <inheritdoc/>
