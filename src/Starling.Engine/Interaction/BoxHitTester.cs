@@ -223,7 +223,8 @@ public static class BoxHitTester
 
     private static Box? FindOwnContentHit(Box box, HitQuery query, double frameX, double frameY)
     {
-        if (!IsHitTarget(query.Frame.StyleOf(box)))
+        var style = query.Frame.StyleOf(box);
+        if (!IsHitTarget(style) || (box.Kind is not BoxKind.Text && IsTableColumn(style)))
         {
             return null;
         }
@@ -328,6 +329,11 @@ public static class BoxHitTester
                 || visibility.Name.Equals("visible", StringComparison.OrdinalIgnoreCase))
                && !(style.Get(PropertyId.PointerEvents) is CssKeyword pointerEvents
                     && pointerEvents.Name.Equals("none", StringComparison.OrdinalIgnoreCase)));
+
+    // Columns and column groups have a grid area for script geometry, but
+    // their area belongs to the cells, rows and table drawn over it.
+    private static bool IsTableColumn(ComputedStyle? style)
+        => style?.Get(PropertyId.Display) is CssKeyword { Name: "table-column" or "table-column-group" };
 
     private static bool Contains(Rect rect, double x, double y)
         => x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;

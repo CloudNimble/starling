@@ -400,6 +400,30 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-tables-3", "https://drafts.csswg.org/css-tables-3/#bounding-box-assignment", "3.8")]
+    public async Task Table_parts_report_their_grid_areas()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} table{border-spacing:0} td{width:50px;height:20px;padding:0}</style>
+            <table>
+              <caption id=cap style="font-size:8px;line-height:10px;padding:0">c</caption>
+              <colgroup id=g><col id=c1><col id=c2></colgroup><col id=c3>
+              <thead id=h><tr id=r1><td id=d1></td><td></td><td></td></tr></thead>
+              <tbody id=b><tr id=r2><td></td><td></td><td></td></tr></tbody>
+            </table>
+            <table id=t2 style="border-spacing:0 10px"><col id=c4><tbody><tr><td></td></tr></tbody><tbody><tr><td></td></tr></tbody></table>
+            <script>
+            document.title = ['cap', 'g', 'c1', 'c2', 'c3', 'h', 'r1', 'b', 'r2', 'd1', 'c4']
+                .map(function (id) { return id + '=' + r($(id).getBoundingClientRect()); }).join(' ')
+                + ' gap=' + document.elementFromPoint(25, 85).id;
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("cap=0,0,150,10 g=0,10,100,40 c1=0,10,50,40 c2=50,10,50,40 c3=100,10,50,40"
+            + " h=0,10,150,20 r1=0,10,150,20 b=0,30,150,20 r2=0,30,150,20 d1=0,10,50,20 c4=0,60,50,50 gap=t2");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {

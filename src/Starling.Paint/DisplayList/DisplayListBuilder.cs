@@ -240,6 +240,11 @@ public sealed partial class DisplayListBuilder
            || style.Get(PropertyId.Visibility) is not CssKeyword k
            || k.Name.Equals("visible", StringComparison.OrdinalIgnoreCase);
 
+    // A column's background shows only under its cells (CSS 2.2 §17.5.1),
+    // never across its whole grid area, so the column box paints nothing.
+    private static bool IsTableColumn(Box box, Func<Box, ComputedStyle?>? styleOverride)
+        => EffectiveStyle(box, styleOverride)?.Get(PropertyId.Display) is CssKeyword { Name: "table-column" or "table-column-group" };
+
     private static bool IsStickyPositioned(Box box, Func<Box, ComputedStyle?>? styleOverride)
         => EffectiveStyle(box, styleOverride) is { } style
            && style.Get(PropertyId.Position) is CssKeyword k
@@ -620,7 +625,7 @@ public sealed partial class DisplayListBuilder
         var frameY = state.OriginY + box.Frame.Y;
         var selfVisible = IsSelfVisible(box, styleOverride);
         var paintsBox = selfVisible
-            && (box.Kind is BoxKind.BlockContainer
+            && ((box.Kind is BoxKind.BlockContainer && !IsTableColumn(box, styleOverride))
                 || (box.Kind is BoxKind.Inline or BoxKind.Replaced && box.Frame.Width > 0 && box.Frame.Height > 0));
         EmitOwnDecorations(box, list, list, frameX, frameY, state.Current, state.Cull, styleOverride, images, paintsBox, selfVisible);
         if (!selfVisible)
@@ -958,7 +963,7 @@ public sealed partial class DisplayListBuilder
 
         var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
         var paintsBox = selfVisible
-            && (box.Kind is BoxKind.BlockContainer
+            && ((box.Kind is BoxKind.BlockContainer && !IsTableColumn(box, styleOverride))
                 || (box.Kind is BoxKind.Inline or BoxKind.Replaced && hasFrame));
 
         // CSS Masking 1 §5 — when the box carries a paintable mask-image the
