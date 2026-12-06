@@ -1272,12 +1272,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
             // Animations and transitions apply at their cascade origins
             // (CSS Cascade 5 §6.1), so the computed value includes them.
+            // An animated font on an ancestor or the root changes the
+            // element's font-relative values; its laid-out style holds them
+            // for the frame.
+            var hasBox = _boxByElement.TryGetValue(element, out var box);
             if (includeAnimations && element.OwnerDocument is { } document)
             {
-                computed = AnimationTimeline.For(document).Compositor.Sample(element, computed);
+                var frameBase = hasBox && box!.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed) ? laidOut : computed;
+                computed = AnimationTimeline.For(document).Compositor.Sample(element, frameBase);
             }
 
-            var transformBox = _boxByElement.TryGetValue(element, out var box) ? BoxTransform.Context(box, computed) : (TransformContext?)null;
+            var transformBox = hasBox ? BoxTransform.Context(box!, computed) : (TransformContext?)null;
             return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
         }
         catch
