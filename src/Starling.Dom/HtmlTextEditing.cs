@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
+
+namespace Starling.Dom;
+
+/// <summary>A user edit of editable text, named by its [Input Events] <c>inputType</c>.</summary>
+internal enum TextEdit
+{
+    Unknown = 0,
+    InsertText,
+    InsertLineBreak,
+    DeleteContentBackward,
+    DeleteContentForward,
+}
+
+/// <summary>User editing of text controls: insertion and deletion with <c>beforeinput</c> and <c>input</c>, caret
+/// movement, and committing a changed value with <c>change</c>.</summary>
+public static class HtmlTextEditing
+{
+    /// <summary>The one entry point for a user edit of <paramref name="target"/>. A text control that is not
+    /// disabled or read-only fires a cancelable <c>beforeinput</c>, then changes its value and fires
+    /// <c>input</c>. An edit that would change nothing, such as Backspace at the start, fires neither.
+    /// Inserted text is cut to fit <c>maxlength</c> without splitting a surrogate pair. Other targets ignore
+    /// the edit.</summary>
+    internal static void Edit(Element target, TextEdit edit, string text)
+    {
+        if (!HtmlFormControls.IsTextControl(target) || !IsEditable(target) || EditRange(target, edit, text) is null)
+        {
+            return;
+        }
+
+        var data = edit is TextEdit.InsertText ? text : null;
+        var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
+        target.DispatchEvent(before);
+        if (before.DefaultPrevented || !IsEditable(target) || EditRange(target, edit, text) is not { } range)
+        {
+            return;
+        }
+
+        var value = HtmlFormControls.Value(target);
+        HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
+        var caret = range.Start + range.Text.Length;
+        HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
+        target.DispatchEvent(InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false));
+    }
+
+    /// <summary>Fires <c>change</c> at <paramref name="control"/> when the user edited its value since the last
+    /// commit and the value now differs from the committed one. Committing again without an edit fires
+    /// nothing.</summary>
+    public static void CommitChange(Element control)
+    {
+        if (control.FormStateIfAny is not { UncommittedEditBaseline: { } baseline } state)
+        {
+            return;
+        }
+
+        state.UncommittedEditBaseline = null;
+        if (!string.Equals(baseline, HtmlFormControls.Value(control), StringComparison.Ordinal))
+        {
+            HtmlActivation.FireChange(control);
+        }
+    }
+
+    /// <summary>The caret movements of a text control. Without <paramref name="extend"/> a selection collapses
+    /// to its start for a backward move or its end for a forward move; otherwise the moving end of the
+    /// selection moves while the other end stays. Line moves follow line breaks in the value, not wrapped lines.</summary>
+    internal static void MoveCaret(Element control, CaretMove move, bool extend)
+    {
+        var value = HtmlFormControls.Value(control);
+        var start = Math.Clamp(control.SelectionStart, 0, value.Length);
+        var end = Math.Clamp(control.SelectionEnd, start, value.Length);
+        var backward = control.SelectionDirection == "backward";
+        var anchor = backward ? end : start;
+        var focus = backward ? start : end;
+        if (!extend && start != end && move is CaretMove.Left or CaretMove.Right)
+        {
+            var collapsed = move is CaretMove.Left ? start : end;
+            HtmlFormControls.SetSelectionRange(control, collapsed, collapsed, "none");
+            return;
+        }
+
+        var moved = move switch
+        {
+            CaretMove.Left => PreviousBoundary(value, focus),
+            CaretMove.Right => NextBoundary(value, focus),
+            CaretMove.LineStart => focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1,
+            CaretMove.LineEnd => value.IndexOf('\n', focus) is var next and >= 0 ? next : value.Length,
+            _ => focus,
+        };
+        if (!extend)
+        {
+            HtmlFormControls.SetSelectionRange(control, moved, moved, "none");
+            return;
+        }
+
+        var direction = moved == anchor ? "none" : moved < anchor ? "backward" : "forward";
+        HtmlFormControls.SetSelectionRange(control, Math.Min(anchor, moved), Math.Max(anchor, moved), direction);
+    }
+
+    private static bool IsEditable(Element control)
+        => !HtmlFormControls.IsActuallyDisabled(control)
+            && !(control.HasAttribute("readonly")
+                && (control.LocalName == "textarea" || HtmlInputTypes.SupportsReadOnly(HtmlFormControls.InputType(control))));
+
+    private readonly record struct EditSpan(int Start, int End, string Text);
+
+    // The span the edit replaces and its replacement, or null when the edit would change nothing.
+    private static EditSpan? EditRange(Element control, TextEdit edit, string text)
+    {
+        var value = HtmlFormControls.Value(control);
+        var start = Math.Clamp(control.SelectionStart, 0, value.Length);
+        var end = Math.Clamp(control.SelectionEnd, start, value.Length);
+        switch (edit)
+        {
+            case TextEdit.DeleteContentBackward when start == end:
+                start = PreviousBoundary(value, start);
+                break;
+            case TextEdit.DeleteContentForward when start == end:
+                end = NextBoundary(value, end);
+                break;
+            case TextEdit.InsertText or TextEdit.InsertLineBreak:
+                text = FitMaxLength(control, value.Length - (end - start), text);
+                break;
+        }
+
+        return start == end && text.Length == 0 ? null : new EditSpan(start, end, text);
+    }
+
+    // [HTML] maxlength applies to textarea and the input types with a length; the user may not exceed it.
+    private static string FitMaxLength(Element control, int keptLength, string text)
+    {
+        var applies = control.LocalName == "textarea" || HtmlInputTypes.SupportsLength(HtmlFormControls.InputType(control));
+        var max = applies ? ReflectedAttributes.GetNonNegativeLong(control, "maxlength", -1) : -1;
+        if (max < 0 || keptLength + text.Length <= max)
+        {
+            return text;
+        }
+
+        var room = (int)Math.Max(0, max - keptLength);
+        if (room > 0 && char.IsHighSurrogate(text[room - 1]))
+        {
+            room--;
+        }
+
+        return text[..room];
+    }
+
+    private static int PreviousBoundary(string value, int offset)
+    {
+        if (offset <= 0)
+        {
+            return 0;
+        }
+
+        offset--;
+        return offset > 0 && char.IsLowSurrogate(value[offset]) && char.IsHighSurrogate(value[offset - 1]) ? offset - 1 : offset;
+    }
+
+    private static int NextBoundary(string value, int offset)
+    {
+        if (offset >= value.Length)
+        {
+            return value.Length;
+        }
+
+        offset++;
+        return offset < value.Length && char.IsHighSurrogate(value[offset - 1]) && char.IsLowSurrogate(value[offset]) ? offset + 1 : offset;
+    }
+
+    private static InputEvent InputEvent(string type, TextEdit edit, string? data, Element target, bool cancelable)
+        => new(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))
+        {
+            Data = data,
+            InputType = edit switch
+            {
+                TextEdit.InsertText => "insertText",
+                TextEdit.InsertLineBreak => "insertLineBreak",
+                TextEdit.DeleteContentBackward => "deleteContentBackward",
+                TextEdit.DeleteContentForward => "deleteContentForward",
+                _ => throw new ArgumentOutOfRangeException(nameof(edit), edit, "Unknown edit."),
+            },
+            View = target.OwnerDocument?.WindowTarget,
+            IsTrusted = true,
+        };
+}
+
+/// <summary>A caret movement key in a text control.</summary>
+internal enum CaretMove
+{
+    Unknown = 0,
+    Left,
+    Right,
+    LineStart,
+    LineEnd,
+}

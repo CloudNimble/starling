@@ -173,6 +173,7 @@ public static partial class HtmlFormControls
     /// tooLong and tooShort constraints.</summary>
     public static void SetValueFromUser(Element element, string value)
     {
+        element.FormState.UncommittedEditBaseline ??= Value(element);
         if (element.LocalName == "input")
         {
             var type = HtmlInputTypes.TypeOf(element);
@@ -755,6 +756,7 @@ public static partial class HtmlFormControls
                 {
                     state.Checkedness = null;
                     state.UserEditedValue = false;
+                    state.UncommittedEditBaseline = null;
                 }
 
                 control.NoteFormStateChanged();
@@ -764,6 +766,7 @@ public static partial class HtmlFormControls
                 if (control.FormStateIfAny is { } textState)
                 {
                     textState.UserEditedValue = false;
+                    textState.UncommittedEditBaseline = null;
                 }
 
                 break;
