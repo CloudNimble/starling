@@ -135,6 +135,24 @@ public sealed class EnvironmentChangeTests
 
     [SpecFact]
     [Spec("html", EnvironmentChanges, "4.8.4.3.6")]
+    public async Task A_page_without_script_loads_the_denser_candidate_at_a_higher_device_scale()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/red.svg", 4, 4, "rgb(255,0,0)");
+        server.Svg("/blue.svg", 4, 4, "rgb(0,0,255)");
+        server.Page("/plain", """<img srcset="/red.svg 1x, /blue.svg 2x">""");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/plain")).IsOk.Should().BeTrue();
+
+        await session.SetDeviceScaleAsync(2);
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
+
+        server.Hits("/blue.svg").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", EnvironmentChanges, "4.8.4.3.6")]
     public async Task An_image_without_srcset_is_not_fetched_again()
     {
         var (server, session) = await OpenAsync("""<img src="/red.svg">""");
