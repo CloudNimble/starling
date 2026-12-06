@@ -67,6 +67,45 @@ public sealed class RegisteredComputedValueTests
         child.GetPropertyValue("--x").Should().Be("96px");
     }
 
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", section: "2.4")]
+    [SpecFact]
+    [DataRow("<url>", "url(a.png)", "url(\"https://example.test/page/a.png\")")]
+    [DataRow("<url>", "url(\"../b.png\")", "url(\"https://example.test/b.png\")")]
+    [DataRow("<image>", "url(a.png)", "url(\"https://example.test/page/a.png\")")]
+    [DataRow("<image>", "linear-gradient(red, blue)", "linear-gradient(red, blue)")]
+    public void A_url_in_a_style_attribute_computes_against_the_document_base(string syntax, string specified, string expected)
+    {
+        var doc = new Document();
+        doc.SetUrl(Url.UrlParser.Parse("https://example.test/page/index.html").Value, aboutBaseUrl: null);
+        var p = doc.CreateElement("p");
+        doc.AppendChild(p);
+        p.SetAttribute("style", $"--x: {specified}");
+        var engine = new StyleEngine(new CustomPropertyRegistry());
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            $"@property --x {{ syntax: \"{syntax}\"; inherits: false; initial-value: {Initial(syntax)}; }}"));
+
+        engine.Compute(p).GetPropertyValue("--x").Should().Be(expected);
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", section: "2.4")]
+    [SpecFact]
+    public void A_url_in_a_fetched_style_sheet_computes_against_the_sheet_and_children_inherit_it()
+    {
+        var doc = new Document();
+        doc.SetUrl(Url.UrlParser.Parse("https://example.test/page/index.html").Value, aboutBaseUrl: null);
+        var div = doc.CreateElement("div");
+        var p = doc.CreateElement("p");
+        doc.AppendChild(div);
+        div.AppendChild(p);
+        var engine = new StyleEngine(new CustomPropertyRegistry());
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            "@property --x { syntax: \"<url>\"; inherits: true; initial-value: url(\"data:,\"); } div { --x: url(img/a.png) }")
+            with { BaseUrl = Url.UrlParser.Parse("https://cdn.example.test/css/site.css").Value });
+
+        engine.Compute(div).GetPropertyValue("--x").Should().Be("url(\"https://cdn.example.test/css/img/a.png\")");
+        engine.Compute(p).GetPropertyValue("--x").Should().Be("url(\"https://cdn.example.test/css/img/a.png\")");
+    }
+
     private static string Initial(string syntax) => syntax switch
     {
         "<color>" or "<color>#" => "black",
@@ -78,6 +117,7 @@ public sealed class RegisteredComputedValueTests
         "<number>" or "<integer>" => "0",
         "<percentage>" => "0%",
         "<transform-function>" => "scale(1)",
+        "<url>" or "<image>" => "url(\"data:,\")",
         _ => "0px",
     };
 

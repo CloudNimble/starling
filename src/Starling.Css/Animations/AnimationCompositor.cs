@@ -105,7 +105,7 @@ public sealed class AnimationCompositor
 
         // 3. Overlay the animation and transition samples. A transition
         //    applies at the transition origin and wins (§3.2).
-        return Overlay(element, FontFrame.FollowParent(staticStyle, parentFrame, rootFrame), rootFrame);
+        return Overlay(element, FontFrame.FollowParent(element, staticStyle, parentFrame, rootFrame), rootFrame);
     }
 
 
@@ -159,7 +159,8 @@ public sealed class AnimationCompositor
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var customFrame = _customFrames.For(element);
-        var resolver = new KeyframeValueResolver(element, baseStyle, customFrame?.CustomProperties ?? baseStyle.CustomProperties);
+        var customProperties = customFrame?.CustomProperties ?? baseStyle.CustomProperties;
+        var resolver = new KeyframeValueResolver(element, baseStyle, customProperties);
         var animated = _animations.ActiveProperties(element);
         var transitioned = _transitions.ActiveProperties(element);
         var isRoot = FlatTree.InheritanceParent(element) is null;
@@ -175,7 +176,7 @@ public sealed class AnimationCompositor
         if (fontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
         {
             overrides = [];
-            lengthContext = FontFrame.Resolve(baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, rootFrame, isRoot);
+            lengthContext = FontFrame.Resolve(element, baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, rootFrame, isRoot, ref customProperties);
             resolver.LengthContext = lengthContext;
         }
 
@@ -184,7 +185,7 @@ public sealed class AnimationCompositor
         {
             overrides ??= [];
             var fontPxValue = fontSize is CssLength { Unit: CssLengthUnit.Px } f ? f.Value : baseStyle.LengthContext.FontSizePx;
-            lengthContext = FontFrame.Resolve(baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides, rootFrame, isRoot);
+            lengthContext = FontFrame.Resolve(element, baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides, rootFrame, isRoot, ref customProperties);
             overrides[PropertyId.LineHeight] = lineHeight;
             resolver.LengthContext = lengthContext;
         }
@@ -244,15 +245,14 @@ public sealed class AnimationCompositor
             (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = transVal;
         }
 
-        if (overrides is null && customFrame is null)
+        if (overrides is null && ReferenceEquals(customProperties, baseStyle.CustomProperties))
         {
             return baseStyle;
         }
 
-        var customProperties = customFrame?.CustomProperties ?? baseStyle.CustomProperties;
         return lengthContext is { } context
             ? baseStyle.WithFrameFont(overrides ?? [], context, baseStyle.FontSizeContext, customProperties)
-            : customFrame is null
+            : ReferenceEquals(customProperties, baseStyle.CustomProperties)
                 ? baseStyle.WithOverrides(overrides!)
                 : baseStyle.WithFrame(overrides ?? [], customProperties);
     }

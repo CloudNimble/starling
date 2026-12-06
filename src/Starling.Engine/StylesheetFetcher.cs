@@ -283,7 +283,8 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         var text = DecodeCss(fetched.Value.ContentType, fetched.Value.Bytes);
-        var sheet = new FetchedSheet(CssParser.ParseStyleSheet(text, StyleOrigin.Author), fetched.Value.CorsSameOrigin, fetched.Value.Url);
+        var sheet = new FetchedSheet(
+            CssParser.ParseStyleSheet(text, StyleOrigin.Author) with { BaseUrl = fetched.Value.Url }, fetched.Value.CorsSameOrigin, fetched.Value.Url);
         _byUrl[key] = (sheet, fetched.Value.Url);
         StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
         return (sheet, false);
