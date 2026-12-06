@@ -86,6 +86,10 @@ public sealed class ComputedStyle
     /// element's relative lengths. Keyframe values compute against it.</summary>
     internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
 
+    /// <summary>The context that resolved <c>font-size</c>: the parent's
+    /// font and line height, with percentages of the parent's font size.</summary>
+    internal CssResolutionContext FontSizeContext { get; init; } = CssResolutionContext.Default;
+
     public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
@@ -149,7 +153,22 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext };
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+    }
+
+    /// <summary>
+    /// <see cref="WithOverrides"/> for animation samples that also change the
+    /// font size, so <paramref name="lengthContext"/> resolved their lengths.
+    /// </summary>
+    internal ComputedStyle WithAnimatedFont(IReadOnlyDictionary<PropertyId, CssValue> overrides, CssResolutionContext lengthContext)
+    {
+        var merged = (CssValue[])_values.Clone();
+        foreach (var kv in overrides)
+        {
+            merged[(int)kv.Key] = kv.Value;
+        }
+
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = lengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>
@@ -175,7 +194,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext };
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining
