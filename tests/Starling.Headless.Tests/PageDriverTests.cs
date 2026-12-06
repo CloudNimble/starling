@@ -732,10 +732,38 @@ public sealed class PageDriverTests
         ShowsRed(picture!).Should().BeTrue();
     }
 
-    private static bool ShowsRed(PagePicture picture)
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>;</script>")]
+    public async Task A_lazy_image_a_resize_brings_near_loads_and_shows(string script)
     {
-        // The image's top left pixel sits at x 0 of the bottom 200 rows.
-        var offset = (((picture.Height - 100) * picture.Width) + 100) * 4;
+        Page("red.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='#f00'/></svg>");
+        var url = Page("lazy-resize.html", """
+            <!doctype html><body style="margin:0">
+              <div style="height:2200px"></div>
+              <img loading=lazy src="red.svg" style="display:block;width:200px;height:200px">
+            </body>
+            """ + script);
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(1280, 2500)), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        for (var i = 0; i < 100 && !ShowsRed(picture!, 2300); i++)
+        {
+            await Task.Delay(20);
+            picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        }
+
+        ShowsRed(picture!, 2300).Should().BeTrue();
+    }
+
+    // The image fills the bottom 200 rows of the picture.
+    private static bool ShowsRed(PagePicture picture) => ShowsRed(picture, picture.Height - 100);
+
+    private static bool ShowsRed(PagePicture picture, int row)
+    {
+        var offset = ((row * picture.Width) + 100) * 4;
         return picture.Rgba[offset] == 255 && picture.Rgba[offset + 1] == 0 && picture.Rgba[offset + 2] == 0;
     }
 
