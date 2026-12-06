@@ -70,7 +70,8 @@ public sealed class RetainedPageAgreementTests
             var hosts = all('div.box').filter(function (d) { return !d.shadowRoot; });
             if (!hosts.length) { return 'nothing'; }
             var root = hosts[0].attachShadow({ mode: 'open' });
-            root.innerHTML = '<style>:host { border: 2px solid rgb(0, 0, 200) } p { color: rgb(200, 0, 0) } slot[name=s] { color: rgb(0, 0, 120) }</style>'
+            root.innerHTML = '<style>:host { border: 2px solid rgb(0, 0, 200) } p { color: rgb(200, 0, 0) } slot[name=s] { color: rgb(0, 0, 120) }'
+              + ' ::slotted(span.a) { background-color: rgb(0, 200, 200) } slot.on::slotted(*) { padding-left: 6px } :host(.wide) { padding: 4px }</style>'
               + '<p part="x">shadow <slot></slot></p><slot name="s"></slot>';
             return 'shadow attached';
           },
@@ -80,7 +81,27 @@ public sealed class RetainedPageAgreementTests
             if (sheet.cssRules.length > 6) { sheet.deleteRule(sheet.cssRules.length - 1); return 'rule deleted'; }
             sheet.insertRule('li:nth-child(2n) { background-color: rgb(250, 250, 200) }', sheet.cssRules.length); return 'rule inserted';
           },
-          q: function () { return toggle(pick(all('li, p')), 'style', ['color: rgb(1, 2, 200)', 'margin-left: 5px']); }
+          q: function () { return toggle(pick(all('li, p')), 'style', ['color: rgb(1, 2, 200)', 'margin-left: 5px']); },
+          r: function () {
+            var hosts = all('div.box').filter(function (d) { return d.shadowRoot; });
+            if (!hosts.length) { return 'nothing'; }
+            var host = pick(hosts);
+            switch (next(3)) {
+              case 0: return toggle(host.shadowRoot.querySelector('p'), 'part', ['x', 'y', 'x y']);
+              case 1: return toggle(host.shadowRoot.querySelector('slot'), 'class', ['on']);
+              default: host.classList.toggle('wide'); return 'host class ' + host.className;
+            }
+          },
+          s: function () { var span = pick(all('div.box > span')); span.classList.toggle('a'); return 'light class ' + span.className; },
+          t: function () {
+            var table = document.querySelector('table');
+            switch (next(3)) {
+              case 0: return toggle(table, 'cellpadding', ['0', '6']);
+              case 1: return toggle(table, 'border', ['0', '2']);
+              default: return toggle(table, 'cellspacing', ['1', '5']);
+            }
+          },
+          u: function () { return next(2) ? toggle(document.body, 'text', ['#0000c0', 'green']) : toggle(pick(all('font')), pick(['color', 'size', 'face']), ['3', '+1', 'red', 'monospace']); }
         };
         document.addEventListener('keydown', function (e) { document.title = steps[e.key](); });
         </script>
@@ -92,12 +113,14 @@ public sealed class RetainedPageAgreementTests
         li.a { background-color: rgb(230, 230, 250) } li:lang(fr) { color: rgb(0, 120, 0) } :dir(rtl) { text-align: right }
         input:checked + label { color: rgb(200, 0, 0) } input:disabled { opacity: 0.5 } input:placeholder-shown { border-color: rgb(0, 200, 0) }
         p:has(input:checked) { border-left: 3px solid } ::part(x) { background-color: rgb(250, 230, 230) }
+        div.box.wide::part(y) { color: rgb(0, 0, 250) } .box::part(x y) { padding-left: 7px }
+        @scope (ul) to (li.b) { li { padding-top: 2px } } @scope (li.a) { :scope { border-left: 2px solid } }
         </style>
         <style id="narrow" media="(max-width: 300px)">li { margin-left: 20px } @media (min-resolution: 2dppx) { p { border-top: 2px solid } }</style>
         <ul><li>one</li><li class="a">two</li><li>three</li><li class="b">four</li><li>five</li></ul>
         <table width="200"><tr><td bgcolor="#00ff00">a</td><td align="right">b</td></tr></table>
         <p align="center"><input type="checkbox" id="c"><label for="c">check</label> <input placeholder="type"></p>
-        <img width="30" height="10" alt="">
+        <img width="30" height="10" alt=""> <font color="red">old</font>
         <div class="box"><span>light one</span><span>light two</span></div>
         <div class="box"><span>light three</span></div>
         """;
@@ -130,7 +153,7 @@ public sealed class RetainedPageAgreementTests
 
         var painter = new Painter();
 
-        const string Keys = "abcdefghijklmnopq";
+        const string Keys = "abcdefghijklmnopqrstu";
         for (var round = 0; round < Rounds; round++)
         {
             string change;

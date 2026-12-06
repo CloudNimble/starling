@@ -54,9 +54,21 @@ public enum SelectorCombinator
 
 public abstract record SimpleSelector;
 
-public sealed record TypeSelector(string LocalName, string? Namespace = null) : SimpleSelector;
+/// <summary>A type selector. <c>Namespace</c> is the prefix as written: null
+/// for none, <c>*</c> for any, empty for <c>|</c>.</summary>
+public sealed record TypeSelector(string LocalName, string? Namespace = null) : SimpleSelector
+{
+    /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
+    public string? NamespaceUri { get; init; }
+}
 
-public sealed record UniversalSelector(string? Namespace = null) : SimpleSelector;
+/// <summary>A universal selector. <c>Namespace</c> is the prefix as written:
+/// null for none, <c>*</c> for any, empty for <c>|</c>.</summary>
+public sealed record UniversalSelector(string? Namespace = null) : SimpleSelector
+{
+    /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
+    public string? NamespaceUri { get; init; }
+}
 
 public sealed record IdSelector(string Id) : SimpleSelector;
 
@@ -66,7 +78,7 @@ public sealed record AttributeSelector(
     string Name,
     AttributeOperator Operator,
     string? Value,
-    bool CaseInsensitive) : SimpleSelector
+    AttributeValueCase Case) : SimpleSelector
 {
     /// <summary>The name as the selector wrote it; <see cref="Name"/> is lower-cased. Attributes of elements outside
     /// the HTML namespace, or in a non-HTML document, match it case-sensitively.</summary>
@@ -74,6 +86,20 @@ public sealed record AttributeSelector(
 
     /// <summary>True for <c>[*|name]</c>. Otherwise only attributes in no namespace match.</summary>
     public required bool AnyNamespace { get; init; }
+}
+
+/// <summary>How an attribute selector compares values (Selectors 4 §6.3).</summary>
+public enum AttributeValueCase
+{
+    /// <summary>No flag: the document language decides. HTML compares some
+    /// attributes of its elements without case.</summary>
+    DocumentDefault = 0,
+
+    /// <summary>The <c>i</c> flag.</summary>
+    Insensitive,
+
+    /// <summary>The <c>s</c> flag.</summary>
+    Sensitive,
 }
 
 public enum AttributeOperator
@@ -89,11 +115,21 @@ public enum AttributeOperator
 
 public sealed record PseudoClassSelector(string Name, object? Argument = null) : SimpleSelector;
 
-public sealed record PseudoElementSelector(PseudoElement Kind, string Name) : SimpleSelector
+public record PseudoElementSelector(PseudoElement Kind, string Name) : SimpleSelector
 {
     public PseudoElementSelector(string name)
         : this(PseudoElementHelpers.FromName(name), name.ToLowerInvariant()) { }
 }
+
+/// <summary>CSS Shadow 1 §5.4 <c>::part()</c>: the elements of the
+/// originating host's shadow tree that carry every one of
+/// <paramref name="Names"/> in their part element map.</summary>
+public sealed record PartSelector(IReadOnlyList<string> Names) : PseudoElementSelector(PseudoElement.Part, "part");
+
+/// <summary>CSS Shadow 1 §3.2.4 <c>::slotted()</c>: the elements assigned,
+/// after flattening, to the originating slot that match
+/// <paramref name="Argument"/>.</summary>
+public sealed record SlottedSelector(CompoundSelector Argument) : PseudoElementSelector(PseudoElement.Slotted, "slotted");
 
 public enum PseudoElement
 {
@@ -108,9 +144,7 @@ public enum PseudoElement
     FileSelectorButton,
     DetailsContent,
     Cue,
-    // Functional pseudo-elements (CSS Pseudo 4 / Shadow DOM): ::part(<ident>) and
-    // ::slotted(<compound-selector>). Parsed to a dedicated kind; full matching
-    // requires shadow-tree semantics.
+    // Functional pseudo-elements of CSS Shadow 1, whose subject is a real element.
     Part,
     Slotted,
     Unknown,

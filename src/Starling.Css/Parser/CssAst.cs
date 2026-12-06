@@ -18,6 +18,12 @@ public sealed record StyleSheet(
     /// resolve against; null for a sheet in the document, whose URLs resolve
     /// against the document base URL.</summary>
     public Starling.Url.Url? BaseUrl { get; init; }
+
+    /// <summary>The element that owns the sheet, such as its
+    /// <c>&lt;style&gt;</c>; null for a sheet without one. CSS Cascade 6
+    /// §2.5.1: its parent element, or the host when its parent is a shadow
+    /// root, is the scoping root of an <c>@scope</c> without a prelude.</summary>
+    public Starling.Dom.Element? OwnerNode { get; init; }
 }
 
 public abstract record CssRule;

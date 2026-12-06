@@ -93,6 +93,24 @@ internal sealed partial class SelectorDependencies
 
     public bool UsesEmpty { get; private set; }
 
+    /// <summary>Whether a selector uses <c>::part()</c>.</summary>
+    public bool UsesParts { get; private set; }
+
+    /// <summary>Whether a selector uses <c>::slotted()</c>.</summary>
+    public bool UsesSlotted { get; private set; }
+
+    // Pseudo-classes after ::part(), which test the part element itself.
+    private readonly HashSet<string> _partPseudoClasses = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a pseudo-class after <c>::part()</c> tests <paramref name="name"/>.</summary>
+    public bool TestsPartState(string name) => _partPseudoClasses.Contains(name);
+
+    /// <summary>Adds the <c>&lt;scope-start&gt;</c> or <c>&lt;scope-end&gt;</c>
+    /// selectors of an <c>@scope</c>, whose matches decide the scope of
+    /// themselves and their descendants.</summary>
+    public void AddScopeBound(SelectorList selectors)
+        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: false);
+
     public void AddRule(SelectorList selectors)
     {
         foreach (var complex in selectors.Selectors)
@@ -122,6 +140,9 @@ internal sealed partial class SelectorDependencies
         _hasSiblings |= other._hasSiblings;
         _pseudoElements |= other._pseudoElements;
         UsesEmpty |= other.UsesEmpty;
+        UsesParts |= other.UsesParts;
+        UsesSlotted |= other.UsesSlotted;
+        _partPseudoClasses.UnionWith(other._partPseudoClasses);
         _usesFormValidity |= other._usesFormValidity;
         _usesFormValue |= other._usesFormValue;
         _usesFocusWithin |= other._usesFocusWithin;
@@ -161,6 +182,13 @@ internal sealed partial class SelectorDependencies
         if (string.Equals(name, "id", StringComparison.Ordinal))
         {
             return IdChangeReach(element, oldValue);
+        }
+
+        // :open reads the open attribute of details and dialog.
+        if (string.Equals(name, "open", StringComparison.Ordinal))
+        {
+            return Reach(_hasAttributeNames.Contains(name) || _hasPseudoClasses.Contains(name),
+                _siblingAttributeNames.Contains(name) || _siblingPseudoClasses.Contains(name));
         }
 
         if (!string.Equals(name, "class", StringComparison.Ordinal))
@@ -592,10 +620,26 @@ internal sealed partial class SelectorDependencies
     {
         var compound = complex.Parts[partIndex].Compound;
         var subject = subjectContext && partIndex == complex.Parts.Count - 1;
+        var afterPart = false;
         foreach (var simple in compound.SimpleSelectors)
         {
+            if (afterPart && simple is PseudoClassSelector { Name: var partState })
+            {
+                _partPseudoClasses.Add(partState);
+            }
+
             switch (simple)
             {
+                case PartSelector:
+                    UsesParts = true;
+                    afterPart = true;
+                    break;
+                case SlottedSelector slotted:
+                    // The argument tests the slotted element, which is the subject.
+                    UsesSlotted = true;
+                    Walk(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]),
+                        has, hasArgument: false, sibling, subject);
+                    break;
                 case ClassSelector c:
                     _classNames.Add(c.ClassName);
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
@@ -633,6 +677,10 @@ internal sealed partial class SelectorDependencies
                             var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
                             Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false);
+                            break;
+                        // An ancestor of the host can make :host-context() match.
+                        case SelectorList nested when pseudo.Name == "host-context":
+                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false);
                             break;
                         case SelectorList nested:
                             Walk(nested, has, hasArgument: false, sibling, subject);

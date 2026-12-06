@@ -27,7 +27,12 @@ public static class SpecificityCalculator
                 // nth-child/nth-last-child can carry NthArgument with an "of S" tail; its specificity adds.
                 PseudoClassSelector { Name: "nth-child" or "nth-last-child", Argument: NthArgument { OfSelector: { } ofList } } =>
                     new Specificity(0, 1, 0) + MaxList(ofList),
+                // CSS Shadow 1 §3.2.3: a pseudo-class plus its argument.
+                PseudoClassSelector { Name: "host" or "host-context", Argument: SelectorList hostArgument } =>
+                    new Specificity(0, 1, 0) + MaxList(hostArgument),
                 PseudoClassSelector => new Specificity(0, 1, 0),
+                // CSS Shadow 1 §3.2.4: a pseudo-element plus its argument.
+                SlottedSelector slotted => new Specificity(0, 0, 1) + Calculate(slotted.Argument),
                 TypeSelector or PseudoElementSelector => new Specificity(0, 0, 1),
                 UniversalSelector => Specificity.Zero,
                 _ => Specificity.Zero,

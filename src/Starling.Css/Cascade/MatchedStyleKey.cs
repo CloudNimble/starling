@@ -76,6 +76,7 @@ internal sealed class MatchedStyleKey : IEquatable<MatchedStyleKey>
         int layerIndex,
         string? layerPath,
         int contextRank,
+        int scopeProximity,
         bool readsAttributes)
     {
         ReadsAttributes |= readsAttributes;
@@ -84,7 +85,7 @@ internal sealed class MatchedStyleKey : IEquatable<MatchedStyleKey>
             Array.Resize(ref _blocks, _blocks.Length * 2);
         }
 
-        _blocks[_count++] = new MatchedBlock(declarations, origin, specificity, layerIndex, layerPath, contextRank);
+        _blocks[_count++] = new MatchedBlock(declarations, origin, specificity, layerIndex, layerPath, contextRank, scopeProximity);
     }
 
     /// <summary>Adds the inputs that come after matching and fixes the hash.</summary>
@@ -104,6 +105,7 @@ internal sealed class MatchedStyleKey : IEquatable<MatchedStyleKey>
             hash.Add(block.Specificity);
             hash.Add(block.LayerIndex);
             hash.Add(block.ContextRank);
+            hash.Add(block.ScopeProximity);
         }
 
         _hash = hash.ToHashCode();
@@ -151,7 +153,8 @@ internal readonly record struct MatchedBlock(
     Specificity Specificity,
     int LayerIndex,
     string? LayerPath,
-    int ContextRank)
+    int ContextRank,
+    int ScopeProximity)
 {
     public bool Same(in MatchedBlock other)
         => ReferenceEquals(Declarations, other.Declarations)
@@ -159,5 +162,6 @@ internal readonly record struct MatchedBlock(
             && Specificity == other.Specificity
             && LayerIndex == other.LayerIndex
             && string.Equals(LayerPath, other.LayerPath, StringComparison.Ordinal)
-            && ContextRank == other.ContextRank;
+            && ContextRank == other.ContextRank
+            && ScopeProximity == other.ScopeProximity;
 }
