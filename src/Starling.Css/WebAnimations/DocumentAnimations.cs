@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Css.Properties;
+using Starling.Css.Animations;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -199,7 +199,7 @@ public sealed class DocumentAnimations
     /// none sets <paramref name="property"/>. CSS transitions are left out:
     /// they apply at the transition origin.
     /// </summary>
-    public CssValue? Sample(Element element, string? pseudoElement, PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? Sample(Element element, string? pseudoElement, AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
@@ -235,7 +235,7 @@ public sealed class DocumentAnimations
     /// over <paramref name="underlying"/>. A removed <paramref name="last"/>
     /// still contributes. Returns null when no effect in that stack sets it.
     /// </summary>
-    public CssValue? SampleThrough(WebAnimation last, Element element, PropertyId property, CssValue underlying)
+    public CssValue? SampleThrough(WebAnimation last, Element element, AnimatedProperty property, CssValue underlying)
     {
         ArgumentNullException.ThrowIfNull(last);
         var stack = AnimationsTargeting(element).ToList();
@@ -267,14 +267,14 @@ public sealed class DocumentAnimations
     /// <summary>The longhands that the effects of non-transition animations on
     /// <paramref name="element"/>, or on its <paramref name="pseudoElement"/>
     /// when given, set.</summary>
-    public IEnumerable<PropertyId> AnimatedProperties(Element element, string? pseudoElement)
+    public IEnumerable<AnimatedProperty> AnimatedProperties(Element element, string? pseudoElement)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
             yield break;
         }
 
-        var seen = new HashSet<PropertyId>();
+        var seen = new HashSet<AnimatedProperty>();
         foreach (var animation in list.ToArray())
         {
             if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
@@ -450,7 +450,7 @@ public sealed class DocumentAnimations
         }
 
         replaceable.Sort(CompositeOrder.Instance);
-        var covered = new Dictionary<(Element, string?), HashSet<PropertyId>>();
+        var covered = new Dictionary<(Element, string?), HashSet<AnimatedProperty>>();
         var removed = new List<WebAnimation>();
         for (var i = replaceable.Count - 1; i >= 0; i--)
         {
