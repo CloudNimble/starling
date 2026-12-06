@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Starling.Css.Properties;
+
+namespace Starling.SpecGen;
+
+/// <summary>Writes <c>PropertyGrammars.g.cs</c>: the value grammar of every
+/// property the registry parses, and of every type those grammars reach.</summary>
+public static partial class GrammarGenerator
+{
+    // When specifications disagree, the one Chrome and Firefox follow.
+    private static readonly Dictionary<string, string> PreferredSpec = new(StringComparer.Ordinal)
+    {
+        ["align-content"] = "css-align",
+        ["align-items"] = "css-align",
+        ["align-self"] = "css-align",
+        ["justify-content"] = "css-align",
+        ["box-shadow"] = "css-backgrounds",
+        ["fill"] = "SVG",
+        ["stroke"] = "SVG",
+        ["stroke-width"] = "SVG",
+        ["pointer-events"] = "SVG",
+        ["inline-size"] = "css-logical",
+        ["text-decoration"] = "css-text-decor-4",
+        ["text-shadow"] = "css-text-decor-4",
+        ["text-underline-position"] = "css-text-decor-4",
+        ["object-fit"] = "css-images",
+        ["animation-duration"] = "css-animations",
+        ["background-clip"] = "css-backgrounds-4",
+        ["text-overflow"] = "css-overflow",
+        ["text-decoration-line"] = "css-text-decor-4",
+    };
+
+    // Values from newer specifications that the engine implements, and
+    // Chrome and Firefox accept.
+    private static readonly Dictionary<string, string> Extensions = new(StringComparer.Ordinal)
+    {
+        // CSS Sizing 4 §3 and Compatibility §6: stretch, fit-content and the
+        // -webkit-fill-available alias of stretch.
+        ["width"] = "stretch | fit-content | -webkit-fill-available",
+        ["height"] = "stretch | fit-content | -webkit-fill-available",
+        ["min-width"] = "stretch | fit-content | -webkit-fill-available",
+        ["min-height"] = "stretch | fit-content | -webkit-fill-available",
+        ["max-width"] = "stretch | fit-content | -webkit-fill-available",
+        ["max-height"] = "stretch | fit-content | -webkit-fill-available",
+        // Compatibility §5.1: the legacy flexible box display values.
+        ["display"] = "-webkit-box | -webkit-inline-box",
+    };
+
+    // Specifications whose definitions extend a property with features the
+    // engine does not implement; their grammars must not report support.
+    private static readonly HashSet<string> IgnoredSpecs = new(StringComparer.Ordinal)
+    {
+        "css-borders",
+    };
+
+    // Grammars the snapshot lacks, or that Chrome and Firefox narrow.
+    private static readonly Dictionary<string, string> Missing = new(StringComparer.Ordinal)
+    {
+        // CSS Fonts 4 §2.4: font-stretch is the legacy name of font-width.
+        ["font-stretch"] = "normal | <percentage [0,∞]> | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",
+        // CSS Fonts 5 §4.7: the size-adjust descriptor, accepted as a property.
+        ["size-adjust"] = "<percentage [0,∞]>",
+        // Compatibility §5.4: -webkit-box-orient.
+        ["box-orient"] = "horizontal | vertical | inline-axis | block-axis",
+        // SVG 2 §13.2.2: stop-color.
+        ["stop-color"] = "<color>",
+        // CSS Gaps 1 §4: the legacy grid gap names alias row-gap and column-gap.
+        ["grid-gap"] = "<'row-gap'> <'column-gap'>?",
+        ["grid-row-gap"] = "<'row-gap'>",
+        ["grid-column-gap"] = "<'column-gap'>",
+        // CSS Overflow 3 §3.2: a negative length is invalid.
+        ["overflow-clip-margin"] = "<visual-box> || <length [0,∞]>",
+        // CSS 2.1 §10.8.1, which Chrome and Firefox follow in place of the
+        // CSS Inline 3 longhands.
+        ["vertical-align"] = "baseline | sub | super | text-top | text-bottom | middle | top | bottom | <length-percentage>",
+        // CSS 2.1 §9.9.1, without the CSS 2 `inherit` alternative.
+        ["z-index"] = "auto | <integer>",
+        // CSS Cascade 5 §3.2: all takes only the CSS-wide keywords.
+        ["all"] = "initial | inherit | unset | revert | revert-layer",
+        // Compatibility §5.3: -webkit-mask is the mask shorthand.
+        ["-webkit-mask"] = "<mask-layer>#",
+    };
+
+    // Type definitions the snapshot gives only in prose.
+    private static readonly Dictionary<string, string> MissingTypes = new(StringComparer.Ordinal)
+    {
+        // CSS Counter Styles 3 §3: any <custom-ident> but none.
+        ["counter-style-name"] = "<custom-ident>",
+        // CSS Lists 3 §4.1: any <custom-ident> but none.
+        ["counter-name"] = "<custom-ident>",
+        // CSS UI 4 §3.2: <line-style> without hidden.
+        ["outline-line-style"] = "none | dotted | dashed | solid | double | groove | ridge | inset | outset",
+        // Scroll-driven Animations 1 §4.1.
+        ["timeline-range-name"] = "cover | contain | entry | exit | entry-crossing | exit-crossing",
+    };
+
+    // Matched by the engine's own parsers, so their definitions are not emitted.
+    private static readonly HashSet<string> NativeTypes = new(StringComparer.Ordinal)
+    {
+        "number", "integer", "length", "percentage", "angle", "time", "frequency", "resolution", "flex",
+        "length-percentage", "angle-percentage", "time-percentage", "frequency-percentage", "dimension", "zero",
+        "ident", "custom-ident", "dashed-ident", "string", "url", "declaration-value", "any-value",
+        "hex-color", "color", "image", "gradient", "transform-function", "basic-shape",
+    };
+
+    // Types and functions the engine does not implement. Grammars that reach
+    // them do not match there.
+    private static readonly HashSet<string> Unsupported = new(StringComparer.Ordinal)
+    {
+        "anchor()", "anchor-size()", "calc-size()", "image-1D", "element()", "running()", "fade()",
+        "contrast-color()", "device-cmyk()", "snap-block()", "snap-inline()", "symbols()",
+        "content()", "string()", "leader()", "target-counter()", "target-counters()", "target-text()",
+        "paint()", "image()", "cross-fade()", "attr()", "env()", "var()", "url-set",
+    };
+
+    public static int Run(string cssDir, string output)
+    {
+        var specs = WebrefLoader.LoadAll(cssDir);
+        var properties = Collect(specs, s => s.Doc.Properties?.Where(p => p.Value is not null).Select(p => (p.Name, p.Value!)));
+        var types = Collect(specs, s => NestedValues(s.Doc).Where(v => v.Value is not null && v.Value.Trim() != v.Name).Select(v => (Normalize(v.Name), v.Value!)));
+        foreach (var (name, value) in MissingTypes)
+        {
+            types[name] = [("Starling", value)];
+        }
+
+        var chosenProperties = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var pending = new Queue<string>(PropertyRegistry.SupportedNames.Where(n => !n.StartsWith("-webkit-", StringComparison.Ordinal) || Missing.ContainsKey(n)));
+        while (pending.TryDequeue(out var name))
+        {
+            if (chosenProperties.ContainsKey(name))
+            {
+                continue;
+            }
+
+            var grammar = Missing.GetValueOrDefault(name) ?? Choose(name, properties.GetValueOrDefault(name));
+            if (grammar is null)
+            {
+                return Fail($"no grammar for property {name}");
+            }
+
+            if (Extensions.TryGetValue(name, out var extension))
+            {
+                grammar = $"{grammar} | {extension}";
+            }
+
+            chosenProperties[name] = grammar;
+            foreach (Match m in PropertyReference().Matches(grammar))
+            {
+                pending.Enqueue(m.Groups[1].Value);
+            }
+        }
+
+        var chosenTypes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var typeQueue = new Queue<string>(chosenProperties.Values.SelectMany(TypeReferences));
+        while (typeQueue.TryDequeue(out var type))
+        {
+            if (chosenTypes.ContainsKey(type) || NativeTypes.Contains(type) || Unsupported.Contains(type))
+            {
+                continue;
+            }
+
+            var grammar = Choose(type, types.GetValueOrDefault(type));
+            if (grammar is null)
+            {
+                Console.Error.WriteLine($"warning: no definition for <{type}>; grammars that use it never match");
+                continue;
+            }
+
+            chosenTypes[type] = grammar;
+            foreach (var reference in TypeReferences(grammar))
+            {
+                typeQueue.Enqueue(reference);
+            }
+
+            foreach (Match m in PropertyReference().Matches(grammar))
+            {
+                if (!chosenProperties.ContainsKey(m.Groups[1].Value))
+                {
+                    return Fail($"<{type}> refers to property {m.Groups[1].Value}, which the registry does not parse");
+                }
+            }
+        }
+
+        File.WriteAllText(output, Emit(chosenProperties, chosenTypes));
+        Console.WriteLine($"wrote {chosenProperties.Count} properties and {chosenTypes.Count} types to {output}");
+        return 0;
+    }
+
+    private static Dictionary<string, List<(string Spec, string Value)>> Collect(
+        IReadOnlyList<(string SpecId, WebrefCss Doc)> specs,
+        Func<(string SpecId, WebrefCss Doc), IEnumerable<(string Name, string Value)>?> select)
+    {
+        var result = new Dictionary<string, List<(string, string)>>(StringComparer.Ordinal);
+        foreach (var spec in specs)
+        {
+            if (IgnoredSpecs.Contains(spec.SpecId))
+            {
+                continue;
+            }
+
+            foreach (var (name, value) in select(spec) ?? [])
+            {
+                if (!result.TryGetValue(name, out var list))
+                {
+                    list = [];
+                    result[name] = list;
+                }
+
+                list.Add((spec.SpecId, value));
+            }
+        }
+
+        return result;
+    }
+
+    // The preferred specification, else the current level (no level suffix),
+    // else the lowest level. CSS 2 only when nothing newer defines it.
+    private static string? Choose(string name, List<(string Spec, string Value)>? definitions)
+    {
+        if (definitions is null || definitions.Count == 0)
+        {
+            return null;
+        }
+
+        if (PreferredSpec.TryGetValue(name, out var preferred))
+        {
+            foreach (var (spec, value) in definitions)
+            {
+                if (spec == preferred)
+                {
+                    return value;
+                }
+            }
+        }
+
+        var modern = definitions.Where(d => d.Spec != "CSS").ToList();
+        if (modern.Count == 0)
+        {
+            return StripInherit(definitions[0].Value);
+        }
+
+        var current = modern.Where(d => !LevelSuffix().IsMatch(d.Spec)).ToList();
+        if (current.Count > 0)
+        {
+            return current[0].Value;
+        }
+
+        return modern.OrderBy(d => d.Spec, StringComparer.Ordinal).First().Value;
+    }
+
+    private static string StripInherit(string value)
+    {
+        const string suffix = " | inherit";
+        return value.EndsWith(suffix, StringComparison.Ordinal) ? value[..^suffix.Length] : value;
+    }
+
+    private static IEnumerable<WebrefValueType> NestedValues(WebrefCss doc)
+    {
+        var roots = (doc.Values ?? []).Concat((doc.Properties ?? []).SelectMany(p => p.Values ?? []));
+        var stack = new Stack<WebrefValueType>(roots.Reverse());
+        while (stack.TryPop(out var value))
+        {
+            yield return value;
+            foreach (var child in (value.Values ?? []).Reverse())
+            {
+                stack.Push(child);
+            }
+        }
+    }
+
+    private static string Normalize(string name) => name.StartsWith('<') ? name[1..^1] : name;
+
+    private static IEnumerable<string> TypeReferences(string grammar)
+    {
+        foreach (Match m in TypeReference().Matches(grammar))
+        {
+            yield return m.Groups[1].Value.Trim();
+        }
+    }
+
+    private static string Emit(SortedDictionary<string, string> properties, SortedDictionary<string, string> types)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("// SPDX-License-Identifier: Apache-2.0");
+        sb.AppendLine("// <auto-generated>");
+        sb.AppendLine("// Written by `dotnet run --project tools/Starling.SpecGen -- grammars` from testdata/webref/css.");
+        sb.AppendLine("// </auto-generated>");
+        sb.AppendLine("using System.Collections.Frozen;");
+        sb.AppendLine();
+        sb.AppendLine("namespace Starling.Css.Properties;");
+        sb.AppendLine();
+        sb.AppendLine("internal static class PropertyGrammars");
+        sb.AppendLine("{");
+        EmitTable(sb, "Properties", properties);
+        sb.AppendLine();
+        EmitTable(sb, "Types", types);
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static void EmitTable(StringBuilder sb, string name, SortedDictionary<string, string> entries)
+    {
+        sb.AppendLine(CultureInfo.InvariantCulture, $"    public static FrozenDictionary<string, string> {name} {{ get; }} = new Dictionary<string, string>(StringComparer.Ordinal)");
+        sb.AppendLine("    {");
+        foreach (var (key, value) in entries)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"        [{Literal(key)}] = {Literal(value)},");
+        }
+
+        sb.AppendLine("    }.ToFrozenDictionary(StringComparer.Ordinal);");
+    }
+
+    private static string Literal(string value) => "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static int Fail(string message)
+    {
+        Console.Error.WriteLine($"error: {message}");
+        return 1;
+    }
+
+    [GeneratedRegex(@"<'([a-z-]+)'>")]
+    private static partial Regex PropertyReference();
+
+    [GeneratedRegex(@"<([a-zA-Z0-9-]+(?:\(\))?)(?:\s*\[[^\]]*\])?>")]
+    private static partial Regex TypeReference();
+
+    [GeneratedRegex(@"-\d+$")]
+    private static partial Regex LevelSuffix();
+}

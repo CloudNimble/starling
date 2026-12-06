@@ -10,6 +10,7 @@ machine-readable specification data, used by:
 
 1. `tools/Starling.SpecGen` to print a CSS definition catalog.
 2. `tools/Starling.IdlGen` to generate DOM binding code and its surface manifest.
+3. `tools/Starling.SpecGen` to generate the property value grammars in `src/Starling.Css/Properties/PropertyGrammars.g.cs`.
 
 Conformance tests record coverage through Spec attributes and assertions.
 
@@ -51,7 +52,15 @@ Check a webref checkout with the parser before you copy from it:
 dotnet run --project tools/Starling.IdlGen -- parse /path/to/webref/ed/idl
 ```
 
-After a refresh, run `emit` and update the surface baseline, as described in the [generator notes](../../tools/Starling.IdlGen/README.md). Both diffs show what the new snapshot adds.
+After a refresh, regenerate the property grammars:
+
+```bash
+dotnet run --project tools/Starling.SpecGen -- grammars
+```
+
+The generator fails when a property the engine parses has no grammar. Its tables pick the specification to follow where several define a property, and list the types the engine does not implement.
+
+Then run `emit` and update the surface baseline, as described in the [generator notes](../../tools/Starling.IdlGen/README.md). Both diffs show what the new snapshot adds.
 
 Update the **Snapshot commit** line above when you refresh.
 
