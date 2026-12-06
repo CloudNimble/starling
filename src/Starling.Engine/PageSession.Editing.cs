@@ -142,7 +142,16 @@ public sealed partial class PageSession
             return;
         }
 
-        HtmlFormControls.SetSelectionRange(control, start, end, "none");
+        if (start == end && TextareaPositionAt(control, x, y) is { } position)
+        {
+            HtmlFormControls.CollapseSelectionFromUser(control, position.Offset, position.Affinity);
+            RevealTextControlCaret(control);
+        }
+        else
+        {
+            HtmlFormControls.SetSelectionRange(control, start, end, "none");
+        }
+
         _drag = new DragSelection.InControl(control, start, end, unit);
     }
 
@@ -207,7 +216,11 @@ public sealed partial class PageSession
 
     private int? ControlOffsetAt(Element control, double x, double y)
     {
-        RelayoutIfNeeded();
+        if (TextareaPositionAt(control, x, y) is { } position)
+        {
+            return position.Offset;
+        }
+
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
         return ControlTextLayout.Find(page.Root, control) is { } layout
