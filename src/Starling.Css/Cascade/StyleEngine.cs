@@ -918,6 +918,9 @@ public sealed class StyleEngine
 
         /// <summary>A declaration of the sheet calls <c>attr()</c>.</summary>
         public bool UsesAttr { get; set; }
+
+        /// <summary>The sheet's <see cref="StyleSheet.OwnerNode"/>.</summary>
+        public required Element? Owner { get; init; }
     }
 
     private static readonly ConditionalWeakTable<StyleSheet, SheetIndex> s_sheetIndexes = new();
@@ -935,12 +938,16 @@ public sealed class StyleEngine
         StyleRule rule,
         IReadOnlyList<RuleCondition> conditions,
         int sourceOrder,
-        string? layerPath)
+        string? layerPath,
+        ScopeCondition? scope)
     {
         public StyleRule Rule { get; } = rule;
         public IReadOnlyList<RuleCondition> Conditions { get; } = conditions;
         public int SourceOrder { get; } = sourceOrder;
         public string? LayerPath { get; } = layerPath;
+
+        /// <summary>The innermost <c>@scope</c> around the rule, or null.</summary>
+        public ScopeCondition? Scope { get; } = scope;
 
         /// <summary>Whether a declaration calls attr(), whose value comes from
         /// the element rather than the rule.</summary>
@@ -949,7 +956,7 @@ public sealed class StyleEngine
 
     private static SheetIndex BuildSheetIndex(StyleSheet sheet, ILoggerFactory loggerFactory)
     {
-        var index = new SheetIndex();
+        var index = new SheetIndex { Owner = sheet.OwnerNode };
         var sourceOrder = 0;
         var log = loggerFactory.CreateLogger(typeof(StyleEngine));
         IndexRules(
@@ -959,6 +966,7 @@ public sealed class StyleEngine
             currentLayerPath: null,
             NamespacesOf(sheet.Rules),
             conditions: sheet.Media is { } media ? [SheetMediaCondition(media)] : [],
+            scope: null,
             ref sourceOrder);
         index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
         var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1085,6 +1093,7 @@ public sealed class StyleEngine
         string? currentLayerPath,
         SelectorParseContext selectors,
         IReadOnlyList<RuleCondition> conditions,
+        ScopeCondition? scope,
         ref int sourceOrder)
     {
         foreach (var rule in rules)
@@ -1115,7 +1124,8 @@ public sealed class StyleEngine
                             styleRule,
                             conditions,
                             sourceOrder++,
-                            currentLayerPath);
+                            currentLayerPath,
+                            scope);
                         index.Selectors.Add(parsed, indexedRule);
                         if (RuleDeclaresContent(styleRule))
                         {
@@ -1129,8 +1139,9 @@ public sealed class StyleEngine
                             styleRule.NestedRulesOrEmpty,
                             log,
                             currentLayerPath,
-                            selectors with { Nesting = new PseudoClassSelector("is", parsed) },
+                            selectors with { Nesting = new PseudoClassSelector("is", parsed), ScopeAnchors = false },
                             conditions,
+                            scope,
                             ref sourceOrder);
                     }
                     break;
@@ -1142,6 +1153,7 @@ public sealed class StyleEngine
                         currentLayerPath,
                         selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Media, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("supports", StringComparison.OrdinalIgnoreCase):
@@ -1152,6 +1164,7 @@ public sealed class StyleEngine
                         currentLayerPath,
                         selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Supports, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("container", StringComparison.OrdinalIgnoreCase):
@@ -1162,6 +1175,7 @@ public sealed class StyleEngine
                         currentLayerPath,
                         selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Container, atRule)),
+                        scope,
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("layer", StringComparison.OrdinalIgnoreCase):
@@ -1191,9 +1205,90 @@ public sealed class StyleEngine
                         layerPath,
                         selectors,
                         conditions,
+                        scope,
+                        ref sourceOrder);
+                    break;
+                case AtRule atRule when atRule.Name.Equals("scope", StringComparison.OrdinalIgnoreCase):
+                    if (ParseScope(atRule.Prelude, selectors, scope, index.Owner, log) is not { } inner)
+                    {
+                        break;
+                    }
+
+                    foreach (var bound in (ReadOnlySpan<SelectorList?>)[inner.Start, inner.End])
+                    {
+                        if (bound is not null)
+                        {
+                            index.SelectorLists.Add(bound);
+                            index.Dependencies.AddScopeBound(bound);
+                        }
+                    }
+
+                    IndexRules(
+                        index,
+                        atRule.Rules,
+                        log,
+                        currentLayerPath,
+                        selectors with { Nesting = s_whereScope, ScopeAnchors = true },
+                        conditions,
+                        inner,
                         ref sourceOrder);
                     break;
             }
+        }
+    }
+
+    private static readonly PseudoClassSelector s_whereScope = new(
+        "where",
+        new SelectorList([new ComplexSelector([new(new CompoundSelector([new PseudoClassSelector("scope")]), SelectorCombinator.None)])]));
+
+    // CSS Cascade 6 §2.5: @scope [(<scope-start>)]? [to (<scope-end>)]?. Null
+    // when the prelude is invalid, which drops the rule.
+    private static ScopeCondition? ParseScope(
+        IReadOnlyList<CssComponentValue> prelude,
+        SelectorParseContext selectors,
+        ScopeCondition? parent,
+        Element? owner,
+        ILogger log)
+    {
+        var values = prelude.Where(static value => value is not CssTokenValue { Token.Type: CssTokenType.Whitespace }).ToList();
+        CssSimpleBlock? start = null;
+        CssSimpleBlock? end = null;
+        var i = 0;
+        if (i < values.Count && values[i] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } startBlock)
+        {
+            start = startBlock;
+            i++;
+        }
+
+        if (i + 1 < values.Count
+            && values[i] is CssTokenValue { Token: { Type: CssTokenType.Ident } to }
+            && to.Value.Equals("to", StringComparison.OrdinalIgnoreCase)
+            && values[i + 1] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } endBlock)
+        {
+            end = endBlock;
+            i += 2;
+        }
+
+        if (i != values.Count)
+        {
+            return null;
+        }
+
+        try
+        {
+            // Inside a style rule, & in <scope-start> is the parent selector,
+            // and an @scope without one is rooted at the parent's subjects.
+            var startList = start is not null ? SelectorParser.ParseSelectorList(start.Values, selectors with { ScopeAnchors = false })
+                : selectors is { ScopeAnchors: false, Nesting: { } nesting }
+                    ? new SelectorList([new ComplexSelector([new(new CompoundSelector([nesting]), SelectorCombinator.None)])])
+                    : null;
+            var endList = end is null ? null : SelectorParser.ParseSelectorList(end.Values, selectors with { Nesting = s_whereScope, ScopeAnchors = false });
+            return new ScopeCondition(startList, endList, parent, owner);
+        }
+        catch (FormatException ex)
+        {
+            StyleEngineLog.InvalidSelector(log, ex.Message);
+            return null;
         }
     }
 
@@ -1868,7 +1963,7 @@ public sealed class StyleEngine
         {
             var indexedRule = entry.Value;
             if (ConditionsMatch(indexedRule.Conditions, element)
-                && SelectorMatcher.Matches(entry.Selector, element, context))
+                && ScopeProximity(indexedRule.Scope, entry.Selector, element, context) is not null)
             {
                 return true;
             }
@@ -2100,7 +2195,8 @@ public sealed class StyleEngine
                 ref order,
                 block.LayerIndex,
                 block.LayerPath,
-                block.ContextRank);
+                block.ContextRank,
+                block.ScopeProximity);
         }
 
         if (inlineStyle is not null)
@@ -2126,7 +2222,8 @@ public sealed class StyleEngine
                 ref order,
                 layerIndex: LayerOrder.UnlayeredIndex,
                 layerPath: null,
-                OwnTreeContextRank);
+                OwnTreeContextRank,
+                UnscopedProximity);
         }
 
         var customWinners = customCandidates.Count == 0
@@ -2825,7 +2922,8 @@ public sealed class StyleEngine
                     : LayerOrder.UnlayeredIndex;
             }
 
-            if (!currentConditionsMatched || !SelectorMatcher.Matches(entry.Selector, element, context))
+            if (!currentConditionsMatched
+                || ScopeProximity(indexedRule.Scope, entry.Selector, element, context ?? SelectorMatchContext.Default) is not { } proximity)
             {
                 continue;
             }
@@ -2837,6 +2935,7 @@ public sealed class StyleEngine
                 currentLayerIndex,
                 indexedRule.LayerPath,
                 contextRank,
+                proximity,
                 indexedRule.ReadsAttributes);
         }
     }
@@ -2947,10 +3046,46 @@ public sealed class StyleEngine
                     layerOrder.GetIndex(rule.LayerPath),
                     rule.LayerPath,
                     contextRank,
+                    UnscopedProximity,
                     rule.ReadsAttributes);
             }
         }
     }
+
+    /// <summary>CSS Cascade 6 §2.5: the number of generations from
+    /// <paramref name="element"/> up to the nearest scoping root of
+    /// <paramref name="scope"/> from which <paramref name="selector"/> matches
+    /// it, <see cref="UnscopedProximity"/> for an unscoped rule, or null when
+    /// the selector does not match.</summary>
+    private static int? ScopeProximity(ScopeCondition? scope, ComplexSelector selector, Element element, SelectorMatchContext context)
+    {
+        if (scope is null)
+        {
+            return SelectorMatcher.Matches(selector, element, context) ? UnscopedProximity : null;
+        }
+
+        var proximity = 0;
+        for (Element? root = element; root is not null; root = ScopeParent(root, context), proximity++)
+        {
+            if (scope.IsRoot(root, context) && scope.InScope(element, root, context)
+                && SelectorMatcher.Matches(selector, element, context.WithScope(root)))
+            {
+                return proximity;
+            }
+        }
+
+        return null;
+    }
+
+    // A scope reaches from a shadow tree to its host, the root of a
+    // prelude-less @scope in a shadow tree.
+    internal static Element? ScopeParent(Element element, SelectorMatchContext context)
+        => element.ParentNode switch
+        {
+            Element parent => parent,
+            ShadowRoot { Host: var host } when ReferenceEquals(host, context.ShadowHost) => host,
+            _ => null,
+        };
 
     private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element element)
     {
@@ -3074,7 +3209,8 @@ public sealed class StyleEngine
                 ref order,
                 layerIndex: PresentationAttributeLayerIndex,
                 layerPath: null,
-                OwnTreeContextRank);
+                OwnTreeContextRank,
+                UnscopedProximity);
         }
     }
 
@@ -3137,7 +3273,8 @@ public sealed class StyleEngine
         ref int order,
         int layerIndex,
         string? layerPath,
-        int contextRank)
+        int contextRank,
+        int scopeProximity)
     {
         foreach (var declaration in declarations)
         {
@@ -3155,6 +3292,7 @@ public sealed class StyleEngine
                     layerPath)
                 {
                     ContextRank = contextRank,
+                    ScopeProximity = scopeProximity,
                 };
                 if (!customCandidates.TryGetValue(declaration.Name, out var list))
                 {
@@ -3183,6 +3321,7 @@ public sealed class StyleEngine
                     layerPath)
                 {
                     ContextRank = contextRank,
+                    ScopeProximity = scopeProximity,
                 };
                 if (!candidates.TryGetValue(parsed.Id, out var list))
                 {
@@ -3638,6 +3777,10 @@ public sealed class StyleEngine
         /// contexts that style the element: a larger value is further in.</summary>
         public required int ContextRank { get; init; }
 
+        /// <summary>CSS Cascade 6 §6.3: generations from the element up to the
+        /// scoping root of the declaration's rule; a smaller value wins.</summary>
+        public required int ScopeProximity { get; init; }
+
         public bool SharesLayerWith(CascadedValue other)
             => ContextRank == other.ContextRank && Inline == other.Inline
                 && LayerOrder.Compare(LayerPath, LayerIndex, other.LayerPath, other.LayerIndex) == 0;
@@ -3675,6 +3818,11 @@ public sealed class StyleEngine
                 return specificity > 0;
             }
 
+            if (ScopeProximity != other.ScopeProximity)
+            {
+                return ScopeProximity < other.ScopeProximity;
+            }
+
             return Order > other.Order;
         }
 
@@ -3692,6 +3840,8 @@ public sealed class StyleEngine
         string? LayerPath = null) : ICascadeCandidate<CustomPropertyValue>
     {
         public required int ContextRank { get; init; }
+
+        public required int ScopeProximity { get; init; }
 
         public bool SharesLayerWith(CustomPropertyValue other)
             => ContextRank == other.ContextRank && Inline == other.Inline
@@ -3727,6 +3877,11 @@ public sealed class StyleEngine
                 return specificity > 0;
             }
 
+            if (ScopeProximity != other.ScopeProximity)
+            {
+                return ScopeProximity < other.ScopeProximity;
+            }
+
             return Order > other.Order;
         }
     }
@@ -3748,6 +3903,9 @@ public sealed class StyleEngine
     // to above, and the shadow tree it hosts above those.
     private const int OwnTreeContextRank = 0;
     private const int HostedTreeContextRank = 1 << 16;
+
+    // CSS Cascade 6 §6.3: an unscoped declaration has infinite proximity.
+    private const int UnscopedProximity = int.MaxValue;
 
     private static int OriginRank(StyleOrigin origin, bool important)
         => (origin, important) switch

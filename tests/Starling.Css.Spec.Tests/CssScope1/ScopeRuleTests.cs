@@ -6,8 +6,8 @@ namespace Starling.Css.Spec.Tests.CssScope1;
 
 /// <summary>
 /// Conformance for the <c>@scope</c> at-rule of
-/// <see href="https://www.w3.org/TR/css-cascade-6/#scoped-styles">CSS Cascade and Inheritance Level 6 §3</see>.
-/// Parse level — the scoping proximity cascade step is not yet implemented.
+/// <see href="https://www.w3.org/TR/css-cascade-6/#scoped-styles">CSS Cascade and Inheritance Level 6 §3</see>
+/// at parse level. <see cref="ScopedStyleCascadeTests"/> covers the cascade.
 /// </summary>
 [TestClass]
 [Spec("css-scope-1", "https://www.w3.org/TR/css-cascade-6/#scoped-styles", section: "3")]

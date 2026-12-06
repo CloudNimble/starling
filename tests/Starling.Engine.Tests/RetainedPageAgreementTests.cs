@@ -105,6 +105,7 @@ public sealed class RetainedPageAgreementTests
         input:checked + label { color: rgb(200, 0, 0) } input:disabled { opacity: 0.5 } input:placeholder-shown { border-color: rgb(0, 200, 0) }
         p:has(input:checked) { border-left: 3px solid } ::part(x) { background-color: rgb(250, 230, 230) }
         div.box.wide::part(y) { color: rgb(0, 0, 250) } .box::part(x y) { padding-left: 7px }
+        @scope (ul) to (li.b) { li { padding-top: 2px } } @scope (li.a) { :scope { border-left: 2px solid } }
         </style>
         <style id="narrow" media="(max-width: 300px)">li { margin-left: 20px } @media (min-resolution: 2dppx) { p { border-top: 2px solid } }</style>
         <ul><li>one</li><li class="a">two</li><li>three</li><li class="b">four</li><li>five</li></ul>

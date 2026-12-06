@@ -353,6 +353,7 @@ public sealed class SelectorParser
             if (TryConsumePseudoSelector(out var pseudo))
             {
                 simples.Add(pseudo);
+                _sawNesting |= _context.ScopeAnchors && pseudo is PseudoClassSelector { Name: "scope" };
                 continue;
             }
 

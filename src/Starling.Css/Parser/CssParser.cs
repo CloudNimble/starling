@@ -236,7 +236,10 @@ public sealed class CssParser
         // its body is a mix of declarations and nested rules, the same as the parent style rule.
         // We wrap bare declarations in a synthetic StyleRule with `&` as prelude so the
         // cascade walker treats them as applying to the parent selector.
-        if (context == RuleContext.StyleRuleBlock && IsConditionalAtRule(name))
+        // CSS Cascade 6 §2.5: declarations directly in @scope apply as if in
+        // a `:where(:scope)` rule, which `&` stands for there.
+        if ((context == RuleContext.StyleRuleBlock && IsConditionalAtRule(name))
+            || name.Equals("scope", StringComparison.OrdinalIgnoreCase))
         {
             var (decls, nested) = ParseDeclarationsAndNested(allowNesting: true);
             var combined = new List<CssRule>();
