@@ -193,6 +193,19 @@ internal static class ScrollOverflowMeasurer
 
     // ---- Internals -----------------------------------------------------------
 
+    // Whether the control that holds a value run is a scroll container. A blockified control wraps
+    // its run in anonymous blocks.
+    private static bool ValueScrollsInControl(TextBox run)
+    {
+        var holder = run.Parent;
+        while (holder is { Element: null, Kind: BoxKind.AnonymousBlock })
+        {
+            holder = holder.Parent;
+        }
+
+        return holder is not null && (Classify(holder) & ScrollBoxFlags.ScrollContainer) != 0;
+    }
+
     /// <summary>Full-measure dispatch walk: re-record every scroll container.
     /// <paramref name="cacheable"/> turns false for inline subtrees and stays
     /// false below them (their layout is invisible to the stamp seams).</summary>
@@ -423,7 +436,10 @@ internal static class ScrollOverflowMeasurer
         {
             right = double.NegativeInfinity;
             bottom = double.NegativeInfinity;
-            foreach (var f in text.Fragments)
+            // The painter clips a control's value to the box that holds it. Only a control that is
+            // itself a scroll container, such as a textarea, scrolls to the rest.
+            var fragments = text.IsControlValue && !ValueScrollsInControl(text) ? [] : text.Fragments;
+            foreach (var f in fragments)
             {
                 var fr = f.X + f.Width;
                 var fb = f.Y + f.Height;

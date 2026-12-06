@@ -56,7 +56,41 @@ public sealed class Document : Node
     /// Script geometry reads lay out again when it has moved.</summary>
     public int LayoutInvalidationVersion { get; private set; }
 
-    internal void BumpLayoutInvalidationVersion() => LayoutInvalidationVersion++;
+    internal void BumpLayoutInvalidationVersion()
+    {
+        LayoutInvalidationVersion++;
+        if (_controlValueWrite is null)
+        {
+            LayoutVersionOutsideControlValues++;
+        }
+        else
+        {
+            _controlValueWrites?.Add(_controlValueWrite);
+        }
+    }
+
+    /// <summary>Advances with <see cref="LayoutInvalidationVersion"/>, except for a write to a form
+    /// control's value. While it holds still, a layout is stale at most in the values of the controls
+    /// in <see cref="ControlValueWrites"/>.</summary>
+    public int LayoutVersionOutsideControlValues { get; private set; }
+
+    private Element? _controlValueWrite;
+    private HashSet<Element>? _controlValueWrites;
+
+    /// <summary>The form controls whose value changed since <see cref="ClearControlValueWrites"/>.
+    /// Empty until <see cref="TrackControlValueWrites"/> turns tracking on.</summary>
+    public IReadOnlyCollection<Element> ControlValueWrites => (IReadOnlyCollection<Element>?)_controlValueWrites ?? [];
+
+    /// <summary>Starts collecting <see cref="ControlValueWrites"/>, for a host that lays out a changed
+    /// value alone.</summary>
+    public void TrackControlValueWrites() => _controlValueWrites ??= new HashSet<Element>(ReferenceEqualityComparer.Instance);
+
+    public void ClearControlValueWrites() => _controlValueWrites?.Clear();
+
+    // Marks the layout invalidations of a write to control's value. Writes do not nest.
+    internal void BeginControlValueWrite(Element control) => _controlValueWrite = control;
+
+    internal void EndControlValueWrite() => _controlValueWrite = null;
 
     /// <summary>Advances on every mutation that can change a rendered frame. The same mutations
     /// advance <see cref="LayoutInvalidationVersion"/>.</summary>

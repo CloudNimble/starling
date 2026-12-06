@@ -9,14 +9,15 @@ public sealed partial class PageInput
 {
     private const double TextControlCaretWidth = 1d;
 
-    // The textarea offset under a viewport point, from the lines layout gave it and its scroll, or null
-    // for a control without lines.
-    private (int Offset, CaretAffinity Affinity)? TextareaPositionAt(Element control, double x, double y)
+    // The text control offset under a viewport point, from the lines layout gave it and its scroll, or
+    // null for a control without lines.
+    private (int Offset, CaretAffinity Affinity)? TextControlPositionAt(Element control, double x, double y)
+        => FindTextControl(control)?.PositionAtViewportPoint(x, y);
+
+    private TextControlGeometry? FindTextControl(Element control)
     {
         var page = _laidOut();
-        return TextControlGeometry.Find(page.Root, control, page.ScrollState) is { } geometry
-            ? geometry.PositionAtViewportPoint(x, y)
-            : null;
+        return TextControlGeometry.Find(page.Root, control, page.ScrollState, _controlScrollX(control));
     }
 
     // The caret and value of the focused text control, to tell whether a key moved or edited it.
@@ -36,10 +37,11 @@ public sealed partial class PageInput
         }
     }
 
+    // A control that scrolls only its text, such as an input, scrolls it as the frame paints, from the
+    // same geometry.
     private void RevealTextControlCaret(Element control)
     {
-        var page = _laidOut();
-        if (TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry)
+        if (FindTextControl(control) is not { ScrollsAsBox: true } geometry)
         {
             return;
         }
@@ -50,7 +52,7 @@ public sealed partial class PageInput
         var (x, y) = geometry.ScrollToShow(focus, affinity, TextControlCaretWidth);
         if ((x, y) != geometry.Scroll)
         {
-            page.ScrollState.Write(control, x, y);
+            _page().ScrollState.Write(control, x, y);
         }
     }
 }
