@@ -112,7 +112,7 @@ internal static class FontFaceBinding
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
-        var referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null;
+        var referrer = WindowBinding.ReferrerSource(realm, page.Document);
         var referrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)

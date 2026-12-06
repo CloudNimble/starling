@@ -30,7 +30,7 @@ public sealed class InlineSvgBoxTests
         {
             LastCurrentColor = styleOf(svg).GetColor(PropertyId.Color);
             var decoded = DecodedImage.FromBuffer(24, 24, new byte[24 * 24 * 4]);
-            image = new ResolvedImage(24, 24, decoded);
+            image = new ResolvedImage(NaturalSize.Of(24, 24), decoded);
             return true;
         }
     }

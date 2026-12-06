@@ -1146,7 +1146,7 @@ public sealed class ScriptLayoutTests
         {
             if (_size is { } size)
             {
-                image = new ResolvedImage(size.Width, size.Height, _image);
+                image = new ResolvedImage(NaturalSize.Of(size.Width, size.Height), _image);
                 return true;
             }
 

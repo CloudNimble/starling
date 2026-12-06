@@ -12,7 +12,6 @@ using Starling.Net.Csp;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
-using Starling.Url;
 
 namespace Starling.Bindings;
 
@@ -446,7 +445,7 @@ internal static partial class WebXhrBindings
             Headers = request.RequestHeaders.Clone(),
             Body = body,
             Origin = EnvironmentOrigins.Of(realm, x.Document),
-            Referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, x.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
+            Referrer = WindowBinding.ReferrerSource(realm, x.Document),
             ReferrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(x.Document),
             Mode = RequestMode.Cors,
             Trigger = RequestTrigger.Page,

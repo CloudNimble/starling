@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout;
 
@@ -127,14 +128,4 @@ internal static class BackgroundGeometry
                 return BackgroundTileAxis.Single(position, size);
         }
     }
-}
-
-/// <summary>
-/// The natural width, height and ratio of a background image in CSS px (CSS
-/// Images 3 §5.1). Each may be missing; a gradient has none.
-/// </summary>
-internal readonly record struct NaturalSize(double? Width, double? Height, double? Ratio)
-{
-    /// <summary>A bitmap's size, which also fixes its ratio.</summary>
-    public static NaturalSize Of(double width, double height) => new(width, height, width > 0 && height > 0 ? width / height : null);
 }

@@ -347,6 +347,22 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-clip")]
+    public void Overflow_clip_in_a_3d_context_is_not_hit_outside_its_clip_edge()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="stage" style="position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;overflow:clip">
+                <div id="turned" style="position:absolute;inset:0;transform:translateX(80px) rotateY(20deg)"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 140, 100)).Should().Be("turned");
+        Target(BoxHitTester.HitTest(root, 170, 100)).Should().NotBe("turned");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
     [DataRow("rotateY(0deg)", "front")]
     [DataRow("rotateY(180deg)", "back")]
