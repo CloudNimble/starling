@@ -1669,6 +1669,7 @@ public sealed partial class StarlingEngine
         }
 
         s.Session.FireDomContentLoaded();
+        HtmlFocus.RunAutofocus(s.Document);
 
         while (pendingAsync.Count > 0)
         {

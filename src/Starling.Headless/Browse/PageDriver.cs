@@ -550,17 +550,10 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        Focus(open.Page, field.Element);
-        HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
+        HtmlFocus.FocusFromUser(field.Element, FocusTrigger.Keyboard);
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
-    }
-
-    private static bool Focus(LaidOutPage page, Element element)
-    {
-        var before = page.Document.MutationVersion;
-        HtmlFocus.FocusFromUser(element);
-        return page.Document.MutationVersion != before;
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
@@ -637,6 +630,18 @@ internal sealed class PageDriver : IDisposable
 
     private static bool Dispatch(LaidOutPage page, Element target, Event evt)
         => page.Scripting?.DispatchEvent(target, evt) ?? false;
+
+    private static void DispatchAny(LaidOutPage page, EventTarget target, Event evt)
+    {
+        if (page.Scripting is { } scripting)
+        {
+            scripting.DispatchEvent(target, evt);
+        }
+        else
+        {
+            target.DispatchEvent(evt);
+        }
+    }
 
     // A page without scripting still gets the click's activation behavior.
     private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)
