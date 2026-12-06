@@ -32,7 +32,7 @@ internal sealed class CustomPropertyFrame(
     public IReadOnlyDictionary<PropertyId, CssValue> Values { get; } = values;
 
     /// <summary>True when a child may inherit something from this frame.</summary>
-    public bool Propagates => InheritedChanges.Count > 0 || Values.Count > 0;
+    public bool Propagates { get; } = inheritedChanges.Count > 0 || values.Keys.Any(PropertyRegistry.Inherits);
 
     public bool AffectsLayout
     {
@@ -277,7 +277,7 @@ internal sealed class CustomPropertyFrames
             }
 
             custom = CustomPropertyCascade.Compute(inheritedMap, redeclared, registrations, element);
-            custom = CustomPropertyCascade.ComputeRegistered(custom, inheritedMap, registrations, staticStyle.LengthContext);
+            custom = CustomPropertyCascade.ComputeRegistered(custom, inheritedMap, registrations, staticStyle.LengthContext, element.OwnerDocument?.BaseUrl);
             candidates = Union(declared.Keys, changes?.Keys, animated?.Keys);
         }
         else
@@ -322,7 +322,7 @@ internal sealed class CustomPropertyFrames
                     var parentValue = parentFrame is not null && parentFrame.Values.TryGetValue(dependent.Property, out var fromFrame)
                         ? fromFrame
                         : parentStatic?.Get(dependent.Property);
-                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, custom, element, staticStyle, parentValue);
+                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, custom, element, staticStyle, staticStyle.LengthContext, parentValue);
                 }
             }
         }
@@ -516,7 +516,7 @@ internal sealed class CustomPropertyFrames
             }
             else
             {
-                computed = new RegisteredPropertyValue(registration.Syntax.Compute(tokens, context), registration.Syntax);
+                computed = new RegisteredPropertyValue(registration.Syntax.Compute(tokens, context, _element.OwnerDocument?.BaseUrl), registration.Syntax);
             }
 
             if (!substitutes)

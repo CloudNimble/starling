@@ -198,7 +198,7 @@ public static class FetchBinding
                 return;
             }
 
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
                 if (settled)
                 {

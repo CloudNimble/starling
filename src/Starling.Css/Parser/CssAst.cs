@@ -12,6 +12,12 @@ public sealed record StyleSheet(
     /// <c>&lt;link&gt;</c> element (HTML §4.2.4, §4.2.6); null for all media.
     /// The cascade evaluates it against the current media context.</summary>
     public string? Media { get; init; }
+
+    /// <summary>The URL the sheet was fetched from, which relative URLs in a
+    /// registered <c>&lt;url&gt;</c> or <c>&lt;image&gt;</c> custom property
+    /// resolve against; null for a sheet in the document, whose URLs resolve
+    /// against the document base URL.</summary>
+    public Starling.Url.Url? BaseUrl { get; init; }
 }
 
 public abstract record CssRule;
@@ -74,6 +80,9 @@ public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
         this.values = values;
         _build = text;
     }
+
+    /// <summary>The base URL of the style sheet that declared the value; null for the document's.</summary>
+    internal Starling.Url.Url? BaseUrl { get; init; }
 
     public string Text
     {

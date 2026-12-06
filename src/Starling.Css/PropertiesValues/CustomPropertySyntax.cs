@@ -151,16 +151,17 @@ internal sealed class CustomPropertySyntax
     /// The computed value of <paramref name="value"/>, which matches the syntax
     /// (§2.4): lengths absolute through <paramref name="context"/>, angles,
     /// times and resolutions in their canonical units, colors resolved, calc()
-    /// simplified, and each list item computed. A value of the universal syntax
-    /// computes to itself.
+    /// simplified, URLs absolute against <paramref name="baseUrl"/>, and each
+    /// list item computed. A value of the universal syntax computes to itself.
     /// </summary>
-    public IReadOnlyList<CssComponentValue> Compute(IReadOnlyList<CssComponentValue> value, CssResolutionContext context)
+    public IReadOnlyList<CssComponentValue> Compute(
+        IReadOnlyList<CssComponentValue> value, CssResolutionContext context, Starling.Url.Url? baseUrl)
     {
         foreach (var alternative in _alternatives)
         {
             if (alternative.Matches(value))
             {
-                var text = alternative.Compute(value, context);
+                var text = alternative.Compute(value, context, baseUrl);
                 return new SourcedComponentValues(new CssParser(text).ParseComponentValueList(), text);
             }
         }
@@ -354,21 +355,21 @@ internal sealed class CustomPropertySyntax
 
         protected abstract bool MatchesOne(CssComponentValue item);
 
-        public string Compute(IReadOnlyList<CssComponentValue> value, CssResolutionContext context)
+        public string Compute(IReadOnlyList<CssComponentValue> value, CssResolutionContext context, Starling.Url.Url? baseUrl)
         {
             var computed = new List<string>(value.Count);
             foreach (var item in value)
             {
                 if (item is not CssTokenValue { Token.Type: CssTokenType.Whitespace or CssTokenType.Comma })
                 {
-                    computed.Add(ComputeOne(item, context));
+                    computed.Add(ComputeOne(item, context, baseUrl));
                 }
             }
 
             return string.Join(multiplier == Multiplier.CommaSeparated ? ", " : " ", computed);
         }
 
-        protected abstract string ComputeOne(CssComponentValue item, CssResolutionContext context);
+        protected abstract string ComputeOne(CssComponentValue item, CssResolutionContext context, Starling.Url.Url? baseUrl);
 
         public virtual string? Interpolate(TypedValue from, TypedValue to, double progress)
             => CombineItems(from, to, (a, aParsed, b, bParsed) => InterpolateOne(a, aParsed, b, bParsed, progress));
@@ -412,7 +413,7 @@ internal sealed class CustomPropertySyntax
             => item is CssTokenValue { Token: { Type: CssTokenType.Ident } token }
                 && string.Equals(token.Value, ident, StringComparison.Ordinal);
 
-        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context) => ident;
+        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context, Starling.Url.Url? baseUrl) => ident;
     }
 
     private sealed class DataTypeComponent(DataType type, Multiplier multiplier) : Component(multiplier)
@@ -424,9 +425,14 @@ internal sealed class CustomPropertySyntax
 
         protected override bool MatchesOne(CssComponentValue item) => IsType(type, item);
 
-        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context)
+        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context, Starling.Url.Url? baseUrl)
         {
-            if (type is DataType.CustomIdent or DataType.String or DataType.Url or DataType.Image)
+            if (type is DataType.Url or DataType.Image)
+            {
+                return AbsoluteUrl(item, baseUrl) ?? AsSpecified(item);
+            }
+
+            if (type is DataType.CustomIdent or DataType.String)
             {
                 return AsSpecified(item);
             }
@@ -476,6 +482,25 @@ internal sealed class CustomPropertySyntax
 
         private static double Px(CssLength length, CssResolutionContext context)
             => length.Unit.IsAbsolute() ? length.Unit.AbsoluteToPx(length.Value) : length.Value;
+
+        // §2.4: a <url> computes to an absolute URL. One that does not parse
+        // against the base keeps its text.
+        private static string? AbsoluteUrl(CssComponentValue item, Starling.Url.Url? baseUrl)
+        {
+            CssValue value;
+            try
+            {
+                value = CssValueParser.Parse([item]);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+
+            return value is CssUrl url && Starling.Url.UrlParser.Parse(url.Value, baseUrl) is { IsOk: true } parsed
+                ? AsSpecified(new CssTokenValue(new CssToken(CssTokenType.Url, parsed.Value.ToString())))
+                : null;
+        }
 
         // The function keeps its authored name; its lengths become absolute.
         private static string TransformFunction(CssComponentValue item, CssFunctionValue function, CssResolutionContext context)
