@@ -113,23 +113,51 @@ public sealed class LayoutEngine
     /// tree that is current except for the control's value. The control's
     /// size does not depend on its value, so only its run's fragments, its
     /// <see cref="Box.Box.TextControl"/> lines and, for a scroll container, its scroll range change; every
-    /// box keeps its frame. Returns false, changing nothing, when the edit needs a full layout instead:
-    /// the control shows its placeholder now or did before, or it is not a laid-out text control.
+    /// box keeps its frame. A swap between the value and the placeholder replaces the control's run.
+    /// Returns false when the page needs a full layout instead: <paramref name="control"/> is not a
+    /// laid-out text control, or it sizes to its text and that size changed. The control's text may
+    /// then be partly laid out.
     /// </summary>
     public bool TryRelayoutTextControlValue(Box.Box control)
     {
         ArgumentNullException.ThrowIfNull(control);
         if (control.Element is not { } element || !HtmlFormControls.IsTextControl(element)
-            || BoxTreeBuilder.ShownControlValue(element) is not { } shown)
+            || control.TextControl?.Text is not { Parent: { } holder } run || control.Style is not { } style)
         {
             return false;
         }
 
+        var shown = BoxTreeBuilder.ShownControlValue(element);
+        if (shown is not null && !run.IsPlaceholder)
+        {
+            run.Text = shown;
+        }
+        else if (shown is not null || !run.IsPlaceholder)
+        {
+            var next = BoxTreeBuilder.ControlRun(_style, element, style);
+            next.Parent = holder;
+            holder.Children[holder.Children.IndexOf(run)] = next;
+        }
+
         var inline = new Inline.InlineLayout(_measurer);
-        var relaid = Inline.InlineLayout.IsTextarea(element)
-            ? inline.TryRelayoutTextareaValue(control, shown)
-            : inline.TryRelayoutInputValue(control, shown);
-        if (!relaid)
+        var textarea = Inline.InlineLayout.IsTextarea(element);
+        var sizesToContent = Inline.InlineLayout.SizesToContent(control);
+        var height = control.TextControlHeight;
+        if (textarea)
+        {
+            inline.RelayoutTextareaText(control);
+        }
+        else
+        {
+            inline.RelayoutInputText(control);
+        }
+
+        // A control sized to its text changes size only when its text's width or line count does, and
+        // only on an axis whose used size follows the text.
+        if (sizesToContent
+            && ((FollowsContent(control, Css.Properties.PropertyId.Height) && control.TextControlHeight != height)
+                || (FollowsContent(control, Css.Properties.PropertyId.Width)
+                    && (textarea ? inline.TextareaContentWidth(control) : inline.ContentSizedInputWidth(control)) != control.TextControlWidth)))
         {
             return false;
         }
@@ -149,6 +177,12 @@ public sealed class LayoutEngine
 
         return true;
     }
+
+    // A length or percentage sets the size whatever the content, except for a flex or grid item, whose
+    // automatic minimum size reads the content.
+    private static bool FollowsContent(Box.Box control, Css.Properties.PropertyId axis)
+        => control.Style?.Get(axis) is not (Css.Values.CssLength or Css.Values.CssPercentage)
+            || Block.BlockLayout.IsFlexContainer(control.Parent?.Style) || Block.BlockLayout.IsGridContainer(control.Parent?.Style);
 
     /// <summary>
     /// Whether <paramref name="root"/> is still the tree

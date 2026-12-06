@@ -42,6 +42,7 @@ internal static class CustomElementsBinding
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.DefineClassString(proto, "CustomElementRegistry");
         realm.GlobalObject.DefineOwnProperty("CustomElementRegistry",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
 
