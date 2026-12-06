@@ -201,8 +201,12 @@ public sealed partial class PageSession : IAsyncDisposable
             HtmlFormControls.IsFormControl(el) ? HtmlFormControls.Value(el) : null)).ToArray(), ct);
 
     public Task<string> GetComputedStyleAsync(string selector, PropertyId property, CancellationToken ct = default)
-        => ReadAsync(() => Starling.Css.Cascade.ComputedStyle.ToCssText(
-            RequirePage().Style.Compute(First(selector)).Get(property)), ct);
+        => ReadAsync(() =>
+        {
+            // A sheet the host changed reaches the style engine only through a layout.
+            RelayoutIfNeeded();
+            return Starling.Css.Cascade.ComputedStyle.ToCssText(RequirePage().Style.Compute(First(selector)).Get(property));
+        }, ct);
 
     public Task<AccessibilityNode> GetAccessibilityTreeAsync(CancellationToken ct = default)
         => ReadAsync(() => AccessibilityTreeBuilder.Build(RequirePage().Root, RequirePage().Document), ct);
