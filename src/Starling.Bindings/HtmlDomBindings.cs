@@ -118,8 +118,8 @@ internal static partial class HtmlDomBindings
     private static string? EffectiveDomain(JsRealm realm, Document self) =>
         WindowBinding.DocumentHasBrowsingContext(realm, self) ? DocumentAddress.For(self)?.EffectiveDomain : null;
 
-    // No navigation records a referrer, and requests send no Referer header.
-    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper) => JsValue.String("");
+    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper) =>
+        JsValue.String(Js.Hosting.DocumentReferrers.ReferrerOf(self));
 
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));

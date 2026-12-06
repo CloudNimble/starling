@@ -5,6 +5,20 @@ using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net.Fetch;
 
+/// <summary>The referrer a client's request names, and the policy of its policy container.</summary>
+/// <param name="Url">The client's URL, or null for no referrer.</param>
+/// <param name="Policy">The client's referrer policy; <see cref="ReferrerPolicy.Unset"/> means the default.</param>
+public sealed record FetchReferrer(StarlingUrl? Url, ReferrerPolicy Policy);
+
+/// <summary>The referrer policy of a document's policy container. A
+/// <c>&lt;meta name=referrer&gt;</c> can change it after the document opens,
+/// so a fetch reads it when it starts.</summary>
+public sealed class LiveReferrerPolicy(ReferrerPolicy value)
+{
+    /// <summary><see cref="ReferrerPolicy.Unset"/> means the default policy.</summary>
+    public ReferrerPolicy Value { get; set; } = value;
+}
+
 /// <summary>Referrer Policy §8 and the origin predicates it uses.</summary>
 public static class Referrers
 {

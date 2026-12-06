@@ -10,5 +10,6 @@ namespace Starling.Engine.Tests;
 internal static class TestFetchClients
 {
     public static FetchClient Create(StarlingUrl url, Origin origin) =>
-        new(url, origin, new CspList(CspSelfOrigin.Of(origin, url), []), new LocalFileGuard(LocalFileAccess.Strict.ForTopLevel(url), static _ => { }));
+        new(url, origin, new CspList(CspSelfOrigin.Of(origin, url), []), new LocalFileGuard(LocalFileAccess.Strict.ForTopLevel(url), static _ => { }),
+            new Net.Fetch.LiveReferrerPolicy(Net.Fetch.ReferrerPolicy.Unset));
 }

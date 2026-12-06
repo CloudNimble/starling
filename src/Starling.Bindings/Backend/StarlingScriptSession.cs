@@ -230,6 +230,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             if (node is Element element)
             {
                 DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
                 InlineCsp.ElementConnected(element);
             }
 

@@ -112,6 +112,8 @@ internal static class FontFaceBinding
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
+        var referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null;
+        var referrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -135,7 +137,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, origin, csp, localFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin, referrer, referrerPolicy, csp, localFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -159,7 +161,8 @@ internal static class FontFaceBinding
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
     private static async Task<byte[]?> FetchAsync(
-        Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Net.Csp.CspList csp, LocalFileGuard localFiles)
+        Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Url.Url? referrer, Net.Fetch.ReferrerPolicy referrerPolicy,
+        Net.Csp.CspList csp, LocalFileGuard localFiles)
     {
         var url = request.Url;
         var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
@@ -188,9 +191,10 @@ internal static class FontFaceBinding
                         Headers = new Net.Http.HttpHeaders(),
                         Body = null,
                         Origin = origin,
-                        Referrer = null,
-                        ReferrerPolicy = Net.Fetch.ReferrerPolicy.Unset,
+                        Referrer = referrer,
+                        ReferrerPolicy = referrerPolicy,
                         Mode = Net.Fetch.RequestMode.Cors,
+                        Trigger = Net.Fetch.RequestTrigger.Page,
                         Credentials = Net.Fetch.RequestCredentials.SameOrigin,
                         Redirect = Net.Fetch.RequestRedirect.Follow,
                         Cache = Net.Fetch.RequestCache.Default,

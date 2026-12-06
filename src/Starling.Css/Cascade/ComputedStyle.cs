@@ -12,6 +12,9 @@ public sealed class ComputedStyle
     // stay alive for a whole layout pass, so this is an array, not a map.
     private readonly CssValue[] _values;
 
+    // Parsed once per style: paint reads the layers of every box each frame.
+    private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
+
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
@@ -233,6 +236,11 @@ public sealed class ComputedStyle
             return GetPropertyValue(name);
         }
 
+        if (TryGetResolvedBackgroundValue(property) is { } background)
+        {
+            return background;
+        }
+
         if (property == PropertyId.Transform)
         {
             return ResolvedTransform(transformBox);
@@ -250,6 +258,34 @@ public sealed class ComputedStyle
             var value => ToCssText(value),
         };
     }
+
+    // CSS Backgrounds 3 §3: each layered longhand computes to a list with one
+    // item per specified layer, keywords and edge offsets resolved.
+    private string? TryGetResolvedBackgroundValue(PropertyId property) => property switch
+    {
+        PropertyId.BackgroundImage => CssBackground.SerializeImages(Get(property)),
+        PropertyId.BackgroundPositionX => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsX(Get(property))),
+        PropertyId.BackgroundPositionY => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsY(Get(property))),
+        PropertyId.BackgroundSize => CssBackground.SerializeSizes(CssBackground.ParseSizes(Get(property))),
+        PropertyId.BackgroundRepeat => CssBackground.SerializeRepeats(CssBackground.ParseRepeats(Get(property))),
+        PropertyId.BackgroundAttachment => CssBackground.SerializeAttachments(CssBackground.ParseAttachments(Get(property))),
+        PropertyId.BackgroundOrigin => CssBackground.SerializeOrigins(CssBackground.ParseOrigins(Get(property))),
+        PropertyId.BackgroundClip => CssBackground.SerializeClips(CssBackground.ParseClips(Get(property))),
+        _ => null,
+    };
+
+    /// <summary>The painted background layers, top layer first; empty when
+    /// every <c>background-image</c> is <c>none</c>.</summary>
+    public IReadOnlyList<BackgroundLayer> BackgroundLayers
+        => _backgroundLayers ??= CssBackground.ResolveLayers(
+            Get(PropertyId.BackgroundImage),
+            Get(PropertyId.BackgroundPositionX),
+            Get(PropertyId.BackgroundPositionY),
+            Get(PropertyId.BackgroundSize),
+            Get(PropertyId.BackgroundRepeat),
+            Get(PropertyId.BackgroundAttachment),
+            Get(PropertyId.BackgroundOrigin),
+            Get(PropertyId.BackgroundClip));
 
     // CSSOM resolved value and CSS Transforms 2: an element with a box resolves
     // transform to the matrix of its function list; without one it keeps the
@@ -652,6 +688,29 @@ public sealed class ComputedStyle
         _ => string.Empty,
     };
 
+    // A top-level comma is stored as an empty keyword between components.
+    private static string ListToCssText(CssValueList list)
+    {
+        var builder = new System.Text.StringBuilder();
+        foreach (var item in list.Values)
+        {
+            if (item is CssKeyword { Name: "" })
+            {
+                builder.Append(',');
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(' ');
+            }
+
+            builder.Append(ToCssText(item));
+        }
+
+        return builder.ToString();
+    }
+
     public static string ToCssText(CssValue value)
         => value switch
         {
@@ -663,7 +722,7 @@ public sealed class ComputedStyle
             CssColor color => color.ToString(),
             CssString text => text.Value,
             CssUrl url => $"url({url.Value})",
-            CssValueList list => string.Join(" ", list.Values.Select(ToCssText)),
+            CssValueList list => ListToCssText(list),
             CssFunctionValue function => $"{function.Name}({string.Join(", ", function.Arguments.Select(ToCssText))})",
             CssVarReference var => var.Fallback is null
                 ? $"var({var.Name})"
