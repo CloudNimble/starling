@@ -19,14 +19,19 @@ namespace Starling.Css.Cascade;
 /// The cache is only valid while the DOM and stylesheets are stable, so
 /// callers should construct a fresh cache for each layout pass.
 ///
-/// The cache deliberately does not handle the interactive
-/// <see cref="SelectorMatchContext"/> path — when a non-null context is
-/// passed to <see cref="StyleEngine.Compute(Element, SelectorMatchContext?, CascadeCache?)"/>
-/// the engine bypasses the cache so pseudo-class state (<c>:hover</c>,
-/// <c>:focus</c>, <c>:active</c>) is always honoured.
+/// A cache holds styles for one <see cref="SelectorMatchContext"/>, the one
+/// of its first use, as pseudo-class state (<c>:hover</c>, <c>:focus</c>,
+/// <c>:active</c>, <c>:target</c>) decides which rules match. The engine
+/// bypasses it for any other context.
 /// </remarks>
 public sealed class CascadeCache
 {
+    private static readonly object s_unbound = new();
+    private static readonly object s_noContext = new();
+
+    // The context of the first use, s_noContext for none, or s_unbound.
+    private object _context = s_unbound;
+
     // ConcurrentDictionary so the cache survives the parallel
     // per-element BFS in StyleEngine.PrecomputeTree without locks.
     // Single-threaded callers (the box-tree-build walk) pay a tiny
@@ -35,6 +40,15 @@ public sealed class CascadeCache
     private readonly ConcurrentDictionary<Element, ComputedStyle> _styles
         = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<SharingKey, SharedStyleEntry> _shared = new();
+
+    /// <summary>Whether the cache holds styles for <paramref name="context"/>.
+    /// The first call binds the cache to its context.</summary>
+    internal bool IsFor(SelectorMatchContext? context)
+    {
+        var key = (object?)context ?? s_noContext;
+        var bound = Interlocked.CompareExchange(ref _context, key, s_unbound);
+        return ReferenceEquals(bound, s_unbound) || ReferenceEquals(bound, key);
+    }
 
     public bool TryGet(Element element, out ComputedStyle style)
         => _styles.TryGetValue(element, out style!);
