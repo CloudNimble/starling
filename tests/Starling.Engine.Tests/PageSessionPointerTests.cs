@@ -41,6 +41,247 @@ public sealed class PageSessionPointerTests
             "mousedown:cb", "mousemove:cb", "mouseup:cb", "pointerdown:cb", "pointermove:cb", "pointerup:cb"));
     }
 
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-uievent-detail")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-dblclick")]
+    public async Task Quick_clicks_count_up_in_detail_and_the_second_fires_dblclick()
+    {
+        using var files = new Pages();
+        var url = files.Write("count.html", """
+            <style>html,body{margin:0}div{width:100px;height:100px}</style>
+            <div id=a></div>
+            <p id=log></p>
+            <script>
+            var log = [];
+            ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                log.push(type + ':' + e.detail + (e.composed ? '' : ':uncomposed') + (e.view === window ? '' : ':noview'));
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(10, 10);
+        await session.ClickAsync(12, 11);
+        await session.ClickAsync(12, 11);
+        await session.AdvanceAsync(1000);
+        await session.ClickAsync(12, 11);
+        await session.ClickAsync(40, 40);
+        await session.MouseDownAsync(40, 40, MouseButton.Auxiliary);
+        await session.MouseUpAsync(40, 40, MouseButton.Auxiliary);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "mousedown:1 mouseup:1 click:1",
+            "mousedown:2 mouseup:2 click:2 dblclick:2",
+            "mousedown:3 mouseup:3 click:3",
+            "mousedown:1 mouseup:1 click:1",
+            "mousedown:1 mouseup:1 click:1",
+            "mousedown:1 mouseup:1 auxclick:1"));
+    }
+
+    [SpecFact]
+    [Spec("pointerlock", "https://w3c.github.io/pointerlock/#dom-mouseevent-movementx", "5")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-screenx", "12")]
+    public async Task Moves_report_movement_and_viewport_coordinates()
+    {
+        using var files = new Pages();
+        var url = files.Write("move.html", """
+            <style>html,body{margin:0}div{width:400px;height:400px}</style>
+            <div id=a></div>
+            <p id=log></p>
+            <script>
+            var log = [];
+            ['pointermove', 'mousemove', 'click'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                log.push(type + ':' + [e.clientX, e.clientY, e.screenX, e.screenY, e.pageX, e.pageY, e.movementX, e.movementY].join(','));
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ScrollToAsync(0, 50);
+
+        await session.MoveAsync(10, 20);
+        await session.MoveAsync(15, 12);
+        await session.ClickAsync(15, 12);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "pointermove:10,20,10,20,10,70,0,0",
+            "mousemove:10,20,10,20,10,70,0,0",
+            "pointermove:15,12,15,12,15,62,5,-8",
+            "mousemove:15,12,15,12,15,62,5,-8",
+            "click:15,12,15,12,15,62,0,0"));
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-mouseevent-event-order")]
+    public async Task A_press_at_a_new_point_moves_the_pointer_there_first()
+    {
+        using var files = new Pages();
+        var url = files.Write("jump.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <div id=a></div><div id=b></div>
+            <p id=log></p>
+            <script>
+            var log = [];
+            ['mouseover', 'mousemove', 'mousedown', 'mouseup', 'click'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                log.push(type + '@' + e.target.id);
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(10, 10);
+        await session.ClickAsync(10, 60);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "mouseover@a mousemove@a mouseover@b mousemove@b mousedown@b mouseup@b click@b");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-click")]
+    public async Task A_click_whose_press_and_release_differ_goes_to_their_common_ancestor()
+    {
+        using var files = new Pages();
+        var url = files.Write("common.html", """
+            <style>html,body{margin:0}span{display:block;width:100px;height:50px}</style>
+            <section id=s><span id=a></span><span id=b></span></section>
+            <script>document.addEventListener('click', function (e) { document.title = e.target.id; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        var state = await session.MouseUpAsync(10, 60, MouseButton.Primary);
+
+        state.Value.Title.Should().Be("s");
+    }
+
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-active-pseudo", "6.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-active", "4.16.3")]
+    public async Task Active_matches_the_pressed_element_and_its_ancestors_until_release()
+    {
+        using var files = new Pages();
+        var url = files.Write("active.html", """
+            <style>html,body{margin:0}span{display:block;width:100px;height:50px}#wrap:active{color:rgb(255, 0, 0)}</style>
+            <div id=wrap><span id=a>x</span></div><span id=b>y</span>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        var pressed = await session.GetComputedStyleAsync("#wrap", Starling.Css.Properties.PropertyId.Color);
+        await session.MoveAsync(10, 60);
+        var away = await session.GetComputedStyleAsync("#wrap", Starling.Css.Properties.PropertyId.Color);
+        await session.MouseUpAsync(10, 60, MouseButton.Primary);
+        var released = await session.GetComputedStyleAsync("#wrap", Starling.Css.Properties.PropertyId.Color);
+
+        pressed.Should().Be("rgb(255, 0, 0)");
+        away.Should().Be("rgb(255, 0, 0)");
+        released.Should().NotBe("rgb(255, 0, 0)");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-wheel")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-events", "13")]
+    public async Task Wheel_fires_before_scrolling_and_a_cancelled_wheel_does_not_scroll()
+    {
+        using var files = new Pages();
+        var url = files.Write("wheel.html", """
+            <style>html,body{margin:0}#box{width:100px;height:100px;overflow:auto}#tall{height:1000px}#page{height:2000px}</style>
+            <div id=box><div id=tall></div></div><div id=page></div>
+            <p id=log></p>
+            <script>
+            var log = [], cancel = true;
+            document.getElementById('tall').addEventListener('wheel', function (e) {
+              log.push('wheel@' + e.target.id + ':' + e.deltaX + ',' + e.deltaY + ',' + e.deltaMode + ',' + e.clientX + ',' + e.cancelable + ',' + e.composed + ':' + document.getElementById('box').scrollTop);
+              if (cancel) { e.preventDefault(); cancel = false; }
+              document.getElementById('log').textContent = log.join(' ');
+            });
+            document.getElementById('box').addEventListener('scroll', function () {
+              log.push('scroll:' + document.getElementById('box').scrollTop);
+              document.getElementById('log').textContent = log.join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ScrollAsync(10, 10, 0, 40);
+        await session.AdvanceAsync(50);
+        await session.ScrollAsync(10, 10, 0, 40);
+        await session.AdvanceAsync(100);
+        var state = await session.ScrollAsync(10, 10, 0, -100);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "wheel@tall:0,40,0,10,true,true:0 wheel@tall:0,40,0,10,true,true:0 scroll:40 wheel@tall:0,-100,0,10,true,true:40");
+        state.ScrollY.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-an-element-into-view", "6")]
+    public async Task A_selector_click_scrolls_the_element_into_view_and_clicks_its_centre()
+    {
+        using var files = new Pages();
+        var url = files.Write("far.html", """
+            <style>html,body{margin:0}#box{width:150px;height:100px;overflow:auto}#gap{height:400px}
+            button{display:block;width:80px;height:20px;margin:0;border:0;padding:0}</style>
+            <div id=box><div id=gap></div><button id=inner>in</button></div>
+            <div style="height:1500px"></div><button id=far>far</button>
+            <script>
+            var log = [];
+            document.addEventListener('click', function (e) {
+              log.push(e.target.id + '@' + e.offsetX + ',' + e.offsetY + ':' + document.getElementById('box').scrollTop);
+              document.title = log.join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var inner = await session.ClickAsync("#inner");
+        var far = await session.ClickAsync("#far");
+
+        inner.IsOk.Should().BeTrue();
+        far.IsOk.Should().BeTrue();
+        far.Value.Title.Should().Be("inner@40,10:320 far@40,10:320");
+        far.Value.ScrollY.Should().Be(1420);
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-click")]
+    public async Task A_selector_click_on_a_covered_element_reports_what_covers_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("covered.html", """
+            <style>html,body{margin:0}#target{width:100px;height:40px}
+            #cover{position:fixed;left:0;top:0;width:200px;height:200px}</style>
+            <div id=target></div><div id=cover></div><div id=hidden style="display:none"></div>
+            <script>document.addEventListener('click', function (e) { document.title = e.target.id; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var covered = await session.ClickAsync("#target");
+        var hidden = await session.ClickAsync("#hidden");
+
+        covered.IsErr.Should().BeTrue();
+        covered.Error.Message.Should().Be("The click at (50, 20) for the element matching '#target' reached <div#cover>, which covers it.");
+        hidden.IsErr.Should().BeTrue();
+        hidden.Error.Message.Should().Be("The element matching '#hidden' has no visible box to click.");
+        (await session.AdvanceAsync()).Title.Should().Be("cover");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-pointer-" + Guid.NewGuid());
