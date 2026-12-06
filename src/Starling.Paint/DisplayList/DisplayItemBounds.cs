@@ -37,6 +37,7 @@ internal static class DisplayItemBounds
                     sh.Bounds.Height + 2 * pad);
                 return true;
             case DrawImage i: bounds = i.Bounds; return true;
+            case DrawVectorImage v: bounds = v.Bounds; return true;
             // Per-side styled borders paint inside the border box (dots are
             // inset, the corner arc pen stays within the band).
             case DrawBorderSides bs: bounds = bs.Bounds; return true;

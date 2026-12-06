@@ -19,7 +19,7 @@ internal sealed record ImageLoadLimits(int MaxConcurrentFetches, int MaxResponse
 }
 
 /// <summary>A decoded image in the fetch cache, and whether its response was CORS-same-origin.</summary>
-internal sealed record FetchedImage(DecodedImage Image, bool CorsSameOrigin, StarlingUrl ResponseUrl);
+internal sealed record FetchedImage(ImageSource Image, bool CorsSameOrigin, StarlingUrl ResponseUrl);
 
 /// <summary>The viewport and device a page selects image sources for.</summary>
 /// <param name="ViewportWidth">The viewport width in CSS pixels.</param>

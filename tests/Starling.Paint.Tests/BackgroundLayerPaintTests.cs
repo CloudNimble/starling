@@ -477,7 +477,7 @@ public sealed class BackgroundLayerPaintTests
             return false;
         }
 
-        public bool TryResolveUrl(string url, out DecodedImage image)
+        public bool TryResolveUrl(string url, out ImageSource image)
         {
             image = url == entry.Url ? entry.Image : null!;
             return image is not null;

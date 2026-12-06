@@ -20,14 +20,14 @@ namespace Starling.Engine;
 
 /// <summary>
 /// Resolves every <c>&lt;img src&gt;</c> in a <see cref="Document"/> to a
-/// backend-neutral <see cref="DecodedImage"/> and exposes the results as an
+/// backend-neutral <see cref="ImageSource"/> and exposes the results as an
 /// <see cref="IImageResolver"/> for layout to query. Owns the decoded
 /// images and disposes them when the fetcher itself is disposed.
 /// </summary>
 /// <remarks>
 /// The actual decode goes through <see cref="NativeImageDecoder"/> — the
 /// OS-native codec seam (ImageIO / WIC / libpng+libjpeg+libwebp) — which hands
-/// back a backend-neutral <see cref="DecodedImage"/> so nothing downstream
+/// back a backend-neutral <see cref="ImageSource"/> so nothing downstream
 /// names a concrete decoder type.
 /// <para>
 /// Caches per absolute URL so an image referenced N times decodes once. The
@@ -45,17 +45,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // Concurrent because FetchAllAsync / FetchBackgroundsAsync start multiple
     // decodes in parallel; their cache writes (on the network/decode
     // continuation) can race.
-    private readonly ConcurrentDictionary<string, DecodedImage> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ImageSource> _byUrl = new(StringComparer.Ordinal);
 
     // Advances on each fetched image or frame raster. An inline SVG raster
     // follows its subtree, which a later layout from scratch would see the same way.
     private int _version;
 
-    // Inline-<svg> rasters are decoded on demand (during layout) and aren't
-    // keyed by URL, so track them separately for disposal.
-    private readonly List<DecodedImage> _inlineSvg = [];
-
-    // The document state and serialization each inline-<svg> raster was drawn
+    // The document state and serialization each inline-<svg> image was parsed
     // from. A script can change the subtree after the first layout.
     private readonly Dictionary<Element, InlineSvgSource> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
@@ -142,7 +138,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // A scripted page keeps the image of each <img> on its current request.
         if (HtmlImageElements.CurrentImage(element) is { } loaded)
         {
-            image = new ResolvedImage(loaded.NaturalWidth, loaded.NaturalHeight, loaded.Image);
+            image = new ResolvedImage(loaded.Natural, loaded.Image);
             return true;
         }
 
@@ -184,18 +180,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return true;
             }
 
-            var decoded = SvgImageDecoder.DecodeText(doc, styleOf(svg).GetColor(PropertyId.Color));
-            // A display list of an earlier layout can still read the replaced
-            // raster, so it is not returned to the pool; the collector frees it.
-            if (image.Source is { } replaced)
-            {
-                _inlineSvg.Remove(replaced);
-            }
-
-            image = new ResolvedImage(decoded.Width, decoded.Height, decoded);
+            var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color));
+            image = new ResolvedImage(parsed.Natural, parsed);
             _byElement[svg] = image;
             _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
-            _inlineSvg.Add(decoded);
             StarlingTelemetry.Counter("engine.inline_svg", 1);
             return true;
         }
@@ -225,7 +213,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private static Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options, double deviceScale)
         => Starling.Css.Values.CssBackground.SelectImageSetOption(options, deviceScale, static type => ImageTypes.IsSupported(type));
 
-    public bool TryResolveUrl(string url, out DecodedImage image)
+    public bool TryResolveUrl(string url, out ImageSource image)
     {
         // The fetcher's prefetch pass keys the cache by absolute URL string;
         // the paint pipeline calls this with the verbatim CSS url() value, so
@@ -271,7 +259,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // selection, URL resolve, cache probe — still runs sequentially here;
         // only the network I/O + decode overlap). Pass 2 awaits them all, then
         // records the resolved intrinsic sizes against each element.
-        var pending = new List<(Element Img, double Density, Task<DecodedImage?> Task)>();
+        var pending = new List<(Element Img, double Density, Task<ImageSource?> Task)>();
         foreach (var img in document.GetElementsByTagName("img"))
         {
             ct.ThrowIfCancellationRequested();
@@ -348,7 +336,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             _failed.Remove(img);
             // Intrinsic dims are the true image size even when the decode was
             // resolution-clamped and the pixel buffer is smaller.
-            _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
+            var natural = decoded.Natural;
+            _byElement[img] = new ResolvedImage(NaturalSize.Partial(natural.Width / density, natural.Height / density, natural.Ratio), decoded);
             Pin(decoded);
             Interlocked.Increment(ref _version);
         }
@@ -416,7 +405,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // parallel (pass 1), then index the results under the raw CSS url()
         // string (pass 2) so the paint-time lookup — which only sees the CSS
         // value — finds the prefetched bitmap.
-        var pending = new List<(string Raw, Task<DecodedImage?> Task)>();
+        var pending = new List<(string Raw, Task<ImageSource?> Task)>();
         foreach (var (raw, baseUrl) in rawByBase)
         {
             ct.ThrowIfCancellationRequested();
@@ -526,7 +515,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
+    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
         => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
 
     /// <summary>
@@ -576,18 +565,21 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // NativeImageDecoder, which sniffs PNG/JPEG/WebP/GIF/BMP and decodes
             // via the OS-native codec.
             var decoded = Decode(body.Bytes);
-            Activity.Current?.SetTag("image.w", decoded.Width);
-            Activity.Current?.SetTag("image.h", decoded.Height);
-            var size = (long)decoded.Width * decoded.Height * 4;
+            if (decoded is DecodedImage raster)
+            {
+                Activity.Current?.SetTag("image.w", raster.Width);
+                Activity.Current?.SetTag("image.h", raster.Height);
+            }
+
             if (_disposed)
             {
-                decoded.Dispose();
+                (decoded as IDisposable)?.Dispose();
                 return null;
             }
 
-            if (!Admit(decoded, size))
+            if (!Admit(decoded, decoded.ByteSize))
             {
-                decoded.Dispose();
+                (decoded as IDisposable)?.Dispose();
                 ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), Pixels.CapacityBytes);
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
@@ -719,8 +711,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// format with the native codecs.</summary>
     /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
     /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
-    internal static DecodedImage Decode(ReadOnlySpan<byte> bytes) =>
-        NativeImageDecoder.IsSvg(bytes) ? SvgImageDecoder.Decode(bytes) : NativeImageDecoder.Decode(bytes);
+    internal static ImageSource Decode(ReadOnlySpan<byte> bytes) =>
+        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes) : NativeImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {
@@ -737,12 +729,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _lifetime.Cancel();
         foreach (var decoded in _byUrl.Values)
         {
-            decoded.Dispose();
+            (decoded as IDisposable)?.Dispose();
         }
 
         foreach (var fetched in _fetched.Values)
         {
-            fetched.Image.Dispose();
+            (fetched.Image as IDisposable)?.Dispose();
         }
 
         _byUrl.Clear();
@@ -753,12 +745,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
 
         _entries.Clear();
-        foreach (var decoded in _inlineSvg)
-        {
-            decoded.Dispose();
-        }
-
-        _inlineSvg.Clear();
         _frames?.Dispose();
         _byElement.Clear();
         if (_ownsHttp)

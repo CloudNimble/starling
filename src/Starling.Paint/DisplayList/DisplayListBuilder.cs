@@ -1422,7 +1422,7 @@ public sealed partial class DisplayListBuilder
             { LocalName: "iframe" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
             _ => null,
         };
-        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
+        if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
         {
             return;
         }
@@ -1441,7 +1441,7 @@ public sealed partial class DisplayListBuilder
                 imageBox.Border.Right + imageBox.Padding.Right,
                 imageBox.Border.Bottom + imageBox.Padding.Bottom,
                 imageBox.Border.Left + imageBox.Padding.Left);
-        void Draw(DrawImage image, Rect dest)
+        void Draw(DisplayItem image, Rect dest)
         {
             if (clipRadii.IsZero)
             {
@@ -1510,6 +1510,18 @@ public sealed partial class DisplayListBuilder
         // Fast path — the fitted image covers the content box exactly (the
         // `fill` default): one whole-source blit, the same item this arm
         // emitted before object-fit existed.
+        if (source is VectorImage vector)
+        {
+            var visible = Intersect(new Rect(imgX, imgY, fitW, fitH), contentRect);
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                Draw(new DrawVectorImage(visible, vector, new Rect(imgX, imgY, fitW, fitH)), visible);
+            }
+
+            return;
+        }
+
+        var decoded = (DecodedImage)source;
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
             Draw(new DrawImage(contentRect, decoded), contentRect);
@@ -1630,7 +1642,7 @@ public sealed partial class DisplayListBuilder
     private sealed record MaskGeometry(
         Rect Bounds,
         CornerRadii Radii,
-        DecodedImage? Mask,
+        ImageSource? Mask,
         CssGradient? MaskGradient,
         double RenderW,
         double RenderH,
@@ -1668,7 +1680,7 @@ public sealed partial class DisplayListBuilder
             };
         }
 
-        DecodedImage? maskImage = null;
+        ImageSource? maskImage = null;
         CssGradient? maskGradient = null;
 
         if (maskValue is CssUrl maskUrl)
@@ -1683,7 +1695,7 @@ public sealed partial class DisplayListBuilder
                 return null;
             }
 
-            if (maskImage.Width <= 0 || maskImage.Height <= 0)
+            if (maskImage is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
             {
                 return null;
             }
@@ -1703,8 +1715,7 @@ public sealed partial class DisplayListBuilder
         var boxH = box.Frame.Height;
         // Intrinsic dims: the mask's native CSS-px size, independent of any
         // decode-resolution clamp on the pixel buffer.
-        var nativeMaskW = maskImage?.IntrinsicWidth ?? boxW;
-        var nativeMaskH = maskImage?.IntrinsicHeight ?? boxH;
+        var (nativeMaskW, nativeMaskH) = maskImage?.ConcreteSize(boxW, boxH) ?? (boxW, boxH);
         var (renderW, renderH) = ResolveBackgroundSize(style.Get(PropertyId.MaskSize), boxW, boxH, nativeMaskW, nativeMaskH);
         if (renderW <= 0 || renderH <= 0)
         {

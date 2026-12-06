@@ -65,6 +65,13 @@ internal sealed class BackgroundLayerBrush : Brush
                 ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
                 : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
         }
+        else if (_image is BackgroundTileImage.Vector vector)
+        {
+            // The image reduces an oversize raster itself, and the renderer
+            // stretches whatever it gets over the tile.
+            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)Math.Max(scaleX, scaleY));
+            source = _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
+        }
         else
         {
             var gradient = ((BackgroundTileImage.Gradient)_image).Value;

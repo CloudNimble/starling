@@ -1,4 +1,5 @@
 using System.Buffers;
+using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -1170,8 +1171,8 @@ internal sealed class BoxTreeBuilder
 
     private void AppendReplaced(Element element, ComputedStyle style, Box.Box parentBox, ResolvedImage resolved)
     {
-        var (width, height) = ResolveImageSize(element, resolved);
-        var box = new ImageBox(style, element, width, height, resolved.Source);
+        var (width, height, natural) = ResolveImageSize(element, resolved);
+        var box = new ImageBox(style, element, width, height, resolved.Source, natural);
         // Replaced elements establish stacking contexts like any other element.
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
@@ -1194,8 +1195,8 @@ internal sealed class BoxTreeBuilder
         ImageBox box;
         if (_images.TryResolve(video, out var poster))
         {
-            var (width, height) = ResolveImageSize(video, poster);
-            box = new ImageBox(style, video, width, height, poster.Source);
+            var (width, height, natural) = ResolveImageSize(video, poster);
+            box = new ImageBox(style, video, width, height, poster.Source, natural);
         }
         else
         {
@@ -1255,16 +1256,10 @@ internal sealed class BoxTreeBuilder
     {
         if (_images.TryResolveInlineSvg(svg, el => Compute(el, cache), out var resolved))
         {
-            var (width, height) = ResolveImageSize(svg, resolved);
-            // A `viewBox`-only svg (no width/height attribute) has an intrinsic
-            // ratio but no intrinsic size: its used size comes from CSS, falling
-            // back to the available inline size — not the viewBox px (which would
-            // blow a `viewBox="0 -960 960 960"` Material Symbols icon up to 960px
-            // when its CSS size is `auto`). The viewBox dims still feed the ratio.
-            var ratioOnly = string.IsNullOrEmpty(svg.GetAttribute("width"))
-                && string.IsNullOrEmpty(svg.GetAttribute("height"));
-            var svgBox = new ImageBox(style, svg, width, height, resolved.Source,
-                ratioOnly ? NaturalDimensions.RatioOnly : NaturalDimensions.Size);
+            // SVG 2 §8.2: a viewBox-only svg has a ratio but no natural size,
+            // so CSS decides its used size.
+            var (width, height, natural) = ResolveImageSize(svg, resolved);
+            var svgBox = new ImageBox(style, svg, width, height, resolved.Source, natural);
             svgBox.Hints = StackingContextResolver.Resolve(svgBox, style);
             if (_elementMap is not null)
             {
@@ -1318,29 +1313,53 @@ internal sealed class BoxTreeBuilder
     /// intrinsic dimensions; missing axes scale to preserve aspect ratio.
     /// CSS <c>width</c>/<c>height</c> support is deferred to a follow-up.
     /// </summary>
-    private static (double Width, double Height) ResolveImageSize(Element img, ResolvedImage resolved)
+    private static (double Width, double Height, NaturalDimensions Natural) ResolveImageSize(Element img, ResolvedImage resolved)
     {
         var attrW = ParseDimensionAttribute(img.GetAttribute("width"));
         var attrH = ParseDimensionAttribute(img.GetAttribute("height"));
-        var iw = resolved.Width > 0 ? resolved.Width : 1;
-        var ih = resolved.Height > 0 ? resolved.Height : 1;
-
+        var natural = resolved.Natural;
         if (attrW is { } w && attrH is { } h)
         {
-            return (w, h);
+            return (w, h, NaturalDimensions.Size);
         }
 
         if (attrW is { } onlyW)
         {
-            return (onlyW, onlyW * ih / iw);
+            return natural.Ratio is { } r
+                ? (onlyW, onlyW / r, NaturalDimensions.Size)
+                : (onlyW, natural.Height ?? DefaultObjectHeight, NaturalDimensions.None);
         }
 
         if (attrH is { } onlyH)
         {
-            return (onlyH * iw / ih, onlyH);
+            return natural.Ratio is { } r
+                ? (onlyH * r, onlyH, NaturalDimensions.Size)
+                : (natural.Width ?? DefaultObjectWidth, onlyH, NaturalDimensions.None);
         }
 
-        return (iw, ih);
+        return NaturalBoxSize(natural);
+    }
+
+    private const double DefaultObjectWidth = 300;
+    private const double DefaultObjectHeight = 150;
+
+    /// <summary>
+    /// An <see cref="ImageBox"/>'s intrinsic size for natural dimensions. A
+    /// missing dimension follows the ratio. An image with a ratio but no size
+    /// carries its contain fit in the 300 x 150 default object size, which
+    /// keeps the ratio; one without a ratio carries the default per axis.
+    /// </summary>
+    private static (double Width, double Height, NaturalDimensions Natural) NaturalBoxSize(NaturalSize natural)
+    {
+        var (width, height) = natural.Concrete(DefaultObjectWidth, DefaultObjectHeight);
+        var sized = (natural.Width, natural.Height, natural.Ratio) switch
+        {
+            ({ }, { }, _) => NaturalDimensions.Size,
+            ({ }, null, { }) or (null, { }, { }) => NaturalDimensions.Size,
+            (null, null, { }) => NaturalDimensions.RatioOnly,
+            _ => NaturalDimensions.None,
+        };
+        return (width, height, sized);
     }
 
     private void AppendInputLabel(Element input, ComputedStyle style, Box.Box box)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Html;
 using Starling.Net;
@@ -26,8 +27,7 @@ public sealed class BlobUrlImageTests
         await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
         fetcher.TryResolve(images[0], out var loaded).Should().BeTrue();
-        loaded.Width.Should().Be(7);
-        loaded.Height.Should().Be(5);
+        loaded.Natural.Should().Be(NaturalSize.Of(7, 5));
         fetcher.TryResolve(images[1], out _).Should().BeFalse();
     }
 }

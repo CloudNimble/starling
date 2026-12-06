@@ -57,6 +57,16 @@ public sealed record DrawText : DisplayItem
 public sealed record DrawImage(Rect Bounds, DecodedImage Source, Rect? SourceRect = null) : DisplayItem;
 
 /// <summary>
+/// Draws a vector image whose whole viewport fills <paramref name="ImageRect"/>,
+/// showing only the part inside <paramref name="Bounds"/>. The backend
+/// rasterizes it at the device size <paramref name="ImageRect"/> covers.
+/// </summary>
+/// <param name="Bounds">The visible part, in CSS px.</param>
+/// <param name="Image">The image.</param>
+/// <param name="ImageRect">The rectangle the image's viewport maps onto, in CSS px.</param>
+public sealed record DrawVectorImage(Rect Bounds, VectorImage Image, Rect ImageRect) : DisplayItem;
+
+/// <summary>
 /// Pushes a 2D affine <paramref name="Matrix"/> onto the backend's transform
 /// stack. Subsequent paint items between this <see cref="PushTransform"/> and
 /// its matching <see cref="PopTransform"/> are rendered with <c>current ×
@@ -139,8 +149,11 @@ public abstract record BackgroundTileImage
     {
     }
 
-    /// <summary>A decoded raster or SVG image.</summary>
+    /// <summary>A decoded raster image.</summary>
     public sealed record Raster(DecodedImage Source) : BackgroundTileImage;
+
+    /// <summary>A vector image, drawn at the tile's device size.</summary>
+    public sealed record Vector(VectorImage Source) : BackgroundTileImage;
 
     /// <summary>A CSS <c>&lt;gradient&gt;</c> (CSS Images 3 §3) drawn into the tile box.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundTileImage;
@@ -460,7 +473,7 @@ public enum MaskModeKind
 public sealed record PushMask(
     Rect Bounds,
     CornerRadii Radii,
-    DecodedImage? Mask,
+    ImageSource? Mask,
     CssGradient? MaskGradient,
     double MaskRenderWidth,
     double MaskRenderHeight,

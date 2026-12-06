@@ -102,7 +102,7 @@ public sealed partial class DisplayListBuilder
         }
 
         var area = PositioningArea(box, style, layer, boxes, current);
-        var tiling = BackgroundGeometry.Tile(layer, area, intrinsic);
+        var tiling = BackgroundGeometry.Tile(layer, area, intrinsic ?? VectorConcreteSize(image, area));
         if (tiling is not { } tiles)
         {
             return;
@@ -138,11 +138,20 @@ public sealed partial class DisplayListBuilder
             case BackgroundImage.Gradient { Value.IsPaintable: true } gradient:
                 return (new BackgroundTileImage.Gradient(gradient.Value), null);
             case BackgroundImage.Url url when images is not null
-                && images.TryResolveUrl(url.Value, out DecodedImage decoded)
-                && decoded is { Width: > 0, Height: > 0 }:
-                // [Spec] CSS Images 4 §2.2: an image-set() candidate's
-                // resolution divides its natural size.
-                return (new BackgroundTileImage.Raster(decoded), (decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                && images.TryResolveUrl(url.Value, out var resolved):
+                switch (resolved)
+                {
+                    case DecodedImage { Width: > 0, Height: > 0 } decoded:
+                        // [Spec] CSS Images 4 §2.2: an image-set() candidate's
+                        // resolution divides its natural size.
+                        return (new BackgroundTileImage.Raster(decoded), (decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                    case VectorImage vector when vector.Natural is { Width: { } w, Height: { } h }:
+                        return (new BackgroundTileImage.Vector(vector), (w / url.Resolution, h / url.Resolution));
+                    case VectorImage vector:
+                        return (new BackgroundTileImage.Vector(vector), null);
+                    default:
+                        return null;
+                }
             case BackgroundImage.ImageSet set:
                 var chosen = images is null
                     ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)
@@ -152,6 +161,16 @@ public sealed partial class DisplayListBuilder
                 return null;
         }
     }
+
+    /// <summary>
+    /// [Spec] CSS Backgrounds 3 §3.9: a vector image without a natural size
+    /// sizes against the positioning area as its default object size, so a
+    /// ratio alone fits it with <c>contain</c>. Null for other images.
+    /// </summary>
+    private static (double Width, double Height)? VectorConcreteSize(BackgroundTileImage image, Rect area)
+        => image is BackgroundTileImage.Vector { Source: var vector } && vector.Natural.Ratio is not null
+            ? vector.ConcreteSize(area.Width, area.Height)
+            : null;
 
     /// <summary>[Spec] CSS Backgrounds 3 §3.3, §3.7: the area that position and size resolve against.</summary>
     private Rect PositioningArea(Box box, ComputedStyle style, BackgroundLayer layer, BackgroundBoxes boxes, Matrix2D current)

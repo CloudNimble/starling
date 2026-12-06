@@ -11,6 +11,7 @@ using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Common.Image;
+using Starling.Dom.Svg;
 
 namespace Starling.Paint.Svg;
 
@@ -50,74 +51,84 @@ namespace Starling.Paint.Svg;
 /// </remarks>
 public static class SvgImageDecoder
 {
-    /// <summary>Default intrinsic size when neither width/height nor viewBox is present (CSS replaced-element default).</summary>
-    private const int DefaultDimension = 150;
-
-    /// <summary>Clamp the rasterized canvas so a hostile/huge viewBox can't OOM.</summary>
-    private const int MaxDimension = 4096;
+    /// <summary>The largest pattern tile edge in device pixels.</summary>
+    private const int MaxTileDimension = 4096;
 
     /// <summary>
-    /// Decode SVG <paramref name="utf8"/> bytes into a <see cref="DecodedImage"/>.
+    /// Decode SVG <paramref name="utf8"/> bytes into a <see cref="DecodedImage"/>
+    /// at the document's concrete size for the 300 x 150 default object size.
     /// <paramref name="currentColor"/> resolves <c>currentColor</c> references
     /// (defaults to opaque black). Throws <see cref="SvgDecodeException"/> on
-    /// malformed XML or a document with no rasterizable root.
+    /// malformed XML or a document with no rasterizable root. Use
+    /// <see cref="SvgImage"/> to draw the document at other sizes.
     /// </summary>
     public static DecodedImage Decode(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
-        => DecodeText(DecodeText(utf8), currentColor);
+        => SvgImage.Parse(utf8, currentColor).PixelsAtConcreteSize(300, 150);
 
     /// <summary>Decode from an already-decoded SVG source string.</summary>
     public static DecodedImage DecodeText(string svg, CssColor? currentColor = null)
+        => SvgImage.ParseText(svg, currentColor).PixelsAtConcreteSize(300, 150);
+
+    /// <summary>The parts of a document every render reads: its
+    /// <c>&lt;style&gt;</c> rules, paint servers and elements by id.</summary>
+    internal sealed record PreparedDocument(
+        SvgStyleSheet Sheet,
+        IReadOnlyDictionary<string, XElement> PaintServers,
+        IReadOnlyDictionary<string, XElement> ElementsById);
+
+    internal static PreparedDocument Prepare(XElement root)
     {
-        var root = ParseRoot(svg);
-
-        // --- intrinsic size + viewBox → user-space transform -----------------
-        ViewBox? viewBox = ParseViewBox(Attr(root, "viewBox"));
-        float? widthAttr = ParseLength(Attr(root, "width"));
-        float? heightAttr = ParseLength(Attr(root, "height"));
-
-        float intrinsicW = widthAttr ?? viewBox?.Width ?? DefaultDimension;
-        float intrinsicH = heightAttr ?? viewBox?.Height ?? DefaultDimension;
-
-        int pxW = Math.Clamp((int)MathF.Ceiling(intrinsicW <= 0 ? DefaultDimension : intrinsicW), 1, MaxDimension);
-        int pxH = Math.Clamp((int)MathF.Ceiling(intrinsicH <= 0 ? DefaultDimension : intrinsicH), 1, MaxDimension);
-
-        // Map the viewBox into the viewport. preserveAspectRatio defaults to
-        // "xMidYMid meet": a uniform scale that fits, then centering.
-        Matrix3x2 viewportTransform = Matrix3x2.Identity;
-        if (viewBox is { } vb && vb.Width > 0 && vb.Height > 0)
-        {
-            float s = MathF.Min(pxW / vb.Width, pxH / vb.Height);
-            float tx = -vb.MinX * s + (pxW - vb.Width * s) / 2f;
-            float ty = -vb.MinY * s + (pxH - vb.Height * s) / 2f;
-            viewportTransform = new Matrix3x2(s, 0, 0, s, tx, ty);
-        }
-
-        // --- collect <style> class rules -------------------------------------
         var sheet = new SvgStyleSheet();
         CollectStyles(root, sheet);
-
-        // --- collect paint servers (<pattern>, <linearGradient>,
-        // <radialGradient>) by id, and all elements with an id so <use>
-        // can find them; the viewport size resolves percentage geometry --------
         var (paintServers, elementsById) = CollectPaintServers(root);
-        var viewport = new Vector2(
-            viewBox?.Width ?? intrinsicW,
-            viewBox?.Height ?? intrinsicH);
-        var renderCtx = new SvgRenderContext(sheet, paintServers, elementsById, viewport)
+        return new PreparedDocument(sheet, paintServers, elementsById);
+    }
+
+    internal static string? RootAttribute(XElement root, string localName) => Attr(root, localName);
+
+    /// <summary>
+    /// Draws <paramref name="image"/> into a <paramref name="width"/> x
+    /// <paramref name="height"/> straight-alpha RGBA buffer. The view box, or
+    /// one made from the natural size, maps onto the whole buffer through
+    /// <c>preserveAspectRatio</c>. Without either, a user unit is a CSS pixel
+    /// of <paramref name="scale"/> device pixels.
+    /// </summary>
+    internal static void Render(SvgImage image, Span<byte> rgba, int width, int height, float scale)
+    {
+        var root = image.Root;
+        var natural = image.Natural;
+        var box = image.ViewBox
+            ?? (natural.Width is { } nw && natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
+
+        Matrix3x2 viewportTransform;
+        Vector2 viewport;
+        if (box is { } b)
         {
-            DeviceWidth = pxW,
-            DeviceHeight = pxH,
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, Attr(root, "preserveAspectRatio"), width, height);
+            viewportTransform = new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty);
+            viewport = new Vector2((float)b.Width, (float)b.Height);
+        }
+        else
+        {
+            viewportTransform = Matrix3x2.CreateScale(scale);
+            viewport = new Vector2(width / scale, height / scale);
+        }
+
+        var document = image.Document;
+        var renderCtx = new SvgRenderContext(document.Sheet, document.PaintServers, document.ElementsById, viewport)
+        {
+            DeviceWidth = width,
+            DeviceHeight = height,
         };
 
-        var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(currentColor) };
+        var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };
 
-        // --- render via the ImageSharp.Drawing canvas ------------------------
         // The DrawingCanvas Save(options) REPLACES the current transform rather
         // than composing it, so we compose transforms ourselves and always pass
         // the full accumulated matrix down the tree (mirroring how
         // ImageSharpBackend threads its own transform stack).
-        using var image = new Image<Rgba32>(pxW, pxH, new Rgba32(0, 0, 0, 0));
-        image.Mutate(imageCtx => imageCtx.Paint(canvas =>
+        using var raster = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
+        raster.Mutate(imageCtx => imageCtx.Paint(canvas =>
         {
             // Render the <svg> root as an element (not just its children) so its
             // own presentation attributes — `fill="none"`, `stroke`,
@@ -136,9 +147,7 @@ public static class SvgImageDecoder
             disposable.Dispose();
         }
 
-        var buffer = new byte[checked(pxW * pxH * 4)];
-        image.CopyPixelDataTo(buffer);
-        return DecodedImage.FromBuffer(pxW, pxH, buffer);
+        raster.CopyPixelDataTo(rgba);
     }
 
     /// <summary>
@@ -158,7 +167,7 @@ public static class SvgImageDecoder
         return Color.FromPixel(new Rgba32(srgb.R, srgb.G, srgb.B, srgb.A));
     }
 
-    private static XElement ParseRoot(string svg)
+    internal static XElement ParseRoot(string svg)
     {
         XDocument doc;
         try
@@ -726,13 +735,10 @@ public static class SvgImageDecoder
 
         // Content transform: translate by (x, y), then map a viewBox if present.
         var inner = Matrix3x2.CreateTranslation(x, y) * transform;
-        var vb = ParseViewBox(Attr(el, "viewBox"));
-        if (vb is { } v && v.Width > 0 && v.Height > 0)
+        if (SvgViewport.ViewBox(Attr(el, "viewBox")) is { } v)
         {
-            float s = MathF.Min(w / v.Width, h / v.Height);
-            float tx = -v.MinX * s + (w - v.Width * s) / 2f;
-            float ty = -v.MinY * s + (h - v.Height * s) / 2f;
-            inner = new Matrix3x2(s, 0, 0, s, tx, ty) * inner;
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(v, Attr(el, "preserveAspectRatio"), w, h);
+            inner = new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty) * inner;
         }
 
         RenderChildren(canvas, el, style, inner, ctx);
@@ -1388,8 +1394,8 @@ public static class SvgImageDecoder
             scale = 1f;
         }
 
-        int tilePxW = Math.Clamp((int)MathF.Ceiling(tileW.Value * scale), 1, MaxDimension);
-        int tilePxH = Math.Clamp((int)MathF.Ceiling(tileH.Value * scale), 1, MaxDimension);
+        int tilePxW = Math.Clamp((int)MathF.Ceiling(tileW.Value * scale), 1, MaxTileDimension);
+        int tilePxH = Math.Clamp((int)MathF.Ceiling(tileH.Value * scale), 1, MaxTileDimension);
 
         float patternX = ParseLength(Attr(pattern, "x")) ?? 0;
         float patternY = ParseLength(Attr(pattern, "y")) ?? 0;
@@ -2162,7 +2168,7 @@ public static class SvgImageDecoder
         return Color.FromPixel(px);
     }
 
-    private static string DecodeText(ReadOnlySpan<byte> utf8)
+    internal static string DecodeUtf8(ReadOnlySpan<byte> utf8)
     {
         // Strip a UTF-8 BOM if present, then decode. SVG is XML; the bytes we get
         // are virtually always UTF-8 in practice.

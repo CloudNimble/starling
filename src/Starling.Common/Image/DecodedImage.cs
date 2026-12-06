@@ -19,7 +19,7 @@ namespace Starling.Common.Image;
 /// the <see cref="Pixels"/> span must not be read.
 /// </para>
 /// </remarks>
-public sealed class DecodedImage : IDisposable
+public sealed class DecodedImage : ImageSource, IDisposable
 {
     private byte[]? _buffer;
     private readonly bool _pooled;
@@ -57,6 +57,15 @@ public sealed class DecodedImage : IDisposable
     /// <see cref="IntrinsicWidth"/>.
     /// </summary>
     public int IntrinsicHeight { get; }
+
+    /// <inheritdoc/>
+    public override NaturalSize Natural => NaturalSize.Partial(IntrinsicWidth, IntrinsicHeight, null);
+
+    /// <inheritdoc/>
+    public override long ByteSize => (long)Width * Height * 4;
+
+    /// <inheritdoc/>
+    public override DecodedImage PixelsAtConcreteSize(double defaultWidth, double defaultHeight) => this;
 
     /// <summary>
     /// Tightly-packed, top-down, straight-alpha RGBA8888 pixels:
