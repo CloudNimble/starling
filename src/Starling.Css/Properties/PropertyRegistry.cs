@@ -7,7 +7,7 @@ using Starling.Css.Values;
 namespace Starling.Css.Properties;
 
 
-public static class PropertyRegistry
+public static partial class PropertyRegistry
 {
     // Build-once / read-many name→id table, read on every declaration parse:
     // FrozenDictionary per the repo C# performance policy (hot lookup path).
@@ -145,59 +145,6 @@ public static class PropertyRegistry
         PropertyId.BorderSpacing,
     ]);
 
-    // Properties that, when they change, never alter any box's geometry — they
-    // only repaint or recomposite. Read on every animation/transition frame by
-    // incremental layout (to decide whether an in-flight animation needs a
-    // relayout at all), so it is a FrozenSet for a fast membership test. This is
-    // a denylist: a property NOT in here is conservatively treated as
-    // layout-affecting, so an omission only costs an unneeded relayout, never a
-    // missed one. Everything here is paint- or composite-time per the CSS specs:
-    // the transform family is applied at composite time, color/shadow/filter/
-    // background/mask paint into the box's existing geometry, and outline is
-    // drawn outside the box so it never takes layout space.
-    private static readonly FrozenSet<PropertyId> PaintOnly = FrozenSet.ToFrozenSet<PropertyId>(
-    [
-        // Transform family — composite-time, no layout effect.
-        PropertyId.Transform, PropertyId.TransformOrigin, PropertyId.TransformBox,
-        PropertyId.Translate, PropertyId.Scale, PropertyId.Rotate,
-        PropertyId.Perspective, PropertyId.PerspectiveOrigin, PropertyId.TransformStyle,
-        PropertyId.BackfaceVisibility,
-        // Opacity / blending / isolation — composite-time.
-        PropertyId.Opacity, PropertyId.MixBlendMode, PropertyId.BackgroundBlendMode,
-        PropertyId.Isolation,
-        // Colors — paint-time.
-        PropertyId.Color, PropertyId.BackgroundColor,
-        PropertyId.BorderTopColor, PropertyId.BorderRightColor,
-        PropertyId.BorderBottomColor, PropertyId.BorderLeftColor,
-        PropertyId.BorderInlineStartColor, PropertyId.BorderInlineEndColor,
-        PropertyId.BorderBlockStartColor, PropertyId.BorderBlockEndColor,
-        PropertyId.OutlineColor, PropertyId.ColumnRuleColor,
-        PropertyId.TextDecorationColor, PropertyId.AccentColor, PropertyId.CaretColor,
-        // Shadows / filters — paint-time.
-        PropertyId.BoxShadow, PropertyId.TextShadow,
-        PropertyId.Filter, PropertyId.BackdropFilter,
-        // Clip / mask — paint-time.
-        PropertyId.ClipPath,
-        PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize,
-        PropertyId.MaskRepeat, PropertyId.MaskClip, PropertyId.MaskOrigin,
-        PropertyId.MaskComposite, PropertyId.MaskMode,
-        // Background painting — paint-time (geometry of the box is unchanged).
-        PropertyId.BackgroundImage,
-        PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
-        PropertyId.BackgroundSize, PropertyId.BackgroundRepeat,
-        PropertyId.BackgroundAttachment, PropertyId.BackgroundOrigin, PropertyId.BackgroundClip,
-        PropertyId.BorderImageSource, PropertyId.BorderImageSlice, PropertyId.BorderImageWidth,
-        PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
-        // Outline — drawn outside the box, never takes layout space.
-        PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineOffset,
-        // SVG painting — paint-time.
-        PropertyId.Fill, PropertyId.Stroke, PropertyId.StrokeWidth, PropertyId.StopColor,
-        PropertyId.FillOpacity, PropertyId.FillRule, PropertyId.StrokeOpacity, PropertyId.StrokeDasharray,
-        PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin, PropertyId.StrokeMiterlimit,
-        PropertyId.StopOpacity, PropertyId.PaintOrder, PropertyId.MarkerStart, PropertyId.MarkerMid, PropertyId.MarkerEnd,
-        PropertyId.ClipRule, PropertyId.FloodColor, PropertyId.FloodOpacity,
-    ]);
-
     public static IReadOnlyList<PropertyId> All { get; } = Enum.GetValues<PropertyId>();
 
     public static bool TryGetPropertyId(string name, out PropertyId id)
@@ -237,14 +184,9 @@ public static class PropertyRegistry
         or PropertyId.ColumnRuleColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.OutlineColor
         or PropertyId.TextDecorationColor or PropertyId.StopColor or PropertyId.FloodColor;
 
-    /// <summary>
-    /// True when a change to <paramref name="id"/> can alter box geometry and so
-    /// requires a relayout. False for paint- and composite-only properties
-    /// (transform, opacity, color, shadow, filter, background, mask, outline),
-    /// which only need a repaint. Conservative: any property not known to be
-    /// paint-only is reported as layout-affecting.
-    /// </summary>
-    public static bool AffectsLayout(PropertyId id) => !PaintOnly.Contains(id);
+    /// <summary>True when a change to <paramref name="id"/> can alter box
+    /// geometry, as <see cref="ChangeOf"/> classifies it.</summary>
+    public static bool AffectsLayout(PropertyId id) => ChangeOf(id) is PropertyChange.Layout or PropertyChange.BoxTree;
 
     public static IEnumerable<PropertyDeclaration> Parse(CssDeclaration declaration)
     {

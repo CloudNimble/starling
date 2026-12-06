@@ -77,7 +77,7 @@ public class JsParserYieldIdentifierTests
         p.Body.Should().HaveCount(1);
         var gd = p.Body[0].Should().BeOfType<FunctionDeclaration>().Subject;
         gd.Generator.Should().BeTrue();
-        var stmt = gd.Body.Body[0].Should().BeOfType<ExpressionStatement>().Subject;
+        var stmt = ((ParsedFunctionBody)gd.Body).Block.Body[0].Should().BeOfType<ExpressionStatement>().Subject;
         var fe = stmt.Expression.Should().BeOfType<FunctionExpression>().Subject;
         fe.Name!.Name.Should().Be("yield");
         fe.Generator.Should().BeFalse();

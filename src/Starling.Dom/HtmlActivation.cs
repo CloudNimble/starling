@@ -60,35 +60,38 @@ public static class HtmlActivation
     public static void Click(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        FireSyntheticClick(element, trusted: false);
+        FireSyntheticClick(element, trusted: false, EventDispatch.Direct);
     }
 
     /// <summary>A click the user agent fires for keyboard activation or implicit submission. It is trusted, so a
-    /// link or form it activates counts as user-involved.</summary>
-    internal static void ClickFromUser(Element element) => FireSyntheticClick(element, trusted: true);
+    /// link or form it activates counts as user-involved. Returns the click, or null when a disabled control or
+    /// a click already in progress at <paramref name="element"/> left it unfired.</summary>
+    internal static PointerEvent? ClickFromUser(Element element, Action<EventTarget, Event> dispatch) => FireSyntheticClick(element, trusted: true, dispatch);
 
     // [HTML] "fire a synthetic pointer event" named click: no pointing device caused this click.
-    private static void FireSyntheticClick(Element element, bool trusted)
+    private static PointerEvent? FireSyntheticClick(Element element, bool trusted, Action<EventTarget, Event> dispatch)
     {
         if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
         {
-            return;
+            return null;
         }
 
         if (ClicksInProgress.TryGetValue(element, out _))
         {
-            return;
+            return null;
         }
 
         ClicksInProgress.Add(element, element);
         try
         {
-            element.DispatchEvent(new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
+            var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
             {
                 PointerId = PointerEvent.NonPointerId,
                 View = element.OwnerDocument?.WindowTarget,
                 IsTrusted = trusted,
-            });
+            };
+            dispatch(element, click);
+            return click;
         }
         finally
         {
@@ -202,10 +205,10 @@ public static class HtmlActivation
         switch (type)
         {
             case "checkbox" when input.IsConnected:
-                FireInputAndChange(input);
+                FireInputAndChange(input, EventDispatch.Direct);
                 break;
             case "radio" when input.IsConnected && pre is PreActivation.RadioChecked { WasChecked: false }:
-                FireInputAndChange(input);
+                FireInputAndChange(input, EventDispatch.Direct);
                 break;
             case "submit" or "image":
                 SubmitFormOwner(input, userInvolved);
@@ -236,16 +239,15 @@ public static class HtmlActivation
         }
     }
 
-    internal static void FireInputAndChange(Element input)
+    internal static void FireInputAndChange(Element input, Action<EventTarget, Event> dispatch)
     {
         HtmlFormControls.SetUserValidityOf(input, value: true);
-        input.DispatchEvent(new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
-        FireChange(input);
+        dispatch(input, new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
+        dispatch(input, ChangeEvent());
     }
 
-    /// <summary>[HTML] fires <c>change</c>, which bubbles but is not composed.</summary>
-    internal static void FireChange(Element control)
-        => control.DispatchEvent(new Event("change", new EventInit(Bubbles: true)) { IsTrusted = true });
+    /// <summary>[HTML] <c>change</c>, which bubbles but is not composed.</summary>
+    internal static Event ChangeEvent() => new("change", new EventInit(Bubbles: true)) { IsTrusted = true };
 
     private static void SubmitFormOwner(Element submitter, bool userInvolved)
     {
@@ -382,10 +384,10 @@ public static class HtmlActivation
         // that is as trusted as the label's.
         if (@event.IsTrusted)
         {
-            HtmlFocus.FocusFromUser(control, FocusTrigger.Pointer);
+            HtmlFocus.FocusFromUser(control, FocusTrigger.Pointer, EventDispatch.Direct);
         }
 
-        FireSyntheticClick(control, @event.IsTrusted);
+        FireSyntheticClick(control, @event.IsTrusted, EventDispatch.Direct);
     }
 
     private static Element? LabeledControl(Element label) => HtmlFormControls.LabeledControl(label);

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
+
 namespace Starling.Dom;
 
 /// <summary>The arrow, Home, End, PageUp and PageDown keys of focused controls that are not text: radio groups,
@@ -7,8 +9,8 @@ namespace Starling.Dom;
 internal static class HtmlControlKeys
 {
     /// <summary>Runs the key's default action at <paramref name="control"/>. Returns true when the control used
-    /// the key.</summary>
-    public static bool Run(Element control, string key)
+    /// the key. <paramref name="dispatch"/> fires the events of each change.</summary>
+    public static bool Run(Element control, string key, Action<EventTarget, Event> dispatch)
     {
         if (HtmlDialog.IsInert(control) || HtmlFormControls.IsActuallyDisabled(control))
         {
@@ -17,12 +19,12 @@ internal static class HtmlControlKeys
 
         return control.LocalName switch
         {
-            "select" => RunSelect(control, key),
+            "select" => RunSelect(control, key, dispatch),
             "input" => HtmlFormControls.InputType(control) switch
             {
-                "radio" => RunRadio(control, key),
-                "range" => RunRange(control, key),
-                "number" or "date" or "time" or "datetime-local" or "month" or "week" => RunSpin(control, key),
+                "radio" => RunRadio(control, key, dispatch),
+                "range" => RunRange(control, key, dispatch),
+                "number" or "date" or "time" or "datetime-local" or "month" or "week" => RunSpin(control, key, dispatch),
                 _ => false,
             },
             _ => false,
@@ -31,7 +33,7 @@ internal static class HtmlControlKeys
 
     // [HTML] 4.10.5.1.18 radio button state: the arrow keys move focus through the group and check the button
     // they reach, wrapping at the ends and skipping disabled buttons.
-    private static bool RunRadio(Element radio, string key)
+    private static bool RunRadio(Element radio, string key, Action<EventTarget, Event> dispatch)
     {
         var forward = key switch
         {
@@ -54,11 +56,11 @@ internal static class HtmlControlKeys
                 continue;
             }
 
-            HtmlFocus.FocusFromUser(candidate, FocusTrigger.Keyboard);
+            HtmlFocus.FocusFromUser(candidate, FocusTrigger.Keyboard, dispatch);
             if (!HtmlFormControls.Checked(candidate))
             {
                 HtmlFormControls.SetChecked(candidate, true);
-                HtmlActivation.FireInputAndChange(candidate);
+                HtmlActivation.FireInputAndChange(candidate, dispatch);
             }
 
             return true;
@@ -85,7 +87,7 @@ internal static class HtmlControlKeys
 
     // Chrome and Firefox: Right and Up step up, Left and Down step down, PageUp and PageDown move a tenth of the
     // range, and Home and End go to the minimum and maximum.
-    private static bool RunRange(Element range, string key)
+    private static bool RunRange(Element range, string key, Action<EventTarget, Event> dispatch)
     {
         const string type = "range";
         var min = HtmlInputTypes.Minimum(range, type) ?? 0;
@@ -108,13 +110,13 @@ internal static class HtmlControlKeys
             return false;
         }
 
-        SetFromUser(range, type, t);
+        SetFromUser(range, type, t, dispatch);
         return true;
     }
 
     // [HTML] 4.10.5.5: the user can step a number, date or time input up and down; step="any" steps by the
     // default step.
-    private static bool RunSpin(Element input, string key)
+    private static bool RunSpin(Element input, string key, Action<EventTarget, Event> dispatch)
     {
         var up = key switch
         {
@@ -148,14 +150,14 @@ internal static class HtmlControlKeys
             value = stepBase + Math.Floor((high - stepBase) / step) * step;
         }
 
-        SetFromUser(input, type, value);
+        SetFromUser(input, type, value, dispatch);
         return true;
     }
 
     private static double UserStep(Element input, string type)
         => HtmlInputTypes.AllowedStep(input, type) ?? HtmlInputTypes.DefaultStepValue(type);
 
-    private static void SetFromUser(Element input, string type, double number)
+    private static void SetFromUser(Element input, string type, double number, Action<EventTarget, Event> dispatch)
     {
         if (!double.IsFinite(number) || HtmlInputTypes.NumberToString(type, number) is not { } text)
         {
@@ -167,13 +169,13 @@ internal static class HtmlControlKeys
         input.FormState.UncommittedEditBaseline = null;
         if (!string.Equals(before, HtmlFormControls.Value(input), StringComparison.Ordinal))
         {
-            HtmlActivation.FireInputAndChange(input);
+            HtmlActivation.FireInputAndChange(input, dispatch);
         }
     }
 
     // Chrome and Firefox on Windows and Linux: the arrows, Home and End choose the previous, next, first or last
     // enabled option of a closed single-choice select.
-    private static bool RunSelect(Element select, string key)
+    private static bool RunSelect(Element select, string key, Action<EventTarget, Event> dispatch)
     {
         if (select.HasAttribute("multiple") || key is not ("ArrowDown" or "ArrowUp" or "Home" or "End"))
         {
@@ -199,7 +201,7 @@ internal static class HtmlControlKeys
             if (i != current)
             {
                 HtmlFormControls.SetSelectedIndex(select, i);
-                HtmlActivation.FireInputAndChange(select);
+                HtmlActivation.FireInputAndChange(select, dispatch);
             }
 
             break;

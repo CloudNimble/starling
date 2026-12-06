@@ -1029,6 +1029,7 @@ public ref partial struct JsParser
 
     private FunctionExpression ParseFunctionExpressionInner(JsPosition start, bool isAsync)
     {
+        var runsNow = ExpectRunsNow(_previousKind);
         Advance(); // 'function'
         var generator = Match(JsTokenKind.Star);
         var savedStrict = _strict;
@@ -1079,7 +1080,8 @@ public ref partial struct JsParser
             Expect(JsTokenKind.LParen, "( expected after function expression");
             var parameters = ParseParameterList();
             Expect(JsTokenKind.RParen, "expected ')'");
-            var (body, strict) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow);
+            var strict = parsed.Strict;
             // §15.2.1 — the function-name and parameter early errors use the
             // function's OWN strictness (the body may have flipped to strict).
             CheckUseStrictSimpleParams(parameters, start);
@@ -1089,7 +1091,8 @@ public ref partial struct JsParser
             }
 
             ValidateParameters(parameters, strict);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            var body = FinishBody(parameters, parsed, start, expression: true);
             return new FunctionExpression(fnName, parameters, body, generator, start, body.End,
                 Async: isAsync, Strict: strict, SourceText: SourceSlice(start, body.End));
         }
@@ -1137,7 +1140,8 @@ public ref partial struct JsParser
             Expect(JsTokenKind.LParen, "( expected after function name");
             var parameters = ParseParameterList();
             Expect(JsTokenKind.RParen, "expected ')'");
-            var (body, strict) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow: false);
+            var strict = parsed.Strict;
             // §15.2.1 — name + parameter early errors use the function's own
             // strictness (a "use strict" body directive applies to both).
             CheckUseStrictSimpleParams(parameters, start);
@@ -1147,7 +1151,8 @@ public ref partial struct JsParser
             }
 
             ValidateParameters(parameters, strict);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            var body = FinishBody(parameters, parsed, start, expression: false);
             return new FunctionDeclaration(name, parameters, body, generator, start, body.End,
                 Async: isAsync, Strict: strict, SourceText: SourceSlice(start, body.End));
         }

@@ -195,8 +195,15 @@ public ref partial struct JsParser
     /// (<c>function f(x){ let x; }</c> is a SyntaxError). Only meaningful when
     /// the parameter list is not redeclarable as var; we conservatively check
     /// against the body's top-level let/const/class names.</summary>
-    private void CheckParamsVsLexicalBody(IReadOnlyList<Expression> @params, BlockStatement body)
+    private void CheckParamsVsLexicalBody(IReadOnlyList<Expression> @params, FunctionBody functionBody)
     {
+        // A pre-parsed body met here is being skipped by a second parse; the
+        // first parse checked it against these same parameters.
+        if (functionBody is not ParsedFunctionBody { Block: var body })
+        {
+            return;
+        }
+
         // Collect the body's top-level LexicallyDeclaredNames (let/const/class;
         // function declarations are var-scoped at the body top level and may
         // legally shadow a parameter, so they are excluded).

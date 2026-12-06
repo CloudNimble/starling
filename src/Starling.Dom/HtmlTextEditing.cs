@@ -95,9 +95,10 @@ public static class HtmlTextEditing
 
     /// <summary>Fires <c>change</c> at <paramref name="control"/> when the user edited its value since the last
     /// commit and the value now differs from the committed one. Committing again without an edit fires
-    /// nothing.</summary>
-    public static void CommitChange(Element control)
+    /// nothing. <paramref name="dispatch"/> fires the event.</summary>
+    public static void CommitChange(Element control, Action<EventTarget, Event> dispatch)
     {
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (control.FormStateIfAny is not { UncommittedEditBaseline: { } baseline } state)
         {
             return;
@@ -106,7 +107,7 @@ public static class HtmlTextEditing
         state.UncommittedEditBaseline = null;
         if (!string.Equals(baseline, HtmlFormControls.Value(control), StringComparison.Ordinal))
         {
-            HtmlActivation.FireChange(control);
+            dispatch(control, HtmlActivation.ChangeEvent());
         }
     }
 

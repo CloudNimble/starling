@@ -27,12 +27,12 @@ public class BundleStartupBench
     public void Setup()
     {
         _src = SyntheticBundle.Build(Characters);
-        _program = new JsParser(_src).ParseProgram();
+        _program = new JsParser(_src) { PreParseFunctions = true }.ParseProgram();
         JsCompiler.Compile(_program, "bundle.js");
     }
 
     [Benchmark]
-    public Starling.Js.Ast.Program Parse() => new JsParser(_src).ParseProgram();
+    public Starling.Js.Ast.Program Parse() => new JsParser(_src) { PreParseFunctions = true }.ParseProgram();
 
     /// <summary>Compiles a tree that was compiled before, as a reload of a
     /// cached tree does.</summary>
@@ -40,7 +40,7 @@ public class BundleStartupBench
     public Chunk Compile() => JsCompiler.Compile(_program, "bundle.js");
 
     [Benchmark]
-    public Chunk ParseAndCompile() => JsCompiler.Compile(new JsParser(_src).ParseProgram(), "bundle.js");
+    public Chunk ParseAndCompile() => JsCompiler.Compile(new JsParser(_src) { PreParseFunctions = true }.ParseProgram(), "bundle.js");
 
     [Benchmark]
     public JsValue CompileAndRun() => new JsVm(new JsRuntime()).Run(JsCompiler.Compile(_program, "bundle.js"));
@@ -51,6 +51,7 @@ public class BundleStartupBench
     {
         var characters = args.Length > 0 ? int.Parse(args[0], CultureInfo.InvariantCulture) : 2 * 1024 * 1024;
         var passes = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 5;
+        using var peak = new PeakMemory();
         var src = SyntheticBundle.Build(characters);
         var cache = new ParsedSourceCache(long.MaxValue);
         cache.ParseScript(src);
@@ -62,22 +63,28 @@ public class BundleStartupBench
         var run = new List<double>();
         for (var pass = 0; pass < passes; pass++)
         {
+            var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+            var pauseBefore = GC.GetTotalPauseDuration();
             var sw = Stopwatch.StartNew();
-            var program = new JsParser(src).ParseProgram();
+            var program = new JsParser(src) { PreParseFunctions = true }.ParseProgram();
             parse.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart();
             var chunk = JsCompiler.Compile(program, "bundle.js");
             compile.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart();
-            JsCompiler.Compile(program, "bundle.js");
-            recompile.Add(sw.Elapsed.TotalMilliseconds);
-            sw.Restart();
             new JsVm(new JsRuntime()).Run(chunk);
             run.Add(sw.Elapsed.TotalMilliseconds);
+            var allocated = (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore) / (1024.0 * 1024);
+            var pause = (GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds;
+            sw.Restart();
+            JsCompiler.Compile(program, "bundle.js");
+            recompile.Add(sw.Elapsed.TotalMilliseconds);
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"pass {pass}: parse {parse[^1]:F0} ms, compile {compile[^1]:F0} ms, compile again {recompile[^1]:F0} ms, run {run[^1]:F0} ms"));
+                $"pass {pass}: parse {parse[^1]:F0} ms, compile {compile[^1]:F0} ms, run {run[^1]:F0} ms, allocated {allocated:F0} MiB, GC pause {pause:F0} ms, compile again {recompile[^1]:F0} ms"));
         }
 
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"peak working set {peak.Peak / (1024.0 * 1024):F0} MiB"));
         return 0;
     }
 }
