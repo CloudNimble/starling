@@ -8,6 +8,7 @@ using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using StarlingUrl = global::Starling.Url.Url;
 using Starling.Js.Modules;
+using Starling.Js.Parse;
 using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
@@ -396,10 +397,19 @@ internal sealed class StarlingDynamicScriptRunner
         var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
             ? CorsSettings.UseCredentials
             : CorsSettings.Anonymous;
-        var entry = new ModuleEntry.External(absolute, SourceText(StartFetch(absolute, cors, script)));
+        var entry = new ModuleEntry.External(absolute, SourceText(StartFetch(absolute, cors, script), _runtime.SourceCache, _lifetime));
         return _startModule(script, entry) is { } module ? new PreparedScript.Module(script, module) : null;
 
-        static async Task<string?> SourceText(Task<ScriptSource?> fetch) => (await fetch.ConfigureAwait(false))?.Text;
+        static async Task<string?> SourceText(Task<ScriptSource?> fetch, ParsedSourceCache cache, CancellationToken lifetime)
+        {
+            var text = (await fetch.ConfigureAwait(false))?.Text;
+            if (text is not null)
+            {
+                BackgroundCompile.ParseModule(cache, text, lifetime);
+            }
+
+            return text;
+        }
     }
 
     // The networking task for module fetches that finished; true when one was taken up.

@@ -287,6 +287,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return null;
             }
 
+            _scripting.PrepareModuleScript(inline, _lifetime);
             return new LoadedScript(script, inline, baseUrl, IsInline: true, disposition)
             {
                 Kind = LoadedScriptKind.Module,
@@ -309,6 +310,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
+        _scripting.PrepareModuleScript(source.Text, _lifetime);
         return new LoadedScript(script, source.Text, absolute, IsInline: false, disposition)
         {
             Kind = LoadedScriptKind.Module,
