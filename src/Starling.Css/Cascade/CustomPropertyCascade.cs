@@ -159,7 +159,8 @@ internal static class CustomPropertyCascade
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> computed,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
         IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
-        CssResolutionContext context)
+        CssResolutionContext context,
+        Starling.Url.Url? documentBase)
     {
         Dictionary<string, IReadOnlyList<CssComponentValue>>? changed = null;
         foreach (var (name, registration) in registrations)
@@ -173,11 +174,16 @@ internal static class CustomPropertyCascade
             }
 
             (changed ??= new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal))[name] =
-                registration.Syntax.Compute(value, context);
+                registration.Syntax.Compute(value, context, BaseUrlOf(value, documentBase));
         }
 
         return changed is null ? computed : CustomPropertyMap.Create(computed, changed);
     }
+
+    /// <summary>The base URL that relative URLs in <paramref name="value"/>
+    /// resolve against: its style sheet's, else <paramref name="documentBase"/>.</summary>
+    internal static Starling.Url.Url? BaseUrlOf(IReadOnlyList<CssComponentValue> value, Starling.Url.Url? documentBase)
+        => value is SourcedComponentValues { BaseUrl: { } sheetBase } ? sheetBase : documentBase;
 
     // True when every declared value is already its computed value.
     private static bool AreFinal(Dictionary<string, IReadOnlyList<CssComponentValue>> declared)

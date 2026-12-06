@@ -106,6 +106,34 @@ public sealed class PageSessionCustomPropertyAnimationTests
     }
 
     [SpecFact]
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", "2.4")]
+    public async Task A_registered_url_computes_against_its_style_sheet()
+    {
+        using var files = new Pages();
+        Directory.CreateDirectory(Path.Combine(files.Directory, "css"));
+        File.WriteAllText(Path.Combine(files.Directory, "css", "site.css"), """
+            @property --u { syntax: "<url>"; inherits: true; initial-value: url("data:,"); }
+            div { --u: url(img/a.png) }
+            """);
+        var url = files.Write("url.html", """
+            <link rel="stylesheet" href="css/site.css">
+            <div><p></p></div>
+            <script>
+            document.addEventListener('click', function(){
+              var u = getComputedStyle(document.querySelector('p')).getPropertyValue('--u');
+              document.title = u.slice(u.indexOf('/css/'));
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("/css/img/a.png\")");
+    }
+
+    [SpecFact]
     public async Task An_animated_length_lays_out_the_descendant_that_reads_it()
     {
         using var files = new Pages();

@@ -968,7 +968,7 @@ public sealed class StyleEngine
         var log = loggerFactory.CreateLogger(typeof(StyleEngine));
         IndexRules(
             index,
-            sheet.Rules,
+            sheet.BaseUrl is { } baseUrl ? WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules,
             log,
             currentLayerPath: null,
             parentSelectors: null,
@@ -981,6 +981,67 @@ public sealed class StyleEngine
         index.ReferencedAttributes = attributes;
         index.UsesAttr = UsesAttr(sheet.Rules);
         return index;
+    }
+
+    // A custom property value keeps its sheet's base URL, which a registered
+    // <url> resolves against when it computes.
+    private static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
+    {
+        CssRule[]? rewritten = null;
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var rule = rules[i];
+            var updated = rule switch
+            {
+                StyleRule style => WithBaseUrl(style, baseUrl),
+                AtRule { Rules.Count: > 0 } at when WithBaseUrl(at.Rules, baseUrl) is var nested && !ReferenceEquals(nested, at.Rules)
+                    => at with { Rules = nested },
+                _ => rule,
+            };
+            if (!ReferenceEquals(updated, rule))
+            {
+                rewritten ??= [.. rules];
+                rewritten[i] = updated;
+            }
+        }
+
+        return rewritten ?? rules;
+    }
+
+    private static StyleRule WithBaseUrl(StyleRule rule, Starling.Url.Url baseUrl)
+    {
+        CssDeclaration[]? declarations = null;
+        for (var i = 0; i < rule.Declarations.Count; i++)
+        {
+            var declaration = rule.Declarations[i];
+            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && ContainsUrl(declaration.Value))
+            {
+                declarations ??= [.. rule.Declarations];
+                var text = declaration.Value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(declaration.Value);
+                declarations[i] = declaration with { Value = new SourcedComponentValues(declaration.Value, text) { BaseUrl = baseUrl } };
+            }
+        }
+
+        var nested = rule.NestedRulesOrEmpty.Count > 0 ? WithBaseUrl(rule.NestedRulesOrEmpty, baseUrl) : rule.NestedRules;
+        return declarations is null && ReferenceEquals(nested, rule.NestedRules)
+            ? rule
+            : rule with { Declarations = (IReadOnlyList<CssDeclaration>?)declarations ?? rule.Declarations, NestedRules = nested };
+    }
+
+    private static bool ContainsUrl(IReadOnlyList<CssComponentValue> values)
+    {
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Url }:
+                case CssFunction function when function.Name.Equals("url", StringComparison.OrdinalIgnoreCase) || ContainsUrl(function.Values):
+                case CssSimpleBlock block when ContainsUrl(block.Values):
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     // Text that does not parse as one media rule prelude, such as one with
@@ -2180,11 +2241,15 @@ public sealed class StyleEngine
 
         var fontSizeInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.FontSize], parentStyle.Get(PropertyId.FontSize));
         var lineHeightInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.LineHeight], parentStyle.Get(PropertyId.LineHeight));
-        var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
+        var fontDependents = WithFontRelativeCustomProperties(
+            CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents),
+            customProperties,
+            inheritedCustomProperties,
+            parentStyle);
         var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
 
         customProperties = CustomPropertyCascade.ComputeRegistered(
-            customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext);
+            customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext, element.OwnerDocument?.BaseUrl);
         var style = new ComputedStyle(values, customProperties)
         {
             RootFontSizePx = rootFontPx,
@@ -2324,6 +2389,57 @@ public sealed class StyleEngine
         }
 
         return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? [], usesRoot);
+    }
+
+    // Registered custom properties compute their font-relative lengths
+    // against the element's font, so an animated font changes them too.
+    private FontDependents? WithFontRelativeCustomProperties(
+        FontDependents? dependents,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> specified,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
+        ComputedStyle? parentStyle)
+    {
+        List<KeyValuePair<string, IReadOnlyList<CssComponentValue>>>? lengths = null;
+        List<string>? inheritedNames = null;
+        var usesRoot = false;
+        foreach (var (name, registration) in CustomPropertyRegistrations)
+        {
+            if (registration.Syntax.IsUniversal
+                || !specified.TryGetValue(name, out var value)
+                || ReferenceEquals(value, registration.InitialValue))
+            {
+                continue;
+            }
+
+            if (inherited.TryGetValue(name, out var parentValue) && ReferenceEquals(value, parentValue))
+            {
+                if (parentStyle?.FontDependents?.CoversCustom(name) == true)
+                {
+                    (inheritedNames ??= []).Add(name);
+                }
+            }
+            else if (FontDependents.UseFontUnits(value, out var root))
+            {
+                (lengths ??= []).Add(new(name, value));
+                usesRoot |= root;
+            }
+        }
+
+        if (lengths is null && inheritedNames is null)
+        {
+            return dependents;
+        }
+
+        return new FontDependents(
+            dependents?.FontSize,
+            dependents?.LineHeight,
+            dependents?.Lengths ?? [],
+            dependents?.Inherited ?? [],
+            (dependents?.UsesRootUnits ?? false) || usesRoot)
+        {
+            CustomLengths = (IReadOnlyList<KeyValuePair<string, IReadOnlyList<CssComponentValue>>>?)lengths ?? [],
+            InheritedCustom = (IReadOnlyList<string>?)inheritedNames ?? [],
+        };
     }
 
     private static readonly PropertyId[] TransformListProperties =
@@ -3170,15 +3286,17 @@ public sealed class StyleEngine
     /// The computed value of <paramref name="dependent"/> with its references
     /// substituted from <paramref name="customProperties"/>, the custom
     /// properties of <paramref name="element"/> for one animation frame. The
-    /// value computes as the cascade computed it, against the contexts of
-    /// <paramref name="style"/>. <paramref name="parentValue"/> is the
-    /// parent's value for the frame, which <c>inherit</c> takes.
+    /// value computes as the cascade computed it, against the font-size
+    /// context of <paramref name="style"/> and <paramref name="lengthContext"/>,
+    /// the element's length context for the frame. <paramref name="parentValue"/>
+    /// is the parent's value for the frame, which <c>inherit</c> takes.
     /// </summary>
     internal static CssValue ComputeFrameValue(
         VarDependent dependent,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         Element element,
         ComputedStyle style,
+        CssResolutionContext lengthContext,
         CssValue? parentValue)
     {
         var property = dependent.Property;
@@ -3204,13 +3322,13 @@ public sealed class StyleEngine
             case PropertyId.FontSize:
                 return new CssLength(ResolveFontSizeValue(value, style.FontSizeContext.FontSizePx, style.FontSizeContext), CssLengthUnit.Px);
             case PropertyId.LineHeight:
-                return CssCalcResolver.Resolve(value, style.LengthContext with { LineHeightPx = style.FontSizeContext.LineHeightPx });
+                return CssCalcResolver.Resolve(value, lengthContext with { LineHeightPx = style.FontSizeContext.LineHeightPx });
             case PropertyId.FontWeight:
                 var inheritedWeight = parentValue is CssNumber weight ? weight.Value : FontWeightValue.Normal;
                 return FontWeightValue.Compute(value, inheritedWeight) is { } computedWeight ? new CssNumber(computedWeight) : value;
         }
 
-        value = CssCalcResolver.Resolve(value, style.LengthContext);
+        value = CssCalcResolver.Resolve(value, lengthContext);
         return Array.IndexOf(TransformListProperties, property) >= 0
             ? TransformParser.ToComputedValue(property, value) ?? PropertyRegistry.InitialValue(property)
             : value;
