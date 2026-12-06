@@ -115,6 +115,32 @@ public sealed class InlineSvgHitTests
     }
 
     [SpecFact]
+    public async Task Hits_among_many_shapes_follow_paint_order_and_moves()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <svg id="s" width="100" height="100"><g id="g" transform="translate(2 2)"></g></svg>
+            <script>
+              var g = document.getElementById('g');
+              for (var i = 0; i < 100; i++) {
+                var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                r.id = 'r' + i; r.setAttribute('x', (i % 10) * 9); r.setAttribute('y', Math.floor(i / 10) * 9);
+                r.setAttribute('width', 7); r.setAttribute('height', 7);
+                g.appendChild(r);
+              }
+              g.insertAdjacentHTML('beforeend', '<circle id="c" cx="48" cy="48" r="6"/>');
+              function at(x, y) { return document.elementFromPoint(x, y).id; }
+              var before = [at(3, 3), at(10, 3), at(50, 50), at(85, 85), at(91, 91)];
+              document.getElementById('r0').setAttribute('x', '90');
+              document.getElementById('g').setAttribute('transform', 'translate(1 1)');
+              document.getElementById('out').textContent = before.concat([at(3, 3), at(92, 3), at(85, 85)]).join(',');
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("r0,s,c,r99,s,s,r0,r99");
+    }
+
+    [SpecFact]
     public async Task A_view_box_scales_the_hit_area()
     {
         using var files = new Pages();
@@ -214,6 +240,11 @@ public sealed class InlineSvgHitTests
     [DataRow("""<rect id="r" x="10" y="20" width="30" height="40"/>""", "[r.isPointInFill({x: 15, y: 25}), r.isPointInFill({x: 5, y: 5})]", "true,false")]
     [DataRow("""<path id="r" d="M0 0H40V40H0Z M10 10H30V30H10Z" fill-rule="evenodd"/>""", "[r.isPointInFill({x: 20, y: 20}), r.isPointInFill({x: 5, y: 5})]", "false,true")]
     [DataRow("""<rect id="r" x="10" y="20" width="30" height="40" stroke-width="4"/>""", "[r.isPointInStroke({x: 11, y: 30}), r.isPointInStroke({x: 20, y: 30})]", "true,false")]
+    [DataRow("""<path id="r" d="M0 10H40" stroke-width="4" stroke-dasharray="10 10"/>""", "[r.isPointInStroke({x: 5, y: 10}), r.isPointInStroke({x: 15, y: 10})]", "true,false")]
+    [DataRow("""<path id="r" d="M10 10H40" stroke-width="4" stroke-linecap="square"/>""", "[r.isPointInStroke({x: 9, y: 10}), r.isPointInStroke({x: 7, y: 10})]", "true,false")]
+    [DataRow("""<path id="r" d="M0 20L20 0L40 20" stroke-width="4"/>""", "[r.isPointInStroke({x: 20, y: -2.5})]", "true")]
+    [DataRow("""<path id="r" d="M0 20L20 0L40 20" stroke-width="4" stroke-miterlimit="1"/>""", "[r.isPointInStroke({x: 20, y: -2.5})]", "false")]
+    [DataRow("""<g stroke-dasharray="10 10"><path id="r" d="M0 10H40" stroke-width="4"/></g>""", "[r.isPointInStroke({x: 15, y: 10})]", "false")]
     [DataRow("""<rect id="r" width="10" height="10" display="none"/>""", "[b.width, r.getCTM()]", "0,")]
     [DataRow("""<svg x="10" y="20"><rect id="r" width="10" height="10" transform="translate(5 5)"/></svg>""", "[c.a, c.b, c.c, c.d, c.e, c.f]", "1,0,0,1,15,25")]
     [DataRow("""<svg x="10" y="20"><rect id="r" width="10" height="10" transform="translate(5 5)"/></svg>""", "[s.a, s.b, s.c, s.d, s.e, s.f]", "2,0,0,2,35,55")]
