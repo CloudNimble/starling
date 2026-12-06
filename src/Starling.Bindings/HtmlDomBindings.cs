@@ -307,6 +307,55 @@ internal static partial class HtmlDomBindings
         return GeometryBindings.WrapRectList(realm, rects);
     }
 
+    // CSSOM View §8 getBoxQuads: one DOMQuad per box fragment, after transforms.
+    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args)
+    {
+        var edge = QuadBox.Border;
+        Node? relativeTo = null;
+        var options = IdlMarshal.Argument(args, 0);
+        if (!options.IsUndefined && !options.IsNull)
+        {
+            if (!options.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("getBoxQuads: options must be an object"));
+            }
+
+            var box = AbstractOperations.Get(realm.ActiveVm, options.AsObject, "box");
+            if (!box.IsUndefined)
+            {
+                edge = IdlMarshal.ToDomString(realm, box) switch
+                {
+                    "margin" => QuadBox.Margin,
+                    "border" => QuadBox.Border,
+                    "padding" => QuadBox.Padding,
+                    "content" => QuadBox.Content,
+                    var other => throw new JsThrow(realm.NewTypeError($"getBoxQuads: '{other}' is not a valid CSSBoxType")),
+                };
+            }
+
+            var relative = AbstractOperations.Get(realm.ActiveVm, options.AsObject, "relativeTo");
+            if (!relative.IsUndefined)
+            {
+                relativeTo = DomWrappers.UnwrapNode(relative) is { } node and (Element or Text or Document)
+                    ? node
+                    : throw new JsThrow(realm.NewTypeError("getBoxQuads: relativeTo must be a Text, Element or Document"));
+            }
+        }
+
+        var quads = new List<GeometryQuad>();
+        WindowBinding.LayoutHostForRealm(realm)?.GetBoxQuads(self, edge, relativeTo, quads);
+        GeometryBindings.InstallWindow(realm);
+        var items = new List<JsValue>(quads.Count);
+        foreach (var q in quads)
+        {
+            items.Add(IdlInterfaces.Wrap(realm, Starling.Css.Geometry.DomQuad.FromPoints(Point(q.P1), Point(q.P2), Point(q.P3), Point(q.P4))));
+        }
+
+        return NodeBindings.MakeArray(realm, items);
+
+        static Starling.Css.Geometry.DomPoint Point(GeometryPoint p) => new(p.X, p.Y, 0, 1);
+    }
+
     private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
     private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => Long(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));
     private static partial JsValue GetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, false));
@@ -328,9 +377,23 @@ internal static partial class HtmlDomBindings
 
     // execCommand draft §"Methods to query and execute commands". The editor runs the command;
     // insertHTML markup is parsed here because Starling.Dom cannot reach the HTML parser. Script
-    // listeners run inside this call, so events dispatch directly.
-    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) =>
-        JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
+    // listeners run inside this call, so events dispatch directly. [Trusted Types] the insertHTML
+    // value is a TrustedHTML sink, so it is read before the string conversion.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsValue[] args)
+    {
+        var commandId = IdlMarshal.RequireString(realm, args, 0, "execCommand", 1);
+        _ = JsValue.ToBoolean(IdlMarshal.Argument(args, 1));
+        var rawValue = IdlMarshal.Argument(args, 2);
+        if (rawValue.IsUndefined)
+        {
+            rawValue = JsValue.String("");
+        }
+
+        var value = string.Equals(commandId, "insertHTML", StringComparison.OrdinalIgnoreCase)
+            ? TrustedTypeSinks.Html(realm, rawValue, "Document execCommand")
+            : IdlMarshal.ToDomString(realm, rawValue);
+        return JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
+    }
 
     private static DocumentFragment ParseEditingFragment(Element context, string markup) =>
         HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument!);

@@ -444,6 +444,9 @@ public sealed class Editor
             case CaretGranularity.Word:
                 target = map.Point(map.WordBoundary(stop, forward));
                 break;
+            case CaretGranularity.Sentence or CaretGranularity.SentenceBoundary:
+                target = map.Point(map.SentenceBoundary(stop, forward, toBoundary: granularity == CaretGranularity.SentenceBoundary));
+                break;
             case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect:
                 (target, goalX) = MoveLine(map, root, focus, rect, forward, layout);
                 break;

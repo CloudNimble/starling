@@ -63,18 +63,7 @@ internal static partial class WebLocksBindings
             throw new JsThrow(signal.Reason);
         }
 
-        var loop = WindowEventLoop.For(realm);
-        void Queue(Action task)
-        {
-            if (loop is not null)
-            {
-                loop.Post(task);
-            }
-            else
-            {
-                realm.Microtasks.Enqueue(task);
-            }
-        }
+        void Queue(Action task) => WindowEventLoop.Post(realm, task);
 
         var request = new LockRequest(name, mode, self.ClientId,
             held => Queue(() => Granted(realm, self, held, callback, promise)),

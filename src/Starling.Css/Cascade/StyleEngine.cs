@@ -1563,6 +1563,55 @@ public sealed class StyleEngine
             : null;
     }
 
+    /// <summary>
+    /// The style of <paramref name="element"/>'s <c>::marker</c>. It exists
+    /// without a <c>content</c> rule, and only the properties CSS Pseudo 4
+    /// §3.2 allows on a marker take values from its rules; the rest inherit
+    /// from the list item or take their initial values.
+    /// </summary>
+    public ComputedStyle ComputeMarkerPseudoElement(Element element, ComputedStyle elementStyle, SelectorMatchContext? baseContext = null)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(elementStyle);
+
+        var b = baseContext ?? InteractionContext ?? SelectorMatchContext.Default;
+        var pseudoContext = new SelectorMatchContext
+        {
+            HoveredElement = b.HoveredElement,
+            ActiveElement = b.ActiveElement,
+            FocusedElement = b.FocusedElement,
+            TargetElement = b.TargetElement,
+            ScopeElement = b.ScopeElement,
+            DocumentUrl = b.DocumentUrl,
+            VisitedHrefs = b.VisitedHrefs,
+            PseudoElement = PseudoElement.Marker,
+        };
+        var tree = element.GetRootNode(default) as ShadowRoot;
+        var cascaded = Compute(element, parentStyle: elementStyle, tree, pseudoContext, validation: null);
+        return LimitToMarkerProperties(cascaded, elementStyle);
+    }
+
+    /// <summary><paramref name="style"/> with every property a marker does
+    /// not accept reset to what it inherits from <paramref name="itemStyle"/>
+    /// or its initial value.</summary>
+    public static ComputedStyle LimitToMarkerProperties(ComputedStyle style, ComputedStyle itemStyle)
+    {
+        var allowed = new Dictionary<PropertyId, CssValue>();
+        foreach (var id in MarkerProperties)
+        {
+            allowed[id] = style.Get(id);
+        }
+
+        return itemStyle.ForAnonymousChild().WithOverrides(allowed);
+    }
+
+    private static readonly PropertyId[] MarkerProperties =
+    [
+        PropertyId.Color, PropertyId.FontFamily, PropertyId.FontSize, PropertyId.FontStyle, PropertyId.FontWeight,
+        PropertyId.FontStretch, PropertyId.FontFeatureSettings, PropertyId.WhiteSpace, PropertyId.Content,
+        PropertyId.Direction, PropertyId.UnicodeBidi,
+    ];
+
     private bool HasMatchingPseudoContentDeclaration(
         Element element,
         PseudoElement pseudo,

@@ -35,6 +35,13 @@ public abstract class Box
 
     public Rect Frame { get; internal set; }
 
+    /// <summary>The marker of a <c>display: list-item</c> box, or null when it has none.</summary>
+    public MarkerBox? Marker { get; internal set; }
+
+    /// <summary>The inline space an inside marker takes at the start of this
+    /// box's first line, set by block layout on the box holding that line.</summary>
+    internal double MarkerInset;
+
     /// <summary>
     /// Why this box establishes a stacking context, populated during the
     /// box-tree build pass by <see cref="StackingContextResolver"/>. Paint order
@@ -56,6 +63,26 @@ public abstract class Box
     /// containing block. Set by the positioning pass.
     /// </summary>
     public bool FixedToViewport { get; internal set; }
+
+    /// <summary>
+    /// The box whose padding or content box is this box's containing block:
+    /// the parent for an in-flow box, and for a <c>position: absolute</c> or
+    /// <c>fixed</c> box the ancestor the positioning pass chose. Null for the
+    /// root, and for an out-of-flow box whose containing block is the initial
+    /// containing block or, when <see cref="FixedToViewport"/> holds, the viewport.
+    /// </summary>
+    public Box? ContainingBlockBox => _outOfFlow ? _outOfFlowContainingBlock : Parent;
+
+    private bool _outOfFlow;
+    private Box? _outOfFlowContainingBlock;
+
+    /// <summary>Records the positioning pass's containing block for an
+    /// out-of-flow box, or clears it with <paramref name="outOfFlow"/> false.</summary>
+    internal void SetContainingBlock(bool outOfFlow, Box? containingBlock)
+    {
+        _outOfFlow = outOfFlow;
+        _outOfFlowContainingBlock = outOfFlow ? containingBlock : null;
+    }
 
     public Edges Margin { get; internal set; }
     public Edges Padding { get; internal set; }

@@ -63,12 +63,16 @@ internal sealed class PlaneSampler : IDisposable
     private readonly Rgba32[] _base;
     private readonly List<Level> _levels = [];
 
+    // The level at which the chain reaches one pixel; coarser levels add nothing.
+    private readonly int _coarsest;
+
     public PlaneSampler(Image<Rgba32> layer)
     {
         Width = layer.Width;
         Height = layer.Height;
         _base = ArrayPool<Rgba32>.Shared.Rent(Width * Height);
         layer.CopyPixelDataTo(_base.AsSpan(0, Width * Height));
+        _coarsest = (int)Math.Ceiling(Math.Log2(Math.Max(Width, Height)));
     }
 
     public int Width { get; }
@@ -86,14 +90,16 @@ internal sealed class PlaneSampler : IDisposable
         var lengthX = Math.Sqrt((dux * dux) + (dvx * dvx));
         var lengthY = Math.Sqrt((duy * duy) + (dvy * dvy));
         var major = Math.Max(lengthX, lengthY);
-        if (major <= 1)
+
+        // The negated test also sends a NaN footprint to the bilinear path.
+        if (!(major > 1))
         {
             return BaseBilinear(u, v);
         }
 
         var minor = Math.Max(Math.Min(lengthX, lengthY), 1e-9);
         var taps = (int)Math.Min(Math.Ceiling(major / minor), MaxAnisotropy);
-        var lod = Math.Log2(major / taps);
+        var lod = Math.Min(Math.Log2(major / taps), _coarsest);
         if (taps == 1)
         {
             return Trilinear(u, v, lod);

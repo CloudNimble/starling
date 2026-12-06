@@ -122,6 +122,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         Line("}");
 
+        foreach (string key in group.RawArguments ?? [])
+        {
+            if (!group.EscapeHatches.Contains(key))
+            {
+                throw new InvalidOperationException($"{key}: rawArguments lists a member that is not an escape hatch.");
+            }
+        }
+
         foreach (string key in group.EscapeHatches.Concat(group.NotImplemented).Concat(group.ImplementedAs?.Keys ?? []))
         {
             if (!_usedListEntries.Contains(key))
@@ -674,7 +682,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             string? receiverType = operation.Static ? null : implementation;
             Record(ifaceName, memberKey, BindingKind.EscapeHatch);
             body.Add($"        IdlInterfaces.{register}(realm, {target}, \"{name}\", {required}, (thisValue, args) =>");
-            if (overloads.Count == 1 && ConvertArguments(ifaceName, name, operation.Arguments) is { } converted)
+            if (overloads.Count == 1 && !Listed(group.RawArguments ?? [], key) && ConvertArguments(ifaceName, name, operation.Arguments) is { } converted)
             {
                 var parameters = new List<string> { "JsRealm realm" };
                 var arguments = new List<string> { "realm" };

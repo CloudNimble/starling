@@ -2,6 +2,7 @@
 using Starling.Bindings;
 using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 using Starling.Layout.Inline;
 using Starling.Layout.Scroll;
 
@@ -14,82 +15,62 @@ namespace Starling.Engine;
 /// </summary>
 internal readonly record struct LayoutPoint(double X, double Y);
 
+/// <summary>What the animated styles of a layout depend on: the script
+/// animation change count, and the frame time while anything animates.</summary>
+internal readonly record struct AnimationInputs(int ScriptChangeVersion, double? TimeMs);
+
 /// <summary>
 /// Maps boxes of the laid-out tree to the coordinate spaces script reads:
 /// <see cref="ViewportRect"/> for client rects and <see cref="LayoutPoint"/>
-/// for offset metrics. The walks are proportional to the box's depth and
-/// allocate nothing.
+/// for offset metrics. Viewport maps go through
+/// <see cref="BoxCoordinates.Map"/>, the rules paint and hit testing share,
+/// with each box's current style, which is the one paint uses. The walks are
+/// proportional to the box's depth and allocate nothing.
 /// </summary>
 internal sealed class BoxGeometry(ScrollStateStore? scrollState)
 {
-    /// <summary>Maps <paramref name="local"/>, a rect relative to the border-box
-    /// origin of <paramref name="box"/>, to the viewport. Each scroll container
-    /// between the box and the root subtracts its scroll offset, and the root
-    /// scroller does too unless a <c>position: fixed</c> box anchors the chain
-    /// to the viewport. Overflow does not clip the result.</summary>
-    public ViewportRect ToViewport(Box box, Rect local)
-    {
-        var x = local.X;
-        var y = local.Y;
-        var fixedToViewport = Accumulate(box, ref x, ref y, scrolled: true);
-        if (!fixedToViewport && scrollState is not null)
-        {
-            var root = scrollState.Root;
-            x -= root.OffsetX;
-            y -= root.OffsetY;
-        }
+    private readonly TransformInputs _inputs = new(static b => b.Style, scrollState is null ? null : scrollState.GetOffset);
 
-        return new ViewportRect(x, y, local.Width, local.Height);
-    }
+    /// <summary>The map from <paramref name="box"/>'s border-box space to the
+    /// viewport, through every transform, sticky shift and scroll offset that
+    /// moves its painted pixels. Overflow does not clip.</summary>
+    public BoxMap ToViewport(Box box) => BoxCoordinates.Map(box, ancestor: null, _inputs, scrollState);
+
+    /// <summary>The map from <paramref name="box"/>'s border-box space to
+    /// <paramref name="ancestor"/>'s, including the ancestor's scroll offset
+    /// when it is in the box's containing block chain.</summary>
+    public BoxMap ToAncestor(Box box, Box ancestor) => BoxCoordinates.Map(box, ancestor, _inputs, scrollState);
+
+    /// <summary>The bounding box in the viewport of <paramref name="local"/>,
+    /// a rect relative to the border-box origin of <paramref name="box"/>.</summary>
+    public ViewportRect ToViewport(Box box, Rect local) => ToViewportRect(ToViewport(box).MapBounds(local));
+
+    public static ViewportRect ToViewportRect(Rect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 
     /// <summary>The point at <paramref name="localX"/>, <paramref name="localY"/>
-    /// from the border-box origin of <paramref name="box"/>, in the unscrolled layout.</summary>
+    /// from the border-box origin of <paramref name="box"/>, in the unscrolled
+    /// and untransformed layout, with sticky shifts.</summary>
     public LayoutPoint ToLayout(Box box, double localX, double localY)
     {
-        Accumulate(box, ref localX, ref localY, scrolled: false);
-        return new LayoutPoint(localX, localY);
-    }
-
-    /// <summary>
-    /// Walks from <paramref name="box"/> to the root, moving a point from the
-    /// box's border-box space into the root's. Returns true when the walk passed
-    /// a box anchored to the viewport. With <paramref name="scrolled"/>, the
-    /// scroll offsets of the containers below that anchor apply.
-    /// </summary>
-    private bool Accumulate(Box box, ref double x, ref double y, bool scrolled)
-    {
         var sticky = scrollState is { HasStickyEntries: true } ? scrollState : null;
-        var fixedToViewport = false;
         for (var current = box; ;)
         {
-            // The point is in current's border-box space here. A per-box
-            // transform maps it at this step, before the frame offset.
-            x += current.Frame.X;
-            y += current.Frame.Y;
-
-            // A stuck box reports its stuck position, as it paints.
-            if (sticky is not null && current.Element is { } element)
+            localX += current.Frame.X;
+            localY += current.Frame.Y;
+            if (sticky is not null && current.Element is { } element && BoxCoordinates.IsSticky(current.Style))
             {
                 var (sx, sy) = sticky.GetStickyShift(element);
-                x += sx;
-                y += sy;
+                localX += sx;
+                localY += sy;
             }
 
-            fixedToViewport |= current.FixedToViewport;
             if (current.Parent is not { } parent)
             {
-                return fixedToViewport;
+                return new LayoutPoint(localX, localY);
             }
 
-            x += parent.Border.Left + parent.Padding.Left;
-            y += parent.Border.Top + parent.Padding.Top;
-            if (scrolled && !fixedToViewport && scrollState is not null && parent.Element is { } scroller)
-            {
-                var (ox, oy) = scrollState.GetOffset(scroller);
-                x -= ox;
-                y -= oy;
-            }
-
+            localX += parent.Border.Left + parent.Padding.Left;
+            localY += parent.Border.Top + parent.Padding.Top;
             current = parent;
         }
     }

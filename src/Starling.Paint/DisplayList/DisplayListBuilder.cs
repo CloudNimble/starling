@@ -76,6 +76,10 @@ public sealed partial class DisplayListBuilder
 
     private TransformInputs _transformInputs = TransformInputs.LayoutStyles;
 
+    // Set when a descendant closed clip brackets opened outside the stacking
+    // context being painted, so the context cannot be wrapped in a group.
+    private bool _escapedOpenClips;
+
     // CSS 2.1 §14.2 / CSS Backgrounds 3 §2.11.2 — the box whose
     // background-color was promoted to the canvas for this Build pass. Its own
     // background-color paint is suppressed so translucent colors are not
@@ -90,6 +94,11 @@ public sealed partial class DisplayListBuilder
     // opened. A stacking context that sees this rise across its subtree must
     // isolate so those groups blend only with its own content.
     private int _unisolatedBlendGroups;
+
+    // The 3D rendering context whose planes are being painted, if any. A
+    // box that takes part in it is queued as its own plane, not painted into
+    // its parent's.
+    private ThreeDContext? _threeD;
 
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
@@ -179,7 +188,7 @@ public sealed partial class DisplayListBuilder
             _hasViewport = false;
         }
         _scrollOffsets = scrollOffsets;
-        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, styleOverride, images);
+        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, openClips: null, styleOverride, images);
         return list;
     }
 
@@ -240,7 +249,12 @@ public sealed partial class DisplayListBuilder
            && style.Get(PropertyId.Position) is CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
-    private void Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    /// <summary>
+    /// Paints the stacking context <paramref name="box"/>. <paramref name="openClips"/>
+    /// is the chain of ancestor clip brackets open in <paramref name="list"/>
+    /// around it; descendants that escape those ancestors close and reopen them.
+    /// </summary>
+    private void Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // Host abort (Stop button, navigation supersede). One check per visited
         // box keeps the cancellation latency bounded across a deep DOM without
@@ -252,17 +266,18 @@ public sealed partial class DisplayListBuilder
 
         // `position: fixed` without a transformed, filtered or contained
         // ancestor anchors the box to the viewport. Layout writes the resolved
-        // frame in viewport-relative coordinates — e.g. `inset-block-start: 0`
-        // becomes Y=0 in the page — but when the user scrolls the painter is asked for a viewport whose
-        // page-Y is non-zero. Adding the viewport origin here shifts the entire
-        // fixed subtree onto the page coords the painter is sampling, so the
-        // box stays glued to the viewport edge regardless of scroll position.
-        // Skipped when no viewport is set (full-page screenshots) so headless
-        // captures keep their pre-existing "fixed boxes at Y=0" output.
-        if (_hasViewport && box.FixedToViewport)
+        // frame in viewport-relative coordinates, so the box sits at its layout
+        // origin plus the viewport origin, whatever scrolls or sticks around it.
+        // Without a viewport (full-page screenshots) fixed boxes stay at their
+        // layout origin.
+        if (box.FixedToViewport)
         {
-            frameX += _viewportX;
-            frameY += _viewportY;
+            (frameX, frameY) = BoxCoordinates.LayoutOrigin(box);
+            if (_hasViewport)
+            {
+                frameX += _viewportX;
+                frameY += _viewportY;
+            }
         }
 
         // `position: sticky` (scroll-model.md WP5): layout left the frame at
@@ -288,6 +303,19 @@ public sealed partial class DisplayListBuilder
         var transformInputs = _transformInputs;
         if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
+            return;
+        }
+
+        if (_threeD is { } context && BoxTransform.ThreeDContextParent(box, transformInputs) is { } contextParent
+            && context.Members.TryGetValue(contextParent, out var parentMatrix))
+        {
+            context.Pending.Add(new PendingPlane(box, frameX, frameY, parentMatrix));
+            return;
+        }
+
+        if (BoxTransform.EstablishesThreeDContext(box, transformInputs))
+        {
+            PaintThreeDContext(box, list, frameX, frameY, styleOverride, images);
             return;
         }
 
@@ -352,7 +380,7 @@ public sealed partial class DisplayListBuilder
                 plane.Add(new PushFilter(borderBox, filterFns));
             }
 
-            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, styleOverride, images);
+            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
             _unisolatedBlendGroups = blendsBefore;
             if (filterFns is not null)
             {
@@ -392,7 +420,7 @@ public sealed partial class DisplayListBuilder
             // transformed subtree contributes nothing and stays O(on-screen).
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
-            PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, styleOverride, images);
+            PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: null, styleOverride, images);
             var group = blendMode != BlendMode.Normal
                 || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
             _unisolatedBlendGroups = blendsBefore;
@@ -442,43 +470,172 @@ public sealed partial class DisplayListBuilder
         }
 
         var start = list.Items.Count;
-        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, styleOverride, images);
+        var escapedBefore = _escapedOpenClips;
+        _escapedOpenClips = false;
+        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, openClips, styleOverride, images);
         if (_unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root))
         {
+            // A group cannot hold a descendant that closed brackets opened
+            // outside it, so such a descendant paints inside the group instead.
+            if (_escapedOpenClips)
+            {
+                list.TruncateTo(start);
+                _unisolatedBlendGroups = blendsBefore;
+                PaintBoxAndChildren(box, list, frameX, frameY, current, cull, openClips: null, styleOverride, images);
+            }
+
             WrapInBlendGroup(list, start, borderBox, BlendMode.Normal);
         }
+
+        _escapedOpenClips |= escapedBefore;
 
         _unisolatedBlendGroups = blendsBefore;
     }
 
     /// <summary>
-    /// Paints the descendants of the stacking context <paramref name="box"/>
-    /// in CSS 2.2 Appendix E order. A descendant hoisted out of a box that
-    /// clips or scrolls its overflow paints inside that box's clip and scroll
-    /// offset; the brackets open and close only around the steps that need them.
+    /// CSS Transforms 2 §6: paints a 3D rendering context rooted at
+    /// <paramref name="root"/>. The root and each box that takes part paint
+    /// flat into their own plane, whose matrix accumulates from the root.
+    /// The planes then paint back to front by depth, split where they cross.
     /// </summary>
-    private void PaintStackingContextChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private void PaintThreeDContext(Box root, DisplayList list, double frameX, double frameY, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var inputs = _transformInputs;
+        var context = new ThreeDContext();
+        var planes = new List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)>();
+        var outer = _threeD;
+        _threeD = context;
+        try
+        {
+            var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
+            context.Members[root] = rootMatrix;
+            PaintPlane(root, frameX, frameY, rootMatrix, planes, styleOverride, images);
+
+            // Queued in paint order, so coplanar planes keep it.
+            for (var i = 0; i < context.Pending.Count; i++)
+            {
+                var (box, x, y, parentMatrix) = context.Pending[i];
+                var matrix = BoxTransform.TryGetMatrix(box, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+                if (inputs.StyleOf(box) is { } style && BoxTransform.UsesPreserveThreeD(style))
+                {
+                    context.Members[box] = matrix;
+                }
+
+                PaintPlane(box, x, y, matrix, planes, styleOverride, images);
+            }
+        }
+        finally
+        {
+            _threeD = outer;
+        }
+
+        var depthPlanes = new DepthPlane[planes.Count];
+        for (var i = 0; i < planes.Count; i++)
+        {
+            var (matrix, borderBox, items) = planes[i];
+            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
+        }
+
+        foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
+        {
+            var (matrix, borderBox, items) = planes[index];
+            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            foreach (var item in items)
+            {
+                list.Add(item);
+            }
+
+            list.Add(PopPlane.Instance);
+        }
+    }
+
+    /// <summary>
+    /// Paints <paramref name="box"/> and the descendants flattened into it as
+    /// one plane of a 3D rendering context. A box that takes part in the
+    /// context but uses flat keeps its own filter and opacity group.
+    /// </summary>
+    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix,
+        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var opacity = EffectiveOpacity(box, styleOverride);
+        if (opacity <= 0)
+        {
+            return;
+        }
+
+        var filterFns = TryGetFilterFunctions(box, styleOverride);
+        if (opacity < 1)
+        {
+            var opacityFn = new FilterFunction(FilterFunctionKind.Opacity, opacity);
+            filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
+        }
+
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        var plane = new DisplayList();
+        if (filterFns is not null)
+        {
+            plane.Add(new PushFilter(borderBox, filterFns));
+        }
+
+        var blendsBefore = _unisolatedBlendGroups;
+        PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
+        _unisolatedBlendGroups = blendsBefore;
+        if (filterFns is not null)
+        {
+            plane.Add(PopFilter.Instance);
+        }
+
+        if (plane.Items.Count > 0)
+        {
+            planes.Add((matrix, borderBox, plane.Items));
+        }
+    }
+
+    private sealed class ThreeDContext
+    {
+        /// <summary>The boxes that use preserve-3d, so their children join the context, with their accumulated matrices.</summary>
+        public Dictionary<Box, TransformMatrix> Members { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public List<PendingPlane> Pending { get; } = [];
+    }
+
+    private readonly record struct PendingPlane(Box Box, double FrameX, double FrameY, TransformMatrix ParentMatrix);
+
+    /// <summary>
+    /// Paints the descendants of the stacking context <paramref name="box"/>
+    /// in CSS 2.2 Appendix E order. A descendant paints inside the clip and
+    /// scroll offset of each ancestor in its containing block chain, including
+    /// ancestors outside this context while <paramref name="openClips"/> holds
+    /// their brackets open. The brackets open and close only around the steps
+    /// that need them, and <paramref name="openClips"/> is open again on return.
+    /// </summary>
+    private void PaintStackingContextChildren(Box box, DisplayList list, PaintState content, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var steps = new List<PaintStep<PaintState>>();
         StackingOrder.Collect(
             box,
-            new PaintState(contentOriginX, contentOriginY, current, cull, Clips: null),
+            content,
             b => EffectiveStyle(b, styleOverride),
             (b, state) => EnterChildren(b, state, styleOverride),
             steps);
 
-        ClipFrame? open = null;
+        var open = openClips;
         foreach (var step in steps)
         {
             _abort.ThrowIfCancellationRequested();
             var mark = list.Items.Count;
             var openBefore = open;
-            open = SwitchClips(list, open, step.State.Clips);
+            var state = Escape(step.Box, step.State);
+            if (openClips is not null && !IsWithin(state.Clips, openClips))
+            {
+                _escapedOpenClips = true;
+            }
+
+            open = SwitchClips(list, open, state.Clips);
             var painted = list.Items.Count;
-            var state = step.State;
             if (step.Kind is PaintStepKind.StackingContext)
             {
-                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, styleOverride, images);
+                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, styleOverride, images);
             }
             else
             {
@@ -493,7 +650,7 @@ public sealed partial class DisplayListBuilder
             }
         }
 
-        SwitchClips(list, open, target: null);
+        SwitchClips(list, open, openClips);
     }
 
     /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
@@ -522,10 +679,57 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>The state for <paramref name="box"/>'s content box, with its overflow clip and scroll offset.</summary>
-    private PaintState EnterChildren(Box box, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
+    private PaintState EnterChildren(Box box, PaintState received, Func<Box, ComputedStyle?>? styleOverride)
     {
-        var frameX = state.OriginX + box.Frame.X;
-        var frameY = state.OriginY + box.Frame.Y;
+        var state = Escape(box, received);
+        return ContentState(box, state.OriginX + box.Frame.X, state.OriginY + box.Frame.Y, state, styleOverride);
+    }
+
+    /// <summary>
+    /// <paramref name="state"/> without the clips of the ancestors that
+    /// <paramref name="box"/> escapes (<see cref="BoxCoordinates.Escapes"/>),
+    /// with their scroll offsets and cull rects undone.
+    /// </summary>
+    private static PaintState Escape(Box box, PaintState state)
+    {
+        var frame = state.Clips;
+        if (frame is null || !(box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        {
+            return state;
+        }
+
+        double scrollX = 0, scrollY = 0;
+        var cull = state.Cull;
+        while (frame is not null && (box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        {
+            scrollX += frame.ScrollX;
+            scrollY += frame.ScrollY;
+            cull = frame.CullBefore;
+            frame = frame.Parent;
+        }
+
+        var current = scrollX == 0 && scrollY == 0 ? state.Current : state.Current.Multiply(Matrix2D.Translate(scrollX, scrollY));
+        return state with { Current = current, Cull = cull, Clips = frame };
+    }
+
+    private static bool IsWithin(ClipFrame? frame, ClipFrame ancestor)
+    {
+        for (; frame is not null; frame = frame.Parent)
+        {
+            if (ReferenceEquals(frame, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The state for the content box of <paramref name="box"/>, whose
+    /// border box is at (<paramref name="frameX"/>, <paramref name="frameY"/>)
+    /// in <paramref name="state"/>'s space.</summary>
+    private PaintState ContentState(Box box, double frameX, double frameY, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
+    {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
         if (box.Kind is BoxKind.AnonymousBlock || EffectiveStyle(box, styleOverride) is not { } style)
@@ -533,35 +737,33 @@ public sealed partial class DisplayListBuilder
             return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        var cull = state.Cull;
-        Rect? clipBounds = null;
-        var clipRadii = CornerRadii.None;
-        if (ClipsOverflow(style))
+        if (!ClipsOverflow(style))
         {
-            var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), state.Current);
-            cull = cull is { } c ? IntersectRect(c, clipRect) : clipRect;
-            if (box.Frame.Width > 0 && box.Frame.Height > 0)
-            {
-                clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-                clipRadii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
-            }
+            return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        Matrix2D? scroll = null;
+        var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), state.Current);
+        var cull = state.Cull is { } c ? IntersectRect(c, clipRect) : clipRect;
+        Rect? clipBounds = null;
+        var clipRadii = CornerRadii.None;
+        if (box.Frame.Width > 0 && box.Frame.Height > 0)
+        {
+            clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+            clipRadii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
+        }
+
+        (double X, double Y) scroll = default;
         var current = state.Current;
         if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && ScrollsOverflow(style))
         {
-            var (scrollX, scrollY) = offsets(scrollElement);
-            if (scrollX != 0 || scrollY != 0)
+            scroll = offsets(scrollElement);
+            if (scroll.X != 0 || scroll.Y != 0)
             {
-                scroll = Matrix2D.Translate(-scrollX, -scrollY);
-                current = current.Multiply(scroll.Value);
+                current = current.Multiply(Matrix2D.Translate(-scroll.X, -scroll.Y));
             }
         }
 
-        var clips = clipBounds is null && scroll is null
-            ? state.Clips
-            : new ClipFrame(state.Clips, clipBounds, clipRadii, scroll);
+        var clips = new ClipFrame(box, state.Clips, clipBounds, clipRadii, scroll.X, scroll.Y, state.Cull);
         return new PaintState(contentX, contentY, current, cull, clips);
     }
 
@@ -589,7 +791,7 @@ public sealed partial class DisplayListBuilder
 
         for (var frame = open; frame is not null && !ReferenceEquals(frame, shared); frame = frame.Parent)
         {
-            if (frame.Scroll is not null)
+            if (frame.Scrolls)
             {
                 list.Add(PopTransform.Instance);
             }
@@ -613,9 +815,9 @@ public sealed partial class DisplayListBuilder
                 list.Add(new PushClip(bounds, frame.Radii));
             }
 
-            if (frame.Scroll is { } scroll)
+            if (frame.Scrolls)
             {
-                list.Add(new PushTransform(scroll));
+                list.Add(new PushTransform(Matrix2D.Translate(-frame.ScrollX, -frame.ScrollY)));
             }
         }
 
@@ -626,10 +828,14 @@ public sealed partial class DisplayListBuilder
     /// active transform and cull rect, and the clips of non-context ancestors.</summary>
     private readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
 
-    /// <summary>The overflow clip and scroll offset of a box that is not a
-    /// stacking context, which its hoisted descendants still paint inside.</summary>
-    private sealed class ClipFrame(ClipFrame? parent, Rect? bounds, CornerRadii radii, Matrix2D? scroll)
+    /// <summary>The overflow clip and scroll offset of <see cref="Box"/>, which
+    /// its descendants paint inside unless they escape it. <see cref="Parent"/>
+    /// is the chain that applies to <see cref="Box"/>, and <see cref="CullBefore"/>
+    /// the cull rect before this clip tightened it.</summary>
+    private sealed class ClipFrame(Box box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
     {
+        public Box Box { get; } = box;
+
         public ClipFrame? Parent { get; } = parent;
 
         public int Depth { get; } = (parent?.Depth ?? 0) + 1;
@@ -638,7 +844,13 @@ public sealed partial class DisplayListBuilder
 
         public CornerRadii Radii { get; } = radii;
 
-        public Matrix2D? Scroll { get; } = scroll;
+        public double ScrollX { get; } = scrollX;
+
+        public double ScrollY { get; } = scrollY;
+
+        public bool Scrolls => ScrollX != 0 || ScrollY != 0;
+
+        public Rect? CullBefore { get; } = cullBefore;
     }
 
     /// <summary>
@@ -746,6 +958,7 @@ public sealed partial class DisplayListBuilder
             // children (the select's option label paints later, to the left
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
+            EmitMarker(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top, activeList, current, cull, styleOverride);
         }
         else if (selfVisible
             && box is InlineBox { Metrics: { } inlineMetrics }
@@ -756,7 +969,42 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    /// <summary>Paints the list marker of <paramref name="box"/>, whose content box starts at (<paramref name="contentX"/>, <paramref name="contentY"/>).</summary>
+    private void EmitMarker(Box box, double contentX, double contentY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        if (box.Marker is not { } marker)
+        {
+            return;
+        }
+
+        var rect = new Rect(contentX + marker.Frame.X, contentY + marker.Frame.Y, marker.Frame.Width, marker.Frame.Height);
+        var color = marker.Style.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
+        switch (marker.Content)
+        {
+            case MarkerContent.Text when marker.Label is { } label:
+                EmitTextFragments(label, contentX, contentY, list, current, cull, styleOverride);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Disc }:
+                Emit(list, new FillRoundedRect(rect, round, color), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Circle }:
+                Emit(list, new StrokeRoundedRect(rect, round, color, 1), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
+                Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
+                break;
+            case MarkerContent.Image image:
+                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+                break;
+            case MarkerContent.Gradient gradient:
+                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
+                Emit(list, new DrawBackgroundLayer(rect, CornerRadii.None, new BackgroundTileImage.Gradient(gradient.Value), tiling), rect, current, cull);
+                break;
+        }
+    }
+
+    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // Backgrounds and borders for box-bearing boxes. Only BlockContainer
         // qualifies unconditionally; InlineBox qualifies only when it is an
@@ -871,116 +1119,15 @@ public sealed partial class DisplayListBuilder
             return; // ImageBox has no children.
         }
 
-        // Children paint after backgrounds. Their frames are in our content-box
-        // coords, so push our padding+border origin.
-        var contentOriginX = frameX + box.Border.Left + box.Padding.Left;
-        var contentOriginY = frameY + box.Border.Top + box.Padding.Top;
+        // Children paint in this box's content box, inside its overflow clip
+        // (CSS Overflow 3 §2.4, rounded by its border radii) and scroll offset
+        // when it has them. A mask or clip-path collects them in a scratch
+        // list, which no bracket opened outside it can be closed from.
+        var entry = ReferenceEquals(activeList, list) ? openClips : null;
+        var content = ContentState(box, frameX, frameY, new PaintState(frameX, frameY, current, cull, entry), styleOverride);
+        PaintStackingContextChildren(box, activeList, content, entry, styleOverride, images);
 
-        // A scroll container (`overflow: hidden | clip | scroll | auto` on
-        // either axis) clips its descendants to its border box. We tighten
-        // the cull rect (a binary optimisation that drops wholly off-screen
-        // items before they reach the rasterizer) AND emit a real PushClip /
-        // PopClip pair that the backend converts to a proper scissor/path
-        // clip so items straddling the box edge are cropped, not painted past
-        // the border. When the box also has rounded corners the clip path is
-        // the rounded rectangle, implementing CSS Overflow 3 §2.4.
-        var childCull = cull;
-        ComputedStyle? overflowStyle = box.Kind != BoxKind.AnonymousBlock ? EffectiveStyle(box, styleOverride) : null;
-        var clipsOverflow = overflowStyle is not null && ClipsOverflow(overflowStyle);
-
-        // Per CSS Overflow 3 §2.4 a box with a rounded border also clips its
-        // children to the rounded shape when overflow != visible — read the
-        // radii unconditionally for the clipsOverflow path.
-        CornerRadii clipRadii = CornerRadii.None;
-        if (clipsOverflow)
-        {
-            // The cull rect is in page coordinates, so map the local clip
-            // through the active transform before tightening it.
-            var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), current);
-            childCull = cull is { } c ? IntersectRect(c, clipRect) : clipRect;
-
-            // Include border-radius in the clip so rounded overflow boxes
-            // crop their children to the rounded inner edge.
-            if (overflowStyle is not null && box.Frame.Width > 0 && box.Frame.Height > 0)
-            {
-                clipRadii = ReadCornerRadii(overflowStyle, box.Frame.Width, box.Frame.Height);
-            }
-        }
-
-        // `overflow: scroll | auto` containers carry a per-element scroll
-        // offset maintained by the shell (wheel handler in WebviewPanel). The
-        // painter translates this subtree by `(-X, -Y)` so the user-scrolled
-        // position lands inside the (already clip-tightened) container frame.
-        // The childCull stays in unscrolled page coords; the cull check
-        // applies the composed matrix to each item before comparing, so the
-        // visible band picks itself out automatically.
-        (double X, double Y) scrollOffset = default;
-        if (overflowStyle is not null
-            && box.Element is { } scrollElement
-            && _scrollOffsets is { } offsets
-            && ScrollsOverflow(overflowStyle))
-        {
-            scrollOffset = offsets(scrollElement);
-        }
-
-        var refBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-
-        if (scrollOffset.X != 0 || scrollOffset.Y != 0)
-        {
-            var scrollMatrix = Matrix2D.Translate(-scrollOffset.X, -scrollOffset.Y);
-            var composed = current.Multiply(scrollMatrix);
-            var scratch = new DisplayList();
-            PaintStackingContextChildren(box, scratch, contentOriginX, contentOriginY, composed, childCull, styleOverride, images);
-            if (scratch.Items.Count > 0)
-            {
-                // Emit the clip bracket around the scrolled children so they
-                // are cropped to the scroll container's border box.
-                if (clipsOverflow && box.Frame.Width > 0 && box.Frame.Height > 0)
-                {
-                    var clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-                    activeList.Add(new PushClip(clipBounds, clipRadii));
-                }
-                activeList.Add(new PushTransform(scrollMatrix));
-                foreach (var item in scratch.Items)
-                {
-                    activeList.Add(item);
-                }
-
-                activeList.Add(PopTransform.Instance);
-                if (clipsOverflow && box.Frame.Width > 0 && box.Frame.Height > 0)
-                {
-                    activeList.Add(PopClip.Instance);
-                }
-            }
-            FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
-            if (maskGeometry is not null)
-            {
-                FlushMaskBracket(list, innerList, maskGeometry);
-            }
-
-            return;
-        }
-
-        // Emit PushClip / children / PopClip for non-scrolling overflow clips
-        // so descendants are rasterizer-cropped to this box, not just cull-dropped.
-        if (clipsOverflow && box.Frame.Width > 0 && box.Frame.Height > 0)
-        {
-            var clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-            activeList.Add(new PushClip(clipBounds, clipRadii));
-            PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images);
-            activeList.Add(PopClip.Instance);
-            FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
-            if (maskGeometry is not null)
-            {
-                FlushMaskBracket(list, innerList, maskGeometry);
-            }
-
-            return;
-        }
-
-        PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images);
-
-        FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+        FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
         if (maskGeometry is not null)
         {
             FlushMaskBracket(list, innerList, maskGeometry);
