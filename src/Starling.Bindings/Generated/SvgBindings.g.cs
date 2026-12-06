@@ -96,6 +96,21 @@ internal static partial class SvgBindings
         var prototype = IdlInterfaces.Define<SvgGraphicsElement>(realm, "SVGGraphicsElement", "SVGElement");
         IdlInterfaces.Getter(realm, prototype, "transform", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "transform").Transform)));
+        IdlInterfaces.Operation(realm, prototype, "getBBox", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "getBBox");
+            return SVGGraphicsElementGetBBox(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getCTM", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "getCTM");
+            return SVGGraphicsElementGetCTM(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getScreenCTM", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "getScreenCTM");
+            return SVGGraphicsElementGetScreenCTM(realm, self, thisValue.AsObject);
+        });
         IdlInterfaces.Getter(realm, prototype, "requiredExtensions", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "requiredExtensions").RequiredExtensions)));
         IdlInterfaces.Getter(realm, prototype, "systemLanguage", IdlInterfaces.SameObject(thisValue =>
@@ -107,6 +122,28 @@ internal static partial class SvgBindings
         var prototype = IdlInterfaces.Define<SvgGeometryElement>(realm, "SVGGeometryElement", "SVGGraphicsElement");
         IdlInterfaces.Getter(realm, prototype, "pathLength", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "pathLength").PathLength)));
+        IdlInterfaces.Operation(realm, prototype, "isPointInFill", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "isPointInFill");
+            return SVGGeometryElementIsPointInFill(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "isPointInStroke", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "isPointInStroke");
+            return SVGGeometryElementIsPointInStroke(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getTotalLength", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "getTotalLength");
+            return SVGGeometryElementGetTotalLength(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPointAtLength", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "getPointAtLength");
+            IdlMarshal.RequireArguments(realm, args, 1, "SVGGeometryElement", "getPointAtLength");
+            var arg0 = IdlMarshal.ToFloat(realm, IdlMarshal.Argument(args, 0));
+            return SVGGeometryElementGetPointAtLength(realm, self, thisValue.AsObject, arg0);
+        });
     }
 
     private static void InstallSVGNumber(JsRealm realm)
@@ -1196,6 +1233,20 @@ internal static partial class SvgBindings
     {
         SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => self.ReplaceItem(IdlMarshal.ToInterface<DomPoint>(realm, value, "DOMPoint"), index)),
     };
+
+    private static partial JsValue SVGGraphicsElementGetBBox(JsRealm realm, SvgGraphicsElement self, JsValue[] args);
+
+    private static partial JsValue SVGGraphicsElementGetCTM(JsRealm realm, SvgGraphicsElement self, JsObject wrapper);
+
+    private static partial JsValue SVGGraphicsElementGetScreenCTM(JsRealm realm, SvgGraphicsElement self, JsObject wrapper);
+
+    private static partial JsValue SVGGeometryElementIsPointInFill(JsRealm realm, SvgGeometryElement self, JsValue[] args);
+
+    private static partial JsValue SVGGeometryElementIsPointInStroke(JsRealm realm, SvgGeometryElement self, JsValue[] args);
+
+    private static partial JsValue SVGGeometryElementGetTotalLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper);
+
+    private static partial JsValue SVGGeometryElementGetPointAtLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper, float @distance);
 
     private static partial JsValue GetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper);
 
