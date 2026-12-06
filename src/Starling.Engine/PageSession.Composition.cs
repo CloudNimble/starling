@@ -31,9 +31,9 @@ public sealed partial class PageSession
             }
 
             var document = RequirePage().Document;
-            var key = KeyDown(document, ProcessKey(isComposing: false));
+            ProcessKey("keydown", isComposing: false);
             BeginComposition(document);
-            Dispatch(key.Target, ProcessKey(isComposing: true).Create("keyup"));
+            ProcessKey("keyup", isComposing: true);
             Relayout();
             return State();
         }, ct);
@@ -52,10 +52,10 @@ public sealed partial class PageSession
             ArgumentNullException.ThrowIfNull(text);
             var document = RequirePage().Document;
             var active = ActiveComposition();
-            var key = KeyDown(document, ProcessKey(isComposing: active is not null));
+            ProcessKey("keydown", isComposing: active is not null);
             var composition = active ?? BeginComposition(document);
             Compose(composition, text);
-            Dispatch(key.Target, ProcessKey(isComposing: _composition is not null).Create("keyup"));
+            ProcessKey("keyup", isComposing: _composition is not null);
             Relayout();
             return State();
         }, ct);
@@ -71,10 +71,10 @@ public sealed partial class PageSession
         {
             ArgumentNullException.ThrowIfNull(text);
             var composition = ActiveComposition() ?? throw new InvalidOperationException("No composition is in progress.");
-            var key = KeyDown(RequirePage().Document, ProcessKey(isComposing: true));
+            ProcessKey("keydown", isComposing: true);
             Compose(composition, text);
             EndComposition(composition, text);
-            Dispatch(key.Target, ProcessKey(isComposing: false).Create("keyup"));
+            ProcessKey("keyup", isComposing: false);
             Relayout();
             return State();
         }, ct);
@@ -125,7 +125,7 @@ public sealed partial class PageSession
         }
         else
         {
-            throw NoTextControl(document) ?? new NoTextControlFocusedException("No text control or editing host takes input.");
+            throw NoTextControl(document, document.FocusedElement) ?? new NoTextControlFocusedException("No text control or editing host takes input.");
         }
 
         _composition = composition;
@@ -191,6 +191,18 @@ public sealed partial class PageSession
 
     private static EventInit ComposedEvent => new(Bubbles: true, Cancelable: false, Composed: true);
 
-    private static KeyInput ProcessKey(bool isComposing) =>
-        new("Process", Shift: false, Ctrl: false, Alt: false, Meta: false) { KeyCode = ProcessKeyCode, IsComposing = isComposing };
+    // UI Events §4.7.5: key events an input method handles report key "Process" and keyCode 229. They
+    // have no default action.
+    private void ProcessKey(string type, bool isComposing)
+    {
+        var document = RequirePage().Document;
+        Dispatch(HtmlKeyboard.KeyTarget(document), new KeyboardEvent(type, new EventInit(Bubbles: true, Cancelable: true, Composed: true))
+        {
+            Key = "Process",
+            KeyCode = ProcessKeyCode,
+            Which = ProcessKeyCode,
+            IsComposing = isComposing,
+            View = document.WindowTarget,
+        });
+    }
 }

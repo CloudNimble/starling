@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
 using Starling.Common;
 using Starling.Css.Cascade;
 using Starling.Css.Selectors;
@@ -237,13 +236,11 @@ public sealed partial class PageSession
         }, ct);
 
     /// <summary>
-    /// Types <paramref name="text"/> one character at a time, a surrogate pair counting as one. Each character
-    /// fires <c>keydown</c> on the focused element, or the body when none has focus, then inserts into a focused
-    /// text control with <c>beforeinput</c> and <c>input</c> unless <c>keydown</c> was cancelled, then fires
-    /// <c>keyup</c>. A character goes to the element focused before its <c>keydown</c>. Empty text fires nothing.
+    /// Types <paramref name="text"/> one character at a time, a surrogate pair counting as one. Each character is
+    /// a <see cref="PressKeyAsync"/>, with Shift held where a US keyboard needs it. Empty text fires nothing.
     /// </summary>
     /// <exception cref="NoTextControlFocusedException">
-    /// A character found no focused text control, or the text is empty and none has focus. The key events of
+    /// A character found no focused text control or editing host taking input, or the text is empty and none has focus. The key events of
     /// every character have fired by then.
     /// </exception>
     public Task<PageState> TypeTextAsync(string text, CancellationToken ct = default)
@@ -251,83 +248,55 @@ public sealed partial class PageSession
         {
             ArgumentNullException.ThrowIfNull(text);
             var document = RequirePage().Document;
-            var missing = text.Length == 0 ? NoTextControl(document) : null;
+            var missing = text.Length == 0 ? NoTextControl(document, document.FocusedElement) : null;
             for (var index = 0; index < text.Length;)
             {
                 var length = char.IsSurrogatePair(text, index) ? 2 : 1;
                 var character = text.Substring(index, length);
                 index += length;
-                var key = new KeyInput(character, Shift: false, Ctrl: false, Alt: false, Meta: false);
-                missing ??= NoTextControl(document);
-                var (target, cancelled) = KeyDown(document, key);
-                if (!cancelled && target is Element control && HtmlFormControls.IsTextControl(control))
-                {
-                    EditText(control, character, "insertText");
-                }
-                else if (!cancelled)
-                {
-                    TypeIntoEditingHost(character);
-                }
-                Dispatch(target, key.Create("keyup"));
+                var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
+                var receiver = PressKey(document, character, shift);
+                missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
             Relayout();
             return missing is null ? State() : throw missing;
         }, ct);
 
+    /// <summary>
+    /// Presses and releases <paramref name="key"/>, a UI Events <c>key</c> value such as <c>a</c>, <c>Enter</c> or
+    /// <c>ArrowLeft</c>, with the given modifiers held. <c>keydown</c> and <c>keyup</c> target the focused element,
+    /// or the body when none has focus. They carry the <c>code</c>, <c>keyCode</c> and <c>location</c> of the US
+    /// keyboard key. Unless the page cancels them, the key runs the browser default actions that
+    /// <see cref="HtmlKeyboard"/> lists.
+    /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
         => StateAsync(() =>
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
-            var page = RequirePage();
-            var input = new KeyInput(key, shift, ctrl, alt, meta);
-            var (target, cancelled) = KeyDown(page.Document, input);
-            var edited = !cancelled && PressInEditingHost(key, shift, ctrl, alt, meta);
-            if (!edited && !cancelled && target is Element el && HtmlFormControls.IsTextControl(el)
-                && !ctrl && !alt && !meta)
-            {
-                if (key == "Backspace")
-                {
-                    EditText(el, "", "deleteContentBackward");
-                }
-                else if (key == "Delete")
-                {
-                    EditText(el, "", "deleteContentForward");
-                }
-                else if (key.Length == 1 || (key.Length == 2 && char.IsSurrogatePair(key, 0)))
-                {
-                    EditText(el, key, "insertText");
-                }
-                else if (key == "Enter" && el.LocalName == "textarea")
-                {
-                    EditText(el, "\n", "insertLineBreak");
-                }
-            }
-            if (!cancelled && key == "Tab" && !ctrl && !alt && !meta)
-            {
-                MoveFocus(page.Document, backward: shift);
-            }
-            else if (!cancelled && alt && shift && !ctrl && !meta)
-            {
-                HtmlAccessKeys.Trigger(page.Document, key);
-            }
-            Dispatch(target, input.Create("keyup"));
+            var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
+                | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
+            _ = PressKey(RequirePage().Document, key, modifiers);
             Relayout();
             return State();
         }, ct);
 
-    private (EventTarget Target, bool Cancelled) KeyDown(Document document, KeyInput key)
+    // keydown and keyup go through the page's scripting so keydown grants user activation. Each targets the
+    // element focused when it fires, since keydown listeners and defaults can move focus. Returns the element
+    // focused after keydown's listeners, which receives a typed character.
+    private Element? PressKey(Document document, string key, EventModifiers modifiers)
     {
-        var target = KeyTarget(document);
-        var down = key.Create("keydown");
-        Dispatch(target, down);
-        if (key.Key == "Escape" && !down.DefaultPrevented)
-        {
-            _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
-        }
-
-        return (target, down.DefaultPrevented);
+        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
+        var downTarget = HtmlKeyboard.KeyTarget(document);
+        Dispatch(downTarget, down);
+        var receiver = document.FocusedElement;
+        HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout);
+        var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
+        var upTarget = HtmlKeyboard.KeyTarget(document);
+        Dispatch(upTarget, up);
+        HtmlKeyboard.KeyUp(document, upTarget, up);
+        return receiver;
     }
 
     // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The
@@ -335,35 +304,13 @@ public sealed partial class PageSession
     private static Element? OutsideInert(Document document, Element? hit) =>
         hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 
-    // [UI Events] A key event targets the focused element, or the body element when nothing has focus.
-    private static EventTarget KeyTarget(Document document)
-        => document.FocusedElement ?? document.Body ?? (EventTarget)document;
-
-    private static NoTextControlFocusedException? NoTextControl(Document document) => document.FocusedElement switch
+    private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {
         _ when Starling.Dom.Editing.EditingHost.ForInput(document) is not null => null,
         null => new NoTextControlFocusedException("No element is focused."),
-        { } focused when HtmlFormControls.IsTextControl(focused) => null,
+        _ when HtmlFormControls.IsTextControl(focused) => null,
         _ => new NoTextControlFocusedException("The focused element is not a text control."),
     };
-
-    private readonly record struct KeyInput(string Key, bool Shift, bool Ctrl, bool Alt, bool Meta)
-    {
-        public int KeyCode { get; init; }
-
-        public bool IsComposing { get; init; }
-
-        public KeyboardEvent Create(string type) => new(type, new EventInit(Bubbles: true, Cancelable: true))
-        {
-            Key = Key,
-            ShiftKey = Shift,
-            CtrlKey = Ctrl,
-            AltKey = Alt,
-            MetaKey = Meta,
-            KeyCode = KeyCode,
-            IsComposing = IsComposing,
-        };
-    }
 
     private async Task<Result<PageState, RenderError>> ClickElementAsync(Element? target, double x, double y, CancellationToken ct)
     {
@@ -560,115 +507,7 @@ public sealed partial class PageSession
             };
     }
 
-    // [HTML] Sequential focus navigation: positive tabindex values first in ascending order, then tabindex 0 and
-    // focusable-by-default elements in tree order. The ends wrap because the session has no browser chrome.
-    private void MoveFocus(Document document, bool backward)
-    {
-        var order = document.DescendantElements()
-            .Select(el => (Element: el, Index: TabIndex(el)))
-            .Where(entry => entry.Index >= 0 && !HtmlDialog.IsInert(entry.Element))
-            .OrderBy(entry => entry.Index == 0 ? int.MaxValue : entry.Index)
-            .Select(entry => entry.Element)
-            .ToList();
-        if (order.Count == 0)
-        {
-            return;
-        }
-        var current = document.FocusedElement is { } focused ? order.IndexOf(focused) : -1;
-        var next = current < 0
-            ? (backward ? order.Count - 1 : 0)
-            : (current + (backward ? order.Count - 1 : 1)) % order.Count;
-        Focus(order[next]);
-    }
-
-    // Returns -1 for an element that is not in the sequential focus order.
-    private static int TabIndex(Element element)
-    {
-        if (element.HasAttribute("disabled")
-            || (element.LocalName == "input" && HtmlFormControls.InputType(element).Equals("hidden", StringComparison.OrdinalIgnoreCase)))
-        {
-            return -1;
-        }
-        if (element.GetAttribute("tabindex") is { } attribute
-            && int.TryParse(attribute, NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
-                CultureInfo.InvariantCulture, out var index))
-        {
-            return index < 0 ? -1 : index;
-        }
-        var focusable = element.LocalName switch
-        {
-            "a" => element.HasAttribute("href"),
-            "button" or "input" or "select" or "textarea" => true,
-            _ => Starling.Dom.Editing.EditingHost.IsEditingHost(element) && element.ParentNode is not Document,
-        };
-        return focusable ? 0 : -1;
-    }
-
-    private void Focus(Element target)
-    {
-        var doc = RequirePage().Document;
-        if (target.HasAttribute("disabled") || doc.FocusedElement == target || HtmlDialog.IsInert(target))
-        {
-            return;
-        }
-        var old = doc.FocusedElement;
-        doc.FocusedElement = target;
-        if (old is not null)
-        {
-            if (old.FormStateIfAny is { UserEditedValue: true })
-            {
-                HtmlFormControls.SetUserValidityOf(old, value: true);
-            }
-
-            Dispatch(old, new FocusEvent("blur") { RelatedTarget = target });
-            Dispatch(old, new FocusEvent("focusout", new EventInit(Bubbles: true)) { RelatedTarget = target });
-        }
-        if (HtmlFormControls.IsTextControl(target))
-        {
-            var end = HtmlFormControls.Value(target).Length;
-            HtmlFormControls.SetSelectionRange(target, end, end, "none");
-        }
-        Starling.Dom.Editing.EditingHost.PlaceCaretOnFocus(target);
-        Dispatch(target, new FocusEvent("focus") { RelatedTarget = old });
-        Dispatch(target, new FocusEvent("focusin", new EventInit(Bubbles: true)) { RelatedTarget = old });
-    }
-
-    private void EditText(Element target, string text, string inputType)
-    {
-        if (target.HasAttribute("readonly") || target.HasAttribute("disabled"))
-        {
-            return;
-        }
-        var before = new InputEvent("beforeinput", new EventInit(Bubbles: true, Cancelable: true))
-        { Data = text.Length == 0 ? null : text, InputType = inputType };
-        Dispatch(target, before);
-        if (before.DefaultPrevented)
-        {
-            return;
-        }
-        var value = HtmlFormControls.Value(target);
-        var start = Math.Clamp(target.SelectionStart, 0, value.Length);
-        var end = Math.Clamp(target.SelectionEnd, start, value.Length);
-        if (start == end && inputType == "deleteContentBackward" && start > 0)
-        {
-            start--;
-            if (start > 0 && char.IsLowSurrogate(value[start]) && char.IsHighSurrogate(value[start - 1]))
-            {
-                start--;
-            }
-        }
-        else if (start == end && inputType == "deleteContentForward" && end < value.Length)
-        {
-            end++;
-            if (end < value.Length && char.IsHighSurrogate(value[end - 1]) && char.IsLowSurrogate(value[end]))
-            {
-                end++;
-            }
-        }
-        HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, start), text, value.AsSpan(end)));
-        HtmlFormControls.SetSelectionRange(target, start + text.Length, start + text.Length, "none");
-        Dispatch(target, new InputEvent("input", new EventInit(Bubbles: true)) { Data = before.Data, InputType = inputType });
-    }
+    private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
 
     private void Dispatch(EventTarget target, Event evt)
     {

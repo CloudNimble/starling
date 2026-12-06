@@ -4,41 +4,10 @@ using Starling.Dom.Editing;
 
 namespace Starling.Engine;
 
-// Routes host input to the editing host that holds the caret. The editing itself lives in
-// Starling.Dom, shared with execCommand and Selection.modify().
+// Pointer input and caret geometry for editing hosts. Key input reaches hosts through
+// HtmlKeyboard; the editing itself lives in Starling.Dom.
 public sealed partial class PageSession
 {
-    // Inserts a typed character into the editing host that takes input. False when no host
-    // takes input.
-    private bool TypeIntoEditingHost(string character)
-    {
-        var document = RequirePage().Document;
-        if (EditingHost.ForInput(document) is not { } host)
-        {
-            return false;
-        }
-
-        document.Editor.Perform(host, new EditAction.InsertText(character), EditOrigin.User, Dispatch);
-        return true;
-    }
-
-    // Runs the default action of a key in the editing host that takes input. False when no host
-    // takes input or editing ignores the key.
-    private bool PressInEditingHost(string key, bool shift, bool ctrl, bool alt, bool meta)
-    {
-        var document = RequirePage().Document;
-        if (EditingHost.ForInput(document) is not { } host || EditingKey.Interpret(key, shift, ctrl, alt, meta) is not { } command)
-        {
-            return false;
-        }
-
-        var layout = command is EditingKey.Move { Granularity: CaretGranularity.Line or CaretGranularity.LineBoundary }
-            ? CurrentCaretLayout()
-            : null;
-        document.Editor.HandleKey(host, command, layout, Dispatch);
-        return true;
-    }
-
     // A primary press in editable content focuses its editing host. When the pointer is over the
     // host, the caret goes to the text position under it; a press aimed by selector has no such
     // point and keeps the caret that focus placed.
@@ -67,7 +36,7 @@ public sealed partial class PageSession
         }
     }
 
-    private CaretGeometry CurrentCaretLayout()
+    private ICaretLayout CurrentCaretLayout()
     {
         RelayoutIfNeeded();
         return new CaretGeometry(RequirePage().Root);
