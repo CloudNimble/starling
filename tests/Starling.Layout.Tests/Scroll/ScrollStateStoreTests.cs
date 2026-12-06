@@ -68,6 +68,26 @@ public sealed class ScrollStateStoreTests
     }
 
     [TestMethod]
+    [DataRow("transform:translate(300px, 100px)", 350, 150)]
+    [DataRow("transform:scale(4)", 125, 125)]
+    [DataRow("translate:0 200px", 100, 250)]
+    public void Transformed_descendants_extend_the_scrollable_overflow(string transform, double width, double height)
+    {
+        // CSS Overflow 3 §2.2: the scrollable overflow takes the border boxes
+        // of descendants after their transforms.
+        var store = new ScrollStateStore();
+        var doc = Layout($"""
+            <body><div id=s style="overflow:auto;width:100px;height:100px">
+              <div style="width:50px;height:50px;{transform}"></div>
+            </div></body>
+            """, store);
+
+        var s = StateOf(store, doc, "s");
+        s.OverflowWidth.Should().BeApproximately(width, 0.01);
+        s.OverflowHeight.Should().BeApproximately(height, 0.01);
+    }
+
+    [TestMethod]
     public void Positioned_descendants_extend_the_scrollable_overflow()
     {
         var store = new ScrollStateStore();
