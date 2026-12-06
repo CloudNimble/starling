@@ -9,7 +9,6 @@ using Starling.Net.Csp;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
-using Starling.Url;
 
 namespace Starling.Bindings;
 
@@ -138,7 +137,7 @@ public static class FetchBinding
             Referrer = request.ReferrerValue switch
             {
                 RequestReferrer.Url url => url.Value,
-                RequestReferrer.Client => UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
+                RequestReferrer.Client => WindowBinding.ReferrerSource(realm, document),
                 _ => null,
             },
             // [Fetch] main fetch step 8: the empty policy means the client's policy.

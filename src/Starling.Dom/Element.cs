@@ -546,6 +546,7 @@ public class Element : Node
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
             HtmlImageElements.AttributeChanged(this, attribute.LocalName);
+            HtmlIFrameElements.AttributeChanged(this, attribute.LocalName);
             // HTML §4.12.1: adding async clears the "force async" flag.
             if (attribute.LocalName == "async" && LocalName == "script" && ReferenceEquals(attribute.OwnerElement, this))
             {

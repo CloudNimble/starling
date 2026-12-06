@@ -37,7 +37,7 @@ git rev-parse HEAD              # pin this commit in the README below
 cp ed/css/*.json $REPO/testdata/webref/css/
 cp ed/idl/{dom,css-*,cssom*,web-animations*,font-*,geometry*}.idl $REPO/testdata/webref/idl/
 for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
-    resize-observer intersection-observer performance-timeline pointerevents webidl \
+    resize-observer intersection-observer performance-timeline pointerevents pointerlock webidl \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
     navigation-timing user-timing webcrypto SVG trusted-types web-locks notifications \
     IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events; do

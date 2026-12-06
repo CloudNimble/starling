@@ -61,7 +61,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
     private readonly FontSelector _fontSelector;
-    private readonly BoxShadowRasterCache _boxShadowCache;
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -71,14 +70,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         _webFonts = webFonts;
         _useWebGpu = useWebGpu;
         _fontSelector = FontSelector.For(webFonts);
-        _boxShadowCache = new BoxShadowRasterCache();
     }
 
     /// <summary>
-    /// Background tile rasters. A backend made for one frame takes its
-    /// owner's cache so the next frame reuses the rasters.
+    /// Rasters that outlive a frame. A backend made for one frame takes its
+    /// owner's caches so the next frame reuses the rasters.
     /// </summary>
-    internal BackgroundTileCache BackgroundTiles { get; init; } = new(BackgroundTileCache.DefaultBudgetBytes);
+    internal PaintCaches Caches { get; init; } = new();
+
+    private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
     public string Name => _useWebGpu ? "imagesharp-webgpu" : "imagesharp";
 
@@ -996,222 +996,31 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     }
 
     /// <summary>
-    /// CSS Masking 1 §7 — resolve a <see cref="CssClipPath"/> to an ImageSharp
-    /// <see cref="IPath"/> in page-coordinate CSS px. The path is then transformed
-    /// to device pixels by the caller. A shape with zero area returns an empty
-    /// path, which clips everything. Returns null when the clip-path is
-    /// none/url (url is deferred; callers should not pass those cases here).
-    /// <para>
-    /// Reference box selection follows CSS Masking 1 §7 / CSS Shapes 1 §5:
-    /// <list type="bullet">
-    ///   <item>A geometry-box keyword present overrides the default.</item>
-    ///   <item>Default for a basic shape with no box keyword is <c>border-box</c>.</item>
-    ///   <item>A geometry-box keyword alone (no shape) clips to that box — built
-    ///         as a plain rectangle (rounded-rect not yet supported for box-only).</item>
-    /// </list>
-    /// The paint layer only has the element's border-box (<paramref name="refBox"/>),
-    /// so every geometry-box variant is mapped to border-box (padding-box / content-box
-    /// distinctions require the padding/border metrics which are not carried on the
-    /// display item — this is a known simplification for the initial implementation).
-    /// </para>
+    /// CSS Masking 1 §7: <paramref name="clip"/> as an ImageSharp path in CSS
+    /// px, from the shape hit testing also uses. A shape with no area is an
+    /// empty path, which clips everything. Null for <c>none</c> and <c>url()</c>.
     /// </summary>
     private static IPath? BuildBasicShapePath(CssClipPath clip, LayoutRect refBox)
-    {
-        if (clip.IsNone || clip.IsUrl)
+        => ClipShape.Resolve(clip, refBox) switch
         {
-            return null;
-        }
-
-        var bx = (float)refBox.X;
-        var by = (float)refBox.Y;
-        var bw = (float)refBox.Width;
-        var bh = (float)refBox.Height;
-
-        // Geometry-box only (no explicit shape) — clip to the (currently simplified
-        // to border-box) rectangle. Rounded corners per geometry-box are not yet
-        // resolved here (requires carrying the radii alongside the clip-path value).
-        if (clip.Shape is null)
-        {
-            if (bw <= 0 || bh <= 0)
-            {
-                return EmptyPath.ClosedPath;
-            }
-
-            return new RectanglePolygon(bx, by, bw, bh);
-        }
-
-        return clip.Shape switch
-        {
-            CssCircleShape circle => BuildCirclePath(circle, bx, by, bw, bh),
-            CssEllipseShape ellipse => BuildEllipsePath(ellipse, bx, by, bw, bh),
-            CssInsetShape inset => BuildInsetPath(inset, bx, by, bw, bh),
-            CssPolygonShape polygon => BuildPolygonPath(polygon, bx, by, bw, bh),
+            null => null,
+            ClipShape.Empty => EmptyPath.ClosedPath,
+            ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
+            ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
+            ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+            ClipShape.Polygon polygon => new Polygon(ToPoints(polygon.Points)),
             _ => null,
         };
-    }
 
-    /// <summary>
-    /// Resolve a <see cref="CssLengthPercentage"/> against <paramref name="basis"/>
-    /// (the relevant dimension of the reference box in CSS px). Calc values are
-    /// approximated as zero (full calc evaluation is out of scope for the initial
-    /// implementation; a zero fallback means the clip degrades gracefully).
-    /// </summary>
-    private static float ResolveLengthPct(CssLengthPercentage lp, float basis)
+    private static PointF[] ToPoints(IReadOnlyList<(double X, double Y)> points)
     {
-        if (lp.IsPercentage)
+        var result = new PointF[points.Count];
+        for (var i = 0; i < result.Length; i++)
         {
-            return basis * (float)lp.Percentage / 100f;
+            result[i] = new PointF((float)points[i].X, (float)points[i].Y);
         }
 
-        if (lp.Length is { } l)
-        {
-            return (float)Starling.Layout.Block.BlockLayout.ToPx(l);
-        }
-
-        return 0f; // calc() fallback
-    }
-
-    /// <summary>
-    /// circle( [radius]? [at position]? ) — CSS Shapes 1 §4.2.
-    /// Radius keywords: closest-side (default when omitted), farthest-side.
-    /// Position defaults to 50% 50%.
-    /// </summary>
-    private static IPath BuildCirclePath(CssCircleShape circle, float bx, float by, float bw, float bh)
-    {
-        var cx = bx + ResolveLengthPct(circle.Position.X, bw);
-        var cy = by + ResolveLengthPct(circle.Position.Y, bh);
-
-        float radius;
-        if (circle.Radius is not null)
-        {
-            // Explicit length or percentage; percentage is relative to
-            // sqrt((w²+h²)/2) per CSS Shapes 1 §4.2, but we use the simpler
-            // "closest side from center" approximation when the reference is
-            // not a percentage — use the dimension as the basis when it is.
-            radius = ResolveLengthPct(circle.Radius, MathF.Sqrt((bw * bw + bh * bh) / 2f));
-        }
-        else
-        {
-            // Keyword or default: closest-side (default) or farthest-side.
-            var keyword = circle.RadiusKeyword ?? "closest-side";
-            radius = keyword.Equals("farthest-side", StringComparison.OrdinalIgnoreCase)
-                ? Math.Max(Math.Max(cx - bx, bx + bw - cx), Math.Max(cy - by, by + bh - cy))
-                : Math.Min(Math.Min(cx - bx, bx + bw - cx), Math.Min(cy - by, by + bh - cy));
-        }
-
-        if (radius <= 0)
-        {
-            return EmptyPath.ClosedPath;
-        }
-        // ImageSharp EllipsePolygon is centered at (cx, cy) with half-axes rx, ry.
-        return new EllipsePolygon(cx, cy, radius, radius);
-    }
-
-    /// <summary>
-    /// ellipse( [rx ry]? [at position]? ) — CSS Shapes 1 §4.3.
-    /// Radius keywords: closest-side (default), farthest-side.
-    /// </summary>
-    private static IPath BuildEllipsePath(CssEllipseShape ellipse, float bx, float by, float bw, float bh)
-    {
-        var cx = bx + ResolveLengthPct(ellipse.Position.X, bw);
-        var cy = by + ResolveLengthPct(ellipse.Position.Y, bh);
-
-        float rx = ResolveShapeRadius(ellipse.RadiusX, ellipse.RadiusXKeyword, cx - bx, bx + bw - cx);
-        float ry = ResolveShapeRadius(ellipse.RadiusY, ellipse.RadiusYKeyword, cy - by, by + bh - cy);
-
-        if (rx <= 0 || ry <= 0)
-        {
-            return EmptyPath.ClosedPath;
-        }
-
-        return new EllipsePolygon(cx, cy, rx, ry);
-    }
-
-    /// <summary>
-    /// Resolve a single ellipse/circle axis radius from an explicit
-    /// <see cref="CssLengthPercentage"/> or a keyword, defaulting to closest-side.
-    /// </summary>
-    private static float ResolveShapeRadius(
-        CssLengthPercentage? lp,
-        string? keyword,
-        float distToNearEdge,
-        float distToFarEdge)
-    {
-        if (lp is not null)
-        {
-            return ResolveLengthPct(lp, distToNearEdge + distToFarEdge);
-        }
-
-        var kw = keyword ?? "closest-side";
-        return kw.Equals("farthest-side", StringComparison.OrdinalIgnoreCase)
-            ? Math.Max(distToNearEdge, distToFarEdge)
-            : Math.Min(distToNearEdge, distToFarEdge);
-    }
-
-    /// <summary>
-    /// inset( top right bottom left [round border-radius]? ) — CSS Shapes 1 §4.1.
-    /// Offsets are from the reference-box edges inward. Optional round clause
-    /// adds per-corner radii.
-    /// </summary>
-    private static IPath BuildInsetPath(CssInsetShape inset, float bx, float by, float bw, float bh)
-    {
-        var top = ResolveLengthPct(inset.Top, bh);
-        var right = ResolveLengthPct(inset.Right, bw);
-        var bottom = ResolveLengthPct(inset.Bottom, bh);
-        var left = ResolveLengthPct(inset.Left, bw);
-
-        var x = bx + left;
-        var y = by + top;
-        var w = bw - left - right;
-        var h = bh - top - bottom;
-        // Opposing insets that sum past 100% are reduced to exactly 100%
-        // (CSS Shapes 1 §3.1), which leaves no area either way.
-        if (w <= 0 || h <= 0)
-        {
-            return EmptyPath.ClosedPath;
-        }
-
-        if (inset.Radii is null || inset.Radii.Count == 0)
-        {
-            return new RectanglePolygon(x, y, w, h);
-        }
-
-        // Map the parsed CssRadiusPair list (TL, TR, BR, BL) to CornerRadii.
-        // Per §4.1 the radii are also clamped to the inset box dimensions.
-        var pairs = inset.Radii;
-        var tlH = ResolveLengthPct(pairs[0].H, w); var tlV = ResolveLengthPct(pairs[0].V, h);
-        var trH = ResolveLengthPct(pairs[1].H, w); var trV = ResolveLengthPct(pairs[1].V, h);
-        var brH = ResolveLengthPct(pairs[2].H, w); var brV = ResolveLengthPct(pairs[2].V, h);
-        var blH = ResolveLengthPct(pairs[3].H, w); var blV = ResolveLengthPct(pairs[3].V, h);
-
-        var radii = new CornerRadii(tlH, tlV, trH, trV, brH, brV, blH, blV);
-        var insetBounds = new LayoutRect(x, y, w, h);
-        return radii.IsZero ? new RectanglePolygon(x, y, w, h) : BuildRoundedRectPath(insetBounds, radii);
-    }
-
-    /// <summary>
-    /// polygon( [fill-rule,]? vertex# ) — CSS Shapes 1 §4.4.
-    /// Vertices are resolved as percentages / lengths against the reference box.
-    /// ImageSharp's <see cref="Polygon"/> uses nonzero fill by default; for evenodd
-    /// we fall back to the same path (a known limitation — ImageSharp.Drawing
-    /// does not expose per-fill-rule IPath construction; the fill rule is only
-    /// observable for self-intersecting polygons).
-    /// </summary>
-    private static IPath BuildPolygonPath(CssPolygonShape polygon, float bx, float by, float bw, float bh)
-    {
-        if (polygon.Vertices.Count < 3)
-        {
-            return EmptyPath.ClosedPath;
-        }
-
-        var pts = new PointF[polygon.Vertices.Count];
-        for (var i = 0; i < polygon.Vertices.Count; i++)
-        {
-            var v = polygon.Vertices[i];
-            pts[i] = new PointF(bx + ResolveLengthPct(v.X, bw), by + ResolveLengthPct(v.Y, bh));
-        }
-        // Polygon closes the path automatically.
-        return new Polygon(pts);
+        return result;
     }
 
     /// <summary>
@@ -1997,12 +1806,17 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.From(scaled, geometry, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeBoxShadow(scaled, geometry);
+            using var drawn = RasterizeBoxShadow(scaled, geometry);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        // The canvas may draw after this returns, so the wrapper lives to the frame's end.
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, geometry.ImageWidth, geometry.ImageHeight);
         if (fast)
@@ -2151,12 +1965,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.FromInset(scaled, imgW, imgH, margin, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            using var drawn = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, imgW, imgH);
         if (fast)
@@ -2286,7 +2104,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return true;
     }
 
-    private readonly record struct BoxShadowRasterGeometry(
+    internal readonly record struct BoxShadowRasterGeometry(
         double SilhouetteWidth,
         double SilhouetteHeight,
         int Margin,
@@ -2851,7 +2669,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     public void Dispose()
     {
-        _boxShadowCache.Dispose();
         _ = _fonts;
         _ = _webFonts;
     }

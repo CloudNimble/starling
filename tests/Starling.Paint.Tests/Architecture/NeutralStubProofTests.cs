@@ -26,7 +26,7 @@ public sealed class NeutralStubProofTests
         PaintBackendSelector.RegisterFactory(factory);
         PaintBackendSelector.FactoryFor(PaintBackendKind.NeutralStub).Should().BeSameAs(factory);
 
-        using var backend = factory.CreateBackend(FontResolver.Default, webFonts: null, new BackgroundTileCache(0));
+        using var backend = factory.CreateBackend(FontResolver.Default, webFonts: null, new PaintCaches());
         var list = new PaintList();
         list.Add(new FillRect(new Rect(0, 0, 4, 4), CssColor.FromSrgb(1, 0, 0), FillRectPixelAlignment.Preserve));
 
