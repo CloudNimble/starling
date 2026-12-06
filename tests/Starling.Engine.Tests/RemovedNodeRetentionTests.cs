@@ -46,13 +46,16 @@ public sealed class RemovedNodeRetentionTests
         page.Dispose();
     }
 
-    [SpecFact]
+    [TestMethod]
+    [DataRow("", DisplayName = "static")]
+    [DataRow("<style>div { animation: fade 1s infinite } @keyframes fade { to { opacity: 0.5 } }</style>", DisplayName = "animated")]
     [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-remove", "4.2.3")]
-    public async Task Nodes_removed_from_a_page_session_that_draws_frames_can_be_collected()
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+    public async Task Nodes_removed_from_a_page_session_that_draws_frames_can_be_collected(string style)
     {
         using var origins = await FrameOrigins.StartAsync();
-        var url = origins.OnA("/page.html", """
-            <body><p>page</p>
+        var url = origins.OnA("/page.html", $"""
+            {style}<body><p>page</p>
             <script>document.body.offsetHeight;</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(320, 240), 16f));

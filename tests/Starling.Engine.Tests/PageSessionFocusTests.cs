@@ -113,6 +113,21 @@ public sealed class PageSessionFocusTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#flush-autofocus-candidates", "6.6.6")]
+    public async Task Autofocus_focuses_a_control_on_a_page_without_script()
+    {
+        using var files = new Pages();
+        var url = files.Write("autofocus-plain.html", "<input id=x><input id=y autofocus>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.TypeTextAsync("abc");
+
+        (await Ids(session, ":focus")).Should().Be("y");
+        (await session.QueryAsync("#y"))[0].Value.Should().Be("abc");
+    }
+
+    [SpecFact]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-visible-pseudo", "9.3")]
     public async Task Focus_visible_follows_keyboard_modality_and_text_entry()
     {

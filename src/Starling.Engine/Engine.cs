@@ -856,10 +856,14 @@ public sealed partial class StarlingEngine
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
                 // first visible frame. Every script fetch starts here either way.
-                // A frame's document loads into a window, so frames need a session too. So do a javascript: URL a
-                // link or form can follow, and an about:blank document, which its opener or the host scripts.
+                // A frame's document loads into a window, so frames need a session too. A page that stays live also
+                // needs one for a javascript: URL a link or form can follow, when it is about:blank, which its opener
+                // or the host scripts, and for images that choose a source by the environment, which the session's
+                // image loader selects again when the viewport or scale changes. A one-shot render does none of these.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc)
-                    || Js.Hosting.NavigationTargets.HasJavaScriptUrl(doc) || doc.Url.ToString().StartsWith("about:blank", StringComparison.Ordinal);
+                    || (onFirstPaint is not null
+                        && (Js.Hosting.NavigationTargets.HasJavaScriptUrl(doc) || doc.Url.ToString().StartsWith("about:blank", StringComparison.Ordinal)
+                            || HasEnvironmentImages(doc)));
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)

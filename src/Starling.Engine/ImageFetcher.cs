@@ -169,6 +169,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         return true;
     }
 
+    /// <inheritdoc/>
+    public InlineSvgUpdate UpdateInlineSvg(Element svg, IReadOnlyCollection<Element> changed, IReadOnlyCollection<Element> childLists,
+        Func<Element, ComputedStyle> styleOf, Starling.Layout.Size? contentSize)
+        => svg.OwnerDocument is { } document
+            ? InlineSvgScene.For(document).Update(svg, changed, childLists, styleOf, contentSize)
+            : InlineSvgUpdate.Rebuild.Instance;
+
     // The display scale for image-set() when no live page tracks it.
     private double _cssDeviceScale = 1;
 

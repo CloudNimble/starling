@@ -22,6 +22,7 @@ internal static class IdlInterfaces
         public readonly Dictionary<Type, Action<JsObject>> Unforgeables = [];
         public readonly ConditionalWeakTable<object, JsObject> Wrappers = [];
         public readonly HashSet<string> Groups = new(StringComparer.Ordinal);
+        public readonly Dictionary<JsObject, Action> DeferredMembers = new(ReferenceEqualityComparer.Instance);
     }
 
     internal class PlatformObject(JsRealm realm, JsObject prototype, object implementation) : JsObject(prototype)
@@ -48,6 +49,48 @@ internal static class IdlInterfaces
     /// <summary>Records that the generated installer of a group runs for this
     /// realm. Returns false when it ran before, so the installer does nothing.</summary>
     public static bool TryBeginGroup(JsRealm realm, string group) => State(realm).Groups.Add(group);
+
+    /// <summary>Defers <paramref name="install"/>, which defines members on the prototype of the defined interface
+    /// <paramref name="name"/>, until script can first reach that prototype: through the interface's global, or
+    /// through a wrapper of the interface. A realm whose global object cannot defer a name installs now.</summary>
+    public static void DeferMembers(JsRealm realm, string name, Action install)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(install);
+        var state = State(realm);
+        var (interfaceObject, prototype) = state.ByName[name];
+        if (realm.GlobalObject is not JsGlobalObject global)
+        {
+            install();
+            return;
+        }
+
+        state.DeferredMembers.Add(prototype, install);
+        global.ReserveLazyGlobal(name, () =>
+        {
+            RunDeferredMembers(state, prototype);
+            global.DefineOwnProperty(name,
+                PropertyDescriptor.Data(JsValue.Object(interfaceObject), writable: true, enumerable: false, configurable: true));
+        });
+    }
+
+    /// <summary>Runs the deferred members of interface <paramref name="name"/> if they have not run.</summary>
+    public static void RunDeferredMembers(JsRealm realm, string name)
+    {
+        var state = State(realm);
+        if (state.ByName.TryGetValue(name, out var installed))
+        {
+            RunDeferredMembers(state, installed.Prototype);
+        }
+    }
+
+    private static void RunDeferredMembers(RealmState state, JsObject prototype)
+    {
+        if (state.DeferredMembers.Count > 0 && state.DeferredMembers.Remove(prototype, out var install))
+        {
+            install();
+        }
+    }
 
     /// <summary>Web IDL §3.7.3: an interface prototype object's <c>@@toStringTag</c>
     /// is the interface's identifier, which Object.prototype.toString reports as the
@@ -362,6 +405,7 @@ internal static class IdlInterfaces
         // wrapper factory of its nearest bound base type.
         var prototype = Nearest(state.PrototypeByImplementation, implementation.GetType())
             ?? throw new KeyNotFoundException($"No interface is bound to {implementation.GetType()}.");
+        RunDeferredMembers(state, prototype);
         var wrapper = Nearest(state.WrapperFactories, implementation.GetType()) is { } create
             ? create(prototype, implementation)
             : new PlatformObject(realm, prototype, implementation);

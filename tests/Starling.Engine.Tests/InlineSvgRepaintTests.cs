@@ -137,6 +137,27 @@ public sealed class InlineSvgRepaintTests
         Differences(after, expected).Should().Be(0);
     }
 
+    [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes", "6.6")]
+    public async Task A_fill_attribute_write_after_a_hover_frame_paints_the_new_fill()
+    {
+        const string Shapes = """<rect id="a" x="5" y="5" width="20" height="20"/><rect id="b" x="50" y="50" width="30" height="30" fill="#00f"/>""";
+        using var files = new Pages();
+        using var expected = await StillAsync(files, "expected.html", "", Shapes.Replace("#00f", "#0a0", StringComparison.Ordinal));
+        await using var session = await LiveAsync(files, "live.html", "#a:hover{fill:#0a0}", Shapes + """
+            <script>document.addEventListener('keydown', function () { document.getElementById('b').setAttribute('fill', '#0a0'); });</script>
+            """);
+        await session.MoveAsync(10, 10);
+        using var hovered = await session.RenderAsync();
+        await session.MoveAsync(95, 95);
+        using var left = await session.RenderAsync();
+        await session.PressKeyAsync("a");
+        using var after = await session.RenderAsync();
+
+        after.GetPixel(65, 65).Should().Be(((byte)0, (byte)170, (byte)0, (byte)255));
+        Differences(after, expected).Should().Be(0);
+    }
+
     private static async Task<PageSession> LiveAsync(Pages files, string name, string css, string shapes)
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
@@ -196,6 +217,115 @@ public sealed class InlineSvgRepaintTests
         Differences(first, expected).Should().BeGreaterThan(0);
     }
 
+    private const string RandomPage = """
+        <style>body{margin:0;background:#fff}svg{display:block}.hot{fill:#0a0;stroke:#00f;stroke-width:3px}
+        #s1:hover{fill:#f0f}#g0:hover>circle{stroke:#000;stroke-width:5px}.tint{fill:#09c}</style>
+        <svg id="main" width="200" height="100">
+          <defs>
+            <linearGradient id="lg"><stop id="st0" offset="0" stop-color="#f00"/><stop id="st1" offset="1" stop-color="#00f"/></linearGradient>
+            <clipPath id="cp"><circle id="cpc" cx="150" cy="50" r="30"/></clipPath>
+            <rect id="tmpl" width="20" height="20" fill="#963"/>
+          </defs>
+          <rect id="s0" x="5" y="5" width="40" height="30" fill="url(#lg)"/>
+          <rect id="s1" x="50" y="5" width="30" height="30" fill="#c33"/>
+          <g id="g0" transform="translate(0,40)"><circle id="s2" cx="20" cy="20" r="15" fill="#36c" stroke="#123" stroke-width="2"/><path id="s3" d="M40 5 L80 35 L40 35 Z" fill="#3a6"/></g>
+          <rect id="s4" x="120" y="10" width="70" height="80" fill="#fa0" clip-path="url(#cp)"/>
+          <use id="u0" href="#tmpl" x="90" y="60"/>
+          <rect id="s5" x="90" y="10" width="20" height="40" fill="url(#xg)"/>
+          <rect id="s6" x="150" y="92" width="40" height="6" fill="url(#yg)"/>
+          <g id="g1" fill="#09c"><rect id="s7" class="tint" x="120" y="92" width="25" height="6"/><rect id="s8" x="120" y="86" width="25" height="5"/></g>
+          <text id="t0" x="5" y="96" font-size="12">Hi</text>
+        </svg>
+        <svg width="0" height="0" style="position:absolute"><linearGradient id="xg"><stop id="xs" offset="0" stop-color="#0c0"/></linearGradient></svg>
+        <svg width="20" height="20" style="position:absolute;left:170px;top:105px"><linearGradient id="yg"><stop id="ys" offset="0" stop-color="#909"/></linearGradient><rect width="20" height="20" fill="url(#yg)"/></svg>
+        <p id="p">tail</p>
+        """;
+
+    // Each operation is a script statement over the page above; one runs per key press.
+    private static string RandomOperation(Random random, int step)
+    {
+        string Shape() => new[] { "s0", "s1", "s2", "s3", "s4", "s5", "u0", "n" + random.Next(step + 1) }[random.Next(8)];
+        string Color() => $"rgb({random.Next(256)},{random.Next(256)},{random.Next(256)})";
+        int N(int max) => random.Next(max);
+        return random.Next(18) switch
+        {
+            0 => $"e('{Shape()}', x => x.setAttribute('fill', '{Color()}'))",
+            1 => $"e('{Shape()}', x => x.setAttribute(x.localName == 'circle' ? 'cx' : 'x', '{N(150)}'))",
+            2 => $"e('{(N(3) == 0 ? "g0" : Shape())}', x => x.style.transform = 'translate({N(40) - 20}px,{N(40) - 20}px)')",
+            3 => $"e('{Shape()}', x => x.classList.toggle('hot'))",
+            4 => $"e('{Shape()}', x => x.setAttribute('stroke-dasharray', '{N(8) + 1} {N(6)}'))",
+            5 => $"e('{Shape()}', x => x.style.strokeWidth = '{N(10)}px')",
+            6 => N(2) == 0 ? $"e('st0', x => x.setAttribute('stop-color', '{Color()}'))" : $"e('st1', x => x.style.stopColor = '{Color()}')",
+            7 => $"e('cpc', x => x.setAttribute('r', '{N(40) + 5}'))",
+            8 => $"e('tmpl', x => x.setAttribute('width', '{N(30) + 5}'))",
+            9 => $"e('{(N(2) == 0 ? "xs" : "ys")}', x => x.setAttribute('stop-color', '{Color()}'))",
+            10 => $"add('n{step}', {N(180)}, {N(90)}, '{Color()}', {N(10)})",
+            11 => $"e('{Shape()}', x => x.remove())",
+            12 => $"e('p', x => x.firstChild.data = 'tail {N(100)}')",
+            13 => "e('lg', x => x.id = 'lg2') || e('lg2', x => x.id = 'lg')",
+            14 => $"e('t0', x => x.firstChild.data = 'Hi{new string('i', N(5))}')",
+            15 => $"e('g1', x => x.setAttribute('fill', '{(N(2) == 0 ? "#09c" : Color())}'))",
+            16 => $"e('{(N(2) == 0 ? "g0" : "g1")}', x => x.style.display = x.style.display ? '' : 'none')",
+            _ => $"e('s3', x => x.setAttribute('d', 'M{N(60)} {N(40)} L80 35 L40 {N(40)} Z'))",
+        };
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    [DataRow(4)]
+    [DataRow(5)]
+    [DataRow(6)]
+    [DataRow(7)]
+    [DataRow(8)]
+    public async Task Each_frame_after_random_svg_changes_paints_as_the_same_page_from_scratch(int seed)
+    {
+        const int Steps = 24;
+        var random = new Random(seed);
+        var operations = Enumerable.Range(0, Steps).Select(step => "function () { " + RandomOperation(random, step) + "; }").ToArray();
+        var script = $$"""
+            <script>
+              function e(id, f) { var x = document.getElementById(id); if (x) { f(x); return true; } return false; }
+              function add(id, x, y, fill, at) {
+                var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                r.id = id; r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', 15); r.setAttribute('height', 12);
+                r.setAttribute('fill', fill);
+                var main = document.getElementById('main');
+                main.insertBefore(r, main.children[Math.min(main.children.length - 1, at)]);
+              }
+              var ops = [{{string.Join(",\n", operations)}}];
+              document.addEventListener('keydown', function () { ops.shift()(); });
+            </script>
+            """;
+        using var files = new Pages();
+        await using var live = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
+        (await live.NavigateAsync(files.Write("live.html", RandomPage + script))).IsOk.Should().BeTrue();
+        using var first = await live.RenderAsync();
+        (double X, double Y) pointer = (199, 129);
+        for (var step = 0; step < Steps; step++)
+        {
+            await live.PressKeyAsync("a");
+            if (random.Next(3) == 0)
+            {
+                pointer = (random.Next(200), random.Next(100));
+            }
+
+            // A still pointer keeps its hover target when content moves under it, so each frame moves it.
+            await live.MoveAsync(pointer.X, pointer.Y);
+
+            using var frame = await live.RenderAsync();
+            var html = (await live.QueryAsync("html"))[0].Html;
+            await using var still = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
+            (await still.NavigateAsync(files.WriteDocument($"still{step}.html", html))).IsOk.Should().BeTrue();
+            await still.MoveAsync(pointer.X, pointer.Y);
+            using var expected = await still.RenderAsync();
+
+            Differences(frame, expected, 200, 130).Should().Be(0,
+                $"step {step} of seed {seed}, {operations[step]}, differs in {DifferenceBounds(frame, expected, 200, 130)}: {html}");
+        }
+    }
+
     private static async Task<PageSession> OpenAsync(Pages files, string name, string css)
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
@@ -211,12 +341,38 @@ public sealed class InlineSvgRepaintTests
         return await session.RenderAsync();
     }
 
-    private static int Differences(Starling.Common.Image.RenderedBitmap a, Starling.Common.Image.RenderedBitmap b)
+    private static string DifferenceBounds(Starling.Common.Image.RenderedBitmap a, Starling.Common.Image.RenderedBitmap b, int width, int height)
+    {
+        int left = width, top = height, right = -1, bottom = -1;
+        var sample = "";
+        var worst = 0;
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                if (a.GetPixel(x, y) != b.GetPixel(x, y))
+                {
+                    (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x), Math.Max(bottom, y));
+                    var (pa, pb) = (a.GetPixel(x, y), b.GetPixel(x, y));
+                    var d = Math.Max(Math.Max(Math.Abs(pa.R - pb.R), Math.Abs(pa.G - pb.G)), Math.Abs(pa.B - pb.B));
+                    if (d > worst)
+                    {
+                        worst = d;
+                        sample = $"{x},{y} is {pa} not {pb}";
+                    }
+                }
+            }
+        }
+
+        return $"x {left}..{right}, y {top}..{bottom}, worst {sample}";
+    }
+
+    private static int Differences(Starling.Common.Image.RenderedBitmap a, Starling.Common.Image.RenderedBitmap b, int width = 100, int height = 100)
     {
         var count = 0;
-        for (var y = 0; y < 100; y++)
+        for (var y = 0; y < height; y++)
         {
-            for (var x = 0; x < 100; x++)
+            for (var x = 0; x < width; x++)
             {
                 if (a.GetPixel(x, y) != b.GetPixel(x, y))
                 {
@@ -238,6 +394,13 @@ public sealed class InlineSvgRepaintTests
         {
             var path = Path.Combine(Directory, name);
             File.WriteAllText(path, "<!doctype html><html><head></head><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public string WriteDocument(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html>" + html);
             return new Uri(path).AbsoluteUri;
         }
 

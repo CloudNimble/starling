@@ -64,14 +64,25 @@ internal sealed class CustomPropertyFrames
     private readonly AnimationEngine _animations;
     private readonly TransitionEngine _transitions;
     private readonly Func<Element, ComputedStyle?> _staticStyle;
+    private readonly Func<Element, ComputedStyle, CssResolutionContext?> _frameFont;
     private readonly Dictionary<Element, CustomPropertyFrame> _frames = new(ReferenceEqualityComparer.Instance);
     private (double Now, int Version) _computedAt = (double.NaN, -1);
 
-    public CustomPropertyFrames(AnimationEngine animations, TransitionEngine transitions, Func<Element, ComputedStyle?> staticStyle)
+    /// <summary>Frames of the custom properties that <paramref name="animations"/> and <paramref name="transitions"/> animate.</summary>
+    /// <param name="animations">The document's animations.</param>
+    /// <param name="transitions">The document's transitions.</param>
+    /// <param name="staticStyle">An element's computed style without animations, or null when it has none.</param>
+    /// <param name="frameFont">The length context an element's font gives it in this frame, or null when it is the cascade's.</param>
+    public CustomPropertyFrames(
+        AnimationEngine animations,
+        TransitionEngine transitions,
+        Func<Element, ComputedStyle?> staticStyle,
+        Func<Element, ComputedStyle, CssResolutionContext?> frameFont)
     {
         _animations = animations;
         _transitions = transitions;
         _staticStyle = staticStyle;
+        _frameFont = frameFont;
     }
 
     /// <summary>The frame of <paramref name="element"/>, or null when no animated custom property reaches it.</summary>
@@ -359,7 +370,7 @@ internal sealed class CustomPropertyFrames
 
         var parent = FlatTree.InheritanceParent(element);
         var inherited = (parent is null ? null : _staticStyle(parent))?.CustomProperties ?? EmptyCustomProperties;
-        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name);
+        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name, _frameFont(element, staticStyle) ?? staticStyle.LengthContext);
         return Tokens(_animations.Document.SampleThrough(last, element, key, resolver.Underlying(), resolver.Resolve));
     }
 
@@ -371,6 +382,7 @@ internal sealed class CustomPropertyFrames
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inheritedMap)
     {
         Dictionary<string, IReadOnlyList<CssComponentValue>>? sampled = null;
+        CssResolutionContext? context = null;
         foreach (var key in _animations.ActiveProperties(element))
         {
             if (key is not AnimatedProperty.Custom custom || _transitions.GetTransition(element, key) is not null)
@@ -378,7 +390,10 @@ internal sealed class CustomPropertyFrames
                 continue;
             }
 
-            var resolver = new CustomKeyframeResolver(element, staticStyle, inheritedMap, custom.Name);
+            // Keyframe values compute against the font the frame animates
+            // (CSS Values 4 §6.1.1), before they interpolate.
+            context ??= _frameFont(element, staticStyle) ?? staticStyle.LengthContext;
+            var resolver = new CustomKeyframeResolver(element, staticStyle, inheritedMap, custom.Name, context);
             var underlying = resolver.Underlying();
             var value = underlying is null
                 ? _animations.GetEffective(element, key, resolver.Resolve)
@@ -468,18 +483,21 @@ internal sealed class CustomPropertyFrames
         private readonly ComputedStyle _style;
         private readonly IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> _inherited;
         private readonly string _name;
+        private readonly CssResolutionContext _context;
         private readonly CustomPropertyRegistration? _registration;
 
         public CustomKeyframeResolver(
             Element element,
             ComputedStyle style,
             IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
-            string name)
+            string name,
+            CssResolutionContext context)
         {
             _element = element;
             _style = style;
             _inherited = inherited;
             _name = name;
+            _context = context;
             style.Registrations.TryGetValue(name, out _registration);
             Resolve = ResolveValue;
         }
@@ -509,7 +527,7 @@ internal sealed class CustomPropertyFrames
                 return value;
             }
 
-            var context = _style.LengthContext;
+            var context = _context;
             var tokens = keyframe.Tokens;
             var substitutes = CssValueParser.ContainsSubstitutionFunction(tokens);
             if (!substitutes && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)

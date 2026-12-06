@@ -301,20 +301,7 @@ public sealed partial class PageSession
             outer.FixedToViewport);
     }
 
-    private static bool IsInclusiveAncestor(Element ancestor, Node node)
-    {
-        for (Node? current = node; current is not null; current = ComposedParent(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static Node? ComposedParent(Node node) => node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode;
+    private static bool IsInclusiveAncestor(Element ancestor, Node node) => ShadowIncluding.IsInclusiveAncestor(ancestor, node);
 
     // Forgets the pointer state that belongs to the outgoing page.
     private void ResetPointer()
