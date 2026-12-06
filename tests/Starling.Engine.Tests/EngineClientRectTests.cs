@@ -400,6 +400,32 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#the-geometryutils-interface", "11.1")]
+    public async Task Text_and_document_nodes_have_box_quads_and_convert_methods()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:20px/20px monospace}</style>
+            <div id=d style="position:absolute;left:100px;top:50px;width:40px;height:40px"></div>
+            <p id=p style="position:absolute;left:10px;top:200px;margin:0">ab</p>
+            <script>
+            function q(x) { return [x.p1, x.p2, x.p3, x.p4].map(function (p) { return Math.round(p.x) + ',' + Math.round(p.y); }).join(' '); }
+            var text = $('p').firstChild;
+            var tq = text.getBoxQuads();
+            var dq = document.getBoxQuads({ relativeTo: $('d') });
+            var fromDiv = text.convertPointFromNode({ x: 5, y: 5 }, $('d'));
+            var docPoint = document.convertPointFromNode({ x: 5, y: 5 }, $('d'));
+            var docRect = document.convertRectFromNode(new DOMRect(0, 0, 1, 1), text);
+            document.title = 'text=' + tq.length + ':' + q(tq[0]) + ' doc=' + dq.length + ':' + q(dq[0])
+                + ' fromDiv=' + Math.round(fromDiv.x) + ',' + Math.round(fromDiv.y)
+                + ' docPoint=' + docPoint.x + ',' + docPoint.y + ' docRect=' + q(docRect);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("text=1:10,200 34,200 34,220 10,220 doc=1:-100,-50 700,-50 700,550 -100,550"
+            + " fromDiv=95,-145 docPoint=105,55 docRect=10,200 11,200 11,201 10,201");
+    }
+
+    [SpecFact]
     [Spec("css-tables-3", "https://drafts.csswg.org/css-tables-3/#bounding-box-assignment", "3.8")]
     public async Task Table_parts_report_their_grid_areas()
     {

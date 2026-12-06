@@ -447,6 +447,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
             target = _geometry.ToViewport(relativeBox);
         }
 
+        if (node is Document)
+        {
+            // CSSOM View §11.1: a document's quad is the layout viewport.
+            var (width, height) = _scrollState is { } store
+                ? (store.Root.ScrollportWidth, store.Root.ScrollportHeight)
+                : (_root?.Frame.Width ?? 0, _root?.Frame.Height ?? 0);
+            quads.Add(new GeometryQuad(
+                MapBack(target, 0, 0), MapBack(target, width, 0), MapBack(target, width, height), MapBack(target, 0, height)));
+            return;
+        }
+
         if (FirstBox(node) is not { } box)
         {
             return;
@@ -494,6 +505,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 MapPoint(map, target, r.Right, r.Bottom),
                 MapPoint(map, target, r.X, r.Bottom)));
         }
+    }
+
+    private static GeometryPoint MapBack(BoxMap? target, double x, double y)
+    {
+        target?.TryMapBack(x, y, out x, out y);
+        return new GeometryPoint(x, y);
     }
 
     private static GeometryPoint MapPoint(BoxMap map, BoxMap? target, double x, double y)

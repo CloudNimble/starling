@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 405 of 493
-# members: 3656 of 4228
+# members: 3664 of 4228
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -756,6 +756,9 @@ Document.prototype.clear
 Document.prototype.close
 Document.prototype.compatMode
 Document.prototype.contentType
+Document.prototype.convertPointFromNode
+Document.prototype.convertQuadFromNode
+Document.prototype.convertRectFromNode
 Document.prototype.cookie
 Document.prototype.createAttribute
 Document.prototype.createAttributeNS
@@ -794,6 +797,7 @@ Document.prototype.fullscreen
 Document.prototype.fullscreenElement
 Document.prototype.fullscreenEnabled
 Document.prototype.getAnimations
+Document.prototype.getBoxQuads
 Document.prototype.getElementById
 Document.prototype.getElementsByClassName
 Document.prototype.getElementsByName
@@ -3560,6 +3564,10 @@ SubtleCrypto.prototype.verify
 SubtleCrypto.prototype.wrapKey
 Text
 Text.prototype.assignedSlot
+Text.prototype.convertPointFromNode
+Text.prototype.convertQuadFromNode
+Text.prototype.convertRectFromNode
+Text.prototype.getBoxQuads
 Text.prototype.splitText
 Text.prototype.wholeText
 TextDecoder
