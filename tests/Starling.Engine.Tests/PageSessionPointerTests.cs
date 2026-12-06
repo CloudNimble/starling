@@ -282,6 +282,29 @@ public sealed class PageSessionPointerTests
         (await session.AdvanceAsync()).Title.Should().Be("cover");
     }
 
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public async Task Moving_the_hover_between_items_restyles_only_the_items_it_left_and_entered()
+    {
+        using var files = new Pages();
+        var items = string.Concat(Enumerable.Range(0, 300).Select(i => $"<li><span>{i}</span></li>"));
+        var url = files.Write("list.html", $$"""
+            <style>html,body,ul{margin:0;padding:0}li{display:block;height:10px;color:rgb(1,2,3)}
+            li:hover{background-color:rgb(0,0,255)}li:hover span{color:rgb(255,0,0)}</style>
+            <ul>{{items}}</ul>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.MoveAsync(5, 5);
+        var before = await session.StyleWorkCountsAsync();
+
+        await session.MoveAsync(5, 15);
+
+        var after = await session.StyleWorkCountsAsync();
+        var restyled = after.Cascaded + after.Shared - before.Cascaded - before.Shared;
+        restyled.Should().BeLessThanOrEqualTo(4, "only the two items and their spans change");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-pointer-" + Guid.NewGuid());

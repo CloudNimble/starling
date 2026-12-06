@@ -294,22 +294,28 @@ public sealed class StyleEngine
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
 
-    /// <summary>The state of an engine that, with the document and the
-    /// container sizes, decides every computed style: the sheet objects of each
-    /// tree in order, the media context and the font metrics.</summary>
+    /// <summary>The state of an engine that, with the document, the
+    /// interaction state and the container sizes, decides every computed style:
+    /// the sheet objects of each tree in order, the media context, the font
+    /// metrics and the script's property registrations. A
+    /// <see cref="CascadeCache"/> follows interaction state itself.</summary>
     public sealed class RuleInputs
     {
         internal RuleInputs(
             MediaContext media,
             IFontMetricsProvider fontMetrics,
             StyleSheet[] documentSheets,
-            Dictionary<ShadowRoot, StyleSheet[]> shadowSheets)
+            Dictionary<ShadowRoot, StyleSheet[]> shadowSheets,
+            int registryVersion)
         {
             Media = media;
             FontMetrics = fontMetrics;
             DocumentSheets = documentSheets;
             ShadowSheets = shadowSheets;
+            RegistryVersion = registryVersion;
         }
+
+        internal int RegistryVersion { get; }
 
         internal MediaContext Media { get; }
 
@@ -321,32 +327,26 @@ public sealed class StyleEngine
     }
 
     /// <summary>A copy of this engine's rule inputs, which later changes to the
-    /// engine do not reach. Null while interaction state is set, because that
-    /// state also decides which rules match.</summary>
-    public RuleInputs? CaptureRuleInputs()
+    /// engine do not reach.</summary>
+    public RuleInputs CaptureRuleInputs()
     {
-        if (InteractionContext is not null)
-        {
-            return null;
-        }
-
         var shadowSheets = new Dictionary<ShadowRoot, StyleSheet[]>(_shadowScopes.Count, ReferenceEqualityComparer.Instance);
         foreach (var (root, scope) in _shadowScopes)
         {
             shadowSheets.Add(root, [.. scope.Sheets]);
         }
 
-        return new RuleInputs(_mediaContext, FontMetrics, [.. _documentSheets], shadowSheets);
+        return new RuleInputs(_mediaContext, FontMetrics, [.. _documentSheets], shadowSheets, _scriptRegistry.Version);
     }
 
     /// <summary>Whether this engine computes, for every element of an unchanged
     /// document, the style an engine with <paramref name="inputs"/> computed.
-    /// Container sizes are not compared.</summary>
+    /// Container sizes and interaction state are not compared.</summary>
     public bool HasRuleInputs(RuleInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(inputs);
-        if (InteractionContext is not null
-            || _mediaContext != inputs.Media
+        if (_mediaContext != inputs.Media
+            || _scriptRegistry.Version != inputs.RegistryVersion
             || !SameFontMetrics(FontMetrics, inputs.FontMetrics)
             || !_documentSheets.SequenceEqual(inputs.DocumentSheets, ReferenceEqualityComparer.Instance)
             || _shadowScopes.Count != inputs.ShadowSheets.Count)
@@ -370,7 +370,7 @@ public sealed class StyleEngine
     /// the user-agent sheet, <paramref name="media"/>,
     /// <paramref name="fontMetrics"/>, <paramref name="documentSheets"/> in
     /// order, and each sheet of <paramref name="shadowSheets"/> added to its
-    /// shadow root in order. False while interaction state is set.</summary>
+    /// shadow root in order.</summary>
     public bool HasSheets(
         MediaContext media,
         IFontMetricsProvider fontMetrics,
@@ -381,8 +381,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(fontMetrics);
         ArgumentNullException.ThrowIfNull(documentSheets);
         ArgumentNullException.ThrowIfNull(shadowSheets);
-        if (InteractionContext is not null
-            || _mediaContext != media
+        if (_mediaContext != media
             || !SameFontMetrics(FontMetrics, fontMetrics)
             || _documentSheets.Count != documentSheets.Count + 1
             || !ReferenceEquals(_documentSheets[0], s_userAgentSheet)
@@ -426,9 +425,9 @@ public sealed class StyleEngine
     /// <summary>
     /// Elements whose subtrees hold each element of <paramref name="document"/>
     /// that this engine can style differently from an engine with
-    /// <paramref name="inputs"/>, for the same document. Null when the
-    /// difference can reach other elements: interaction state, other media or
-    /// font metrics, a reordered sheet, or a changed sheet with a rule other
+    /// <paramref name="inputs"/>, for the same document and interaction state.
+    /// Null when the difference can reach other elements: other media, font
+    /// metrics or property registrations, a reordered sheet, or a changed sheet with a rule other
     /// than a style rule, <c>@media</c> or <c>@supports</c>, or with a
     /// <c>::part()</c> selector.
     /// </summary>
@@ -436,8 +435,8 @@ public sealed class StyleEngine
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(document);
-        if (InteractionContext is not null
-            || _mediaContext != inputs.Media
+        if (_mediaContext != inputs.Media
+            || _scriptRegistry.Version != inputs.RegistryVersion
             || !SameFontMetrics(FontMetrics, inputs.FontMetrics))
         {
             return null;
@@ -466,7 +465,7 @@ public sealed class StyleEngine
         {
             foreach (var node in document.Descendants())
             {
-                if (node is Element element && SelectorDependencies.MayMatchWithoutInteraction(element, subjects))
+                if (node is Element element && SelectorDependencies.MayMatchAnyStatic(element, subjects))
                 {
                     roots.Add(element);
                 }
@@ -1224,37 +1223,22 @@ public sealed class StyleEngine
     }
 
     /// <summary>
-    /// Pre-cascade an entire element subtree in parallel, populating
-    /// <paramref name="cache"/> so subsequent
+    /// Brings the style of every element of <paramref name="root"/>'s flat
+    /// tree up to date in <paramref name="cache"/>, so later
     /// <see cref="Compute(Element, SelectorMatchContext?, CascadeCache?)"/>
-    /// calls hit the cache without doing real work. This is the Stylo-style
-    /// depth-breadth-first parallel cascade: level K+1 elements are
-    /// independent of each other (they only depend on level K's already-
-    /// cached styles), so the level can be split across cores.
+    /// calls are cache hits. Elements of one depth depend only on the depth
+    /// above, so each depth is cascaded in parallel.
     /// </summary>
     /// <remarks>
-    /// Falls back to sequential when:
-    /// <list type="bullet">
-    ///   <item><paramref name="context"/> is non-null (pseudo-class state is
-    ///   per-element; the cache is bypassed anyway).</item>
-    ///   <item>A level has very few elements — the Parallel.ForEach setup
-    ///   overhead outweighs the work.</item>
-    /// </list>
-    /// Thread safety: <see cref="CascadeCache"/> uses ConcurrentDictionary
-    /// internally so concurrent element and shared writes from worker threads
-    /// are safe. <c>Compute</c> itself is otherwise re-entrant — it reads
-    /// <c>_sheets</c>/<c>_sheetIndexes</c>/<c>_layerOrders</c> which are not
-    /// mutated during cascade.
+    /// A small depth runs on the calling thread, where parallel setup costs
+    /// more than the work. Matching only reads the engine's sheets and indexes.
     /// </remarks>
     public void PrecomputeTree(Element root, CascadeCache cache, SelectorMatchContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(cache);
         context ??= InteractionContext;
-        if (!cache.IsFor(context))
-        {
-            return;
-        }
+        SyncInteraction(cache, context, root.OwnerDocument);
 
         // Group the flat tree descendants by depth (relative to root). Root is
         // level 0. An element inherits from its flat tree parent, which is one
@@ -1266,10 +1250,6 @@ public sealed class StyleEngine
         var pass = (context ?? SelectorMatchContext.Default).ForPass();
         foreach (var level in levels)
         {
-            // For tiny levels parallelism is a net loss — Parallel.ForEach
-            // creates a Task per partition, queues to ThreadPool, and joins.
-            // The break-even point is around a dozen items; below that, run
-            // straight through.
             if (level.Count < 12)
             {
                 foreach (var el in level)
@@ -1310,59 +1290,175 @@ public sealed class StyleEngine
     }
 
     /// <summary>
-    /// Compute styles for <paramref name="element"/>, optionally honouring an
-    /// interactive <see cref="SelectorMatchContext"/> so <c>:hover</c>,
-    /// <c>:focus</c>, and <c>:active</c> selectors fire. Interactive shells
-    /// pass a context with <see cref="SelectorMatchContext.HoveredElement"/>
-    /// (etc.) set, then ask the engine for an updated style to push to the
-    /// affected view.
+    /// Computes the style of <paramref name="element"/> under the pseudo-class
+    /// state of <paramref name="context"/>, or of <see cref="InteractionContext"/>
+    /// when it is null.
     /// </summary>
     /// <remarks>
-    /// Pass a <see cref="CascadeCache"/> when computing styles for many
-    /// elements that share ancestors (e.g. during box-tree construction) to
-    /// avoid recomputing each ancestor's cascade once per descendant. The
-    /// cache is bypassed when <paramref name="context"/> is not the context
-    /// it holds styles for, because pseudo-class state is part of the
-    /// selector-match input.
+    /// <paramref name="cache"/> keeps the styles of the elements cascaded, so
+    /// ancestors and later calls reuse them. Calls with one cache take one
+    /// context at a time: a call whose context holds other hover, focus,
+    /// active or target state first restyles the elements that state reaches.
     /// </remarks>
-    /// <summary>
-    /// Compute under an interactive pseudo-class context WITH a caller-owned
-    /// cache. The general overloads bypass the cache under a context so a
-    /// shared cache cannot mix entries from different pseudo-class states. A
-    /// hover pass re-cascades a subtree plus the ancestor chain under ONE
-    /// fixed context, where a private per-pass cache is safe — and saves the
-    /// repeated ancestor-chain walks that made every hover toggle re-cascade
-    /// the same ancestors once per affected element.
-    /// </summary>
-    public ComputedStyle ComputeForContext(Element element, SelectorMatchContext context, CascadeCache cache)
-    {
-        ArgumentNullException.ThrowIfNull(element);
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(cache);
-        var elementsStyled = 0;
-        return ComputeWithAncestors(element, context.ForPass(), cache.IsFor(context) ? cache : null, ref elementsStyled);
-    }
-
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
         ArgumentNullException.ThrowIfNull(element);
         context ??= InteractionContext;
-        var effectiveCache = cache is not null && cache.IsFor(context) ? cache : null;
-
-        if (effectiveCache is not null && effectiveCache.TryGet(element, out var cached))
+        if (cache is not null)
         {
-            return cached;
+            SyncInteraction(cache, context, element.OwnerDocument);
+            if (cache.TryGet(element, out var cached))
+            {
+                return cached;
+            }
         }
 
-        return ComputeInPass(element, context?.ForPass(), effectiveCache);
+        return ComputeInPass(element, context?.ForPass(), cache);
+    }
+
+    /// <summary>
+    /// Marks the retained styles in <paramref name="cache"/> that
+    /// <paramref name="changes"/>, a complete list of the changes to the
+    /// cache's document since its last cascade, can alter. The next cascade
+    /// recomputes those, and the descendants whose inherited values change.
+    /// </summary>
+    public void InvalidateStyles(CascadeCache cache, IReadOnlyList<StyleChange> changes)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(changes);
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            var invalidator = NewInvalidator(cache);
+            foreach (var change in changes)
+            {
+                invalidator.Apply(change);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Marks the retained styles in <paramref name="cache"/> that can differ
+    /// from what this engine computes now, for <paramref name="document"/>
+    /// whose styles the cache holds as an engine with
+    /// <paramref name="styledWith"/> computed them. <paramref name="changes"/>
+    /// lists the document's changes since; when <paramref name="changesComplete"/>
+    /// is false it does not, and every element matches again.
+    /// </summary>
+    public void InvalidateSince(
+        CascadeCache cache, Document document, RuleInputs styledWith, bool changesComplete, IReadOnlyList<StyleChange> changes)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(styledWith);
+        ArgumentNullException.ThrowIfNull(changes);
+        if (!changesComplete)
+        {
+            InvalidateAllStyles(cache, document);
+            return;
+        }
+
+        if (!HasRuleInputs(styledWith))
+        {
+            if (RuleInputChangeRoots(styledWith, document) is not { } roots)
+            {
+                InvalidateAllStyles(cache, document);
+                return;
+            }
+
+            InvalidateSubtrees(cache, roots);
+        }
+
+        InvalidateStyles(cache, changes);
+    }
+
+    /// <summary>Marks the retained styles of each root and its descendants
+    /// in <paramref name="cache"/>.</summary>
+    public void InvalidateSubtrees(CascadeCache cache, IEnumerable<Element> roots)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(roots);
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            var invalidator = NewInvalidator(cache);
+            foreach (var root in roots)
+            {
+                invalidator.Subtree(root);
+            }
+        }
+    }
+
+    /// <summary>Marks every retained style in <paramref name="cache"/>, for
+    /// changes no list describes, and drops the styles of elements that left
+    /// <paramref name="document"/>. A restyled element whose style comes out
+    /// equal keeps its style object.</summary>
+    public void InvalidateAllStyles(CascadeCache cache, Document document)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(document);
+        lock (cache.Sync)
+        {
+            cache.BeginInvalidation();
+            cache.RemoveDisconnected(document);
+            NewInvalidator(cache).Document();
+        }
+    }
+
+    /// <summary>Whether <paramref name="a"/> and <paramref name="b"/> give
+    /// selector matching the same hover, focus, active and target state.</summary>
+    public static bool SameInteractionState(SelectorMatchContext? a, SelectorMatchContext? b)
+        => ReferenceEquals(a, b) || InteractionState.Of(a).Matches(b);
+
+    /// <summary>The cascade work this engine has done.</summary>
+    public StyleWorkCounts WorkCounts => _work.Snapshot;
+
+    private readonly StyleWorkCounter _work = new();
+
+    private StyleInvalidator NewInvalidator(CascadeCache cache) => new(Dependencies, cache, _work)
+    {
+        UsesAttr = _sheetIndexes.Values.Any(index => index.UsesAttr),
+        ReadsStyleAttribute = _referencedAttributes.Contains("style"),
+    };
+
+    // The interaction state is a matching input: a cache matched under other
+    // state restyles the elements whose pseudo-classes the difference flips.
+    private void SyncInteraction(CascadeCache cache, SelectorMatchContext? context, Document? document)
+    {
+        if (cache.Interaction is { } bound && bound.Matches(context))
+        {
+            return;
+        }
+
+        lock (cache.Sync)
+        {
+            var before = cache.Interaction;
+            if (before is not null && before.Matches(context))
+            {
+                return;
+            }
+
+            var after = InteractionState.Of(context);
+            if (before is not null && cache.Count != 0)
+            {
+                cache.BeginInvalidation();
+                NewInvalidator(cache).Interaction(before, after, document);
+            }
+
+            cache.Interaction = after;
+        }
     }
 
     private ComputedStyle ComputeInPass(Element element, SelectorMatchContext? pass, CascadeCache? cache)
     {
         try
         {
-            var elementsStyled = 0;
-            return ComputeWithAncestors(element, pass, cache, ref elementsStyled);
+            return ComputeWithAncestors(element, pass, cache);
         }
         catch (Exception ex)
         {
@@ -1371,22 +1467,34 @@ public sealed class StyleEngine
         }
     }
 
-    private ComputedStyle ComputeWithAncestors(
-        Element element,
-        SelectorMatchContext? context,
-        CascadeCache? cache,
-        ref int elementsStyled)
+    private ComputedStyle ComputeWithAncestors(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
-        if (cache is not null && cache.TryGet(element, out var cached))
+        var lookup = RetainedLookup.Missing;
+        ComputedStyle? retained = null;
+        ComputedStyle? retainedParent = null;
+        if (cache is not null)
         {
-            return cached;
+            lookup = cache.Lookup(element, out retained, out retainedParent);
+            if (lookup == RetainedLookup.Current)
+            {
+                return retained!;
+            }
         }
 
         // CSS Cascade 5 §7.2: inheritance follows the flat tree.
         var parent = FlatTree.InheritanceParent(element);
         var parentStyle = parent is null
             ? null
-            : ComputeWithAncestors(parent, context, cache, ref elementsStyled);
+            : ComputeWithAncestors(parent, context, cache);
+
+        // A style whose own matches hold stays valid while it inherits from the
+        // same parent style object.
+        if (lookup == RetainedLookup.Stale && ReferenceEquals(retainedParent, parentStyle))
+        {
+            cache!.Revalidate(element);
+            return retained!;
+        }
+
         var tree = element.GetRootNode(default) as ShadowRoot;
 
         // Style sharing: the key narrows likely matches. The stored selector
@@ -1401,22 +1509,49 @@ public sealed class StyleEngine
                 && CanReuseSharedStyle(element, shared.Validation, context, tree)
                 && ReadsSameContainerSize(element, shared.Style))
             {
-                cache.Set(element, shared.Style);
-                return shared.Style;
+                _work.Shared();
+                return Retain(cache, element, retained, shared.Style, parentStyle);
             }
         }
 
-        elementsStyled++;
+        _work.Cascaded();
         var validation = sharingKey is null ? null : RentValidationList();
         var computed = Compute(element, parentStyle, tree, context, validation);
-        cache?.Set(element, computed);
+        if (cache is null)
+        {
+            return computed;
+        }
+
+        computed = Retain(cache, element, retained, computed, parentStyle);
         if (sharingKey is { } key)
         {
-            cache!.SetSharedEntry(
+            cache.SetSharedEntry(
                 key,
                 new SharedStyleEntry(computed, validation!.ToArray()));
             ReturnValidationList(validation);
         }
+
+        return computed;
+    }
+
+    // Keeps the retained style object when the new style equals it, so the
+    // element's descendants, which inherited from it, stay valid.
+    private static ComputedStyle Retain(
+        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle)
+    {
+        if (retained is not null && !ReferenceEquals(retained, computed))
+        {
+            if (retained.SameComputation(computed))
+            {
+                computed = retained;
+            }
+            else
+            {
+                cache.NoteRestyled(element, retained, computed);
+            }
+        }
+
+        cache.Set(element, computed, parentStyle);
         return computed;
     }
 

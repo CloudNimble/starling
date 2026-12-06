@@ -369,7 +369,7 @@ public sealed class Painter
 
         style.FontMetrics = fontMetrics;
         if (session is null
-            || ((session.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
+            || (!style.HasRuleInputs(session.Style.CaptureRuleInputs())
                 && !session.TryAdoptStyle(style, document)))
         {
             session = new Starling.Layout.Incremental.LayoutSession(style, images, _loggerFactory) { ScrollState = scrollState };
