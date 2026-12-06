@@ -333,6 +333,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
+    public Task WhenFetchesQueued() => FetchBinding.WhenFetchesQueued(_runtime);
+
     /// <summary>The frame windows of this window and of every frame nested in it.</summary>
     public int FrameWindowCount
     {
@@ -406,7 +408,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
-                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
+                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script));
             }
         },
         ParsingBlockingScriptReady = (script, resume) =>
@@ -644,6 +646,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         pending.Run();
     }
 
+    /// <summary>Runs <paramref name="then"/> from a task of the event loop once
+    /// <paramref name="fetch"/> has completed, whatever its outcome. The host
+    /// waits for the fetch as for an inserted script's.</summary>
+    internal void RunAfterFetch(Task fetch, Action then) => _dynamicRunner.RunAfterFetch(fetch, then);
+
     /// <summary>Runs a module script, then <paramref name="then"/>. A graph
     /// that loads at once runs before this returns. Otherwise the event loop
     /// runs the script and <paramref name="then"/> once the graph has loaded.</summary>
@@ -801,6 +808,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             ModuleType.Json => fetched.MimeType is { } json && Net.MimeTypeRecord.Parse(json) is { } record && Net.MimeSniffing.IsJson(record),
             ModuleType.Css => fetched.MimeType == "text/css",
+            ModuleType.JavaScript => fetched.HasJavaScriptMimeType,
             _ => true,
         };
         return fits ? fetched.Text : null;

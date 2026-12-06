@@ -1010,7 +1010,7 @@ public sealed partial class StarlingEngine
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
                                 Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                RunParserBlockingScripts(session, ct);
+                                await RunParserBlockingScriptsAsync(session, ct).ConfigureAwait(false);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
                                     scripts.Scripts.Count, ModuleScriptCount(scripts),
@@ -1592,7 +1592,7 @@ public sealed partial class StarlingEngine
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
         try
         {
-            RunParserBlockingScripts(session, ct);
+            await RunParserBlockingScriptsAsync(session, ct).ConfigureAwait(false);
             await FinishParsingAsync(session, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
         }
@@ -1757,13 +1757,25 @@ public sealed partial class StarlingEngine
     /// The parser-blocking scripts in document order, then readiness <c>interactive</c> (HTML §13.2.7 "the end"
     /// step 2). Their fetches have finished; the other scripts' fetches may still run.
     /// </summary>
-    private void RunParserBlockingScripts(ScriptSession s, CancellationToken ct)
+    private async Task RunParserBlockingScriptsAsync(ScriptSession s, CancellationToken ct)
     {
+        var markup = Html.DynamicMarkupInsertion.For(s.Document);
         foreach (var script in s.Fetcher.Scripts)
         {
             if (script.Disposition == ScriptDisposition.None && script.Loaded.Result is { } loaded)
             {
                 ExecuteScript(s, loaded, ct);
+                // [HTML] A script that this one wrote blocks the parser until its
+                // fetch completes. The event loop runs tasks meanwhile.
+                while (markup.IsPageParserBlocked)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!s.Session.PumpOnce())
+                    {
+                        // A task can arrive from any source before the script does.
+                        await Task.WhenAny(s.Session.WhenInsertedScriptsSettle(), Task.Delay(20, ct)).ConfigureAwait(false);
+                    }
+                }
             }
         }
 

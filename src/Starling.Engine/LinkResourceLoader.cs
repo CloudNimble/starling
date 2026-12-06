@@ -411,7 +411,7 @@ internal sealed class LinkResourceLoader
             SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
             Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, _ct);
         return new Request(link, moduleFetch, () =>
-            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { } fetched && _session.PreloadModule(url, fetched.Text), null);
+            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.Text), null);
     }
 
     // HTML §4.6.7.15: a preload with a valid destination fetches its resource.

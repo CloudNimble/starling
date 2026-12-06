@@ -695,6 +695,12 @@ public sealed partial class StarlingHttpClient
                 return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
             }
 
+            if (MimeTypeBlocks(response.Headers) is { } mimeBlocked)
+            {
+                await response.DisposeAsync().ConfigureAwait(false);
+                return Blocked(mimeBlocked);
+            }
+
             var keepsInternalBody = keepOpaqueBody && type == ResponseType.Opaque;
             var nullBody = (opaque && !keepsInternalBody) || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
             Stream? body = nullBody ? null : response.Body;
@@ -740,6 +746,11 @@ public sealed partial class StarlingHttpClient
 
             var headers = new HttpHeaders();
             headers.Set("Content-Type", payload.MediaType);
+            if (MimeTypeBlocks(headers) is { } mimeBlocked)
+            {
+                return Blocked(mimeBlocked);
+            }
+
             Stream? body = _method == "HEAD" ? null : new MemoryStream(payload.Bytes, writable: false);
             if (request.Integrity.Length > 0 && !Integrity.Matches(payload.Bytes, request.Integrity))
             {
@@ -839,6 +850,41 @@ public sealed partial class StarlingHttpClient
             Tainting.Opaque => ResponseType.Opaque,
             _ => ResponseType.Basic,
         };
+
+        // [Fetch] main fetch: "should response to request be blocked due to its
+        // MIME type" and "... due to nosniff", on the internal response's headers.
+        private string? MimeTypeBlocks(HttpHeaders headers)
+        {
+            var destination = request.Metadata.Destination;
+            var scriptLike = destination is Csp.RequestDestination.Script or Csp.RequestDestination.Worker or Csp.RequestDestination.SharedWorker;
+            if (!scriptLike && destination != Csp.RequestDestination.Style)
+            {
+                return null;
+            }
+
+            var type = headers.GetFirst("Content-Type") is { } contentType ? MimeTypeRecord.Parse(contentType) : null;
+            if (scriptLike && type is not null
+                && (type.Type is "audio" or "image" or "video" || type.Essence == "text/csv"))
+            {
+                return $"A script cannot have the MIME type '{type.Essence}'.";
+            }
+
+            var noSniff = FetchHeaderRules.ExtractListValues(headers, "X-Content-Type-Options") is [var first, ..]
+                && first.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
+            if (!noSniff)
+            {
+                return null;
+            }
+
+            if (scriptLike && (type is null || !MimeSniffing.IsJavaScript(type)))
+            {
+                return $"X-Content-Type-Options: nosniff blocks a script whose MIME type '{type?.Essence}' is not JavaScript.";
+            }
+
+            return destination == Csp.RequestDestination.Style && type?.Essence != "text/css"
+                ? $"X-Content-Type-Options: nosniff blocks a style sheet whose MIME type '{type?.Essence}' is not text/css."
+                : null;
+        }
 
         private Result<NetworkResponse, FetchFailure> Blocked(string reason) =>
             Result<NetworkResponse, FetchFailure>.Err(BlockedFailure(reason));
