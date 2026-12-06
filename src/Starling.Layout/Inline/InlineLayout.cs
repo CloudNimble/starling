@@ -335,8 +335,10 @@ internal sealed class InlineLayout
         // with line-height > normal — pills, buttons, search fields — sit too
         // high). The term is zero when line-height resolves to `normal`, so the
         // common case is unchanged.
-        var localBaseline = _measurer.Baseline(localFontSize, localSpec)
-            + HalfLeading(localLineHeight, localFontSize, localSpec);
+        var ascent = _measurer.Baseline(localFontSize, localSpec);
+        var localBaseline = ascent + HalfLeading(localLineHeight, localFontSize, localSpec);
+        run.Owner.ContentAreaAscent = ascent;
+        run.Owner.ContentAreaHeight = _measurer.NormalLineHeight(localFontSize, localSpec);
 
         // CSS Text 3 §3 / §4 — resolve the white-space behaviour and the
         // spacing/tab/transform controls for this run from its effective style.

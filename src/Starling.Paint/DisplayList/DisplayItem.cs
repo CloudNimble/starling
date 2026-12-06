@@ -1,4 +1,5 @@
 using Starling.Common.Image;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -75,6 +76,22 @@ public sealed record PushTransform(Matrix2D Matrix) : DisplayItem;
 public sealed record PopTransform : DisplayItem
 {
     public static PopTransform Instance { get; } = new();
+}
+
+/// <summary>
+/// Opens a group painted on a plane that <paramref name="Matrix"/> maps with
+/// perspective, so no 2D matrix can draw it. The backend renders the items up
+/// to the matching <see cref="PopPlane"/> flat into a layer covering
+/// <paramref name="Bounds"/> and the items' painted extent, then warps the
+/// layer onto the canvas through <c>current × Matrix</c>. Points behind the
+/// viewer paint nothing.
+/// </summary>
+public sealed record PushPlane(TransformMatrix Matrix, Rect Bounds) : DisplayItem;
+
+/// <summary>Closes the most recent <see cref="PushPlane"/> group.</summary>
+public sealed record PopPlane : DisplayItem
+{
+    public static PopPlane Instance { get; } = new();
 }
 
 /// <summary>
@@ -628,6 +645,22 @@ public sealed record PushFilter(Rect Bounds, IReadOnlyList<FilterFunction> Filte
 public sealed record PopFilter : DisplayItem
 {
     public static PopFilter Instance { get; } = new();
+}
+
+/// <summary>
+/// Opens an isolated group (Compositing and Blending 1): the items up to
+/// the matching <see cref="PopBlendGroup"/> render into a transparent surface,
+/// which is then blended with <see cref="Mode"/> and composited source-over onto
+/// the content painted before it in the enclosing group. <see cref="Bounds"/>
+/// is the group's border box in local coordinates; the backend grows it by the
+/// painted extents of the bracketed items.
+/// </summary>
+public sealed record PushBlendGroup(Rect Bounds, BlendMode Mode) : DisplayItem;
+
+/// <summary>Closes the most recent <see cref="PushBlendGroup"/>.</summary>
+public sealed record PopBlendGroup : DisplayItem
+{
+    public static PopBlendGroup Instance { get; } = new();
 }
 
 /// <summary>

@@ -37,6 +37,7 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
+            "summary" => ReflectedAttributes.IsSummaryForParentDetails(element),
             _ => false,
         };
     }
@@ -48,7 +49,16 @@ public static class HtmlFocus
     public static bool Focus(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        return Focus(element, evenIfNotFocusable: false);
+        return Focus(element, evenIfNotFocusable: false, FocusConvention.None);
+    }
+
+    /// <summary>The focusing steps for a host request to focus <paramref name="element"/>, as
+    /// <see cref="Focus(Element)"/> runs them. A text control that gains focus this way gets its caret at the end,
+    /// as a user's focus does.</summary>
+    public static bool FocusFromUser(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return Focus(element, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
     }
 
     /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
@@ -61,7 +71,7 @@ public static class HtmlFocus
         {
             if (node is Element candidate && IsFocusable(candidate))
             {
-                Focus(candidate);
+                Focus(candidate, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
                 return;
             }
         }
@@ -99,6 +109,9 @@ public static class HtmlFocus
     /// <paramref name="evenIfNotFocusable"/> set, an element that is not focusable still takes focus, as a dialog
     /// with nothing focusable inside does.</summary>
     internal static bool Focus(Element element, bool evenIfNotFocusable)
+        => Focus(element, evenIfNotFocusable, FocusConvention.None);
+
+    private static bool Focus(Element element, bool evenIfNotFocusable, FocusConvention convention)
     {
         if (element.OwnerDocument is not { } document || !element.IsConnectedToDocument || HtmlDialog.IsInert(element)
             || !(evenIfNotFocusable || IsFocusable(element)))
@@ -121,6 +134,14 @@ public static class HtmlFocus
             {
                 return ReferenceEquals(document.FocusedElement, element);
             }
+        }
+
+        // [HTML] "apply any relevant platform-specific conventions for focusing new focus target".
+        if (convention is not FocusConvention.None && HtmlFormControls.IsTextControl(element))
+        {
+            var end = HtmlFormControls.Value(element).Length;
+            var start = convention is FocusConvention.SelectAll && element.LocalName == "input" ? 0 : end;
+            HtmlFormControls.SetSelectionRange(element, start, end, "none");
         }
 
         document.FocusedElement = element;
@@ -157,6 +178,7 @@ public static class HtmlFocus
     // requires, so activeElement reads the body inside blur and focusout listeners.
     private static void Blur(Document document, Element old, Element? related)
     {
+        HtmlTextEditing.CommitChange(old);
         if (old.FormStateIfAny is { UserEditedValue: true })
         {
             HtmlFormControls.SetUserValidityOf(old, value: true);
@@ -174,6 +196,99 @@ public static class HtmlFocus
             View = target.OwnerDocument?.WindowTarget,
             IsTrusted = true,
         });
+
+    /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
+    /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
+    /// group is one stop: its checked button, or the first button reached when none is checked. A text
+    /// input reached this way has its text selected. The ends wrap because there is no browser chrome to move to.</summary>
+    public static void NavigateSequentially(Document document, bool backward)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var order = new List<(Element Element, int Index)>();
+        foreach (var element in document.DescendantElements())
+        {
+            var index = SequentialTabIndex(element);
+            if (index >= 0 && !HtmlDialog.IsInert(element))
+            {
+                order.Add((element, index));
+            }
+        }
+
+        if (order.Count == 0)
+        {
+            return;
+        }
+
+        // A stable sort keeps tree order among equal indexes.
+        var sorted = order.OrderBy(static entry => entry.Index == 0 ? int.MaxValue : entry.Index)
+            .Select(static entry => entry.Element).ToList();
+        var focused = document.FocusedElement;
+        var current = focused is null ? -1 : sorted.IndexOf(focused);
+        var step = backward ? sorted.Count - 1 : 1;
+        var position = current < 0 ? (backward ? 0 : sorted.Count - 1) : current;
+        for (var visited = 0; visited < sorted.Count; visited++)
+        {
+            position = (position + step) % sorted.Count;
+            var candidate = sorted[position];
+            if (ReferenceEquals(candidate, focused))
+            {
+                return;
+            }
+
+            if (IsSkippedRadio(candidate, focused))
+            {
+                continue;
+            }
+
+            Focus(candidate, evenIfNotFocusable: false, FocusConvention.SelectAll);
+            return;
+        }
+    }
+
+    // A radio in the focused radio's group, or an unchecked radio whose group has a checked member.
+    private static bool IsSkippedRadio(Element candidate, Element? focused)
+    {
+        if (candidate.LocalName != "input" || HtmlFormControls.InputType(candidate) != "radio")
+        {
+            return false;
+        }
+
+        var groupHasChecked = false;
+        foreach (var other in HtmlFormControls.OtherRadioGroupMembers(candidate))
+        {
+            if (ReferenceEquals(other, focused))
+            {
+                return true;
+            }
+
+            groupHasChecked |= HtmlFormControls.Checked(other);
+        }
+
+        return groupHasChecked && !HtmlFormControls.Checked(candidate);
+    }
+
+    // The element's place in the sequential focus order, or -1 when it is not in it.
+    private static int SequentialTabIndex(Element element)
+    {
+        if ((HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
+            || (element.LocalName == "input" && HtmlFormControls.InputType(element) == "hidden"))
+        {
+            return -1;
+        }
+
+        if (element.GetAttribute("tabindex") is { } attribute
+            && int.TryParse(attribute.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var index))
+        {
+            return index < 0 ? -1 : index;
+        }
+
+        return element.LocalName switch
+        {
+            "a" => element.HasAttribute("href") ? 0 : -1,
+            "button" or "input" or "select" or "textarea" => 0,
+            _ => -1,
+        };
+    }
 
     /// <summary>The first focusable descendant of <paramref name="root"/> with
     /// an <c>autofocus</c> attribute, or null.</summary>
@@ -198,6 +313,14 @@ public static class HtmlFocus
         }
 
         return false;
+    }
+
+    // What a focus move does to a text control's selection besides moving focus.
+    private enum FocusConvention
+    {
+        None = 0,
+        CaretAtEnd,
+        SelectAll,
     }
 
     private static bool HasValidTabIndex(Element element)

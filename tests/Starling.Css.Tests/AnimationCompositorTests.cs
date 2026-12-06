@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
@@ -101,9 +102,7 @@ public sealed class AnimationCompositorTests
         engine.TransitionEngine.Tick(500);
         var halfway = engine.ComputeWithAnimations(el, nowMs: 500);
 
-        var translate = ((CssTransform)halfway.Get(PropertyId.Transform)).Functions.Should().ContainSingle()
-            .Which.Should().BeOfType<CssTranslate>().Subject;
-        translate.X.Value.Should().BeApproximately(50, 1e-6);
+        TranslateX(halfway).Should().BeApproximately(50, 1e-6);
 
         engine.TransitionEngine.Tick(1000);
         engine.ComputeWithAnimations(el, nowMs: 1000);
@@ -118,9 +117,9 @@ public sealed class AnimationCompositorTests
 
     private static double TranslateX(ComputedStyle style)
     {
-        var value = style.Get(PropertyId.Transform);
-        var transform = value as CssTransform ?? CssTransformParser.Parse(value);
-        return transform.Functions.Should().ContainSingle().Which.Should().BeOfType<CssTranslate>().Subject.X.Value;
+        var list = TransformParser.AsList(style.Get(PropertyId.Transform));
+        list.Should().NotBeNull();
+        return list!.ToMatrix(TransformContext.Empty).M41;
     }
 
     private static ComputedStyle At(StyleEngine engine, Element el, double nowMs)

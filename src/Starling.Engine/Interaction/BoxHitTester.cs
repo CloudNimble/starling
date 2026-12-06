@@ -144,16 +144,21 @@ public static class BoxHitTester
         }
 
         // The painter draws this box and its subtree through its transform, so
-        // the point is mapped back into the untransformed layout space. A
-        // transform that collapses the box to a line or point paints no area.
-        if (BoxTransform.TryGetMatrix(box, box.Style, frameX, frameY) is { } transform)
+        // the point is mapped back onto the box's untransformed plane. A
+        // transform that collapses the box to a line or point, or a hidden
+        // back face turned to the viewer, paints no area.
+        if (BoxTransform.IsBackFaceHidden(box, static b => b.Style))
         {
-            if (!TryInvert(transform, out var inverse))
+            return null;
+        }
+
+        if (BoxTransform.TryGetMatrix(box, static b => b.Style, frameX, frameY) is { } transform)
+        {
+            if (!transform.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
             {
                 return null;
             }
 
-            var (localX, localY) = inverse.Transform(query.X, query.Y);
             query = query with { X = localX, Y = localY };
         }
 
@@ -291,25 +296,6 @@ public static class BoxHitTester
         var x = Math.Max(a.X, b.X);
         var y = Math.Max(a.Y, b.Y);
         return new Rect(x, y, Math.Max(0, Math.Min(a.Right, b.Right) - x), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - y));
-    }
-
-    private static bool TryInvert(Matrix2D m, out Matrix2D inverse)
-    {
-        var det = (m.A * m.D) - (m.B * m.C);
-        if (det == 0 || !double.IsFinite(det))
-        {
-            inverse = default;
-            return false;
-        }
-
-        inverse = new Matrix2D(
-            m.D / det,
-            -m.B / det,
-            -m.C / det,
-            m.A / det,
-            ((m.C * m.F) - (m.D * m.E)) / det,
-            ((m.B * m.E) - (m.A * m.F)) / det);
-        return true;
     }
 
     private static bool IsStickyPositioned(Box box)

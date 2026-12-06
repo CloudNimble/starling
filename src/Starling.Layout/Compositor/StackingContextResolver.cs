@@ -83,8 +83,9 @@ public static class StackingContextResolver
             hints |= LayerHint.OpacityLessThanOne;
         }
 
-        // CSS-Transforms-1 §5: "any value other than none for the transform
-        // property results in the creation of a stacking context."
+        // CSS Transforms 1 §5 and CSS Transforms 2 §5 and §6: transform,
+        // translate, rotate, scale and perspective other than none, and
+        // transform-style: preserve-3d, each create a stacking context.
         if (HasTransform(style))
         {
             hints |= LayerHint.Transform3D;
@@ -142,15 +143,9 @@ public static class StackingContextResolver
         };
 
     private static bool HasTransform(ComputedStyle style)
-    {
-        var raw = style.Get(PropertyId.Transform);
-        if (raw is null or CssKeyword { Name: "none" })
-        {
-            return false;
-        }
-        // A declaration that parses to an empty/identity list is treated as none.
-        return !CssTransformParser.Parse(raw).IsNone;
-    }
+        => BoxTransform.HasTransformProperty(style)
+            || style.Get(PropertyId.Perspective) is CssLength
+            || BoxTransform.PreservesThreeD(style);
 
     private static bool HasFilter(ComputedStyle style)
         => style.Get(PropertyId.Filter) switch
@@ -194,5 +189,5 @@ public static class StackingContextResolver
     private static bool IsCompositingProperty(string name)
         => name.ToLowerInvariant() is "transform" or "opacity" or "filter"
             or "isolation" or "perspective" or "scroll-position" or "contents"
-            or "translate" or "scale" or "rotate";
+            or "translate" or "scale" or "rotate" or "transform-style";
 }

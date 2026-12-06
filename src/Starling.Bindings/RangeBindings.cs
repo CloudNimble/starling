@@ -14,7 +14,7 @@ internal static partial class RangeBindings
     private static partial JsValue RangeGetBoundingClientRect(JsRealm realm, DomRange self, JsObject wrapper)
     {
         var rects = ClientRects(WindowBinding.LayoutHostForRealm(realm), self);
-        LayoutRect? union = null;
+        ViewportRect? union = null;
         foreach (var rect in rects)
         {
             if (rect.Width == 0 || rect.Height == 0)
@@ -31,17 +31,15 @@ internal static partial class RangeBindings
         return GeometryBindings.WrapRect(realm, bounds);
     }
 
-    private static LayoutRect FromEdges(double left, double top, double right, double bottom) =>
+    private static ViewportRect FromEdges(double left, double top, double right, double bottom) =>
         new(left, top, right - left, bottom - top);
 
     /// <summary>CSSOM View §9 <c>Range.getClientRects</c>: in content order,
-    /// the border boxes of each selected element whose parent is not selected,
-    /// and the line rects of each selected or partially selected text node.
-    /// A partially selected text node contributes all of its line rects,
-    /// because layout does not record where its characters fall.</summary>
-    private static List<LayoutRect> ClientRects(ILayoutHost? host, DomRange range)
+    /// the client rects of each selected element whose parent is not selected,
+    /// and the line rects of the selected characters of each text node.</summary>
+    private static List<ViewportRect> ClientRects(ILayoutHost? host, DomRange range)
     {
-        var rects = new List<LayoutRect>();
+        var rects = new List<ViewportRect>();
         if (host is null || !range.StartContainer.IsConnected)
         {
             return rects;
@@ -50,7 +48,7 @@ internal static partial class RangeBindings
         var ancestor = range.CommonAncestorContainer;
         if (ancestor is Text text)
         {
-            rects.AddRange(host.GetTextClientRects(text));
+            host.GetTextClientRects(text, range.StartOffset, range.EndOffset, rects);
         }
         else
         {
@@ -60,7 +58,7 @@ internal static partial class RangeBindings
         return rects;
     }
 
-    private static void Collect(ILayoutHost host, DomRange range, Node parent, bool selected, List<LayoutRect> rects)
+    private static void Collect(ILayoutHost host, DomRange range, Node parent, bool selected, List<ViewportRect> rects)
     {
         for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
         {
@@ -69,15 +67,17 @@ internal static partial class RangeBindings
             {
                 if (childSelected || ReferenceEquals(text, range.StartContainer) || ReferenceEquals(text, range.EndContainer))
                 {
-                    rects.AddRange(host.GetTextClientRects(text));
+                    var start = ReferenceEquals(text, range.StartContainer) ? range.StartOffset : 0;
+                    var end = ReferenceEquals(text, range.EndContainer) ? range.EndOffset : text.Data.Length;
+                    host.GetTextClientRects(text, start, end, rects);
                 }
 
                 continue;
             }
 
-            if (childSelected && !selected && child is Element element && host.TryGetBoundingClientRect(element, out var rect))
+            if (childSelected && !selected && child is Element element)
             {
-                rects.Add(rect);
+                host.GetClientRects(element, rects);
             }
 
             // Only a selected node or an ancestor of a boundary can hold selected nodes.

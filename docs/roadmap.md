@@ -24,5 +24,6 @@ The v1 goal is comparable functionality to Cloudflare Kitesurf for these uses. T
 ## Boundaries
 
 - CPU paint is the supported path. Starling has no GPU compositor. The ImageSharp WebGPU rasterizer remains an opt-in backend (`STARLING_PAINT_BACKEND=imagesharp-webgpu`).
+- CSS transforms paint on the CPU. A 2D or translate-only transform draws as vector paths. A 3D transform under perspective renders the element flat, then warps that layer once with bilinear sampling. `transform-style: preserve-3d` flattens each child into its parent's plane. Children are neither sorted by depth nor intersected. `backface-visibility: hidden` still uses the matrix accumulated through the preserve-3d chain.
 - A desktop browser shell and multi-process sandboxing are outside v1.
 - Fix engine and spec gaps needed by these use cases. Tests and their spec attributes record behavior, rather than milestone completion percentages.

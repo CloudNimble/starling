@@ -28,6 +28,8 @@ internal static partial class LibJpegDecoder
     // TurboJPEG pixel format: TJPF_RGBA == 7 (turbojpeg.h).
     private const int TJPF_RGBA = 7;
     // tjDecompress2 flags: TJFLAG_BOTTOMUP is *off* → top-down rows. 0 is fine.
+    // Its width and height select the largest scaling factor that fits, and
+    // 1/2, 1/4 and 1/8 scale exactly to the rounded-up quotient.
     private const int TJFLAG_NONE = 0;
 
     public static unsafe DecodedImage Decode(ReadOnlySpan<byte> bytes)
@@ -52,10 +54,13 @@ internal static partial class LibJpegDecoder
                     throw new ImageDecodeException($"libturbojpeg: tjDecompressHeader3 failed ({ReadError(handle)}).");
                 }
             }
-            var (w, h, _) = NativeImageDecoder.ValidateDecodedDimensions(width, height);
+            var (sourceW, sourceH) = NativeImageDecoder.ValidateSourceDimensions(width, height);
+            var denominator = ScaleDenominator(sourceW, sourceH);
+            var (w, h, _) = NativeImageDecoder.ValidateDecodedDimensions(
+                DivideRoundingUp(sourceW, denominator), DivideRoundingUp(sourceH, denominator));
             int stride = w * 4;
 
-            return DecodedImage.CreatePooled(w, h, span =>
+            return DecodedImage.CreatePooled(w, h, sourceW, sourceH, span =>
             {
                 fixed (byte* src = srcCopy)
                 fixed (byte* dst = span)
@@ -75,6 +80,25 @@ internal static partial class LibJpegDecoder
             tjDestroy(handle);
         }
     }
+
+    /// <summary>The largest of 1, 2, 4 and 8 that keeps the DCT-scaled image
+    /// at least as large as the clamped target, so the box filter only ever
+    /// finishes a downscale.</summary>
+    private static int ScaleDenominator(int width, int height)
+    {
+        var (targetW, targetH) = NativeImageDecoder.ClampDecodeTarget(width, height);
+        var denominator = 1;
+        while (denominator < 8
+            && DivideRoundingUp(width, denominator * 2) >= targetW
+            && DivideRoundingUp(height, denominator * 2) >= targetH)
+        {
+            denominator *= 2;
+        }
+
+        return denominator;
+    }
+
+    private static int DivideRoundingUp(int value, int divisor) => (int)(((long)value + divisor - 1) / divisor);
 
     private static string ReadError(nint handle)
     {
