@@ -192,6 +192,41 @@ public sealed class PageSessionCustomPropertyAnimationTests
         (await session.GetStateAsync()).Title.Should().Be("transitionrun:--x transitionstart:--x transitionend:--x");
     }
 
+    [SpecFact]
+    [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#substitute-a-var", "3")]
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", "7.3")]
+    [DataRow("revert-layer", "50px")]
+    [DataRow("revert", "70px")]
+    [DataRow("inherit", "90px")]
+    [DataRow("initial", "70px")]
+    [DataRow("unset", "70px")]
+    public async Task A_keyword_an_animated_reference_substitutes_acts_as_in_the_cascade(string keyword, string width)
+    {
+        using var files = new Pages();
+        var url = files.Write("keyword.html", $$"""
+            <style>
+            @layer base, top;
+            @layer base { div { width: 50px } }
+            @layer top { div { --w: 10px; width: var(--w); height: 10px } }
+            section { box-sizing: border-box; width: 90px; padding-right: 20px }
+            </style>
+            <section><div></div></section>
+            <script>
+            var div = document.querySelector('div');
+            div.animate({ '--w': ['{{keyword}}', '{{keyword}}'] }, { duration: 1000, iterations: Infinity });
+            document.addEventListener('click', function(){ document.title = div.offsetWidth + 'px'; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(160, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(250);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be(width);
+    }
+
     private static char Dominant((byte R, byte G, byte B, byte A) pixel)
         => pixel.R > 200 && pixel.B < 60 ? 'r' : pixel.B > 200 && pixel.R < 60 ? 'b' : '?';
 
