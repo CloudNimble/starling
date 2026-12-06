@@ -126,6 +126,107 @@ public sealed class ComputedStyle
         return true;
     }
 
+    /// <summary>Whether <paramref name="other"/> holds everything this style
+    /// gives its element and its descendants: every property value, the custom
+    /// properties, and the font and length contexts descendants resolve against.</summary>
+    internal bool SameComputation(ComputedStyle other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return RootFontSizePx.Equals(other.RootFontSizePx)
+            && RootLineHeightPx.Equals(other.RootLineHeightPx)
+            && Equals(LengthContext, other.LengthContext)
+            && Equals(FontSizeContext, other.FontSizeContext)
+            && SameFontDependents(FontDependents, other.FontDependents)
+            && SameCustomProperties(CustomProperties, other.CustomProperties)
+            && ValuesEqual(other);
+    }
+
+    private static bool SameFontDependents(FontDependents? a, FontDependents? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null
+            || !CssValueEquality.DeepEquals(a.FontSize, b.FontSize)
+            || !CssValueEquality.DeepEquals(a.LineHeight, b.LineHeight)
+            || !a.Inherited.SequenceEqual(b.Inherited)
+            || a.Lengths.Count != b.Lengths.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Lengths.Count; i++)
+        {
+            if (a.Lengths[i].Key != b.Lengths[i].Key || !CssValueEquality.DeepEquals(a.Lengths[i].Value, b.Lengths[i].Value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameCustomProperties(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> a,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        foreach (var (name, value) in a)
+        {
+            if (!b.TryGetValue(name, out var other) || !SameComponents(value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameComponents(IReadOnlyList<CssComponentValue> a, IReadOnlyList<CssComponentValue> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            var same = (a[i], b[i]) switch
+            {
+                (CssTokenValue x, CssTokenValue y) => x.Token.Equals(y.Token),
+                (CssSimpleBlock x, CssSimpleBlock y) => x.StartToken == y.StartToken && SameComponents(x.Values, y.Values),
+                (CssFunction x, CssFunction y) => string.Equals(x.Name, y.Name, StringComparison.Ordinal) && SameComponents(x.Values, y.Values),
+                _ => false,
+            };
+            if (!same)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public bool TryGet(PropertyId property, out CssValue value)
     {
         if ((uint)property < (uint)_values.Length)

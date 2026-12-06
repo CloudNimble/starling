@@ -144,6 +144,46 @@ public static partial class IFrameBinding
     /// <summary>The realm of the window whose document contains <paramref name="context"/>'s frame.</summary>
     private static JsRealm? ContainerRealm(BrowsingContext context) =>
         context.Frame.OwnerDocument is { } container ? WindowBinding.ActiveRealm(container) : null;
+
+    /// <summary>HTML "find a navigable by target name" within the inclusive descendant navigables of the
+    /// window <paramref name="root"/>, in tree order: the window of the first whose target name is
+    /// <paramref name="name"/>, created if the frame has none yet, or null when none has it.</summary>
+    internal static JsRealm? FindNavigable(JsRealm root, string name)
+    {
+        if (TargetName(root.GlobalObject) == name)
+        {
+            return root;
+        }
+
+        foreach (var element in WindowBinding.AssociatedDocument(root).DescendantElements())
+        {
+            if (!IsFrameElement(element))
+            {
+                continue;
+            }
+
+            // Every frame in a document has a navigable, whether or not it has loaded.
+            var ctx = EnsureContext(element);
+            if (ctx.Runtime is { } runtime)
+            {
+                if (FindNavigable(runtime.Realm, name) is { } found)
+                {
+                    return found;
+                }
+            }
+            else if (element.GetAttribute("name") == name)
+            {
+                EnsureContentWindow(root, ctx);
+                return ctx.Runtime?.Realm;
+            }
+        }
+
+        return null;
+    }
+
+    // The navigable's target name is the window's name, which script may change.
+    private static string TargetName(JsObject window) =>
+        window.GetOwnPropertyDescriptor("name")?.Value is { IsString: true } name ? name.AsString : "";
 }
 
 public static partial class IFrameBinding

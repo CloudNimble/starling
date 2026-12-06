@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Starling.Dom;
 
 namespace Starling.Css.Selectors;
@@ -5,7 +6,10 @@ namespace Starling.Css.Selectors;
 public sealed class SelectorMatchContext
 {
     public static SelectorMatchContext Default => new();
-    private Dictionary<HasMatchCacheKey, bool>? _hasMatchCache;
+
+    // :has() results, which hold only while the tree is unchanged. A cascade
+    // pass takes a fresh memo through ForPass and may match on several threads.
+    private ConcurrentDictionary<HasMatchCacheKey, bool>? _hasMatchCache;
 
     public Element? HoveredElement { get; init; }
     public Element? ActiveElement { get; init; }
@@ -80,6 +84,24 @@ public sealed class SelectorMatchContext
         _hasMatchCache = _hasMatchCache,
     };
 
+    /// <summary>A copy for one pass over an unchanged tree, with its own
+    /// <c>:has()</c> memo.</summary>
+    internal SelectorMatchContext ForPass() => new()
+    {
+        HoveredElement = HoveredElement,
+        ActiveElement = ActiveElement,
+        FocusedElement = FocusedElement,
+        FocusVisible = FocusVisible,
+        TargetElement = TargetElement,
+        ScopeElement = ScopeElement,
+        PseudoElement = PseudoElement,
+        DocumentUrl = DocumentUrl,
+        VisitedHrefs = VisitedHrefs,
+        ShadowHost = ShadowHost,
+        HasDepth = HasDepth,
+        _hasMatchCache = new(),
+    };
+
     internal bool TryGetHasMatch(Element scope, SelectorList list, out bool matched)
     {
         if (_hasMatchCache is not null &&
@@ -94,8 +116,8 @@ public sealed class SelectorMatchContext
 
     internal void SetHasMatch(Element scope, SelectorList list, bool matched)
     {
-        _hasMatchCache ??= new Dictionary<HasMatchCacheKey, bool>();
-        _hasMatchCache[new HasMatchCacheKey(scope, list, HasDepth)] = matched;
+        var memo = _hasMatchCache ?? Interlocked.CompareExchange(ref _hasMatchCache, new(), null) ?? _hasMatchCache;
+        memo[new HasMatchCacheKey(scope, list, HasDepth)] = matched;
     }
 
     private readonly struct HasMatchCacheKey(Element scope, SelectorList list, int hasDepth) : IEquatable<HasMatchCacheKey>
