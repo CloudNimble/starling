@@ -24,7 +24,8 @@ public sealed record WebrefProperty(
     [property: JsonPropertyName("value")] string? Value,
     [property: JsonPropertyName("initial")] string? Initial,
     [property: JsonPropertyName("inherited")] string? Inherited,
-    [property: JsonPropertyName("newValues")] string? NewValues);
+    [property: JsonPropertyName("newValues")] string? NewValues,
+    [property: JsonPropertyName("values")] IReadOnlyList<WebrefValueType>? Values);
 
 public sealed record WebrefAtRule(
     [property: JsonPropertyName("name")] string Name,
@@ -39,7 +40,9 @@ public sealed record WebrefSelector(
 public sealed record WebrefValueType(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("type")] string? Type,
-    [property: JsonPropertyName("href")] string? Href);
+    [property: JsonPropertyName("href")] string? Href,
+    [property: JsonPropertyName("value")] string? Value,
+    [property: JsonPropertyName("values")] IReadOnlyList<WebrefValueType>? Values);
 
 public static class WebrefLoader
 {

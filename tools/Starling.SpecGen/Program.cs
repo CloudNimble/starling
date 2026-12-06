@@ -11,6 +11,8 @@ namespace Starling.SpecGen;
 ///             This is the upstream "what the spec defines" map; conformance
 ///             tests themselves live under tests/*.Tests/ and
 ///             tagged with [Spec]/[SpecFact]/[PendingFact].
+///   grammars  Write src/Starling.Css/Properties/PropertyGrammars.g.cs: the
+///             value grammar of every property the registry parses.
 ///   report    Not implemented yet. See tests/Starling.Spec.Common/README.md
 ///             for spec test instructions.
 ///
@@ -26,13 +28,15 @@ public static class Program
 
         if (args.Length == 0 || args[0] is "help" or "--help" or "-h")
         {
-            Console.WriteLine("usage: starling-specgen <catalog|report>");
+            Console.WriteLine("usage: starling-specgen <catalog|grammars|report>");
             return 0;
         }
 
         return args[0] switch
         {
             "catalog" => RunCatalog(webrefCss),
+            "grammars" => GrammarGenerator.Run(
+                webrefCss, Path.Combine(repoRoot, "src", "Starling.Css", "Properties", "PropertyGrammars.g.cs")),
             "report" => RunReport(),
             _ => Fail($"unknown command: {args[0]}"),
         };

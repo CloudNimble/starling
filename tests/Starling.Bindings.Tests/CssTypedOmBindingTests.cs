@@ -102,6 +102,25 @@ public sealed class CssTypedOmBindingTests
         Try("CSS.registerProperty({name:'--dup',syntax:'*',inherits:false})").Should().Be("threw");
     }
 
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#the-registerproperty-function", section: "3.1")]
+    [SpecFact]
+    [DataRow("{name:'color',syntax:'<color>',inherits:false,initialValue:'red'}", "SyntaxError")]
+    [DataRow("{name:'--a',syntax:'<lenth>',inherits:false,initialValue:'0px'}", "SyntaxError")]
+    [DataRow("{name:'--a',syntax:'<length>',inherits:false}", "SyntaxError")]
+    [DataRow("{name:'--a',syntax:'<length>',inherits:false,initialValue:'red'}", "SyntaxError")]
+    [DataRow("{name:'--a',syntax:'<length>',inherits:false,initialValue:'1em'}", "SyntaxError")]
+    [DataRow("{name:'--a',syntax:'*'}", "TypeError")]
+    [DataRow("{syntax:'*',inherits:false}", "TypeError")]
+    [DataRow("{name:'--dup',syntax:'*',inherits:false}", "InvalidModificationError")]
+    public void RegisterProperty_throws_the_error_the_spec_names(string definition, string error)
+    {
+        var rt = NewSession();
+        Eval(rt, "CSS.registerProperty({name:'--dup',syntax:'*',inherits:true});");
+
+        Eval(rt, $"try{{CSS.registerProperty({definition});result='ok';}}catch(x){{result=x.name;}}")
+            .AsString.Should().Be(error);
+    }
+
     [Spec("cssom", "https://drafts.csswg.org/cssom/#serialize-an-identifier", section: "2.1")]
     [SpecFact]
     public void CSS_escape_serializes_identifiers()
