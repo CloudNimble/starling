@@ -121,6 +121,29 @@ One microtask checkpoint runs at most 100,000 jobs. The jobs left over run first
 
 An idle callback's `timeRemaining()` counts real time, because the page clock stands still during an idle period. Worker timers use the same nesting rule on their real-time clock.
 
+## Navigation requests and responses
+
+Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigation request. That covers host calls, link clicks, form submissions, location changes, refreshes, reloads and traversals.
+
+- **Request headers.** The request sends `Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8` and `Upgrade-Insecure-Requests: 1`. It also sends `Accept-Language`, built from `RenderOptions.Languages` (default `en-US`, `en`). `navigator.language` and `navigator.languages` report the same list. To a potentially trustworthy URL, such as `https:` or `127.0.0.1`, it also sends `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Site`. `Sec-Fetch-User: ?1` goes with host calls and with user-activated link clicks and form submissions.
+- **Referrer.** A link click, form submission, location change or refresh sends the starting document's URL as `Referer`, cut down by the referrer policy. A host `NavigateAsync`, a reload and a traversal send none, and `Sec-Fetch-Site` is then `none`. `document.referrer` reports the `Referer` sent. A POST also sends `Origin`.
+- **Referrer policy.** A document takes its policy from its `Referrer-Policy` header and from `<meta name=referrer>`, including the legacy keywords. The default is `strict-origin-when-cross-origin`. A `referrerpolicy` attribute on an `<a>`, `<area>`, `<img>`, `<script>`, `<link>` or `<iframe>` overrides it for that element's request. `rel=noreferrer` on a link or form sends no referrer. `fetch`, XMLHttpRequest, `EventSource`, `FontFace`, images, scripts, style sheets and frames all use the document's policy.
+- **Redirects.** A 301 or 302 after a POST, and any 303 except after HEAD, continue with GET and drop the body. A 307 or 308 sends the same method and body again. Redirects stop after 20 hops.
+- **Status.** A response with a body shows whatever its status, so a 404 page renders. `PageState.HttpStatus` holds the status of the shown document, or null when it did not come over HTTP. A network, TLS or blocked failure still returns an error, and so does a body over 64 MiB.
+- **What the response becomes.** The session computes the MIME type with the MIME Sniffing rules and honours `X-Content-Type-Options: nosniff`. HTML parses as HTML. An XML type, such as `application/xhtml+xml`, `image/svg+xml` or `text/xml`, parses as XML. `text/plain`, JSON, JavaScript, `text/css` and `text/vtt` show as text in a `<pre>`. PNG, JPEG, GIF, WebP, BMP and ICO show as an image document.
+- **Encoding.** HTML picks its encoding from the byte order mark, then the `Content-Type` charset, then a `<meta>` prescan. Text and XML documents use the byte order mark, then the charset, then UTF-8.
+- **No content and downloads.** A 204 or 205 response keeps the current page and history. So does a download: a `Content-Disposition: attachment` response or any other type. `PageState.Navigation` reports what the call's last navigation did, as one of these cases:
+
+  | Case | Meaning |
+  |---|---|
+  | `NavigationResult.Displayed` | The response became the shown page. |
+  | `NavigationResult.NoContent(Status)` | 204 or 205; the page stayed. |
+  | `NavigationResult.Download(Response)` | The page stayed. `Response` holds `Url`, `MimeType`, `SuggestedFilename` and the `Content` bytes. |
+
+  `Navigation` is null when the call loaded no response. The session saves no file.
+
+`file:` URLs still load as HTML without a request. `StarlingEngine.LayoutPageAsync` and `RenderAsync` return an error for a 204, a 205 or a download, and `LaidOutPage.HttpStatus` and `RenderOutcome.HttpStatus` report the status. `starling render` writes the picture of an error page, then prints the status and exits with code 1. `starling browse` shows the error page with `HTTP <status>` on its bottom line.
+
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.
@@ -131,7 +154,7 @@ An idle callback's `timeRemaining()` counts real time, because the page clock st
 - Forms send GET entries as the query. POST sends `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`, and `formaction`, `formmethod`, `formenctype` and `formtarget` override the form. Links and forms follow only an empty target, `_self`, or `_top` and `_parent` in the top-level page. Other targets do nothing.
 - Before the page has finished its `load` event, a location change or form submission replaces the current entry. `location.reload()` and `history.go(0)` reload in place. A reload or traversal to the result of a POST fetches it again with GET.
 - The outgoing page gets `beforeunload` when the load starts. It gets `pagehide` and `unload` when the new response arrives, before the new page runs script. It cannot start another navigation after `beforeunload`. Its timers, animation frames, observers, workers, fetches, sockets and event streams stop with it. When a load fails before its response arrives, the outgoing page stays live and fires `beforeunload` again on its next navigation. When a load fails or is cancelled after the response, the outgoing page stays on screen without script.
-- One session call follows at most `PageSession.MaxPageNavigationsPerCall` (20) page navigations. A page that keeps navigating, such as one that calls `location.reload()` from an inline script, stays on the last page loaded and the console gets a warning. HTTP redirects stop after 10 hops.
+- One session call follows at most `PageSession.MaxPageNavigationsPerCall` (20) page navigations. A page that keeps navigating, such as one that calls `location.reload()` from an inline script, stays on the last page loaded and the console gets a warning. HTTP redirects stop after 20 hops.
 - A page loads only `http`, `https`, `about` and `blob` URLs. A `file:` page may also load `file:` URLs. A page cannot load a `data:` URL as the top-level document, as in browsers. Frames may still use `data:` URLs.
 - Set `RefusePageNavigations = true` when creating the session to refuse every page-started navigation to another document, including link clicks and form submissions. Host `NavigateAsync`, `BackAsync`, `ForwardAsync` and `ReloadAsync` still load.
 - A refused or failed page navigation keeps the current page and logs a console warning. The page's `committed` and `finished` promises reject with `AbortError`. The promises of a page that is replaced never settle, as in the standard.
