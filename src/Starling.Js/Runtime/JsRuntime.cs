@@ -506,6 +506,19 @@ public sealed partial class JsRuntime
     public void SetMicrotaskScheduler(Action<Action>? scheduler)
         => Realm.Microtasks.SetHostScheduler(scheduler);
 
+    /// <summary>ECMA-262 [[Get]] of <paramref name="name"/> on <paramref name="target"/>, as script reads it: an
+    /// accessor anywhere on the prototype chain runs its getter with <paramref name="target"/> as <c>this</c>, with
+    /// this runtime's realm running. <see cref="JsObject.Get(string)"/> reads data properties only, so an accessor
+    /// such as a window's <c>parent</c> reads as Undefined there.</summary>
+    /// <exception cref="JsThrow">The getter threw.</exception>
+    /// <exception cref="InvalidOperationException">Another thread is running script on this runtime's event loop.</exception>
+    public JsValue GetProperty(JsObject target, string name)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(name);
+        return WithActiveVm(vm => AbstractOperations.Get(vm, target, name));
+    }
+
     /// <summary>Look up a global. Checks the global lexical record first
     /// (§9.1.1.4.1 order — a top-level <c>let</c>/<c>const</c>/<c>class</c>
     /// shadows the global object), then the global object. Returns Undefined

@@ -542,13 +542,19 @@ public sealed class ComputedStyle
             return ResolvedTransform(transformBox);
         }
 
-        // [Spec] CSSOM 6.7.2: a color resolves to its used value. currentcolor
-        // and the auto of caret-color and outline-color use the color property.
-        if (Get(property) is CssKeyword { Name: var keyword }
-            && (keyword.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)
-                || (property is PropertyId.CaretColor or PropertyId.OutlineColor && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))))
+        // [Spec] CSSOM 6.7.2: a color resolves to its used value. currentcolor,
+        // in a color or a shadow, and the auto of caret-color and outline-color
+        // use the color property.
+        var value = Get(property);
+        if (property is PropertyId.CaretColor or PropertyId.OutlineColor && value is CssKeyword { Name: var keyword }
+            && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))
         {
             return ToCssText(Get(PropertyId.Color));
+        }
+
+        if (WithCurrentColor(value, Get(PropertyId.Color)) is var used && !ReferenceEquals(used, value))
+        {
+            return ToCssText(used);
         }
 
         if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
@@ -556,11 +562,11 @@ public sealed class ComputedStyle
             return GetPropertyValue(name);
         }
 
-        return Get(property) switch
+        return value switch
         {
             CssKeyword { Name: "auto" } => IsFlexOrGridItem(parentBox) ? "auto" : "0px",
             CssNumber { Value: 0 } => "0px",
-            var value => ToCssText(value),
+            _ => ToCssText(value),
         };
     }
 
@@ -797,9 +803,44 @@ public sealed class ComputedStyle
         return builder.ToString();
     }
 
+    // value with every currentcolor in it replaced by color; value itself when it holds none.
+    private static CssValue WithCurrentColor(CssValue value, CssValue color)
+    {
+        switch (value)
+        {
+            case CssKeyword { Name: var name } when name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase):
+                return color;
+            case CssValueList list:
+                CssValue[]? items = null;
+                for (var i = 0; i < list.Values.Count; i++)
+                {
+                    if (WithCurrentColor(list.Values[i], color) is var item && !ReferenceEquals(item, list.Values[i]))
+                    {
+                        items ??= [.. list.Values];
+                        items[i] = item;
+                    }
+                }
+
+                return items is null ? value : new CssValueList(items);
+            case CssTextShadow shadow when color is CssColor used && shadow.Layers.Any(static layer => layer.Color is null):
+                return new CssTextShadow([.. shadow.Layers.Select(layer => layer with { Color = layer.Color ?? used })]);
+            default:
+                return value;
+        }
+    }
+
+    // [Spec] CSS Text Decoration 3 5: each layer serializes as its color, then
+    // its offsets and blur. A layer without a color takes currentcolor.
+    private static string TextShadowToCssText(CssTextShadow shadow)
+        => shadow.Layers.Count == 0
+            ? "none"
+            : string.Join(", ", shadow.Layers.Select(static layer => string.Create(CultureInfo.InvariantCulture,
+                $"{(layer.Color is { } color ? color.ToString() : "currentcolor")} {layer.OffsetX}px {layer.OffsetY}px {layer.Blur}px")));
+
     public static string ToCssText(CssValue value)
         => value switch
         {
+            CssTextShadow shadow => TextShadowToCssText(shadow),
             CssKeyword keyword => keyword.Name,
             CssNumber number => number.Value.ToString(CultureInfo.InvariantCulture),
             CssPercentage percentage => percentage.Value.ToString(CultureInfo.InvariantCulture) + "%",

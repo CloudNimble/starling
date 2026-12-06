@@ -55,6 +55,8 @@ public static class AnimationEventDispatcher
             { AnimationName = rec.Name, ElapsedTime = rec.ElapsedSeconds },
             AnimationEventKind.AnimationEnd => new AnimationEvent("animationend", init)
             { AnimationName = rec.Name, ElapsedTime = rec.ElapsedSeconds },
+            AnimationEventKind.AnimationCancel => new AnimationEvent("animationcancel", init)
+            { AnimationName = rec.Name, ElapsedTime = rec.ElapsedSeconds },
             AnimationEventKind.TransitionRun => new TransitionEvent("transitionrun", init)
             { PropertyName = rec.Name, ElapsedTime = rec.ElapsedSeconds },
             AnimationEventKind.TransitionStart => new TransitionEvent("transitionstart", init)

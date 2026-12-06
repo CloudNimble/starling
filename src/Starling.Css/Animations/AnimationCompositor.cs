@@ -241,7 +241,8 @@ public sealed class AnimationCompositor
         //    reset playback.
         //    Only elements that declare animations keep an entry, so the
         //    elements a page removes do not stay reachable from here.
-        var decls = BuildDeclarations(staticStyle);
+        // [Spec] CSS Animations 1 §3: display: none ends the element's animations.
+        var decls = IsUndisplayed(staticStyle) ? [] : BuildDeclarations(staticStyle);
         if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
         {
             _animations.OnAnimationsCascaded(element, decls);
@@ -278,6 +279,10 @@ public sealed class AnimationCompositor
             }
 
             _beforeChange.AddOrUpdate(element, staticStyle);
+            if (IsUndisplayed(staticStyle) && !IsUndisplayed(before))
+            {
+                ForgetUndisplayedDescendants(element);
+            }
         }
 
         // 3. Overlay the animation and transition samples. A transition
@@ -764,15 +769,15 @@ public sealed class AnimationCompositor
         _customFrames.Forget(element);
     }
 
-    /// <summary>Cancels the CSS animations and transitions of each element that has left its document, and forgets
-    /// its compositor state. A removed element has no computed style, so its CSS animations and transitions end,
-    /// and nothing here keeps it reachable afterwards.</summary>
+    /// <summary>Cancels the CSS animations and transitions of each element that has left its document or lies
+    /// under an element with display: none, and forgets its compositor state. Such an element has no computed
+    /// style, so its CSS animations and transitions end, and nothing here keeps it reachable afterwards.</summary>
     public void ForgetDisconnected()
     {
         List<Element>? gone = null;
         foreach (var element in _lastDecls.Keys.Concat(_transitions.ActiveElements))
         {
-            if (!element.IsConnected)
+            if (!element.IsConnected || InUndisplayedSubtree(element))
             {
                 (gone ??= []).Add(element);
             }
@@ -789,6 +794,45 @@ public sealed class AnimationCompositor
             _transitions.Forget(element);
             Forget(element);
         }
+    }
+
+    // The styles under an element that takes display: none stop computing now, so their
+    // animations and transitions end at this style change.
+    private void ForgetUndisplayedDescendants(Element hidden)
+    {
+        List<Element>? gone = null;
+        foreach (var element in _lastDecls.Keys.Concat(_transitions.ActiveElements))
+        {
+            if (!ReferenceEquals(element, hidden) && hidden.Contains(element))
+            {
+                (gone ??= []).Add(element);
+            }
+        }
+
+        foreach (var element in gone ?? [])
+        {
+            _animations.Forget(element);
+            _transitions.Forget(element);
+            Forget(element);
+        }
+    }
+
+    private static bool IsUndisplayed(ComputedStyle style)
+        => style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.Equals("none", StringComparison.OrdinalIgnoreCase);
+
+    // The ancestors' last static styles: a subtree under display: none computes no styles, so its
+    // own records are older than the ancestor's.
+    private bool InUndisplayedSubtree(Element element)
+    {
+        for (var ancestor = FlatTree.InheritanceParent(element); ancestor is not null; ancestor = FlatTree.InheritanceParent(ancestor))
+        {
+            if (_beforeChange.TryGetValue(ancestor, out var style) && IsUndisplayed(style))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Reset all per-element state — primarily for tests.</summary>

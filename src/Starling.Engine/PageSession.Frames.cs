@@ -104,12 +104,13 @@ public sealed partial class PageSession
         }
         else if (_animationTree && editing is null)
         {
-            // A frame whose animations change only transforms, opacities and
-            // filters repaints where those elements painted and now paint, or
-            // takes the last frame's display list with the new values.
+            // A frame whose animations change only transforms, opacities, filters, clip paths and
+            // masks repaints where those elements painted and now paint. Its display list patches the
+            // last frame's when only transforms, opacities and filters change.
             var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
+            var damaged = changing ?? page.Style.Compositor.ElementsChangingOnly(InkBounded);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
-            if (AnimationDamage(page, inputs, changing) is { } region && _retainedFrame is { } last
+            if (AnimationDamage(page, inputs, damaged) is { } region && _retainedFrame is { } last
                 && _painter.RepaintCpuViewportRegion(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
                     page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region))
             {
@@ -230,9 +231,10 @@ public sealed partial class PageSession
             if (change.Within is { } within)
             {
                 var mapped = geometry.ToViewport(box, new Starling.Layout.Rect(within.X - 1, within.Y - 1, within.Width + 2, within.Height + 2));
-                ink = new Starling.Layout.Rect(mapped.X, mapped.Y, mapped.Width, mapped.Height);
+                ink = WithFilterReach(geometry, box, new Starling.Layout.Rect(mapped.X, mapped.Y, mapped.Width, mapped.Height),
+                    static box => box.Style, style);
             }
-            else if (SubtreeInk(geometry, box, style) is { } subtree)
+            else if (SubtreeInk(geometry, box, style, static box => box.Style) is { } subtree)
             {
                 ink = subtree;
             }
@@ -299,12 +301,14 @@ public sealed partial class PageSession
     }
 
     // The viewport bounds of every pixel the subtree of box paints, with the box in its style or in
-    // before: each box's border box and each text fragment, widened by the outline and by a font
-    // size for glyph overhang. Null when a shadow or filter can paint past those bounds.
+    // before: each box's border box and each text fragment, widened by the outline, by a font size
+    // for glyph overhang and by the filters of the box and its ancestors in styleOf. Null when a
+    // shadow, or a filter inside the subtree, can paint past those bounds.
     private static Starling.Layout.Rect? SubtreeInk(BoxGeometry geometry, Starling.Layout.Box.Box box,
-        Starling.Css.Cascade.ComputedStyle before, Stack<Starling.Layout.Box.Box>? pending = null)
+        Starling.Css.Cascade.ComputedStyle before, Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?> styleOf,
+        Stack<Starling.Layout.Box.Box>? pending = null)
     {
-        if (Reach(before) is not { } beforeReach)
+        if (Reach(before, filtered: true) is not { } beforeReach)
         {
             return null;
         }
@@ -316,7 +320,9 @@ public sealed partial class PageSession
         pending.Push(box);
         while (pending.TryPop(out var current))
         {
-            if (current.Style is not { } style || Reach(style) is not { } reach)
+            // A text box carries its element's style but paints in that element's filter group.
+            var filtered = ReferenceEquals(current, box) || current is Starling.Layout.Box.TextBox;
+            if (current.Style is not { } style || Reach(style, filtered) is not { } reach)
             {
                 if (current.Style is not null)
                 {
@@ -349,7 +355,9 @@ public sealed partial class PageSession
             }
         }
 
-        return left > right ? new Starling.Layout.Rect(0, 0, 0, 0) : new Starling.Layout.Rect(left, top, right - left, bottom - top);
+        return left > right
+            ? new Starling.Layout.Rect(0, 0, 0, 0)
+            : WithFilterReach(geometry, box, new Starling.Layout.Rect(left, top, right - left, bottom - top), styleOf, before);
 
         void Add(Starling.Layout.Box.Box owner, Starling.Layout.Rect local, double reach)
         {
@@ -361,12 +369,12 @@ public sealed partial class PageSession
             bottom = Math.Max(bottom, rect.Y + rect.Height);
         }
 
-        // How far past its box a style paints, or null when a shadow or filter decides that.
-        static double? Reach(Starling.Css.Cascade.ComputedStyle style)
+        // How far past its box a style paints, or null when a shadow or, unless filtered, a filter decides that.
+        static double? Reach(Starling.Css.Cascade.ComputedStyle style, bool filtered)
         {
             if (style.GetPropertyValue("box-shadow") != "none"
                 || style.Get(Starling.Css.Properties.PropertyId.TextShadow) is Starling.Css.Values.CssTextShadow { Layers.Count: > 0 }
-                || style.GetPropertyValue("filter") != "none" || style.GetPropertyValue("backdrop-filter") != "none"
+                || (!filtered && style.GetPropertyValue("filter") != "none") || style.GetPropertyValue("backdrop-filter") != "none"
                 || style.Get(Starling.Css.Properties.PropertyId.FontSize) is not Starling.Css.Values.CssLength
                 {
                     Unit: Starling.Css.Values.CssLengthUnit.Px,
@@ -389,6 +397,31 @@ public sealed partial class PageSession
             double? Px(Starling.Css.Properties.PropertyId id)
                 => style.Get(id) is Starling.Css.Values.CssLength { Unit: Starling.Css.Values.CssLengthUnit.Px } length ? length.Value : null;
         }
+    }
+
+    // rect, in viewport coordinates, widened by how far the filters of box, in before or styleOf,
+    // and of its ancestors in styleOf paint past what they filter.
+    private static Starling.Layout.Rect WithFilterReach(BoxGeometry geometry, Starling.Layout.Box.Box box, Starling.Layout.Rect rect,
+        Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?> styleOf, Starling.Css.Cascade.ComputedStyle before)
+    {
+        for (var current = box; current is not null; current = current.Parent)
+        {
+            var reach = current.Style is null ? 0 : Paint.DisplayList.DisplayListBuilder.FilterReach(styleOf(current) ?? current.Style);
+            if (ReferenceEquals(current, box))
+            {
+                reach = Math.Max(reach, Paint.DisplayList.DisplayListBuilder.FilterReach(before));
+            }
+
+            if (reach > 0)
+            {
+                // The halo in viewport units: the span of a reach-sized square through the box's transforms.
+                var span = geometry.ToViewport(current, new Starling.Layout.Rect(0, 0, reach, reach));
+                var grow = Math.Max(span.Width, span.Height);
+                rect = new Starling.Layout.Rect(rect.X - grow, rect.Y - grow, rect.Width + (2 * grow), rect.Height + (2 * grow));
+            }
+        }
+
+        return rect;
     }
 
     private static Starling.Layout.Rect WholeBox(Starling.Layout.Box.Box box)
@@ -455,8 +488,8 @@ public sealed partial class PageSession
 
     // The page rect covering every pixel that changed since the retained frame, when that frame was
     // the last animation frame and only the animation clock moved: the old and new ink of each
-    // element whose transform, opacity or filter changes. Null when the same elements did not
-    // change in both frames, or when a shadow or filter paints past what the subtree bounds hold.
+    // element in changing. Null when the same elements did not change in both frames, or when a
+    // shadow, or a filter inside a subtree, paints past what the subtree bounds hold.
     // Records this frame's ink for the next.
     private Starling.Layout.Rect? AnimationDamage(LaidOutPage page, FrameInputs inputs, IReadOnlySet<Element>? changing)
     {
@@ -471,7 +504,7 @@ public sealed partial class PageSession
             foreach (var element in changing!)
             {
                 if (page.LayoutSessionIfAny!.BoxOf(element) is not { } box || !IsIn(page.Root, box)
-                    || SubtreeInk(geometry, box, page.FrameStyleLookup(box) ?? box.Style!, _inkPending) is not { } ink)
+                    || SubtreeInk(geometry, box, page.FrameStyleLookup(box) ?? box.Style!, page.FrameStyleLookup, _inkPending) is not { } ink)
                 {
                     complete = false;
                     break;
@@ -522,6 +555,15 @@ public sealed partial class PageSession
             ? null
             : new Starling.Layout.Rect(left, top, right - left, bottom - top);
     }
+
+    private static bool InkBounded(Starling.Css.Properties.PropertyId property)
+        => Paint.DisplayList.DisplayListBuilder.IsPatchable(property)
+            || (Starling.Css.Properties.PropertyRegistry.ChangeOf(property) == Starling.Css.Properties.PropertyChange.Paint
+                && property is Starling.Css.Properties.PropertyId.ClipPath or Starling.Css.Properties.PropertyId.MaskImage
+                    or Starling.Css.Properties.PropertyId.MaskPosition or Starling.Css.Properties.PropertyId.MaskSize
+                    or Starling.Css.Properties.PropertyId.MaskRepeat or Starling.Css.Properties.PropertyId.MaskOrigin
+                    or Starling.Css.Properties.PropertyId.MaskClip or Starling.Css.Properties.PropertyId.MaskMode
+                    or Starling.Css.Properties.PropertyId.MaskComposite);
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)
     {

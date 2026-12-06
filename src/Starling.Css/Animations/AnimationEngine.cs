@@ -180,7 +180,10 @@ public sealed class AnimationEngine
                 }
                 else
                 {
-                    rebuilt.Add(new Entry(new CssAnimation(Document, element, d, rebuilt.Count, _lookup)));
+                    var animation = new CssAnimation(Document, element, d, rebuilt.Count, _lookup);
+                    var entry = new Entry(animation);
+                    animation.Canceling = _ => QueueCancel(entry);
+                    rebuilt.Add(entry);
                 }
             }
         }
@@ -338,6 +341,27 @@ public sealed class AnimationEngine
 
         _keyframes.Clear();
         _pendingEvents.Clear();
+    }
+
+    // [Spec] CSS Animations 2 §4.2: an animation that goes idle from any other phase fires
+    // animationcancel, with the active time it reached, at the time it is canceled. A later
+    // play() starts it over, so its start, iterations and end fire again.
+    private void QueueCancel(Entry entry)
+    {
+        var animation = entry.Animation;
+        if (animation.HasKeyframes && animation.Effect is { } effect && animation.CurrentTime is { } local
+            && effect.Timing.Iterations > 0)
+        {
+            var timing = effect.Timing;
+            var activeMs = double.IsInfinity(timing.Iterations) ? double.PositiveInfinity : timing.IterationDurationMs * timing.Iterations;
+            var elapsed = Math.Clamp(local - timing.Delay, 0, activeMs);
+            _pendingEvents.Add(new AnimationEventRecord(animation.OwningElement!, AnimationEventKind.AnimationCancel,
+                animation.AnimationName, elapsed / 1000.0));
+        }
+
+        entry.StartFired = false;
+        entry.EndFired = false;
+        entry.IterationsFired = 0;
     }
 
     // ---- CSS animation DOM events (CSS Animations 1 §5) --------------------

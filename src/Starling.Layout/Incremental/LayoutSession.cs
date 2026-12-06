@@ -1810,14 +1810,141 @@ public sealed class LayoutSession
         return !affectsLayout || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
     }
 
+    // The frame style RestyleInPlace gave a box and the static style it composed that from.
+    private sealed class InPlaceStyle
+    {
+        public required ComputedStyle Frame { get; set; }
+
+        public required ComputedStyle Static { get; init; }
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box.Box, InPlaceStyle> _restyledInPlace = new();
+
     private bool MarkAnimated(Element el, double? nowMs)
     {
-        if (!_elementMap.TryGetValue(el, out _))
+        if (!_elementMap.TryGetValue(el, out var box))
         {
             return true; // no box (display:none) — nothing to do
         }
 
-        return RebuildAndSplice(el, nowMs, new CascadeCache());
+        var styles = new CascadeCache();
+        return (nowMs is { } t && RestyleInPlace(el, box, t, styles)) || RebuildAndSplice(el, nowMs, styles);
+    }
+
+    /// <summary>
+    /// Gives <paramref name="box"/>, the block box of an animated element, its
+    /// style at <paramref name="nowMs"/> and marks it for layout, when the new
+    /// style keeps the box's structure: it differs only in properties whose
+    /// change needs layout or paint, and no other box takes a value from the
+    /// differing ones. False, changing nothing, when the boxes must be built again.
+    /// </summary>
+    private bool RestyleInPlace(Element element, Box.Box box, double nowMs, CascadeCache styles)
+    {
+        if (box is not BlockBox || box.Element != element || box.IsInlineSplitPiece || box.Style is not { } old
+            || box.Parent is not { } slot || !IsAttached(slot) || box.Kind == BoxKind.AnonymousBlock
+            || TableBoxes.IsTable(TableBoxes.Display(box)) || TableBoxes.IsTableInternal(TableBoxes.Display(box))
+            || FlatTree.InheritanceParent(element) is not { } parent
+            || !_elementMap.TryGetValue(parent, out var parentBox) || parentBox.Element != parent
+            || parentBox.Style is not { } parentStyle
+            || element.OwnerDocument?.DocumentElement is not { } root
+            || !_elementMap.TryGetValue(root, out var rootBox) || rootBox.Style is not { } rootStyle)
+        {
+            return false;
+        }
+
+        // A box this restyled last frame, whose style no change replaced since, keeps the static
+        // style it had then, so a frame skips the cascade.
+        var kept = _restyledInPlace.TryGetValue(box, out var entry) && ReferenceEquals(entry.Frame, old) ? entry : null;
+        var staticStyle = kept?.Static ?? _style.Compute(element, context: null, styles);
+
+        // The parent's and the root's boxes hold their styles for this frame:
+        // an element whose animation changes what it passes on builds its subtree again.
+        var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
+        if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
+            && !SameCustomProperties(frame.CustomProperties, old.CustomProperties))
+        {
+            return false;
+        }
+
+        var inheritedChanges = false;
+        var all = PropertyRegistry.All;
+        for (var i = 0; i < all.Count; i++)
+        {
+            var property = all[i];
+            var before = old.Get(property);
+            var now = frame.Get(property);
+            if (Equals(before, now))
+            {
+                continue;
+            }
+
+            if (PropertyRegistry.ChangeOf(property) is not (PropertyChange.Layout or PropertyChange.Paint))
+            {
+                return false;
+            }
+
+            inheritedChanges |= PropertyRegistry.Inherits(property);
+
+            // A child box that holds the old value may hold it by inherit, which a build would change.
+            foreach (var child in box.Children)
+            {
+                if (child is not TextBox && child.Style is { } childStyle && Equals(childStyle.Get(property), before))
+                {
+                    return false;
+                }
+            }
+        }
+
+        // An inherited value reaches the text the element holds, whose boxes share its style,
+        // and no further.
+        foreach (var child in box.Children)
+        {
+            if (inheritedChanges && !(child is TextBox && ReferenceEquals(child.Style, old)))
+            {
+                return false;
+            }
+        }
+
+        box.Style = frame;
+        foreach (var child in box.Children)
+        {
+            if (child is TextBox && ReferenceEquals(child.Style, old))
+            {
+                child.Style = frame;
+            }
+        }
+
+        if (kept is null)
+        {
+            _restyledInPlace.AddOrUpdate(box, new InPlaceStyle { Frame = frame, Static = staticStyle });
+        }
+        else
+        {
+            kept.Frame = frame;
+        }
+
+        MarkDirtyPath(box);
+        return true;
+
+        static bool SameCustomProperties(
+            IReadOnlyDictionary<string, IReadOnlyList<Starling.Css.Parser.CssComponentValue>> a,
+            IReadOnlyDictionary<string, IReadOnlyList<Starling.Css.Parser.CssComponentValue>> b)
+        {
+            if (a.Count != b.Count)
+            {
+                return false;
+            }
+
+            foreach (var (name, value) in a)
+            {
+                if (!b.TryGetValue(name, out var other) || !value.SequenceEqual(other))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
     }
 
     /// <summary>

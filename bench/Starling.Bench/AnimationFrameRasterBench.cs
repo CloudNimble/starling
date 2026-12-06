@@ -9,12 +9,13 @@ namespace Starling.Bench;
 //   * Transforms — 1,000 boxes each animate transform.
 //   * OneOnStaticPage — one small box animates transform on a page of 2,000
 //     static paragraphs.
+//   * Widths — 100 blocks each animate width, which lays them out again.
 [MemoryDiagnoser]
 public class AnimationFrameRasterBench
 {
-    public enum Case { Transforms, OneOnStaticPage }
+    public enum Case { Transforms, OneOnStaticPage, Widths }
 
-    [Params(Case.Transforms, Case.OneOnStaticPage)]
+    [Params(Case.Transforms, Case.OneOnStaticPage, Case.Widths)]
     public Case Shape;
 
     private const long FrameMs = 16;
@@ -31,6 +32,14 @@ public class AnimationFrameRasterBench
         {
             html.Append("div { width: 10px; height: 10px; display: inline-block; background: #08f; animation: spin 1s linear infinite }</style>");
             for (var i = 0; i < 1000; i++)
+            {
+                html.Append("<div></div>");
+            }
+        }
+        else if (Shape == Case.Widths)
+        {
+            html.Append("@keyframes grow { from { width: 10px } to { width: 600px } } div { height: 4px; margin: 1px; background: #08f; animation: grow 1s linear infinite }</style>");
+            for (var i = 0; i < 100; i++)
             {
                 html.Append("<div></div>");
             }

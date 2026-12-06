@@ -111,7 +111,9 @@ dotnet run -c Release --project bench/Starling.PageLoadBench -- relayout
 50 warm-up opens. It prints the median, 10th and 90th percentile time per open,
 and the median and 10th percentile time to create the page's script session.
 `plain` has no script and gets no session. `script` has one small inline
-script. Pass a count of opens and one case to run only that case.
+script. `upgraded` opens `plain` and then runs a host `javascript:` URL, which
+creates the session late. Pass a count of opens and one case to run only that
+case.
 
 ```bash
 dotnet run -c Release --project bench/Starling.PageLoadBench -- pageopen 200

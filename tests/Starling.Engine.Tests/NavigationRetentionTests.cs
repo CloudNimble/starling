@@ -22,6 +22,15 @@ public sealed class NavigationRetentionTests
     private const string HistoryStep = "https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step";
     private const string PageParts = "document,page,box tree,style engine,scroll state,images,style sheets,web fonts,font face set";
     private const string ScriptParts = PageParts + ",window,scripting";
+
+    // Run by the host in a page that opened without script, so the page creates its realm for it. The host reads a
+    // frame's own globals, so the frame carries the probes.
+    private const string LazyRealmProbe = "javascript:void((function () {"
+        + " document.body.appendChild(document.createElement('iframe'));"
+        + " frames[0].probeTop = window;"
+        + " frames[0].probeFn = function () { return document.title.length; };"
+        + " frames[0].probeClosure = (function () { var n = 0; return function () { return ++n; }; })();"
+        + " })())";
     private static readonly RenderOptions Options = new(new ViewportSize(320, 240), 16f);
 
     [TestMethod]
@@ -33,6 +42,7 @@ public sealed class NavigationRetentionTests
     [DataRow("/network.html", ScriptParts, DisplayName = "fetch, WebSocket and EventSource")]
     [DataRow("/animated.html", ScriptParts + ",<svg>", DisplayName = "animations, SVG, channels, locks and IndexedDB")]
     [DataRow("/realm.html", ScriptParts + ",top window,page function,realm,page closure", DisplayName = "script realm and a script the next page shares")]
+    [DataRow("/lazy.html", ScriptParts + ",frame window,top window,page function,realm,page closure", DisplayName = "script realm the page created when the host first ran script")]
     [Spec("html", DestroyDocument, "7.5.10")]
     public async Task A_page_session_keeps_nothing_of_a_document_it_navigated_away_from(string path, string parts)
     {
@@ -142,6 +152,7 @@ public sealed class NavigationRetentionTests
     [DataRow("/network.html", DisplayName = "fetch, WebSocket and EventSource")]
     [DataRow("/animated.html", DisplayName = "animations, SVG, channels, locks and IndexedDB")]
     [DataRow("/realm.html", DisplayName = "script realm and a script the next page shares")]
+    [DataRow("/lazy.html", DisplayName = "script realm the page created when the host first ran script")]
     [Spec("html", DestroyDocument, "7.5.10")]
     public async Task A_browser_session_keeps_nothing_of_a_page_it_navigated_away_from(string path)
     {
@@ -239,6 +250,12 @@ public sealed class NavigationRetentionTests
     // for a while and paints, so the session holds a frame of it.
     private static async Task StartAsync(PageSession session, Site site)
     {
+        if ((await session.GetStateAsync()).Url!.EndsWith("/lazy.html", StringComparison.Ordinal))
+        {
+            (await session.NavigateAsync(LazyRealmProbe)).IsOk.Should().BeTrue();
+            await session.AdvanceAsync();
+        }
+
         if ((await session.QueryAsync("#start")).Count > 0)
         {
             (await session.ClickAsync("#start")).IsOk.Should().BeTrue();
@@ -251,6 +268,11 @@ public sealed class NavigationRetentionTests
 
     private static async Task StartAsync(LaidOutPage page)
     {
+        if (page.Url.EndsWith("/lazy.html", StringComparison.Ordinal))
+        {
+            page.Scripting!.TryNavigateToJavaScriptUrl(LazyRealmProbe).Should().BeTrue();
+        }
+
         page.Document.GetElementById("start")?.Click();
         await PumpAsync(page);
     }
@@ -408,6 +430,7 @@ public sealed class NavigationRetentionTests
             var server = await ImageRouteServer.StartAsync();
             var streams = new OpenStreams();
             server.Page("/b.html", "<p>b</p>");
+            server.Page("/lazy.html", "<h1>lazy</h1><p>text</p>");
             server.Page("/static.html", "<h1>static</h1><p>text <b>bold</b></p><ul><li>one<li>two</ul>");
             server.Page("/script.html", """
                 <p id=out>start</p>

@@ -226,13 +226,9 @@ public sealed class Painter
             return true;
         }
 
-        // The rasterizer's antialiasing shifts by a level when the canvas origin moves, even by whole
-        // device pixels, so the canvas keeps the frame's origin. A shape cut by the canvas's far edges
-        // shades pixels several rows and columns from the cut differently, so the canvas ends a guard
-        // band past the region.
+        // Items wholly outside the region and its guard band paint none of the pixels kept.
         var canvasRight = Math.Min(width, right + RegionGuardPixels);
         var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
-        var canvas = new LayoutRect(viewport.X, viewport.Y, canvasRight / (double)scale, canvasBottom / (double)scale);
         var cull = new LayoutRect(viewport.X + (left / (double)scale), viewport.Y + (top / (double)scale),
             (canvasRight - left) / (double)scale, (canvasBottom - top) / (double)scale);
         var list = new DisplayListBuilder { Editing = editing }.Build(
@@ -280,16 +276,31 @@ public sealed class Painter
             return true;
         }
 
-        var canvasRight = Math.Min(width, right + RegionGuardPixels);
-        var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
-        var canvas = new LayoutRect(viewport.X, viewport.Y, canvasRight / (double)scale, canvasBottom / (double)scale);
+        // A filter shades each pixel from the content up to its halo away, so the canvas also
+        // reaches the widest halo past the guard band. A backdrop filter can read pixels outside
+        // the region that the region's content changes, and a 3D plane resamples its layer.
+        var halo = 0d;
         foreach (var item in list.Items)
         {
-            if (item is PushFilter or DrawBackdropFilter or PushBlendGroup or PushMask or PushPlane)
+            if (item is DrawBackdropFilter or PushPlane)
             {
                 return false;
             }
+
+            if (item is PushFilter filter)
+            {
+                halo = Math.Max(halo, FilterFunction.HaloPadding(filter.Filters));
+            }
         }
+
+        // The rasterizer's antialiasing shifts by a level when the canvas origin moves, even by whole
+        // device pixels, and a rotated edge cut by the canvas's right side shades its whole row
+        // differently, so the canvas keeps the frame's origin and width. A shape cut by the bottom
+        // shades pixels several rows above the cut differently, so the canvas ends a guard band, and
+        // the widest filter halo, below the region.
+        var guard = RegionGuardPixels + (int)Math.Ceiling(halo * scale);
+        var canvasBottom = Math.Min(height, bottom + guard);
+        var canvas = new LayoutRect(viewport.X, viewport.Y, width / (double)scale, canvasBottom / (double)scale);
 
         using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
         var part = backend.Render(list, canvas, scale);

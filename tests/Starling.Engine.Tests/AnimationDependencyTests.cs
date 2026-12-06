@@ -104,6 +104,12 @@ public sealed class AnimationDependencyTests
     [DataRow("currentColor accent", "#a { accent-color: currentColor }", "#a", "accent-color", "rgb(192, 32, 32)")]
     [DataRow("currentColor decoration", "", "#a", "text-decoration-color", "rgb(192, 32, 32)")]
     [DataRow("svg currentColor fill", "", "#a rect", "fill", "rgb(192, 32, 32)")]
+    [DataRow("svg currentColor stroke", "#a rect { stroke: currentColor }", "#a rect", "stroke", "rgb(192, 32, 32)")]
+    [DataRow("currentColor box-shadow", "#a { box-shadow: 1px 2px currentColor }", "#a", "box-shadow", "1px 2px rgb(192, 32, 32)")]
+    [DataRow("two box-shadows", "#a { box-shadow: 1px 2px currentColor, inset 0 0 3px #00ff00 }", "#a", "box-shadow", "1px 2px rgb(192, 32, 32), inset 0 0 3px rgb(0, 255, 0)")]
+    [DataRow("text-shadow without a color", "#a { text-shadow: 1px 2px 3px }", "#a", "text-shadow", "rgb(192, 32, 32) 1px 2px 3px")]
+    [DataRow("column-rule-color", "", "#a", "column-rule-color", "rgb(192, 32, 32)")]
+    [DataRow("border-left-color", "", "#a", "border-left-color", "rgb(192, 32, 32)")]
     public async Task Get_computed_style_resolves_layout_and_color_dependent_values(
         string name, string css, string target, string read, string expected)
     {

@@ -10,7 +10,8 @@ namespace Starling.PageLoadBench;
 /// Opens small pages through one <see cref="PageSession"/> and prints the median time per
 /// <see cref="PageSession.NavigateAsync"/> after warm-up, so one-time JIT and type loading
 /// are left out, and the median time to create a page's script session. Cases: <c>plain</c>
-/// has no script; <c>script</c> has one small inline script.
+/// has no script; <c>script</c> has one small inline script; <c>upgraded</c> opens the plain page and then
+/// runs a host <c>javascript:</c> URL in it, which creates its script realm.
 /// Usage: <c>pageopen [opens] [case]</c>; the case defaults to both.
 /// </summary>
 internal static class PageOpenBench
@@ -25,7 +26,7 @@ internal static class PageOpenBench
         await File.WriteAllTextAsync(Path.Combine(dir, "script.html"),
             "<!doctype html><title>t</title><style>p{margin:1em}</style><h1>Title</h1><p id=p>Some text.</p>"
             + "<script>document.getElementById('p').textContent += ' More.';</script>").ConfigureAwait(false);
-        foreach (var name in only is null ? ["plain", "script"] : new[] { only })
+        foreach (var name in only is null ? ["plain", "script", "upgraded"] : new[] { only })
         {
             await MeasureAsync(dir, name, opens).ConfigureAwait(false);
         }
@@ -33,7 +34,8 @@ internal static class PageOpenBench
 
     private static async Task MeasureAsync(string dir, string name, int opens)
     {
-        var url = new Uri(Path.Combine(dir, name + ".html")).AbsoluteUri;
+        var upgrade = name == "upgraded";
+        var url = new Uri(Path.Combine(dir, (upgrade ? "plain" : name) + ".html")).AbsoluteUri;
         var sessions = new List<double>();
         var allocated = new List<long>();
         var measuring = false;
@@ -65,6 +67,12 @@ internal static class PageOpenBench
             measuring = i >= Warmup;
             var clock = Stopwatch.StartNew();
             var result = await session.NavigateAsync(url).ConfigureAwait(false);
+            if (result.IsOk && upgrade)
+            {
+                result = await session.NavigateAsync("javascript:void 0").ConfigureAwait(false);
+                await session.AdvanceAsync().ConfigureAwait(false);
+            }
+
             clock.Stop();
             if (!result.IsOk)
             {
