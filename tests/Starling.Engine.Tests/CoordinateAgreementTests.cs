@@ -71,6 +71,37 @@ public sealed class CoordinateAgreementTests
     }
 
     [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#fixed-pos", "3.1")]
+    [Spec("css-color-4", "https://drafts.csswg.org/css-color-4/#transparency", "14.1")]
+    [DataRow("opacity:0.5", 127)]
+    [DataRow("clip-path:inset(-1000px)", 0)]
+    [DataRow("mix-blend-mode:multiply", 0)]
+    public async Task Fixed_box_inside_a_group_that_is_not_its_containing_block_escapes_the_scroller(string group, int green)
+    {
+        using var files = new Pages();
+        var url = files.Write("fixed-group.html", $$"""
+            <style>html{background:#ffffff}body{margin:0;height:3000px}</style>
+            <div style="height:400px"></div>
+            <div id=sc style="overflow:auto;width:150px;height:100px;background:#00ff00">
+              <div style="height:1000px"></div>
+              <div style="{{group}};height:20px">
+                <div id=fx style="position:fixed;left:200px;top:20px;width:40px;height:30px;background:#ff0000"></div>
+              </div>
+            </div>
+            <script>window.scrollTo(0, 350); document.getElementById('sc').scrollTop = 37;</script>
+            """ + Probe);
+        await using var session = await LoadAsync(url);
+
+        (await ClickTitleAsync(session, 220, 35)).Should().Be("fx|fx|in");
+        using var frame = await session.RenderAsync();
+        var (r, g, b, _) = frame.GetPixel(220, 35);
+        r.Should().Be(255);
+        ((int)g).Should().BeInRange(green - 1, green + 1);
+        ((int)b).Should().BeInRange(green - 1, green + 1);
+        frame.GetPixel(100, 70).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255), "the scroller still paints its own content");
+    }
+
+    [SpecFact]
     [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#def-cb", "2.1")]
     public async Task Absolute_box_whose_containing_block_is_above_a_scroller_escapes_the_scroller()
     {
