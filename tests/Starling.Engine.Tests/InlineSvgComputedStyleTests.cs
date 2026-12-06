@@ -76,6 +76,7 @@ public sealed class InlineSvgComputedStyleTests
     [DataRow("svg", "var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', '50'); r.setAttribute('width', '30'); r.setAttribute('height', '100'); document.getElementById('c').appendChild(r)")]
     [DataRow("svg", "document.getElementById('cr').classList.add('wide')")]
     [DataRow("div", "document.getElementById('cr').setAttribute('width', '80')")]
+    [DataRow("div", "document.getElementById('cr').classList.add('wide')")]
     [DataRow("div", "var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', '50'); r.setAttribute('width', '30'); r.setAttribute('height', '100'); document.getElementById('c').appendChild(r)")]
     public async Task A_script_change_to_a_referenced_clip_path_repaints_the_clipped_element(string clipped, string change)
     {
