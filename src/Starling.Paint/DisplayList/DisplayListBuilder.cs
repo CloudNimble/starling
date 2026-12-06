@@ -1,11 +1,13 @@
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Inline;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 
@@ -73,6 +75,8 @@ public sealed class DisplayListBuilder
     /// </summary>
     private Func<Element, (double X, double Y)>? _stickyShifts;
 
+    private Func<Box, ComputedStyle?> _styleOf = static b => b.Style;
+
     // CSS 2.1 §14.2 / CSS Backgrounds 3 §2.11.2 — the box whose
     // background-color was promoted to the canvas for this Build pass. Its own
     // background-color paint is suppressed so translucent colors are not
@@ -124,6 +128,7 @@ public sealed class DisplayListBuilder
     public DisplayList Build(BlockBox root, Rect? viewport, Func<Box, ComputedStyle?>? styleOverride = null, IImageResolver? images = null, Func<Element, (double X, double Y)>? scrollOffsets = null, Rect? canvasRect = null, Func<Element, (double X, double Y)>? stickyShifts = null)
     {
         _stickyShifts = stickyShifts;
+        _styleOf = styleOverride is null ? static b => b.Style : b => styleOverride(b) ?? b.Style;
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
@@ -260,11 +265,30 @@ public sealed class DisplayListBuilder
             frameY += stickyShift.Y;
         }
 
-        // CSS `transform` is applied around the box's transform-origin (default
-        // 50% 50% 0). Layout is unaffected: the box keeps its frame coordinates
-        // and paint composes T(+origin) × M × T(-origin) on top of every
-        // primitive in this subtree (paint of this box and every descendant).
-        var transformMatrix = TryGetTransformMatrix(box, styleOverride, frameX, frameY);
+        // The box and its subtree paint through the effective transform
+        // matrix (BoxTransform). Layout is unaffected: items keep their frame
+        // coordinates. A matrix that stays affine on the box's plane is a
+        // vector transform bracket; a perspective map needs a warped layer.
+        var styleOf = _styleOf;
+        if (BoxTransform.IsBackFaceHidden(box, styleOf))
+        {
+            return;
+        }
+
+        Matrix2D? transformMatrix = null;
+        TransformMatrix? planeMatrix = null;
+        if (BoxTransform.TryGetMatrix(box, styleOf, frameX, frameY) is { } effective)
+        {
+            if (!effective.IsAffineOnPlane)
+            {
+                planeMatrix = effective;
+            }
+            else if (effective.ToAffineOnPlane() is { IsIdentity: false } affine)
+            {
+                transformMatrix = affine;
+            }
+        }
+
         var transformed = transformMatrix is not null;
 
         // Filter Effects 1 §10 — `filter` renders the element AND its descendants
@@ -299,6 +323,49 @@ public sealed class DisplayListBuilder
         var blendMode = BlendModes.FromCss(EffectiveStyle(box, styleOverride)?.Get(PropertyId.MixBlendMode));
         var blendsBefore = _unisolatedBlendGroups;
         var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+
+        if (planeMatrix is { } planeMap)
+        {
+            // Culling maps bounds to the page through a 2D matrix, which a
+            // perspective map does not have, so the plane's subtree paints in
+            // its own untransformed coordinates without a viewport cull. The
+            // warped layer is an isolated surface for blended descendants.
+            var plane = new DisplayList();
+            if (filterFns is not null)
+            {
+                plane.Add(new PushFilter(borderBox, filterFns));
+            }
+
+            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, styleOverride, images);
+            _unisolatedBlendGroups = blendsBefore;
+            if (filterFns is not null)
+            {
+                plane.Add(PopFilter.Instance);
+            }
+
+            if (plane.Items.Count > 0)
+            {
+                if (blendMode != BlendMode.Normal)
+                {
+                    list.Add(new PushBlendGroup(borderBox, blendMode));
+                }
+
+                list.Add(new PushPlane(planeMap, borderBox));
+                foreach (var item in plane.Items)
+                {
+                    list.Add(item);
+                }
+
+                list.Add(PopPlane.Instance);
+                if (blendMode != BlendMode.Normal)
+                {
+                    list.Add(PopBlendGroup.Instance);
+                    _unisolatedBlendGroups++;
+                }
+            }
+
+            return;
+        }
 
         if (transformed || filterFns is not null || blendMode != BlendMode.Normal)
         {
@@ -1747,50 +1814,6 @@ public sealed class DisplayListBuilder
     }
 
     /// <summary>
-    /// Resolves <c>transform-origin</c> (CSS Transforms 1 §6.2) to an offset
-    /// from the border box's top-left. Keywords left/center/right/top/bottom,
-    /// lengths (px from the top-left), and percentages of the border-box
-    /// dimensions; keyword pairs accept either axis order ("top left" ==
-    /// "left top"); a single value sets that axis with the other centred. A
-    /// third (Z) component is ignored — paint is 2D. The initial value
-    /// (stored as the raw keyword "50% 50% 0") and anything unrecognised
-    /// resolve to the centre, matching the previous hardcoded behaviour.
-    /// </summary>
-    internal static (double X, double Y) ResolveTransformOrigin(CssValue? value, double width, double height)
-    {
-        if (value is CssValueList list && list.Values.Count > 0)
-        {
-            CssValue? xv = list.Values[0];
-            CssValue? yv = list.Values.Count > 1 ? list.Values[1] : null;
-            if (IsVerticalPositionKeyword(xv) || IsHorizontalPositionKeyword(yv))
-            {
-                (xv, yv) = (yv, xv);
-            }
-
-            return (ResolveOriginAxis(xv, width), ResolveOriginAxis(yv, height));
-        }
-
-        if (IsVerticalPositionKeyword(value))
-        {
-            return (width * 0.5, ResolveOriginAxis(value, height));
-        }
-
-        return (ResolveOriginAxis(value, width), height * 0.5);
-    }
-
-    private static double ResolveOriginAxis(CssValue? value, double size)
-        => value switch
-        {
-            CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
-            CssPercentage pct => size * pct.Value / 100d,
-            CssNumber n => n.Value,
-            CssKeyword { Name: "left" or "top" } => 0,
-            CssKeyword { Name: "right" or "bottom" } => size,
-            // center / missing axis / the raw "50% 50% 0" initial keyword.
-            _ => size * 0.5,
-        };
-
-    /// <summary>
     /// Holds the resolved mask source and geometry for a whole-element mask group.
     /// Created by <see cref="TryResolveMaskGeometry"/> and consumed by
     /// <see cref="FlushMaskBracket"/>.
@@ -1949,55 +1972,6 @@ public sealed class DisplayListBuilder
             _ when yName is "no-repeat" => MaskRepeatMode.RepeatY,
             _ => MaskRepeatMode.Repeat,
         };
-    }
-
-    /// <summary>
-    /// Reads <c>PropertyId.Transform</c> off the box's effective style and
-    /// composes it with the box's resolved <c>transform-origin</c>
-    /// (CSS Transforms 1 §6.2) into a single document-space matrix
-    /// <c>T(+origin) × M × T(-origin)</c>. Returns <c>null</c> when no
-    /// transform applies (<c>none</c>, identity, or unparseable).
-    /// </summary>
-    private static Matrix2D? TryGetTransformMatrix(Box box, Func<Box, ComputedStyle?>? styleOverride, double frameX, double frameY)
-    {
-        if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
-        {
-            return null;
-        }
-
-        var style = EffectiveStyle(box, styleOverride);
-        if (style is null)
-        {
-            return null;
-        }
-
-        var raw = style.Get(PropertyId.Transform);
-        if (raw is null or CssKeyword { Name: "none" })
-        {
-            return null;
-        }
-
-        var transform = CssTransformParser.Parse(raw);
-        if (transform.IsNone)
-        {
-            return null;
-        }
-
-        var local = transform.ToMatrix(box.Frame.Width, box.Frame.Height);
-        if (local.IsIdentity)
-        {
-            return null;
-        }
-
-        var (originOffsetX, originOffsetY) = ResolveTransformOrigin(
-            style.Get(PropertyId.TransformOrigin), box.Frame.Width, box.Frame.Height);
-        var originX = frameX + originOffsetX;
-        var originY = frameY + originOffsetY;
-
-        // final = T(+origin) × local × T(-origin)
-        var preOrigin = Matrix2D.Translate(-originX, -originY);
-        var postOrigin = Matrix2D.Translate(originX, originY);
-        return postOrigin.Multiply(local).Multiply(preOrigin);
     }
 
     /// <summary>
@@ -2654,22 +2628,12 @@ public sealed class DisplayListBuilder
         }
     }
 
-    /// <summary>One line's share of a <c>display:inline</c> box, in the inline
-    /// formatting context's coordinates. <see cref="InkRight"/> excludes white
-    /// space; it is <see cref="double.NegativeInfinity"/> when the line has none.</summary>
-    private record struct InlineLineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
-
     /// <summary>
-    /// Paints the background color and border of a <c>display:inline</c> box,
-    /// which has no frame of its own. Each line fragment surrounds the box's
-    /// content area on that line (CSS 2.1 §10.6.1) with its block-axis padding
-    /// and border; under <c>box-decoration-break: slice</c> only the first
-    /// fragment has the start edge and only the last has the end edge (CSS
-    /// Break 3 §5.4).
+    /// Paints the background color and border of a <c>display:inline</c> box
+    /// around each of its line fragments.
     /// </summary>
     private static void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
     {
-        var padding = metrics.Padding;
         var border = metrics.Border;
         var bg = style.GetColor(PropertyId.BackgroundColor);
         var paintsBackground = bg.A > 0 && !IsTextClip(style);
@@ -2679,33 +2643,17 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        var lines = new List<InlineLineExtent>();
-        CollectInlineLineExtents(box, lines);
-
-        var top = padding.Top + border.Top;
-        var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
-        for (var i = 0; i < lines.Count; i++)
+        var fragments = new List<InlineBoxFragment>();
+        InlineBoxFragments.Collect((InlineBox)box, metrics, fragments);
+        foreach (var fragment in fragments)
         {
-            var line = lines[i];
-            var first = i == 0;
-            var last = i == lines.Count - 1;
-
-            // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
-            // removed, so a fragment the box continues past ends at its last ink.
-            var right = last ? line.Right : line.InkRight;
-            if (double.IsNegativeInfinity(right))
+            var local = fragment.BorderBox;
+            if (local.Width <= 0)
             {
                 continue;
             }
 
-            var left = line.Left - (first ? padding.Left + border.Left : 0);
-            right += last ? padding.Right + border.Right : 0;
-            var rect = new Rect(x + left, y + line.BaselineY - metrics.ContentAreaAscent - top, right - left, height);
-            if (rect.Width <= 0)
-            {
-                continue;
-            }
-
+            var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
             if (paintsBackground)
             {
                 Emit(list, new FillRect(rect, bg, FillRectPixelAlignment.Preserve), rect, current, cull);
@@ -2716,9 +2664,9 @@ public sealed class DisplayListBuilder
                 Emit(list, new DrawBorderSides(
                     rect, default,
                     border.Top,
-                    last ? border.Right : 0,
+                    fragment.HasEndEdge ? border.Right : 0,
                     border.Bottom,
-                    first ? border.Left : 0,
+                    fragment.HasStartEdge ? border.Left : 0,
                     style.GetColor(PropertyId.BorderTopColor),
                     style.GetColor(PropertyId.BorderRightColor),
                     style.GetColor(PropertyId.BorderBottomColor),
@@ -2728,50 +2676,6 @@ public sealed class DisplayListBuilder
                     ReadBorderSideStyle(style, PropertyId.BorderBottomStyle),
                     ReadBorderSideStyle(style, PropertyId.BorderLeftStyle)), rect, current, cull);
             }
-        }
-    }
-
-    /// <summary>Groups the text fragments of <paramref name="box"/> and of the
-    /// <c>display:inline</c> boxes inside it by line, in line order.</summary>
-    private static void CollectInlineLineExtents(Box box, List<InlineLineExtent> lines)
-    {
-        foreach (var child in box.Children)
-        {
-            switch (child)
-            {
-                case TextBox text:
-                    foreach (var frag in text.Fragments)
-                    {
-                        AddToLine(lines, frag);
-                    }
-
-                    break;
-                case InlineBox nested when nested.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
-                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(nested.Style):
-                    CollectInlineLineExtents(nested, lines);
-                    break;
-            }
-        }
-
-        static void AddToLine(List<InlineLineExtent> lines, TextFragment frag)
-        {
-            var inkRight = string.IsNullOrWhiteSpace(frag.Text) ? double.NegativeInfinity : frag.X + frag.Width;
-            for (var i = 0; i < lines.Count; i++)
-            {
-                var line = lines[i];
-                if (line.Y.Equals(frag.Y))
-                {
-                    lines[i] = line with
-                    {
-                        Left = Math.Min(line.Left, frag.X),
-                        Right = Math.Max(line.Right, frag.X + frag.Width),
-                        InkRight = Math.Max(line.InkRight, inkRight),
-                    };
-                    return;
-                }
-            }
-
-            lines.Add(new InlineLineExtent(frag.Y, frag.Y + frag.Baseline, frag.X, frag.X + frag.Width, inkRight));
         }
     }
 

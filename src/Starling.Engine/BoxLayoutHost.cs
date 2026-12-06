@@ -3,9 +3,12 @@ using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Engine;
 
@@ -32,6 +35,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
 {
     private readonly Dictionary<Element, Box> _boxByElement = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Text, TextBox> _boxByText = new(ReferenceEqualityComparer.Instance);
+    // The second and later boxes of an element whose inline box splits around
+    // a block-level child.
+    private readonly Dictionary<Element, List<Box>> _splitBoxes = new(ReferenceEqualityComparer.Instance);
+    private readonly BoxGeometry _geometry;
+    private readonly List<Rect> _fragmentScratch = [];
+    private readonly List<ViewportRect> _rectScratch = [];
     private readonly Document? _document;
     /// <summary>Recompute delegate. The string argument is the trigger reason
     /// — the binding entry that forced layout (e.g. <c>"offsetWidth"</c>,
@@ -60,6 +69,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private BlockBox? _root;
     private StyleEngine? _style;
     private int _laidOutVersion;
+    // Counts the layouts the host has held, for GeometryVersion.
+    private int _layoutGeneration;
     private bool _laidOut;
     /// <summary>Document mutation version the current <see cref="_style"/>
     /// reflects. May equal <see cref="_laidOutVersion"/> (cascade built as a
@@ -97,6 +108,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
     {
         _scrollState = scrollState;
+        _geometry = new BoxGeometry(scrollState);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(style);
         _root = root;
@@ -122,6 +134,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
     {
         _scrollState = scrollState;
+        _geometry = new BoxGeometry(scrollState);
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(relayout);
         _document = document;
@@ -216,11 +229,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _style = style;
         _boxByElement.Clear();
         _boxByText.Clear();
+        _splitBoxes.Clear();
         Index(root);
         _cascadeCache = new CascadeCache();
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _cascadeReadyVersion = _laidOutVersion;
         _laidOut = true;
+        _layoutGeneration++;
     }
 
     /// <summary>
@@ -250,6 +265,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _style = style;
         _boxByElement.Clear();
         _boxByText.Clear();
+        _splitBoxes.Clear();
         // A fresh StyleEngine means every ancestor cascade we previously
         // cached is stale — entries are tied to the old engine's selector
         // index / sheet ordering. Drop the cache so it rebuilds against the
@@ -259,6 +275,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
+        _layoutGeneration++;
     }
 
     /// <summary>Ensure a <see cref="StyleEngine"/> is current for the document's
@@ -295,9 +312,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private void Index(Box box)
     {
-        if (box.Element is { } e)
+        if (box.Element is { } e && !_boxByElement.TryAdd(e, box))
         {
-            _boxByElement[e] = box;
+            if (!_splitBoxes.TryGetValue(e, out var pieces))
+            {
+                pieces = [];
+                _splitBoxes.Add(e, pieces);
+            }
+
+            pieces.Add(box);
         }
 
         if (box is TextBox { TextNode: { } text } textBox)
@@ -311,58 +334,253 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
-    public bool TryGetBoundingClientRect(Element element, out LayoutRect rect)
+    // CSSOM View §7 getBoundingClientRect: the union of the client rects
+    // that have an area, or the first one when none has.
+    public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)
     {
-        EnsureFresh("getBoundingClientRect");
-        if (_boxByElement.TryGetValue(element, out var box))
+        _rectScratch.Clear();
+        GetClientRects(element, _rectScratch);
+        if (_rectScratch.Count == 0)
         {
-            var (x, y) = BorderEdgeInDocument(box);
-            rect = new LayoutRect(x, y, box.Frame.Width, box.Frame.Height);
-            return true;
+            rect = default;
+            return false;
         }
-        rect = default;
-        return false;
+
+        rect = Union(_rectScratch);
+        return true;
     }
 
-    public IReadOnlyList<LayoutRect> GetTextClientRects(Text text)
+    private static ViewportRect Union(List<ViewportRect> rects)
     {
-        EnsureFresh("getClientRects");
-        if (!_boxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var r in rects)
         {
-            return [];
+            if (r.Width == 0 || r.Height == 0)
+            {
+                continue;
+            }
+
+            left = Math.Min(left, r.Left);
+            top = Math.Min(top, r.Top);
+            right = Math.Max(right, r.Right);
+            bottom = Math.Max(bottom, r.Bottom);
         }
 
-        // Fragment X/Y are relative to the text box's frame, as the painter
-        // draws them. Inline layout splits a line's text into word and space
-        // fragments; a text node has one rect per line, so fragments that share
-        // a line are merged. A space that ends a wrapped line is removed (CSS
-        // Text 3 §4.1.2), so it does not widen that line's rect.
-        var (x, y) = BorderEdgeInDocument(box);
+        return double.IsPositiveInfinity(left) ? rects[0] : new ViewportRect(left, top, right - left, bottom - top);
+    }
+
+    public void GetClientRects(Element element, List<ViewportRect> rects)
+    {
+        EnsureFresh("getClientRects");
+        if (!_boxByElement.TryGetValue(element, out var box))
+        {
+            return;
+        }
+
+        AppendClientRects(box, rects);
+        if (_splitBoxes.TryGetValue(element, out var pieces))
+        {
+            foreach (var piece in pieces)
+            {
+                AppendClientRects(piece, rects);
+            }
+        }
+    }
+
+    private void AppendClientRects(Box box, List<ViewportRect> rects)
+    {
+        _fragmentScratch.Clear();
+        BoxGeometry.AppendFragments(box, _fragmentScratch);
+        foreach (var fragment in _fragmentScratch)
+        {
+            rects.Add(_geometry.ToViewport(box, fragment));
+        }
+    }
+
+    public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
+    {
+        EnsureFresh("getClientRects");
+        if (start >= end || !_boxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
+        {
+            return;
+        }
+
+        // Fragments hold the text after white-space processing, in content
+        // order. Matching each rendered character to its source character
+        // finds the fragments' share of [start, end): a collapsed run of white
+        // space renders as one space, or as nothing at a line start.
+        var data = text.Data;
+        var source = 0;
         var fragments = box.Fragments;
-        var rects = new List<LayoutRect>();
+        var lineY = double.NaN;
+        var lineIndex = -1;
         for (var i = 0; i < fragments.Count; i++)
         {
             var fragment = fragments[i];
+            var first = -1;
+            var last = -1;
+            for (var k = 0; k < fragment.Text.Length; k++)
+            {
+                int at;
+                if (char.IsWhiteSpace(fragment.Text[k]))
+                {
+                    at = source;
+                    if (source < data.Length && char.IsWhiteSpace(data[source]))
+                    {
+                        source++;
+                    }
+                }
+                else
+                {
+                    while (source < data.Length && char.IsWhiteSpace(data[source]))
+                    {
+                        source++;
+                    }
+
+                    at = source;
+                    if (source < data.Length)
+                    {
+                        source++;
+                    }
+                }
+
+                if (at >= start && at < end)
+                {
+                    first = first < 0 ? k : first;
+                    last = k + 1;
+                }
+            }
+
+            // CSS Text 3 §4.1.2: a space that ends a line is removed.
             var wrapsAfter = i + 1 < fragments.Count && fragments[i + 1].Y != fragment.Y;
-            if (wrapsAfter && rects.Count > 0 && string.IsNullOrWhiteSpace(fragment.Text)
-                && rects[^1].Y == y + fragment.Y)
+            if (first < 0 || (wrapsAfter && string.IsNullOrWhiteSpace(fragment.Text)))
             {
                 continue;
             }
 
-            var rect = new LayoutRect(x + fragment.X, y + fragment.Y, fragment.Width, fragment.Height);
-            if (rects.Count > 0 && rects[^1].Y == rect.Y)
+            var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+            var (left, right) = SelectionModel.SubFragmentBounds(placed, first, last);
+            var local = box.ContentAreaHeight > 0
+                ? new Rect(fragment.X + left, fragment.Y + fragment.Baseline - box.ContentAreaAscent, right - left, box.ContentAreaHeight)
+                : new Rect(fragment.X + left, fragment.Y, right - left, fragment.Height);
+            var rect = _geometry.ToViewport(box, local);
+            if (lineIndex >= 0 && lineY.Equals(fragment.Y))
             {
-                var line = rects[^1];
-                var left = Math.Min(line.Left, rect.Left);
-                rects[^1] = new LayoutRect(left, line.Y, Math.Max(line.Right, rect.Right) - left, Math.Max(line.Height, rect.Height));
+                var line = rects[lineIndex];
+                var l = Math.Min(line.Left, rect.Left);
+                rects[lineIndex] = new ViewportRect(l, line.Y, Math.Max(line.Right, rect.Right) - l, Math.Max(line.Height, rect.Height));
                 continue;
             }
 
+            lineY = fragment.Y;
+            lineIndex = rects.Count;
             rects.Add(rect);
         }
+    }
 
-        return rects;
+    public GeometryVersion GeometryVersion =>
+        new(((long)_layoutGeneration << 32) | (uint)(_document?.LayoutInvalidationVersion ?? 0), _scrollState?.OffsetVersion ?? 0);
+
+    // Intersection Observer §3.2.8: the padding area of a root with a content
+    // clip, else its border box.
+    public bool TryGetIntersectionRootRect(Element root, out ViewportRect rect)
+    {
+        EnsureFresh("intersection-observer");
+        if (!_boxByElement.TryGetValue(root, out var box))
+        {
+            rect = default;
+            return false;
+        }
+
+        if (ClipsContent(box, out _, out _))
+        {
+            rect = _geometry.ToViewport(box, PaddingBox(box));
+            return true;
+        }
+
+        return TryGetBoundingClientRect(root, out rect);
+    }
+
+    // Intersection Observer §3.2.8 "compute the intersection of a target
+    // element and the root": the target's bounding box, clipped by every
+    // content clip in its containing block chain below the root.
+    public IntersectionGeometry? ComputeIntersection(Element target, Element? root)
+    {
+        if (!TryGetBoundingClientRect(target, out var targetRect) || !_boxByElement.TryGetValue(target, out var box))
+        {
+            return null;
+        }
+
+        Box? rootBox = null;
+        if (root is not null && !_boxByElement.TryGetValue(root, out rootBox))
+        {
+            return null;
+        }
+
+        ViewportRect? clipped = targetRect;
+        for (var container = ContainingBlock(box); container is not null; container = ContainingBlock(container))
+        {
+            if (ReferenceEquals(container, rootBox))
+            {
+                return new IntersectionGeometry(targetRect, clipped);
+            }
+
+            if (clipped is { } current && ClipsContent(container, out var clipX, out var clipY))
+            {
+                var clip = _geometry.ToViewport(container, PaddingBox(container));
+                clipped = Clip(current, clip, clipX, clipY);
+            }
+        }
+
+        // The walk reached the viewport without meeting an element root.
+        return rootBox is null ? new IntersectionGeometry(targetRect, clipped) : null;
+    }
+
+    /// <summary>The box that establishes <paramref name="box"/>'s containing
+    /// block, or null for the viewport.</summary>
+    private static Box? ContainingBlock(Box box)
+    {
+        if (box.FixedToViewport)
+        {
+            return null;
+        }
+
+        var absolute = box.Style?.Get(PropertyId.Position) is CssKeyword { Name: "absolute" or "fixed" };
+        for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (!absolute || IsPositioned(ancestor))
+            {
+                return ancestor;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ClipsContent(Box box, out bool clipX, out bool clipY)
+    {
+        clipX = box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not "visible" };
+        clipY = box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not "visible" };
+        return clipX || clipY;
+    }
+
+    private static Rect PaddingBox(Box box) => new(
+        box.Border.Left,
+        box.Border.Top,
+        Math.Max(0, box.Frame.Width - box.Border.Horizontal),
+        Math.Max(0, box.Frame.Height - box.Border.Vertical));
+
+    /// <summary><paramref name="rect"/> limited to <paramref name="clip"/> on
+    /// the clipped axes, or null when nothing remains. Rects that only share
+    /// an edge still intersect, with zero area.</summary>
+    private static ViewportRect? Clip(ViewportRect rect, ViewportRect clip, bool clipX, bool clipY)
+    {
+        var left = clipX ? Math.Max(rect.Left, clip.Left) : rect.Left;
+        var right = clipX ? Math.Min(rect.Right, clip.Right) : rect.Right;
+        var top = clipY ? Math.Max(rect.Top, clip.Top) : rect.Top;
+        var bottom = clipY ? Math.Min(rect.Bottom, clip.Bottom) : rect.Bottom;
+        return right >= left && bottom >= top ? new ViewportRect(left, top, right - left, bottom - top) : null;
     }
 
     public bool IsLayoutCurrent =>
@@ -400,61 +618,66 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
     {
         EnsureFresh("offset-metrics");
-        if (_boxByElement.TryGetValue(element, out var box))
+        if (!_boxByElement.TryGetValue(element, out var box))
         {
-            var frame = box.Frame;
-            // offsetWidth/Height = border box (frame). clientWidth/Height
-            // = padding box (frame minus borders).
-            var border = box.Border;
-            var (left, top) = OffsetFromOffsetParent(box);
-            metrics = new OffsetMetrics(
-                OffsetWidth: frame.Width,
-                OffsetHeight: frame.Height,
-                OffsetTop: top,
-                OffsetLeft: left,
-                ClientWidth: Math.Max(0, frame.Width - border.Horizontal),
-                ClientHeight: Math.Max(0, frame.Height - border.Vertical),
-                OffsetParent: OffsetParent(box)?.Element);
-            return true;
+            metrics = default;
+            return false;
         }
-        metrics = default;
-        return false;
+
+        // CSSOM View §7: offsetWidth/offsetHeight span every fragment, and
+        // offsetLeft/offsetTop locate the first. clientWidth/clientHeight are
+        // the padding box, zero for an inline box.
+        _rectScratch.Clear();
+        GetClientRects(element, _rectScratch);
+        var bounds = _rectScratch.Count > 0 ? Union(_rectScratch) : default;
+        _fragmentScratch.Clear();
+        BoxGeometry.AppendFragments(box, _fragmentScratch);
+        var first = _fragmentScratch.Count > 0 ? _fragmentScratch[0] : default;
+        var (left, top) = OffsetFromOffsetParent(box, first);
+        var inline = box is InlineBox inlineBox && Starling.Layout.Inline.InlineBoxFragments.IsFragmented(inlineBox, out _);
+        var frame = box.Frame;
+        var border = box.Border;
+        metrics = new OffsetMetrics(
+            OffsetWidth: bounds.Width,
+            OffsetHeight: bounds.Height,
+            OffsetTop: top,
+            OffsetLeft: left,
+            ClientWidth: inline ? 0 : Math.Max(0, frame.Width - border.Horizontal),
+            ClientHeight: inline ? 0 : Math.Max(0, frame.Height - border.Vertical),
+            OffsetParent: OffsetParent(box)?.Element);
+        return true;
     }
 
     /// <summary>
-    /// CSSOM View §7 <c>offsetLeft</c>/<c>offsetTop</c>: the border edge
-    /// measured from the offset parent's padding edge, or from the initial
-    /// containing block when there is no offset parent. Like Chromium, a
-    /// static <c>body</c> offset parent is not subtracted and a positioned one
-    /// is subtracted at its border edge.
+    /// CSSOM View §7 <c>offsetLeft</c>/<c>offsetTop</c>: the border edge of
+    /// the first fragment measured from the offset parent's padding edge, or
+    /// from the initial containing block when there is no offset parent, in
+    /// the unscrolled layout. Like Chromium, a static <c>body</c> offset parent
+    /// is not subtracted and a positioned one is subtracted at its border edge.
     /// </summary>
-    private (double Left, double Top) OffsetFromOffsetParent(Box box)
+    private (double Left, double Top) OffsetFromOffsetParent(Box box, Rect firstFragment)
     {
         if (IsElement(box, "body"))
         {
             return (0, 0);
         }
 
-        var (x, y) = BorderEdgeInDocument(box);
+        var edge = _geometry.ToLayout(box, firstFragment.X, firstFragment.Y);
         if (OffsetParent(box) is not { } parent)
         {
-            return (x, y);
+            return (edge.X, edge.Y);
         }
 
         var positioned = IsPositioned(parent);
         if (IsElement(parent, "body") && !positioned)
         {
-            return (x, y);
+            return (edge.X, edge.Y);
         }
 
-        var (px, py) = BorderEdgeInDocument(parent);
-        if (!IsElement(parent, "body"))
-        {
-            px += parent.Border.Left;
-            py += parent.Border.Top;
-        }
-
-        return (x - px, y - py);
+        var parentEdge = IsElement(parent, "body")
+            ? _geometry.ToLayout(parent, 0, 0)
+            : _geometry.ToLayout(parent, parent.Border.Left, parent.Border.Top);
+        return (edge.X - parentEdge.X, edge.Y - parentEdge.Y);
     }
 
     /// <summary>CSSOM View §7 <c>offsetParent</c>, over the box tree.</summary>
@@ -492,47 +715,6 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private static bool IsElement(Box box, string localName) =>
         box.Element is { Namespace: Element.HtmlNamespace } element && element.LocalName == localName;
-
-    /// <summary>
-    /// The border-box origin of <paramref name="box"/> in document
-    /// coordinates (viewport coordinates at scroll 0), including sticky shifts.
-    /// </summary>
-    private (double X, double Y) BorderEdgeInDocument(Box box)
-    {
-        // box.Frame.X/Y is relative to the containing block's content origin.
-        // Accumulate each ancestor's frame offset plus its border+padding (the
-        // step from an ancestor's border-box origin to the content origin its
-        // children are measured from) — the same top-down origin walk
-        // DisplayListBuilder does, run bottom-up here.
-        var x = box.Frame.X;
-        var y = box.Frame.Y;
-        // Decision 2 (scroll-model.md): a stuck element reports the STUCK
-        // position, like Chromium. Layout keeps sticky frames natural, so
-        // the same store-computed paint shift is added here — for the box
-        // itself and for any stuck ancestor it rides on. Gated on the
-        // store actually holding sticky entries so the overwhelmingly
-        // common sticky-free read pays one count check, no lookups.
-        var sticky = _scrollState is { HasStickyEntries: true } ? _scrollState : null;
-        if (sticky is not null && box.Element is { } selfEl)
-        {
-            var (sx, sy) = sticky.GetStickyShift(selfEl);
-            x += sx;
-            y += sy;
-        }
-        for (var p = box.Parent; p is not null; p = p.Parent)
-        {
-            x += p.Frame.X + p.Border.Left + p.Padding.Left;
-            y += p.Frame.Y + p.Border.Top + p.Padding.Top;
-            if (sticky is not null && p.Element is { } ancestorEl)
-            {
-                var (sx, sy) = sticky.GetStickyShift(ancestorEl);
-                x += sx;
-                y += sy;
-            }
-        }
-
-        return (x, y);
-    }
 
     public bool TryGetScrollMetrics(Element element, out ScrollMetrics metrics)
     {
@@ -747,7 +929,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 computed = AnimationTimeline.For(document).Compositor.Sample(element, computed);
             }
 
-            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element));
+            var transformBox = _boxByElement.TryGetValue(element, out var box) ? BoxTransform.Context(box, computed) : (TransformContext?)null;
+            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
         }
         catch
         {
@@ -819,7 +1002,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
             }
 
-            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
+            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle, transformBox: null) ?? string.Empty;
         }
         catch
         {

@@ -17,32 +17,58 @@ namespace Starling.Bindings;
 /// and empty strings (matches a never-laid-out document).
 /// </summary>
 /// <remarks>
-/// <para><b>Staleness:</b> the host snapshots a single layout pass — DOM
-/// mutations performed by JS after the snapshot are not reflected. Scripts
-/// that measure-then-mutate get correct numbers; mutate-then-measure get
-/// the pre-mutation layout. Surfacing real "force layout" semantics
-/// requires re-running the cascade + layout from inside a binding call,
-/// which is a follow-up.</para>
-///
-/// <para><b>Coordinate space:</b> rects are returned in CSS px, relative
-/// to the document viewport. This matches the spec definition of
-/// <c>getBoundingClientRect</c> when the page has not been scrolled (no
-/// scrolling is wired through this surface yet).</para>
+/// A read that needs layout lays the document out first when a DOM change
+/// made the held layout stale. Every rect is a <see cref="ViewportRect"/>.
 /// </remarks>
 public interface ILayoutHost
 {
-    /// <summary>Border-box rect for <paramref name="element"/>, in viewport
-    /// CSS px. Returns <c>false</c> when the element wasn't laid out (e.g.
-    /// it's <c>display: none</c>, detached from the document, or appeared
-    /// only post-snapshot).</summary>
-    bool TryGetBoundingClientRect(Element element, out LayoutRect rect);
+    /// <summary>CSSOM View <c>getBoundingClientRect</c>: the union of the
+    /// element's client rects. Returns <c>false</c> when the element has no
+    /// box, as for <c>display: none</c> or a detached element.</summary>
+    bool TryGetBoundingClientRect(Element element, out ViewportRect rect);
 
-    /// <summary>One rect per line fragment of <paramref name="text"/>, in
-    /// content order and in the coordinate space of
-    /// <see cref="TryGetBoundingClientRect"/>. Each rect spans the fragment's
-    /// advance width and its line box height. Empty when the node has no
-    /// rendered text. Default: empty.</summary>
-    IReadOnlyList<LayoutRect> GetTextClientRects(Text text) => [];
+    /// <summary>CSSOM View <c>getClientRects</c>: appends one border-box rect
+    /// per box fragment of <paramref name="element"/>, one per line for a
+    /// <c>display: inline</c> box. Appends nothing when the element has no box.
+    /// Default: the bounding rect as the only fragment.</summary>
+    void GetClientRects(Element element, List<ViewportRect> rects)
+    {
+        if (TryGetBoundingClientRect(element, out var rect))
+        {
+            rects.Add(rect);
+        }
+    }
+
+    /// <summary>Appends one rect per line for the characters of
+    /// <paramref name="text"/> in the UTF-16 range
+    /// [<paramref name="start"/>, <paramref name="end"/>), in content order.
+    /// Each spans the selected glyphs' advance and the font's content area.
+    /// Appends nothing when none of those characters is rendered. Default:
+    /// nothing rendered.</summary>
+    void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
+    {
+    }
+
+    /// <summary>Changes whenever a box may have moved: a new layout, a DOM
+    /// change the held layout does not reflect yet, or a scroll offset write.
+    /// Observers compare it to skip work when nothing moved.</summary>
+    GeometryVersion GeometryVersion { get; }
+
+    /// <summary>Intersection Observer §3.2.8 root intersection rectangle of an
+    /// element root: its padding area when it clips its content, else its
+    /// border box. Returns <c>false</c> when the element has no box. Default:
+    /// the bounding rect.</summary>
+    bool TryGetIntersectionRootRect(Element root, out ViewportRect rect) => TryGetBoundingClientRect(root, out rect);
+
+    /// <summary>Intersection Observer §3.2.8 "compute the intersection of a
+    /// target element and the root" up to, not including, the root
+    /// intersection rectangle: the target's bounding rect clipped by each
+    /// content clip in its containing block chain below <paramref name="root"/>,
+    /// or below the viewport when <paramref name="root"/> is null. Null when
+    /// the target has no box or <paramref name="root"/> is not in its
+    /// containing block chain. Default: the bounding rect, unclipped.</summary>
+    IntersectionGeometry? ComputeIntersection(Element target, Element? root) =>
+        TryGetBoundingClientRect(target, out var rect) ? new IntersectionGeometry(rect, rect) : null;
 
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
@@ -166,9 +192,20 @@ public readonly record struct BoxSizes(
     double PaddingLeft,
     double PaddingTop);
 
-/// <summary>Viewport-relative CSS-px rect returned by
-/// <see cref="ILayoutHost.TryGetBoundingClientRect"/>.</summary>
-public readonly record struct LayoutRect(double X, double Y, double Width, double Height)
+/// <summary>See <see cref="ILayoutHost.GeometryVersion"/>.</summary>
+public readonly record struct GeometryVersion(long Layout, long Scroll);
+
+/// <summary>A target's bounding rect and what of it remains after the clips
+/// between it and the intersection root. <see cref="ClippedRect"/> is null
+/// when a clip removes all of it; a rect that only touches a clip's edge
+/// remains, with zero area.</summary>
+public readonly record struct IntersectionGeometry(ViewportRect TargetRect, ViewportRect? ClippedRect);
+
+/// <summary>A rect in CSS px relative to the viewport's top-left corner,
+/// the coordinate space of <c>getBoundingClientRect</c> and
+/// <c>MouseEvent.clientX</c>. Document scrolling and the scroll offsets of
+/// the containers around a box move it.</summary>
+public readonly record struct ViewportRect(double X, double Y, double Width, double Height)
 {
     public double Top => Y;
     public double Left => X;

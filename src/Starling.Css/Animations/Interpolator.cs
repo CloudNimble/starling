@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Animations;
@@ -41,16 +42,9 @@ public static class Interpolator
             return from;
         }
 
-        // `transform` is stored in the cascade as a function value / value list
-        // (e.g. rotate(0deg)), not a CssTransform, so the type switch below would
-        // miss it and the value would snap at 50%. Parse both endpoints to
-        // CssTransform up front (Parse is idempotent + maps `none` to the empty
-        // transform) so a rotate/translate/scale animation actually tweens.
-        if (property == PropertyId.Transform)
+        if (InterpolateTransformProperty(property, from, to, progress, out var transformed))
         {
-            var fromTransform = from as CssTransform ?? CssTransformParser.Parse(from);
-            var toTransform = to as CssTransform ?? CssTransformParser.Parse(to);
-            return InterpolateTransform(fromTransform, toTransform, progress);
+            return transformed;
         }
 
         // Shadow lists and gradient images are stored in the cascade as raw
@@ -115,8 +109,6 @@ public static class Interpolator
             case CssColor f when to is CssColor t:
                 return InterpolateColor(f, t, progress);
 
-            case CssTransform f when to is CssTransform t:
-                return InterpolateTransform(f, t, progress);
         }
 
         return Discrete(from, to, progress);
@@ -131,43 +123,54 @@ public static class Interpolator
     /// </summary>
     public static CssValue Add(PropertyId property, CssValue underlying, CssValue value)
     {
-        if (property == PropertyId.Transform)
+        var combined = property switch
         {
-            var a = underlying as CssTransform ?? CssTransformParser.Parse(underlying);
-            var b = value as CssTransform ?? CssTransformParser.Parse(value);
-            return new CssTransform([.. a.Functions, .. b.Functions]);
-        }
-
-        return Sum(underlying, value) ?? value;
+            PropertyId.Transform => TransformInterpolation.AddTransform(underlying, value),
+            PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
+            PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: false),
+            PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            _ => Sum(underlying, value),
+        };
+        return combined ?? value;
     }
 
     /// <summary>
     /// Combines <paramref name="value"/> with <paramref name="underlying"/> for
     /// the <c>accumulate</c> composite operation (CSS Values 4 §5.3). Transform
-    /// lists with matching functions add each argument. Other values add as
-    /// <see cref="Add"/> does.
+    /// lists with matching functions add each argument and scales add their
+    /// excess over 1. Other values add as <see cref="Add"/> does.
     /// </summary>
     public static CssValue Accumulate(PropertyId property, CssValue underlying, CssValue value)
     {
-        if (property == PropertyId.Transform)
+        var combined = property switch
         {
-            var a = underlying as CssTransform ?? CssTransformParser.Parse(underlying);
-            var b = value as CssTransform ?? CssTransformParser.Parse(value);
-            if (a.Functions.Count == b.Functions.Count && CanLerpPairwise(a.Functions, b.Functions))
-            {
-                var sum = new List<CssTransformFunction>(a.Functions.Count);
-                for (var i = 0; i < a.Functions.Count; i++)
-                {
-                    sum.Add(AddFunction(a.Functions[i], b.Functions[i]));
-                }
+            PropertyId.Transform => TransformInterpolation.AccumulateTransform(underlying, value),
+            PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
+            PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: true),
+            PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            _ => Sum(underlying, value),
+        };
+        return combined ?? value;
+    }
 
-                return new CssTransform(sum);
-            }
-
-            return Add(property, underlying, value);
+    private static bool InterpolateTransformProperty(PropertyId property, CssValue from, CssValue to, double progress, out CssValue result)
+    {
+        var blended = property switch
+        {
+            PropertyId.Transform => TransformInterpolation.InterpolateTransform(from, to, progress),
+            PropertyId.Translate => TransformInterpolation.InterpolateTranslate(from, to, progress),
+            PropertyId.Scale => TransformInterpolation.InterpolateScale(from, to, progress),
+            PropertyId.Rotate => TransformInterpolation.InterpolateRotate(from, to, progress),
+            _ => null,
+        };
+        if (property is PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate)
+        {
+            result = blended ?? Discrete(from, to, progress);
+            return true;
         }
 
-        return Sum(underlying, value) ?? value;
+        result = from;
+        return false;
     }
 
     private static CssValue? Sum(CssValue a, CssValue b) => (a, b) switch
@@ -204,7 +207,8 @@ public static class Interpolator
         PropertyId.BorderTopWidth or PropertyId.BorderRightWidth
             or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth => true,
         PropertyId.FontSize or PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
-        PropertyId.Transform => true,
+        PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => true,
+        PropertyId.Perspective => true,
         PropertyId.BoxShadow or PropertyId.TextShadow => true,
         PropertyId.BackgroundImage => true,
         _ => false,
@@ -250,110 +254,6 @@ public static class Interpolator
         var outG = oa < 1e-6 ? (byte)0 : (byte)Math.Clamp(Math.Round(og / oa), 0, 255);
         var outB = oa < 1e-6 ? (byte)0 : (byte)Math.Clamp(Math.Round(ob / oa), 0, 255);
         return new CssColor(outR, outG, outB, outA);
-    }
-
-    private static CssTransform InterpolateTransform(CssTransform a, CssTransform b, double p)
-    {
-        // Fast path — matching function signatures lerp pairwise per
-        // CSS Transforms 1 §10.1. Bail to the matrix-decompose slow path
-        // when counts or function types differ.
-        var fa = a.Functions;
-        var fb = b.Functions;
-        if (fa.Count == fb.Count && CanLerpPairwise(fa, fb))
-        {
-            var result = new List<CssTransformFunction>(fa.Count);
-            for (var i = 0; i < fa.Count; i++)
-            {
-                result.Add(LerpFunction(fa[i], fb[i], p));
-            }
-
-            return new CssTransform(result);
-        }
-
-        // Matrix decompose-and-lerp: compose the function lists into
-        // Matrix2D and lerp each component independently. This is the
-        // simplified form of CSS Transforms 1 §10.2 — full decompose into
-        // translate/scale/rotate/skew components is a richer follow-up
-        // (it produces nicer mid-frames for combined rotate+scale), but
-        // matrix-component lerp matches Firefox's pre-2015 behaviour and is
-        // visually acceptable for cross-function transitions.
-        var ma = a.ToMatrix(0, 0);
-        var mb = b.ToMatrix(0, 0);
-        var lerped = new Matrix2D(
-            Lerp(ma.A, mb.A, p),
-            Lerp(ma.B, mb.B, p),
-            Lerp(ma.C, mb.C, p),
-            Lerp(ma.D, mb.D, p),
-            Lerp(ma.E, mb.E, p),
-            Lerp(ma.F, mb.F, p));
-        return new CssTransform(new[] { (CssTransformFunction)new CssMatrix(lerped) });
-    }
-
-    private static bool CanLerpPairwise(IReadOnlyList<CssTransformFunction> a, IReadOnlyList<CssTransformFunction> b)
-    {
-        for (var i = 0; i < a.Count; i++)
-        {
-            if (a[i].GetType() != b[i].GetType())
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // CSS Transforms 2 §16: scale factors accumulate as (a - 1) + (b - 1) + 1.
-    private static CssTransformFunction AddFunction(CssTransformFunction a, CssTransformFunction b) => (a, b) switch
-    {
-        (CssTranslate ta, CssTranslate tb) when ta.X.IsPercent == tb.X.IsPercent && ta.Y.IsPercent == tb.Y.IsPercent =>
-            new CssTranslate(new CssLengthOrPercent(ta.X.Value + tb.X.Value, ta.X.IsPercent), new CssLengthOrPercent(ta.Y.Value + tb.Y.Value, ta.Y.IsPercent)),
-        (CssScale sa, CssScale sb) => new CssScale(sa.X + sb.X - 1, sa.Y + sb.Y - 1),
-        (CssRotate ra, CssRotate rb) => new CssRotate(ra.AngleRadians + rb.AngleRadians),
-        (CssSkew ka, CssSkew kb) => new CssSkew(ka.XRadians + kb.XRadians, ka.YRadians + kb.YRadians),
-        _ => new CssMatrix(a.ToMatrix(0, 0).Multiply(b.ToMatrix(0, 0))),
-    };
-
-    private static CssTransformFunction LerpFunction(CssTransformFunction a, CssTransformFunction b, double p)
-    {
-        switch (a)
-        {
-            case CssTranslate ta when b is CssTranslate tb:
-                return new CssTranslate(
-                    LerpLengthOrPct(ta.X, tb.X, p),
-                    LerpLengthOrPct(ta.Y, tb.Y, p));
-            case CssScale sa when b is CssScale sb:
-                return new CssScale(Lerp(sa.X, sb.X, p), Lerp(sa.Y, sb.Y, p));
-            case CssRotate ra when b is CssRotate rb:
-                return new CssRotate(Lerp(ra.AngleRadians, rb.AngleRadians, p));
-            case CssSkew ka when b is CssSkew kb:
-                return new CssSkew(Lerp(ka.XRadians, kb.XRadians, p), Lerp(ka.YRadians, kb.YRadians, p));
-            case CssMatrix ma when b is CssMatrix mb:
-                return new CssMatrix(new Matrix2D(
-                    Lerp(ma.Value.A, mb.Value.A, p),
-                    Lerp(ma.Value.B, mb.Value.B, p),
-                    Lerp(ma.Value.C, mb.Value.C, p),
-                    Lerp(ma.Value.D, mb.Value.D, p),
-                    Lerp(ma.Value.E, mb.Value.E, p),
-                    Lerp(ma.Value.F, mb.Value.F, p)));
-            default:
-                // CanLerpPairwise should have ruled this out, but stay safe.
-                return p < 0.5 ? a : b;
-        }
-    }
-
-    private static CssLengthOrPercent LerpLengthOrPct(CssLengthOrPercent a, CssLengthOrPercent b, double p)
-    {
-        // Mixed length-vs-percent translates can't be lerped at compute time
-        // without the resolution context (we'd need the reference size to
-        // resolve the percent to px). Fall back to discrete switch — matches
-        // the behaviour you'd get from a calc() that the engine can't yet
-        // evaluate at sample time.
-        if (a.IsPercent != b.IsPercent)
-        {
-            return p < 0.5 ? a : b;
-        }
-
-        return new CssLengthOrPercent(Lerp(a.Value, b.Value, p), a.IsPercent);
     }
 
     // ---- box-shadow / text-shadow (CSS Backgrounds 3 §6) -------------------

@@ -147,7 +147,7 @@ public sealed class VarSubstitutionTests
     public void Var_inside_calc_nested_in_another_function_is_substituted()
     {
         var style = Compute("div { --s: 64px; transform: translateX(calc(var(--s) * 2)); }");
-        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translatex(128px)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translate(128px, 0px)");
     }
 
     [Spec("css-env-1", "https://www.w3.org/TR/css-env-1/#env-function", section: "3")]
@@ -173,7 +173,7 @@ public sealed class VarSubstitutionTests
         style.Get(PropertyId.PaddingTop).Should().Be(Px(16));
         style.Get(PropertyId.MarginTop).Should().Be(Px(0));
         style.Get(PropertyId.MarginRight).Should().Be(Px(8));
-        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translatex(0px)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translate(0px, 0px)");
         style.Get(PropertyId.Width).Should().Be(Px(30));
     }
 
@@ -190,7 +190,7 @@ public sealed class VarSubstitutionTests
         style.Get(PropertyId.PaddingTop).Should().Be(Px(7));
         style.Get(PropertyId.MarginTop).Should().Be(Px(4));
         style.Get(PropertyId.MarginRight).Should().Be(Px(8));
-        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translatex(5px)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.Transform)).Should().Be("translate(5px, 0px)");
     }
 
     [Spec("css-env-1", "https://www.w3.org/TR/css-env-1/#env-function", section: "3")]

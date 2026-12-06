@@ -7,32 +7,31 @@ namespace Starling.Codecs;
 
 public static class NativeImageDecoder
 {
-    // Hard cap for decoded RGBA8888 surfaces to prevent memory-exhaustion
-    // attacks from oversized/untrusted image dimensions.
-    internal const int MaxDecodedImageBytes = 256 * 1024 * 1024; // 256 MiB
+    /// <summary>The largest full-size RGBA buffer a decoder that cannot scale
+    /// while decoding may allocate before the clamp downscales it.</summary>
+    internal const int MaxDecodedImageBytes = 256 * 1024 * 1024;
 
-    // Decode-resolution cap: pages routinely ship multi-megapixel photos that
-    // display at a few hundred CSS px, and the engine keeps every decoded
-    // bitmap alive for the lifetime of the page (the ImageFetcher cache feeds
-    // tile re-rasterization). Decoding full-resolution RGBA retains ~4 bytes
-    // per source pixel — github.com alone held 215 MB across 24 images.
-    // Clamp the longest side; the buffer is a high-quality downscale and the
-    // DecodedImage carries the true intrinsic dimensions for layout. 2048 px
-    // covers a 1280-CSS-px viewport edge to edge at 1.6x DPR; a full-bleed
-    // image on a 2x display upscales 1.25x from the clamped bitmap, which is
-    // visually negligible for photographic content (the same trade real
-    // browsers make when they sub-sample huge images).
-    internal const int MaxDecodeDimension = 2048;
+    /// <summary>The most pixels a retained decoded image holds, 64 MiB of
+    /// RGBA. The engine keeps decoded images for the page's lifetime, so a
+    /// larger image decodes at a reduced size; its intrinsic size is kept for
+    /// layout. Bounding area rather than the longest side keeps a tall strip
+    /// such as 800x12000 at full detail.</summary>
+    internal const long MaxDecodePixels = 4096L * 4096;
+
+    /// <summary>The longest side a retained decoded image has.</summary>
+    internal const int MaxDecodeSide = 16_384;
 
     /// <summary>
-    /// Decode a complete encoded image (PNG/JPEG/WebP) into a
-    /// <see cref="DecodedImage"/>. The caller owns the result and must dispose
-    /// it once the pixels have been consumed.
+    /// Decodes a complete PNG, JPEG, WebP, GIF, BMP, ICO, CUR or AVIF image,
+    /// identified by its content. GIF decodes its first frame. An image over
+    /// <see cref="MaxDecodePixels"/> or <see cref="MaxDecodeSide"/> decodes at
+    /// a reduced size and reports its true size as the intrinsic size. The
+    /// caller owns the result and must dispose it.
     /// </summary>
     /// <exception cref="ImageDecodeException">
-    /// The bytes are empty, an unrecognised format, corrupt/truncated, or the
-    /// host OS has no supported codec backend, or decoded dimensions exceed
-    /// the safety cap.
+    /// The bytes are empty, SVG, an unrecognised format, corrupt or
+    /// truncated, a format this host has no codec for (see
+    /// <see cref="ImageDecodeSupport"/>), or too large to decode.
     /// </exception>
     public static DecodedImage Decode(ReadOnlySpan<byte> bytes)
     {
@@ -42,66 +41,74 @@ public static class NativeImageDecoder
         }
 
         var format = ImageFormatSniffer.Detect(bytes);
-        if (format == ImageFormat.Svg)
+        var decoded = format switch
         {
-            throw new ImageDecodeException(
+            ImageFormat.Svg => throw new ImageDecodeException(
                 "SVG is a vector format and cannot be decoded by the OS-native raster " +
                 "codecs. Route it to the managed SVG rasterizer (Starling.Paint); the " +
-                "engine does this automatically via ImageFormatSniffer.LooksLikeSvg.");
-        }
+                "engine does this automatically via ImageFormatSniffer.LooksLikeSvg."),
+            ImageFormat.Unknown => throw new ImageDecodeException(
+                "Unrecognised image format: no PNG/JPEG/WebP/GIF/BMP/ICO/AVIF signature in the leading bytes."),
 
-        if (format == ImageFormat.Unknown)
-        {
-            throw new ImageDecodeException(
-                "Unrecognised image format: no PNG/JPEG/WebP/GIF/BMP signature in the leading bytes.");
-        }
+            // GIF, BMP and icons decode in managed code on every OS: Linux has
+            // no system codec for them, and WIC returns a GIF's first frame at
+            // its own size instead of placing it on the logical screen.
+            ImageFormat.Gif => GifDecoder.Decode(bytes),
+            ImageFormat.Bmp => BmpDecoder.Decode(bytes),
+            ImageFormat.Ico => IcoDecoder.Decode(bytes, desiredSize: null),
+            _ => SelectBackend().Decode(bytes),
+        };
 
-        // GIF decodes in managed code on every OS: Linux has no system codec,
-        // and WIC returns the first frame at its own size instead of placing
-        // it on the logical screen.
-        if (format == ImageFormat.Gif)
-        {
-            return ClampToDecodeCap(GifDecoder.Decode(bytes));
-        }
-
-        IImageDecoder backend = SelectBackend();
-        // The macOS backend clamps natively (it decodes straight into a
-        // clamped CGBitmapContext); for backends that decode full resolution
-        // this downscales the over-cap result before anything retains it.
-        return ClampToDecodeCap(backend.Decode(bytes));
+        // ImageIO and WIC scale while decoding. For the other decoders this
+        // downscales the full-size result before anything retains it.
+        return ClampToDecodeCap(decoded);
     }
 
     /// <summary>
-    /// Target pixel-buffer dimensions for a decode: unchanged when the longest
-    /// side is within <see cref="MaxDecodeDimension"/>, otherwise scaled down
-    /// proportionally so the longest side equals the cap.
+    /// Target pixel-buffer size for an image of the given intrinsic size:
+    /// unchanged within <see cref="MaxDecodePixels"/> and
+    /// <see cref="MaxDecodeSide"/>, otherwise the largest proportional size
+    /// within both, at least 1x1.
     /// </summary>
     internal static (int Width, int Height) ClampDecodeTarget(int width, int height)
     {
+        var scale = 1.0;
+        var area = (long)width * height;
+        if (area > MaxDecodePixels)
+        {
+            scale = Math.Sqrt((double)MaxDecodePixels / area);
+        }
+
         var longest = Math.Max(width, height);
-        if (longest <= MaxDecodeDimension)
+        if (longest * scale > MaxDecodeSide)
+        {
+            scale = (double)MaxDecodeSide / longest;
+        }
+
+        if (scale >= 1)
         {
             return (width, height);
         }
 
-        var scale = (double)MaxDecodeDimension / longest;
+        // The epsilon keeps an exact result such as 20000 * 0.2048 from
+        // rounding down to 4095.
         return (
-            Math.Max(1, (int)Math.Round(width * scale)),
-            Math.Max(1, (int)Math.Round(height * scale)));
+            Math.Max(1, (int)((width * scale) + 1e-6)),
+            Math.Max(1, (int)((height * scale) + 1e-6)));
     }
 
     /// <summary>
-    /// Portable fallback for backends that decode at full resolution: when the
-    /// decoded bitmap exceeds <see cref="MaxDecodeDimension"/>, box-filter it
-    /// down to the clamped size (preserving the intrinsic dimensions for
-    /// layout) and dispose the full-resolution buffer. The full-size buffer is
+    /// Portable fallback for decoders that cannot reach the clamped size while
+    /// decoding: box-filter the bitmap down to the target for its intrinsic
+    /// size (preserving the intrinsic dimensions for layout) and dispose the
+    /// larger buffer. The full-size buffer is
     /// only a transient — it returns to the pool here instead of being
     /// retained for the lifetime of the page.
     /// </summary>
     internal static DecodedImage ClampToDecodeCap(DecodedImage decoded)
     {
-        var (targetW, targetH) = ClampDecodeTarget(decoded.Width, decoded.Height);
-        if (targetW == decoded.Width && targetH == decoded.Height)
+        var (targetW, targetH) = ClampDecodeTarget(decoded.IntrinsicWidth, decoded.IntrinsicHeight);
+        if (decoded.Width <= targetW && decoded.Height <= targetH)
         {
             return decoded;
         }
@@ -171,8 +178,27 @@ public static class NativeImageDecoder
     }
 
     /// <summary>
-    /// Validates decoded bitmap dimensions and enforces a global safety cap on
-    /// RGBA8888 output size.
+    /// Validates the size of a source image that a decoder scales while
+    /// decoding, so no full-size buffer exists and no byte cap applies.
+    /// </summary>
+    internal static (int Width, int Height) ValidateSourceDimensions(long width, long height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            throw new ImageDecodeException($"Decoded image has invalid dimensions {width}x{height}.");
+        }
+
+        if (width > int.MaxValue || height > int.MaxValue)
+        {
+            throw new ImageDecodeException($"Decoded image dimensions {width}x{height} exceed supported integer range.");
+        }
+
+        return ((int)width, (int)height);
+    }
+
+    /// <summary>
+    /// Validates the size of a full-size RGBA8888 buffer and enforces
+    /// <see cref="MaxDecodedImageBytes"/>.
     /// </summary>
     internal static (int Width, int Height, int ByteLength) ValidateDecodedDimensions(long width, long height)
     {

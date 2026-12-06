@@ -4,8 +4,9 @@ using Starling.Common.Image;
 namespace Starling.Codecs.Tests;
 
 /// <summary>
-/// Tests for the decode-resolution clamp: images whose longest side exceeds
-/// <see cref="NativeImageDecoder.MaxDecodeDimension"/> decode into a
+/// Tests for the decode-resolution clamp: images over
+/// <see cref="NativeImageDecoder.MaxDecodePixels"/> or
+/// <see cref="NativeImageDecoder.MaxDecodeSide"/> decode into a
 /// proportionally smaller pixel buffer while the <see cref="DecodedImage"/>
 /// keeps the true intrinsic dimensions for layout.
 /// </summary>
@@ -15,36 +16,37 @@ public sealed class DecodeResolutionClampTests
     // --- ClampDecodeTarget math --------------------------------------------
 
     [TestMethod]
-    public void SmallImagesAreNotClamped()
+    public void ImagesWithinTheAreaAndSideLimitsAreNotClamped()
     {
         NativeImageDecoder.ClampDecodeTarget(800, 600).Should().Be((800, 600));
-        NativeImageDecoder.ClampDecodeTarget(2048, 2048).Should().Be((2048, 2048));
+        NativeImageDecoder.ClampDecodeTarget(4096, 4096).Should().Be((4096, 4096));
+        NativeImageDecoder.ClampDecodeTarget(800, 12_000).Should().Be((800, 12_000));
+        NativeImageDecoder.ClampDecodeTarget(16_384, 1_000).Should().Be((16_384, 1_000));
         NativeImageDecoder.ClampDecodeTarget(1, 1).Should().Be((1, 1));
     }
 
     [TestMethod]
-    public void LongestSideClampsToTheCapPreservingAspect()
+    public void AreaOverTheLimitScalesDownPreservingAspect()
     {
-        var (w, h) = NativeImageDecoder.ClampDecodeTarget(4096, 2048);
-        w.Should().Be(2048);
-        h.Should().Be(1024);
+        NativeImageDecoder.ClampDecodeTarget(20_000, 20_000).Should().Be((4096, 4096));
 
-        (w, h) = NativeImageDecoder.ClampDecodeTarget(3000, 3000);
-        w.Should().Be(2048);
-        h.Should().Be(2048);
+        var (w, h) = NativeImageDecoder.ClampDecodeTarget(8192, 4096);
+        ((long)w * h).Should().BeLessThanOrEqualTo(NativeImageDecoder.MaxDecodePixels);
+        w.Should().Be(5792);
+        h.Should().Be(2896);
+    }
 
-        // Portrait orientation clamps the height.
-        (w, h) = NativeImageDecoder.ClampDecodeTarget(1000, 8192);
-        h.Should().Be(2048);
-        w.Should().Be(250);
+    [TestMethod]
+    public void SideOverTheLimitScalesDown()
+    {
+        NativeImageDecoder.ClampDecodeTarget(40_000, 100).Should().Be((16_384, 40));
+        NativeImageDecoder.ClampDecodeTarget(100, 40_000).Should().Be((40, 16_384));
     }
 
     [TestMethod]
     public void ExtremeAspectRatiosNeverClampToZero()
     {
-        var (w, h) = NativeImageDecoder.ClampDecodeTarget(100_000, 2);
-        w.Should().Be(2048);
-        h.Should().Be(1);
+        NativeImageDecoder.ClampDecodeTarget(100_000, 2).Should().Be((16_384, 1));
     }
 
     // --- ClampToDecodeCap (portable downscale fallback) --------------------
@@ -60,9 +62,9 @@ public sealed class DecodeResolutionClampTests
     [TestMethod]
     public void OverCapImageDownscalesAndKeepsIntrinsicDimensions()
     {
-        // 4000x2 solid opaque red. The box filter must preserve a solid fill
-        // exactly through any shrink.
-        const int srcW = 4000, srcH = 2;
+        // A solid fill wider than the side limit. The box filter must preserve
+        // a solid fill exactly through any shrink.
+        const int srcW = 20_000, srcH = 2;
         var buffer = new byte[srcW * srcH * 4];
         for (int i = 0; i < buffer.Length; i += 4)
         {
@@ -75,11 +77,11 @@ public sealed class DecodeResolutionClampTests
         using var clamped = NativeImageDecoder.ClampToDecodeCap(
             DecodedImage.FromBuffer(srcW, srcH, buffer));
 
-        clamped.Width.Should().Be(2048);
+        clamped.Width.Should().Be(16_384);
         clamped.Height.Should().Be(1);
         clamped.IntrinsicWidth.Should().Be(srcW);
         clamped.IntrinsicHeight.Should().Be(srcH);
-        clamped.Pixels.Length.Should().Be(2048 * 1 * 4);
+        clamped.Pixels.Length.Should().Be(16_384 * 1 * 4);
 
         var px = clamped.Pixels.Span;
         for (int i = 0; i < px.Length; i += 4)
@@ -97,7 +99,7 @@ public sealed class DecodeResolutionClampTests
         // Alternate fully-transparent green and opaque red columns. With
         // alpha-weighted (premultiplied) averaging the result must stay pure
         // red at half alpha — naive averaging would bleed green in.
-        const int srcW = 4096, srcH = 1;
+        const int srcW = 32_768, srcH = 1;
         var buffer = new byte[srcW * srcH * 4];
         for (int x = 0; x < srcW; x++)
         {
@@ -115,7 +117,7 @@ public sealed class DecodeResolutionClampTests
         using var clamped = NativeImageDecoder.ClampToDecodeCap(
             DecodedImage.FromBuffer(srcW, srcH, buffer));
 
-        clamped.Width.Should().Be(2048);
+        clamped.Width.Should().Be(16_384);
         var px = clamped.Pixels.Span;
         for (int i = 0; i < px.Length; i += 4)
         {
@@ -130,17 +132,16 @@ public sealed class DecodeResolutionClampTests
     [TestMethod]
     public void NativeDecodeClampsOversizedImages()
     {
-        // Synthesize a 3000x16 24-bit BMP (trivially encodable without any
-        // compression) in a solid color and decode it through the OS codec.
-        const int w = 3000, h = 16;
+        // A solid 24-bit BMP wider than the side limit.
+        const int w = 17_000, h = 16;
         var bmp = MakeSolidBmp24(w, h, r: 40, g: 90, b: 200);
 
         using var img = NativeImageDecoder.Decode(bmp);
 
         img.IntrinsicWidth.Should().Be(w);
         img.IntrinsicHeight.Should().Be(h);
-        img.Width.Should().Be(2048);
-        img.Height.Should().Be(Math.Max(1, (int)Math.Round(h * 2048.0 / w)));
+        img.Width.Should().Be(16_384);
+        img.Height.Should().Be(15);
         img.Pixels.Length.Should().Be(img.Width * img.Height * 4);
 
         // Solid fill survives any high-quality downscale exactly (within
@@ -151,6 +152,43 @@ public sealed class DecodeResolutionClampTests
         ((int)px[mid + 1]).Should().BeInRange(88, 92);
         ((int)px[mid + 2]).Should().BeInRange(198, 202);
         px[mid + 3].Should().Be(255);
+    }
+
+    [TestMethod]
+    public void TallImageWithinTheAreaLimitKeepsFullResolution()
+    {
+        const int w = 800, h = 12_000;
+        var bmp = MakeSolidBmp24(w, h, r: 9, g: 8, b: 7);
+
+        using var img = NativeImageDecoder.Decode(bmp);
+
+        img.Width.Should().Be(w);
+        img.Height.Should().Be(h);
+    }
+
+    [TestMethod]
+    public void PlatformDecoderDownscalesAnImageTooLargeToHoldAtFullSize()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Inconclusive("libpng cannot decode at a reduced size, so Linux rejects a PNG over the full-size byte cap.");
+        }
+
+        // 9000x9000 RGBA is 324 MB, over the 256 MiB full-size cap.
+        const int w = 9000, h = 9000;
+        var png = TestImages.SolidPng(w, h, 10, 200, 30, 255);
+
+        using var img = NativeImageDecoder.Decode(png);
+
+        img.IntrinsicWidth.Should().Be(w);
+        img.IntrinsicHeight.Should().Be(h);
+        img.Width.Should().Be(4096);
+        img.Height.Should().Be(4096);
+        var (r, g, b, a) = TestImages.PixelAt(img, 2000, 2000);
+        ((int)r).Should().BeInRange(8, 12);
+        ((int)g).Should().BeInRange(198, 202);
+        ((int)b).Should().BeInRange(28, 32);
+        a.Should().Be(255);
     }
 
     [TestMethod]

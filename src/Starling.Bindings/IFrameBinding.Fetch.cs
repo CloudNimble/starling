@@ -87,10 +87,10 @@ public static partial class IFrameBinding
         return deadline;
     }
 
-    // A classic script of a frame document, fetched for the frame's own origin
-    // while the event loop waits. ct carries the load's blocking deadline.
+    // A script of a frame document, fetched for the frame's own origin while
+    // the event loop waits. ct carries the load's blocking deadline.
     private static string FetchFrameScript(
-        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CancellationToken ct)
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CorsSettings mode, CancellationToken ct)
     {
         if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
         {
@@ -104,7 +104,7 @@ public static partial class IFrameBinding
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document));
         var fetched = GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-            target, client, CorsSettings.NoCors, "*/*", metadata, ct).GetAwaiter().GetResult();
+            target, client, mode, "*/*", metadata, ct).GetAwaiter().GetResult();
         return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
     }
 

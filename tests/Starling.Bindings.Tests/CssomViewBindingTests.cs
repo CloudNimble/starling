@@ -123,9 +123,9 @@ public sealed class CssomViewBindingTests
         inner.AppendChild(target);
 
         var host = new FakeScrollHost();
-        host.Rects[outer] = new LayoutRect(0, 0, 100, 100);
-        host.Rects[inner] = new LayoutRect(0, 300, 100, 100);
-        host.Rects[target] = new LayoutRect(0, 550, 80, 10);
+        host.Rects[outer] = new ViewportRect(0, 0, 100, 100);
+        host.Rects[inner] = new ViewportRect(0, 300, 100, 100);
+        host.Rects[target] = new ViewportRect(0, 550, 80, 10);
         host.Scrollers[outer] = new FakeScrollHost.Scroller { PortW = 100, PortH = 100, OverW = 100, OverH = 1000 };
         host.Scrollers[inner] = new FakeScrollHost.Scroller { PortW = 100, PortH = 100, OverW = 300, OverH = 1000 };
         host.Root = new FakeScrollHost.Scroller { PortW = 800, PortH = 600, OverW = 800, OverH = 2000 };
@@ -191,7 +191,7 @@ public sealed class CssomViewBindingTests
     {
         var doc = Starling.Html.HtmlParser.Parse("<html><body><p>x</p></body></html>");
         var host = new FakeScrollHost();
-        host.Rects[doc.Body!] = new LayoutRect(0, 0, 800, 600);
+        host.Rects[doc.Body!] = new ViewportRect(0, 0, 800, 600);
         host.Computed[(doc.DocumentElement!, "overflow-y")] = "clip";
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"), new WindowInstallOptions(LayoutHost: host));
@@ -345,16 +345,16 @@ public sealed class CssomViewBindingTests
             "<i id='z1'></i><i id='z2'></i><i id='n'></i></body></html>");
         Element Id(string id) => doc.GetElementById(id)!;
         var host = new FakeScrollHost();
-        host.Rects[Id("d")] = new LayoutRect(0, 0, 500, 100);
-        host.Rects[Id("s")] = new LayoutRect(50, 20, 40, 18);
-        host.Rects[Id("e")] = new LayoutRect(52, 21, 30, 16);
-        host.Rects[Id("sep")] = new LayoutRect(95, 20, 8, 18);
-        host.Rects[Id("z1")] = new LayoutRect(5, 6, 0, 10);
-        host.Rects[Id("z2")] = new LayoutRect(100, 200, 0, 0);
-        host.Rects[Id("n")] = new LayoutRect(50, 60, 10, 10);
-        host.TextRects[(Text)Id("d").FirstChild!] = [new LayoutRect(10, 20, 30, 18), new LayoutRect(10, 38, 25, 18)];
-        host.TextRects[(Text)Id("e").FirstChild!] = [new LayoutRect(53, 22, 28, 15)];
-        host.TextRects[(Text)Id("sep").FirstChild!] = [new LayoutRect(95, 20, 8, 18)];
+        host.Rects[Id("d")] = new ViewportRect(0, 0, 500, 100);
+        host.Rects[Id("s")] = new ViewportRect(50, 20, 40, 18);
+        host.Rects[Id("e")] = new ViewportRect(52, 21, 30, 16);
+        host.Rects[Id("sep")] = new ViewportRect(95, 20, 8, 18);
+        host.Rects[Id("z1")] = new ViewportRect(5, 6, 0, 10);
+        host.Rects[Id("z2")] = new ViewportRect(100, 200, 0, 0);
+        host.Rects[Id("n")] = new ViewportRect(50, 60, 10, 10);
+        host.TextRects[(Text)Id("d").FirstChild!] = [new ViewportRect(10, 20, 30, 18), new ViewportRect(10, 38, 25, 18)];
+        host.TextRects[(Text)Id("e").FirstChild!] = [new ViewportRect(53, 22, 28, 15)];
+        host.TextRects[(Text)Id("sep").FirstChild!] = [new ViewportRect(95, 20, 8, 18)];
 
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"),
@@ -449,24 +449,48 @@ public sealed class CssomViewBindingTests
     /// <summary>ILayoutHost fake with real scroll-state semantics: per-element
     /// scrollers with clamp-on-write offsets, plus a root entry — the same
     /// contract BoxLayoutHost implements over the engine's ScrollStateStore.
-    /// Rects are document-space at scroll zero, like the real host.</summary>
+    /// <see cref="Rects"/> holds unscrolled positions; client rects subtract the
+    /// offsets of the scrollers around the element and of the root, as the real
+    /// host's do.</summary>
     private sealed class FakeScrollHost : ILayoutHost
     {
+        public GeometryVersion GeometryVersion => default;
+
         public sealed class Scroller
         {
             public double X, Y, PortW, PortH, OverW, OverH;
         }
 
-        public readonly Dictionary<Element, LayoutRect> Rects = new();
-        public readonly Dictionary<Text, LayoutRect[]> TextRects = new();
+        public readonly Dictionary<Element, ViewportRect> Rects = new();
+        public readonly Dictionary<Text, ViewportRect[]> TextRects = new();
         public readonly Dictionary<Element, Scroller> Scrollers = new();
         public Scroller Root = new();
 
-        public bool TryGetBoundingClientRect(Element element, out LayoutRect rect)
-            => Rects.TryGetValue(element, out rect);
+        public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)
+        {
+            if (!Rects.TryGetValue(element, out var layout))
+            {
+                rect = default;
+                return false;
+            }
 
-        public IReadOnlyList<LayoutRect> GetTextClientRects(Text text)
-            => TextRects.GetValueOrDefault(text, []);
+            var x = layout.X - Root.X;
+            var y = layout.Y - Root.Y;
+            for (var p = element.ParentElement; p is not null; p = p.ParentElement)
+            {
+                if (Scrollers.TryGetValue(p, out var s))
+                {
+                    x -= s.X;
+                    y -= s.Y;
+                }
+            }
+
+            rect = new ViewportRect(x, y, layout.Width, layout.Height);
+            return true;
+        }
+
+        public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
+            => rects.AddRange(TextRects.GetValueOrDefault(text, []));
 
         public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
         {

@@ -10,6 +10,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
 using Starling.Css.UserAgent;
 using Starling.Css.Values;
 using Starling.Dom;
@@ -1921,7 +1922,26 @@ public sealed class StyleEngine
             values[(int)property] = CssCalcResolver.Resolve(values[(int)property], ctx);
         }
 
+        ComputeTransforms(values);
         return rootFontPx;
+    }
+
+    private static readonly PropertyId[] TransformListProperties =
+        [PropertyId.Transform, PropertyId.Translate, PropertyId.Scale, PropertyId.Rotate];
+
+    // CSS Transforms 2: the transform properties compute to typed lists with
+    // absolute lengths. A value that substitution made invalid computes to the
+    // initial value, as an invalid-at-computed-value-time declaration does.
+    private static void ComputeTransforms(CssValue[] values)
+    {
+        foreach (var property in TransformListProperties)
+        {
+            if (values[(int)property] is { } value)
+            {
+                values[(int)property] = TransformParser.ToComputedValue(property, value)
+                    ?? PropertyRegistry.InitialValue(property);
+            }
+        }
     }
 
     private CssResolutionContext BuildResolutionContext(double fontPx, double rootFontPx, CssValue[] values, (double Width, double Height) container)
