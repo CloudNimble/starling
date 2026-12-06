@@ -1,14 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Starling.Dom.Events;
 
 namespace Starling.Dom;
 
-/// <summary>HTML §6.6 focus: focusable areas, focus delegates, the focusing and unfocusing steps with their focus
-/// events, and the focus fixup. Script, dialogs, popovers, access keys and host input share these steps. A null
-/// <see cref="Document.FocusedElement"/> means the viewport has focus.</summary>
+/// <summary>What moved focus. It decides whether the newly focused element matches <c>:focus-visible</c> and where
+/// a text control's caret goes.</summary>
+public enum FocusTrigger
+{
+    Unknown = 0,
+
+    /// <summary><c>focus()</c>, <c>blur()</c>, autofocus, dialogs and popovers.</summary>
+    Script,
+
+    /// <summary>A key press, such as Tab or an access key, or a host focus request.</summary>
+    Keyboard,
+
+    /// <summary>A pointer press.</summary>
+    Pointer,
+}
+
+/// <summary>The options of <c>focus()</c>. A null <paramref name="FocusVisible"/> leaves the choice to the
+/// <c>:focus-visible</c> heuristic.</summary>
+public readonly record struct FocusOptions(bool PreventScroll, bool? FocusVisible);
+
+/// <summary>HTML §6.6 focus: focusable areas, focus delegates, and the focusing and unfocusing steps that every
+/// focus change runs, whether user input, script or the host caused it.</summary>
 public static class HtmlFocus
 {
+    private static readonly ConditionalWeakTable<Document, Action<Element>> Revealers = [];
+
     /// <summary>True for an element the user or script can focus: not inert,
     /// not actually disabled, and focusable by default, an editing host or given
     /// a valid <c>tabindex</c>. Rendering is not checked here; the host's focus fixup
@@ -42,23 +64,69 @@ public static class HtmlFocus
         };
     }
 
-    /// <summary>The focusing steps with focus trigger "other", as <c>focus()</c> runs them. An element that is not
-    /// focusable, not connected or inert is ignored. Fires <c>blur</c> and <c>focusout</c> at the element that loses
-    /// focus, then <c>focus</c> and <c>focusin</c> at <paramref name="element"/>. Returns true when
-    /// <paramref name="element"/> holds focus afterwards.</summary>
-    public static bool Focus(Element element)
+    /// <summary>Installs how the user agent scrolls an element into view when script or the keyboard moves focus
+    /// to it. Without one, focus never scrolls.</summary>
+    public static void SetRevealer(Document document, Action<Element> reveal)
     {
-        ArgumentNullException.ThrowIfNull(element);
-        return Focus(element, evenIfNotFocusable: false, FocusConvention.None);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(reveal);
+        Revealers.AddOrUpdate(document, reveal);
     }
 
-    /// <summary>The focusing steps for a host request to focus <paramref name="element"/>, as
-    /// <see cref="Focus(Element)"/> runs them. A text control that gains focus this way gets its caret at the end,
-    /// as a user's focus does.</summary>
-    public static bool FocusFromUser(Element element)
+    /// <summary>The focusing steps of <c>focus()</c>. A disconnected, inert or unfocusable element, or the
+    /// element that already has focus, is left alone. Unless <see cref="FocusOptions.PreventScroll"/> is set, the
+    /// element scrolls into view. A text control keeps its selection.</summary>
+    public static void FocusFromScript(Element element, FocusOptions options)
     {
         ArgumentNullException.ThrowIfNull(element);
-        return Focus(element, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
+        if (IsFocusable(element))
+        {
+            RunFocusingSteps(element, FocusTrigger.Script, options, CaretPlacement.Keep);
+        }
+    }
+
+    /// <summary>The focusing steps that dialogs and popovers run. <paramref name="evenIfNotFocusable"/> focuses a
+    /// dialog with nothing focusable inside. Returns true when <paramref name="element"/> holds focus
+    /// afterwards.</summary>
+    internal static bool Focus(Element element, bool evenIfNotFocusable = false)
+    {
+        if (evenIfNotFocusable || IsFocusable(element))
+        {
+            RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep);
+        }
+
+        return element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element);
+    }
+
+    /// <summary>Moves focus to <paramref name="target"/> for user input and runs the focus update steps. A text
+    /// control gets its caret at the end. Does nothing when <paramref name="target"/> already has focus, is inert,
+    /// is disconnected or is an actually disabled form control.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="trigger"/> is not keyboard or pointer.</exception>
+    public static void FocusFromUser(Element target, FocusTrigger trigger)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        FocusFromUser(target, trigger, CaretPlacement.End);
+    }
+
+    private static void FocusFromUser(Element target, FocusTrigger trigger, CaretPlacement caret)
+    {
+        if (trigger is not (FocusTrigger.Keyboard or FocusTrigger.Pointer))
+        {
+            throw new ArgumentOutOfRangeException(nameof(trigger), trigger, "User focus comes from a keyboard or a pointer.");
+        }
+
+        if (target.OwnerDocument is not { } document)
+        {
+            return;
+        }
+
+        document.InputModality = trigger;
+        if (HtmlDialog.IsInert(target) || (HtmlFormControls.IsFormControl(target) && HtmlFormControls.IsActuallyDisabled(target)))
+        {
+            return;
+        }
+
+        RunFocusingSteps(target, trigger, default, caret);
     }
 
     /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
@@ -67,11 +135,12 @@ public static class HtmlFocus
     public static void FocusFromPointer(Document document, Element? hit)
     {
         ArgumentNullException.ThrowIfNull(document);
+        document.InputModality = FocusTrigger.Pointer;
         for (Node? node = hit; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
         {
             if (node is Element candidate && IsFocusable(candidate))
             {
-                Focus(candidate, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
+                RunFocusingSteps(candidate, FocusTrigger.Pointer, default, CaretPlacement.End);
                 return;
             }
         }
@@ -79,8 +148,8 @@ public static class HtmlFocus
         FocusViewport(document);
     }
 
-    /// <summary>The unfocusing steps, as <c>blur()</c> runs them: when <paramref name="element"/> has focus, the
-    /// viewport takes it and <c>blur</c> and <c>focusout</c> fire at the element.</summary>
+    /// <summary>The unfocusing steps of <c>blur()</c>: when <paramref name="element"/> has focus, focus moves to
+    /// the viewport through the focus update steps.</summary>
     public static void Unfocus(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -105,59 +174,13 @@ public static class HtmlFocus
         }
     }
 
-    /// <summary>The focusing steps for <paramref name="element"/>. With
-    /// <paramref name="evenIfNotFocusable"/> set, an element that is not focusable still takes focus, as a dialog
-    /// with nothing focusable inside does.</summary>
-    internal static bool Focus(Element element, bool evenIfNotFocusable)
-        => Focus(element, evenIfNotFocusable, FocusConvention.None);
-
-    private static bool Focus(Element element, bool evenIfNotFocusable, FocusConvention convention)
-    {
-        if (element.OwnerDocument is not { } document || !element.IsConnectedToDocument || HtmlDialog.IsInert(element)
-            || !(evenIfNotFocusable || IsFocusable(element)))
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(document.FocusedElement, element))
-        {
-            return true;
-        }
-
-        var old = document.FocusedElement;
-        if (old is not null)
-        {
-            Blur(document, old, related: element);
-
-            // A blur listener can move focus or take the element out of the document.
-            if (document.FocusedElement is not null || !element.IsConnectedToDocument)
-            {
-                return ReferenceEquals(document.FocusedElement, element);
-            }
-        }
-
-        // [HTML] "apply any relevant platform-specific conventions for focusing new focus target".
-        if (convention is not FocusConvention.None && HtmlFormControls.IsTextControl(element))
-        {
-            var end = HtmlFormControls.Value(element).Length;
-            var start = convention is FocusConvention.SelectAll && element.LocalName == "input" ? 0 : end;
-            HtmlFormControls.SetSelectionRange(element, start, end, "none");
-        }
-
-        document.FocusedElement = element;
-        Editing.EditingHost.PlaceCaretOnFocus(element);
-        Fire(element, "focus", bubbles: false, related: old);
-        Fire(element, "focusin", bubbles: true, related: old);
-        return ReferenceEquals(document.FocusedElement, element);
-    }
-
-    /// <summary>The focusing steps for the document's viewport: the focused element, if any, loses focus with no
-    /// related target.</summary>
+    /// <summary>The focusing steps for the document's viewport: the focused element, if any, commits its change
+    /// and gets <c>blur</c> and <c>focusout</c> with no related target.</summary>
     internal static void FocusViewport(Document document)
     {
         if (document.FocusedElement is { } old)
         {
-            Blur(document, old, related: null);
+            LeaveFocus(document, old, related: null);
         }
     }
 
@@ -170,14 +193,102 @@ public static class HtmlFocus
             if (ReferenceEquals(node, removed))
             {
                 document.FocusedElement = null;
+                document.FocusVisible = false;
                 return;
             }
         }
     }
 
-    // The old-chain half of the focus update steps. The element loses focus before its blur fires, as UI Events
-    // requires, so activeElement reads the body inside blur and focusout listeners.
-    private static void Blur(Document document, Element old, Element? related)
+    /// <summary>Notes a key press for the <c>:focus-visible</c> heuristic: once the user presses a key, the
+    /// focused element matches, as in browsers.</summary>
+    internal static void NoteKeyboardInput(Document document)
+    {
+        document.InputModality = FocusTrigger.Keyboard;
+        document.FocusVisible = document.FocusedElement is not null;
+    }
+
+    /// <summary>Notes a pointer press for the <c>:focus-visible</c> heuristic. Script focus that follows matches
+    /// only for a text-entry element or when the element losing focus matched.</summary>
+    public static void NotePointerInput(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        document.InputModality = FocusTrigger.Pointer;
+    }
+
+    /// <summary>HTML "flush autofocus candidates" for a document that has finished parsing: when nothing has
+    /// focus yet, the first focusable element with <c>autofocus</c> takes focus as script focus would give
+    /// it.</summary>
+    public static void RunAutofocus(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.FocusedElement is not null || document.AutofocusProcessed)
+        {
+            return;
+        }
+
+        foreach (var element in document.DescendantElements())
+        {
+            if (element.HasAttribute("autofocus") && IsFocusable(element))
+            {
+                document.AutofocusProcessed = true;
+                RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep);
+                return;
+            }
+        }
+    }
+
+    private enum CaretPlacement
+    {
+        Unknown = 0,
+        Keep,
+        End,
+        SelectAll,
+    }
+
+    // HTML "focusing steps" and "focus update steps". Listeners of the old element's events may move focus or
+    // remove the target, so the target is checked again before it takes focus.
+    private static void RunFocusingSteps(Element target, FocusTrigger trigger, FocusOptions options, CaretPlacement caret)
+    {
+        if (target.OwnerDocument is not { } document || !target.IsConnectedToDocument || HtmlDialog.IsInert(target)
+            || ReferenceEquals(document.FocusedElement, target))
+        {
+            return;
+        }
+
+        var old = document.FocusedElement;
+        var oldVisible = old is not null && document.FocusVisible;
+        if (old is not null)
+        {
+            LeaveFocus(document, old, target);
+            if (document.FocusedElement is not null || !target.IsConnectedToDocument || HtmlDialog.IsInert(target))
+            {
+                return;
+            }
+        }
+
+        document.FocusedElement = target;
+        document.FocusVisible = options.FocusVisible ?? MatchesFocusVisible(target, trigger, document.InputModality, oldVisible);
+        if (caret is not CaretPlacement.Keep && HtmlFormControls.IsTextControl(target))
+        {
+            var end = HtmlFormControls.EditText(target).Length;
+            HtmlFormControls.SetSelectionRange(target, caret is CaretPlacement.SelectAll && target.LocalName == "input" ? 0 : end, end, "none");
+        }
+
+        // A pointer press lands on a visible element, so only other focus scrolls.
+        if (!options.PreventScroll && trigger is not FocusTrigger.Pointer && Revealers.TryGetValue(document, out var reveal))
+        {
+            reveal(target);
+        }
+
+        Editing.EditingHost.PlaceCaretOnFocus(target);
+
+        target.DispatchEvent(FocusEvent("focus", bubbles: false, old, document));
+        target.DispatchEvent(FocusEvent("focusin", bubbles: true, old, document));
+    }
+
+    // The old chain of the focus update steps: a text control commits its change, then the element loses focus
+    // and gets blur and focusout. The document has no focused element while they fire, as in browsers.
+    private static void LeaveFocus(Document document, Element old, Element? related)
     {
         HtmlTextEditing.CommitChange(old);
         if (old.FormStateIfAny is { UserEditedValue: true })
@@ -185,18 +296,72 @@ public static class HtmlFocus
             HtmlFormControls.SetUserValidityOf(old, value: true);
         }
 
+        if (!ReferenceEquals(document.FocusedElement, old))
+        {
+            return;
+        }
+
         document.FocusedElement = null;
-        Fire(old, "blur", bubbles: false, related);
-        Fire(old, "focusout", bubbles: true, related);
+        document.FocusVisible = false;
+        old.DispatchEvent(FocusEvent("blur", bubbles: false, related, document));
+        old.DispatchEvent(FocusEvent("focusout", bubbles: true, related, document));
     }
 
-    private static void Fire(Element target, string type, bool bubbles, Element? related)
-        => target.DispatchEvent(new FocusEvent(type, new EventInit(Bubbles: bubbles, Composed: true))
+    // [Selectors 4] §6.4 leaves :focus-visible to heuristics. Chrome and Firefox both match keyboard focus and
+    // text-entry elements, and script focus unless the user last used a pointer and the element losing focus
+    // did not match.
+    private static bool MatchesFocusVisible(Element target, FocusTrigger trigger, FocusTrigger modality, bool oldVisible)
+        => IsTextEntry(target) || trigger switch
+        {
+            FocusTrigger.Keyboard => true,
+            FocusTrigger.Script => oldVisible || modality is not FocusTrigger.Pointer,
+            _ => false,
+        };
+
+    private static bool IsTextEntry(Element element)
+        => HtmlFormControls.IsTextControl(element) || HtmlElementAttributes.IsContentEditable(element);
+
+    // [UI Events] focus events the user agent dispatches are composed.
+    private static FocusEvent FocusEvent(string type, bool bubbles, EventTarget? related, Document document)
+        => new(type, new EventInit(Bubbles: bubbles, Composed: true))
         {
             RelatedTarget = related,
-            View = target.OwnerDocument?.WindowTarget,
+            View = document.WindowTarget,
             IsTrusted = true,
-        });
+        };
+
+    /// <summary>True when <paramref name="document"/> has focus: a top-level document always does, since the
+    /// host's view holds system focus, and a frame's document does while its container element has focus in a
+    /// document that has focus.</summary>
+    public static bool HasFocus(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        for (var current = document; ;)
+        {
+            if (!Containers.TryGetValue(current, out var container))
+            {
+                return true;
+            }
+
+            if (container.OwnerDocument is not { } parent || !ReferenceEquals(parent.FocusedElement, container))
+            {
+                return false;
+            }
+
+            current = parent;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<Document, Element> Containers = [];
+
+    /// <summary>Records that <paramref name="document"/> is the content document of the frame element
+    /// <paramref name="container"/>.</summary>
+    public static void SetContainer(Document document, Element container)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(container);
+        Containers.AddOrUpdate(document, container);
+    }
 
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
     /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
@@ -241,7 +406,7 @@ public static class HtmlFocus
                 continue;
             }
 
-            Focus(candidate, evenIfNotFocusable: false, FocusConvention.SelectAll);
+            FocusFromUser(candidate, FocusTrigger.Keyboard, CaretPlacement.SelectAll);
             return;
         }
     }
@@ -314,14 +479,6 @@ public static class HtmlFocus
         }
 
         return false;
-    }
-
-    // What a focus move does to a text control's selection besides moving focus.
-    private enum FocusConvention
-    {
-        None = 0,
-        CaretAtEnd,
-        SelectAll,
     }
 
     private static bool HasValidTabIndex(Element element)

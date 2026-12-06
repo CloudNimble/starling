@@ -10,6 +10,9 @@ public sealed class SelectorMatchContext
     public Element? HoveredElement { get; init; }
     public Element? ActiveElement { get; init; }
     public Element? FocusedElement { get; init; }
+
+    /// <summary>True when <see cref="FocusedElement"/> matches <c>:focus-visible</c>.</summary>
+    public bool FocusVisible { get; init; }
     public Element? TargetElement { get; init; }
     /// <summary>The :scope reference element (Selectors 4 §13.4). If null, the document element acts as scope.</summary>
     public Element? ScopeElement { get; init; }
@@ -34,6 +37,7 @@ public sealed class SelectorMatchContext
             HoveredElement = HoveredElement,
             ActiveElement = ActiveElement,
             FocusedElement = FocusedElement,
+            FocusVisible = FocusVisible,
             TargetElement = TargetElement,
             ScopeElement = ScopeElement,
             PseudoElement = PseudoElement,
@@ -49,6 +53,7 @@ public sealed class SelectorMatchContext
         HoveredElement = HoveredElement,
         ActiveElement = ActiveElement,
         FocusedElement = FocusedElement,
+        FocusVisible = FocusVisible,
         TargetElement = TargetElement,
         ScopeElement = ScopeElement,
         PseudoElement = PseudoElement,
@@ -64,6 +69,7 @@ public sealed class SelectorMatchContext
         HoveredElement = HoveredElement,
         ActiveElement = ActiveElement,
         FocusedElement = FocusedElement,
+        FocusVisible = FocusVisible,
         TargetElement = TargetElement,
         ScopeElement = scope,
         PseudoElement = PseudoElement,
@@ -433,10 +439,10 @@ public static class SelectorMatcher
             "hover" => context.HoveredElement is not null &&
                 (context.HoveredElement == element || HasAncestor(context.HoveredElement, element)),
             "active" => context.ActiveElement == element,
-            "focus" => context.FocusedElement == element,
-            "focus-visible" => context.FocusedElement == element,
-            "focus-within" => context.FocusedElement is not null &&
-                (context.FocusedElement == element || HasAncestor(context.FocusedElement, element)),
+            "focus" => FocusOf(context, element, out _) == element,
+            "focus-visible" => FocusOf(context, element, out var visible) == element && visible,
+            "focus-within" => FocusOf(context, element, out _) is { } focused &&
+                (focused == element || HasAncestor(focused, element)),
             "target" => context.TargetElement == element,
             "target-within" => context.TargetElement is not null &&
                 (context.TargetElement == element || HasAncestor(context.TargetElement, element)),
@@ -997,6 +1003,21 @@ public static class SelectorMatcher
             ShadowRoot shadow when ReferenceEquals(shadow.Host, context.ShadowHost) => shadow.Host,
             _ => null,
         };
+
+    // The focused element the context names, else the element's document's, so selector queries and style reads
+    // outside a session see focus.
+    private static Element? FocusOf(SelectorMatchContext context, Element element, out bool visible)
+    {
+        if (context.FocusedElement is { } focused)
+        {
+            visible = context.FocusVisible;
+            return focused;
+        }
+
+        var document = element.OwnerDocument;
+        visible = document?.FocusVisible ?? false;
+        return document?.FocusedElement;
+    }
 
     private static bool HasAncestor(Element element, Element candidate)
     {

@@ -66,7 +66,10 @@ public static class SvgImageDecoder
     public static DecodedImage Decode(ReadOnlySpan<byte> utf8, CssColor? currentColor = null)
         => DecodeText(DecodeText(utf8), currentColor);
 
-    /// <summary>Decode from an already-decoded SVG source string.</summary>
+    /// <summary>
+    /// Decode from an already-decoded SVG source string. The result carries a
+    /// <see cref="VectorImageSource"/> that redraws the document at any size.
+    /// </summary>
     public static DecodedImage DecodeText(string svg, CssColor? currentColor = null)
     {
         var root = ParseRoot(svg);
@@ -75,6 +78,8 @@ public static class SvgImageDecoder
         ViewBox? viewBox = ParseViewBox(Attr(root, "viewBox"));
         float? widthAttr = ParseLength(Attr(root, "width"));
         float? heightAttr = ParseLength(Attr(root, "height"));
+        float? naturalW = Positive(widthAttr);
+        float? naturalH = Positive(heightAttr);
 
         float intrinsicW = widthAttr ?? viewBox?.Width ?? DefaultDimension;
         float intrinsicH = heightAttr ?? viewBox?.Height ?? DefaultDimension;
@@ -82,6 +87,22 @@ public static class SvgImageDecoder
         int pxW = Math.Clamp((int)MathF.Ceiling(intrinsicW <= 0 ? DefaultDimension : intrinsicW), 1, MaxDimension);
         int pxH = Math.Clamp((int)MathF.Ceiling(intrinsicH <= 0 ? DefaultDimension : intrinsicH), 1, MaxDimension);
 
+        // [Spec] SVG 2 §8.2 and CSS Images 3 §5.1: width and height give the
+        // natural size; without both, a viewBox gives the natural ratio.
+        double? ratio = naturalW is { } w && naturalH is { } h ? w / (double)h
+            : viewBox is { Width: > 0, Height: > 0 } box ? box.Width / (double)box.Height
+            : null;
+        var vector = new VectorImageSource(naturalW, naturalH, ratio,
+            (width, height) => Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor,
+                Math.Clamp(width, 1, MaxDimension), Math.Clamp(height, 1, MaxDimension), vector: null));
+        return Rasterize(root, viewBox, intrinsicW, intrinsicH, currentColor, pxW, pxH, vector);
+    }
+
+    private static float? Positive(float? length) => length is > 0 and < float.PositiveInfinity ? length : null;
+
+    private static DecodedImage Rasterize(XElement root, ViewBox? viewBox, float intrinsicW, float intrinsicH, CssColor? currentColor,
+        int pxW, int pxH, VectorImageSource? vector)
+    {
         // Map the viewBox into the viewport. preserveAspectRatio defaults to
         // "xMidYMid meet": a uniform scale that fits, then centering.
         Matrix3x2 viewportTransform = Matrix3x2.Identity;
@@ -139,7 +160,7 @@ public static class SvgImageDecoder
 
         var buffer = new byte[checked(pxW * pxH * 4)];
         image.CopyPixelDataTo(buffer);
-        return DecodedImage.FromBuffer(pxW, pxH, buffer);
+        return vector is null ? DecodedImage.FromBuffer(pxW, pxH, buffer) : DecodedImage.FromVector(pxW, pxH, buffer, vector);
     }
 
     /// <summary>

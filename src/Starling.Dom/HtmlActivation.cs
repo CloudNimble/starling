@@ -382,7 +382,7 @@ public static class HtmlActivation
         // that is as trusted as the label's.
         if (@event.IsTrusted)
         {
-            HtmlFocus.FocusFromUser(control);
+            HtmlFocus.FocusFromUser(control, FocusTrigger.Pointer);
         }
 
         FireSyntheticClick(control, @event.IsTrusted);

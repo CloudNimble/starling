@@ -414,7 +414,6 @@ public sealed partial class PageSession : IAsyncDisposable
         old.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = old.Style.InteractionContext?.HoveredElement,
-            FocusedElement = old.Document.FocusedElement,
         };
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
 namespace Starling.Layout.Tests;
@@ -35,7 +36,7 @@ public sealed class FocusedInputLayoutTests
         // The placeholder clears only once the user types — focusing the field
         // must not drop it, or the box visibly changes the moment it's clicked.
         var doc = HtmlParser.Parse("<body><input type=\"text\" placeholder=\"search\"></body>");
-        doc.FocusedElement = doc.GetElementsByTagName("input")[0];
+        doc.GetElementsByTagName("input")[0].Focus(default);
 
         Texts(FindBox(Layout(doc, new Size(800, 600)), "input")!)
             .Should().Contain("search");
@@ -55,7 +56,7 @@ public sealed class FocusedInputLayoutTests
     {
         var doc = HtmlParser.Parse("<body><input type=\"text\" placeholder=\"search\"></body>");
         var input = doc.GetElementsByTagName("input")[0];
-        doc.FocusedElement = input;
+        input.Focus(default);
         input.InputValue = "hi";
 
         var labels = Texts(FindBox(Layout(doc, new Size(800, 600)), "input")!);
@@ -75,7 +76,7 @@ public sealed class FocusedInputLayoutTests
         var unfocusedHeight = FindBox(Layout(unfocused, new Size(800, 600)), "input")!.Frame.Height;
 
         var focused = HtmlParser.Parse(html);
-        focused.FocusedElement = focused.GetElementsByTagName("input")[0];
+        focused.GetElementsByTagName("input")[0].Focus(default);
         var focusedHeight = FindBox(Layout(focused, new Size(800, 600)), "input")!.Frame.Height;
 
         unfocusedHeight.Should().BeGreaterThan(0);

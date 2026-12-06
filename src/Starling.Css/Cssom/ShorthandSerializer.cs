@@ -38,7 +38,8 @@ internal static class ShorthandSerializer
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
             "border" => v[0] == v[1] && v[0] == v[2] && v[0] == v[3] && v[4] == v[5] && v[4] == v[6] && v[4] == v[7]
-                && v[8] == v[9] && v[8] == v[10] && v[8] == v[11] ? $"{v[0]} {v[4]} {v[8]}" : string.Empty,
+                && v[8] == v[9] && v[8] == v[10] && v[8] == v[11] && IsInitialBorderImage(v.AsSpan(12)) ? $"{v[0]} {v[4]} {v[8]}" : string.Empty,
+            "border-image" => BorderImage(v),
             "border-inline" or "border-block" => v[0] == v[3] && v[1] == v[4] && v[2] == v[5] ? $"{v[0]} {v[1]} {v[2]}" : string.Empty,
             "border-radius" => BorderRadius(v),
             "column-rule" => v[1] == "none" ? $"{v[2]} {v[0]}" : $"{v[2]} {v[1]} {v[0]}",
@@ -63,6 +64,26 @@ internal static class ShorthandSerializer
             "scroll-timeline" or "view-timeline" => v[1] == "block" ? v[0] : $"{v[0]} {v[1]}",
             _ => string.Empty,
         };
+    }
+
+    // Longhand order: source, slice, width, outset, repeat.
+    private static bool IsInitialBorderImage(ReadOnlySpan<string> v)
+        => v is ["none", "100%", "1", "0", "stretch"];
+
+    private static string BorderImage(string[] v)
+    {
+        var parts = new List<string>(4) { v[0], v[1] };
+        if (v[3] != "0")
+        {
+            parts.Add($"/ {v[2]} / {v[3]}");
+        }
+        else if (v[2] != "1")
+        {
+            parts.Add($"/ {v[2]}");
+        }
+
+        parts.Add(v[4]);
+        return string.Join(' ', parts);
     }
 
     // CSS Box 4 §2 four-value syntax: omit a side that equals its opposite.
