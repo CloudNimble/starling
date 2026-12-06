@@ -176,6 +176,32 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
+    /// <summary>Rasterizes <paramref name="list"/> on the CPU over the whole <paramref name="viewport"/> and
+    /// copies only the device pixel rows <paramref name="top"/> to <paramref name="bottom"/> and columns
+    /// <paramref name="left"/> to <paramref name="right"/>, ends exclusive, into <paramref name="target"/>,
+    /// an RGBA buffer the size of the viewport.</summary>
+    internal void RenderCpuInto(PaintList list, LayoutRect viewport, float scale, byte[] target, int left, int top, int right, int bottom)
+    {
+        var width = DeviceExtent(viewport.Width, scale);
+        var height = DeviceExtent(viewport.Height, scale);
+        using var image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
+        using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
+        {
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            PaintSurface(image, list.Items, 0, list.Items.Count, Matrix2D.Translate(-viewport.X, -viewport.Y),
+                new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
+        }
+
+        image.ProcessPixelRows(rows =>
+        {
+            for (var y = top; y < bottom; y++)
+            {
+                var row = MemoryMarshal.AsBytes(rows.GetRowSpan(y)[left..right]);
+                row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
+            }
+        });
+    }
+
     private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
     {
         using (StarlingTelemetry.Span("paint", "raster.context_init"))
