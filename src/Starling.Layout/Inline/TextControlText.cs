@@ -113,11 +113,22 @@ internal sealed partial class InlineLayout
 
         var key = ParagraphKey(textarea.Style, textStyle, contentWidth);
         var environment = _measurer.FontEnvironment;
-        TextareaAssembly assembly;
+        TextareaAssembly? assembly;
         if (holder.Last is { } last && Equals(last.Environment, environment) && string.Equals(last.Key, key, StringComparison.Ordinal))
         {
-            assembly = ReferenceEquals(last.Run, run) ? last : last.CopyTo(run);
-            Update(assembly, run.Text, context);
+            // A pass that cleared the run's fragments leaves nothing to splice into.
+            assembly = !ReferenceEquals(last.Run, run) ? last.CopyTo(run)
+                : run.Fragments.Count == last.Starts.Count ? last
+                : null;
+            if (assembly is null)
+            {
+                assembly = new TextareaAssembly(run, environment, key);
+                Build(assembly, run.Text, context);
+            }
+            else
+            {
+                Update(assembly, run.Text, context);
+            }
         }
         else
         {
@@ -131,11 +142,11 @@ internal sealed partial class InlineLayout
     }
 
     /// <summary>Lays out a new <paramref name="value"/> of a laid-out textarea in place. Its box keeps
-    /// its size, so only its lines change. Returns false, changing nothing, when the control needs a
-    /// full layout instead: it has no lines yet, or the edit swaps the value and the placeholder.</summary>
+    /// its size, so only its lines change. Returns false, changing nothing, when the control shows its
+    /// placeholder.</summary>
     internal bool TryRelayoutTextareaValue(Box.Box textarea, string value)
     {
-        if (textarea.TextControl is not { ShowsPlaceholder: false } layout || value.Length == 0 || layout.Text.Text.Length == 0)
+        if (textarea.TextControl is not { ShowsPlaceholder: false } layout)
         {
             return false;
         }
@@ -144,6 +155,77 @@ internal sealed partial class InlineLayout
         layout.Text.Text = value;
         LayoutTextareaValue(textarea, contentWidth);
         return true;
+    }
+
+    /// <summary>Lays out a new <paramref name="shown"/> value of a laid-out single-line text control in
+    /// place. Its box keeps its size, so only its one line changes. Returns false, changing nothing, when
+    /// the control shows its placeholder.</summary>
+    internal bool TryRelayoutInputValue(Box.Box control, string shown)
+    {
+        if (control.TextControl is not { ShowsPlaceholder: false } layout || control.Element is not { } element)
+        {
+            return false;
+        }
+
+        var run = layout.Text;
+        var line = layout.Lines.Lines[0];
+        var fontSize = ResolveFontSize(control.Style);
+        var spec = ResolveFontSpec(control.Style);
+        run.Text = shown;
+        run.Fragments.Clear();
+        if (ControlValueFragment(run, control.Style, 0, fontSize, spec, 0) is { } fragment)
+        {
+            var baseline = _measurer.Baseline(fontSize, spec) + HalfLeading(line.Height, fontSize, spec);
+            run.Fragments.Add(fragment with { Y = line.Top, Height = line.Height, Baseline = baseline });
+        }
+
+        RecordInputLine(control, element, line.Top, line.Height);
+        return true;
+    }
+
+    /// <summary>Records in <see cref="Box.Box.TextControl"/> the one line of single-line text control
+    /// <paramref name="box"/>, whose value or placeholder run sits at <paramref name="lineTop"/>.
+    /// A password run shows one mask character per code point, so its caret stops map each value
+    /// offset to the mask character it starts.</summary>
+    private static void RecordInputLine(Box.Box box, Element control, double lineTop, double lineHeight)
+    {
+        if (FindRun(box) is not { } run)
+        {
+            box.TextControl = null;
+            return;
+        }
+
+        TextFragment? fragment = run.Fragments.Count > 0 ? run.Fragments[0] : null;
+        if (run.IsPlaceholder)
+        {
+            var none = new int[run.Fragments.Count];
+            var empty = new TextControlLine(0, 0, lineTop, lineHeight, [(float)(fragment?.X ?? 0)]);
+            box.TextControl = new TextControlLayout(run, new TextControlLines([empty]), none, none, showsPlaceholder: true);
+            return;
+        }
+
+        var value = HtmlFormControls.EditText(control);
+        var password = control.LocalName == "input" && HtmlFormControls.InputType(control) == "password";
+        var stops = new float[value.Length + 1];
+        var shownIndex = 0;
+        for (var i = 0; i <= value.Length; i++)
+        {
+            var secondOfPair = i > 0 && i < value.Length && char.IsLowSurrogate(value[i]) && char.IsHighSurrogate(value[i - 1]);
+            if (i > 0)
+            {
+                var closesPair = i >= 2 && char.IsLowSurrogate(value[i - 1]) && char.IsHighSurrogate(value[i - 2]);
+                shownIndex += password && closesPair ? 0 : 1;
+            }
+
+            stops[i] = secondOfPair ? float.NaN
+                : fragment is { } shownFragment ? (float)(shownFragment.X + PenX(shownFragment, shownIndex))
+                : 0f;
+        }
+
+        var line = new TextControlLine(0, value.Length, lineTop, lineHeight, stops);
+        int[] starts = fragment is null ? [] : [0];
+        int[] ends = fragment is null ? [] : [value.Length];
+        box.TextControl = new TextControlLayout(run, new TextControlLines([line]), starts, ends, showsPlaceholder: false);
     }
 
     private ParagraphContext ParagraphContextFor(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)

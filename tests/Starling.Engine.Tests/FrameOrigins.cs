@@ -38,6 +38,10 @@ internal sealed class FrameOrigins : IDisposable
     /// an empty string when the request had none.</summary>
     public ConcurrentDictionary<string, string> RefererHeaders { get; } = new();
 
+    /// <summary>The value of the <c>Sec-Fetch-Site</c> header of each request by path, or
+    /// an empty string when the request had none.</summary>
+    public ConcurrentDictionary<string, string> SecFetchSiteHeaders { get; } = new();
+
     /// <summary>The method of the latest request of each path.</summary>
     public ConcurrentDictionary<string, string> Methods { get; } = new();
 
@@ -70,6 +74,7 @@ internal sealed class FrameOrigins : IDisposable
         Methods[path] = requestLine[0];
         OriginHeaders[path] = HeaderValue(request, "Origin");
         RefererHeaders[path] = HeaderValue(request, "Referer");
+        SecFetchSiteHeaders[path] = HeaderValue(request, "Sec-Fetch-Site");
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var key = query < 0 ? path : path[..query];
         if (!pages.TryGetValue(key, out var page))

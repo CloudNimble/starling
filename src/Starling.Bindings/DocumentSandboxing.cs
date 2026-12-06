@@ -36,14 +36,11 @@ internal static class DocumentSandboxing
             return true;
         }
 
+        // The top-level window has its own flags. Any other window, a parent that is not the
+        // top-level one included, is closed to a sandboxed source.
         var flags = WindowBinding.AssociatedDocument(source).ActiveSandboxingFlags;
-        if (IsAncestor(target, source))
+        if (IFrameBinding.ParentWindow(target) is null)
         {
-            if (IFrameBinding.ParentWindow(target) is not null)
-            {
-                return true;
-            }
-
             return !flags.Has(WindowBinding.HasTransientActivation(source)
                 ? SandboxingFlag.TopLevelNavigationWithUserActivation
                 : SandboxingFlag.TopLevelNavigationWithoutUserActivation);

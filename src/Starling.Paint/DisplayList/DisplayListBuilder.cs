@@ -2487,12 +2487,32 @@ public sealed partial class DisplayListBuilder
             }
         }
 
+        // Everything a fragment draws lies within its line box and glyph box grown by one font size
+        // and its shadows, so a fragment whose grown box misses the cull rect draws nothing. Skipping it
+        // here keeps a frame of a long text run from building items for every line.
+        var reach = fontSize;
+        foreach (var layer in shadow.Layers)
+        {
+            reach = Math.Max(reach, fontSize + Math.Max(Math.Abs(layer.OffsetX), Math.Abs(layer.OffsetY)) + Math.Max(0, layer.Blur));
+        }
+
         for (var index = 0; index < text.Fragments.Count; index++)
         {
             var frag = text.Fragments[index];
             if (frag.Text.Length == 0)
             {
                 continue;
+            }
+
+            if (cull is { } visible)
+            {
+                var top = Math.Min(frag.Y, frag.Y + frag.Baseline - fontSize);
+                var bottom = Math.Max(frag.Y + frag.Height, frag.Y + frag.Baseline + (fontSize * 0.3));
+                var reachBox = new Rect(x + frag.X - reach, y + top - reach, frag.Width + (2 * reach), bottom - top + (2 * reach));
+                if (!Intersects(TransformedAabb(reachBox, current), visible))
+                {
+                    continue;
+                }
             }
 
             var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);

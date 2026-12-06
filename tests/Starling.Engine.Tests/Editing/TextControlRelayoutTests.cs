@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Text.Json;
+using AwesomeAssertions;
+using Starling.Common.Image;
+using Starling.Bindings;
+using Starling.Layout;
+using Starling.Layout.Box;
+using Starling.Layout.Verification;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>Typing into a text control lays out only the control's text: every box keeps its object
+/// and its frame, the tree matches a page that loads with the typed value, and the frame changes only
+/// inside the control.</summary>
+[TestClass]
+public sealed class TextControlRelayoutTests
+{
+    private const string Style = """
+        <style>
+        body { margin: 0; font: 16px sans-serif }
+        input, textarea { caret-color: transparent; outline: none }
+        </style>
+        """;
+
+    [TestMethod]
+    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea><p>after</p>", true)]
+    [DataRow("<div style='display: flex'><input id=c value=one><p>after</p></div>", false)]
+    [DataRow("<div style='display: grid; grid-template-columns: auto 1fr'><input id=c value=one><p>after</p></div>", false)]
+    [DataRow("<table><tr><td><input id=c value=one></td><td>after</td></tr></table>", false)]
+    [DataRow("<div style='position: absolute; top: 80px; left: 10px'><input id=c value=one> after</div>", false)]
+    [DataRow("<div style='float: left'><input id=c value=one></div><p>after</p>", false)]
+    [DataRow("<p><label>Name <input id=c value=one> after</label></p>", false)]
+    [DataRow("<input id=c value=one style='display: block'><p>after</p>", false)]
+    [DataRow("<p><input id=c type=password value=one> after</p>", false)]
+    [DataRow("<p><input id=c size=3 value=one> after</p>", false)]
+    [DataRow("<p><input id=c placeholder=hint value=x> after</p>", false)]
+    public async Task Typing_changes_only_the_control_and_matches_a_page_loaded_with_the_value(string markup, bool multiline)
+    {
+        await using var typed = await Open(markup, "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
+        using var before = await typed.RenderAsync();
+        var page = await typed.LaidOutPageAsync();
+        var boxes = Boxes(page.Root);
+        var control = Control(page);
+
+        await typed.TypeTextAsync("ab");
+        if (multiline)
+        {
+            await typed.PressKeyAsync("Enter");
+        }
+
+        await typed.TypeTextAsync("wide wide wide");
+        using var after = await typed.RenderAsync();
+        var typedPage = await typed.LaidOutPageAsync();
+        var value = (await typed.QueryAsync("#c")).Single().Value!;
+
+        await using var loaded = await Open(markup,
+            $"c.value = {JsonSerializer.Serialize(value)}; c.focus(); c.setSelectionRange(c.value.length, c.value.length); c.scrollTop = 1e6;");
+        using var reference = await loaded.RenderAsync();
+        var loadedPage = await loaded.LaidOutPageAsync();
+
+        typedPage.Root.Should().BeSameAs(page.Root);
+        var now = Boxes(typedPage.Root);
+        now.Select(b => b.Box).Should().Equal(boxes.Select(b => b.Box), ReferenceEquals, "every box stays the same object");
+        now.Where(b => !Inside(b.Box, control)).Select(b => b.Frame)
+            .Should().Equal(boxes.Where(b => !Inside(b.Box, control)).Select(b => b.Frame), "no box outside the control moves");
+        LayoutVerifier.FindFirstDivergence(loadedPage.Root, typedPage.Root).Should().BeNull();
+        after.Rgba.Should().Equal(reference.Rgba, "the frame matches the page loaded with the value");
+        ChangedOutside(before, after, ControlRect(page, control)).Should().Be(0, "the frame changes only inside the control");
+    }
+
+    [TestMethod]
+    [DataRow("<textarea id=c rows=3 cols=12 placeholder=hint></textarea><p>after</p>")]
+    [DataRow("<p><input id=c placeholder=hint> after</p>")]
+    [DataRow("<style>input:invalid + p { margin-top: 40px }</style><input id=c required><p>after</p>")]
+    [DataRow("<style>input:placeholder-shown { width: 50px }</style><p><input id=c placeholder=hint> after</p>")]
+    [DataRow("<p><input id=c style='width: max-content'> after</p>")]
+    public async Task Typing_that_changes_more_than_the_control_text_matches_a_page_loaded_with_the_value(string markup)
+    {
+        await using var typed = await Open(markup, "c.focus();");
+        (await typed.RenderAsync()).Dispose();
+
+        await typed.TypeTextAsync("ab");
+        using var after = await typed.RenderAsync();
+        var typedPage = await typed.LaidOutPageAsync();
+
+        await using var loaded = await Open(markup, "c.value = 'ab'; c.focus(); c.setSelectionRange(2, 2);");
+        using var reference = await loaded.RenderAsync();
+        LayoutVerifier.FindFirstDivergence((await loaded.LaidOutPageAsync()).Root, typedPage.Root).Should().BeNull();
+        after.Rgba.Should().Equal(reference.Rgba);
+    }
+
+    [TestMethod]
+    public async Task A_script_reading_geometry_on_input_sees_the_typed_value_laid_out()
+    {
+        await using var session = await Open("""
+            <textarea id=c rows=2 cols=12>one</textarea><i id=out></i>
+            <script>
+            c.addEventListener('input', function () { document.getElementById('out').textContent = c.scrollHeight; });
+            </script>
+            """, "c.focus(); c.setSelectionRange(3, 3);");
+
+        await session.PressKeyAsync("Enter");
+        await session.PressKeyAsync("Enter");
+        var typed = (await session.QueryAsync("#out")).Single().Text;
+
+        await using var loaded = await Open("<textarea id=c rows=2 cols=12>one\n\n</textarea><i id=out></i>",
+            "document.getElementById('out').textContent = c.scrollHeight;");
+        typed.Should().Be((await loaded.QueryAsync("#out")).Single().Text, "the script reads the height of three lines");
+    }
+
+    private static async Task<PageSession> Open(string markup, string script)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "starling-control-relayout-" + Guid.NewGuid() + ".html");
+        await File.WriteAllTextAsync(path,
+            "<!doctype html><html><body>" + Style + markup + "<script>var c = document.getElementById('c'); " + script + "</script></body></html>");
+        var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
+        try
+        {
+            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            return session;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static Box Control(LaidOutPage page)
+    {
+        var element = page.Document.GetElementById("c")!;
+        return Boxes(page.Root).Select(b => b.Box).First(b => ReferenceEquals(b.Element, element));
+    }
+
+    private static List<(Box Box, Rect Frame)> Boxes(Box root)
+    {
+        var boxes = new List<(Box, Rect)>();
+        Walk(root);
+        return boxes;
+
+        void Walk(Box box)
+        {
+            boxes.Add((box, box.Frame));
+            foreach (var child in box.Children)
+            {
+                Walk(child);
+            }
+        }
+    }
+
+    private static bool Inside(Box box, Box control)
+    {
+        for (var b = box.Parent; b is not null; b = b.Parent)
+        {
+            if (ReferenceEquals(b, control))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ViewportRect ControlRect(LaidOutPage page, Box control)
+        => new BoxGeometry(page.ScrollState).ToViewport(control, new Rect(0, 0, control.Frame.Width, control.Frame.Height));
+
+    private static int ChangedOutside(RenderedBitmap before, RenderedBitmap after, ViewportRect control)
+    {
+        var changed = 0;
+        for (var y = 0; y < before.Height; y++)
+        {
+            for (var x = 0; x < before.Width; x++)
+            {
+                var inside = x >= Math.Floor(control.X) && x < Math.Ceiling(control.X + control.Width)
+                    && y >= Math.Floor(control.Y) && y < Math.Ceiling(control.Y + control.Height);
+                if (!inside && before.GetPixel(x, y) != after.GetPixel(x, y))
+                {
+                    changed++;
+                }
+            }
+        }
+
+        return changed;
+    }
+}
