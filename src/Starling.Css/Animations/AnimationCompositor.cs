@@ -683,8 +683,8 @@ public sealed class AnimationCompositor
     }
 
     /// <summary>Cancels the CSS animations and transitions of each element that has left its document, and forgets
-    /// its compositor state. A removed element has no computed style, so its animations and transitions end
-    /// (CSS Animations 2 §3, CSS Transitions 1 §3), and nothing here keeps it reachable afterwards.</summary>
+    /// its compositor state. A removed element has no computed style, so its CSS animations and transitions end,
+    /// and nothing here keeps it reachable afterwards.</summary>
     public void ForgetDisconnected()
     {
         List<Element>? gone = null;
