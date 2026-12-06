@@ -4,99 +4,199 @@ using Starling.Dom.Events;
 
 namespace Starling.Dom;
 
-/// <summary>HTML §6.6 focus: focusable areas, focus delegates and the focusing
-/// steps. Script and dialog focus set the focused element without focus
-/// events, as <c>focus()</c> does.</summary>
+/// <summary>HTML §6.6 focus: focusable areas, focus delegates, the focusing and unfocusing steps with their focus
+/// events, and the focus fixup. Script, dialogs, popovers, access keys and host input share these steps. A null
+/// <see cref="Document.FocusedElement"/> means the viewport has focus.</summary>
 public static class HtmlFocus
 {
     /// <summary>True for an element the user or script can focus: not inert,
-    /// not actually disabled, and focusable by default or given a valid
-    /// <c>tabindex</c>.</summary>
+    /// not actually disabled, and focusable by default, an editing host or given
+    /// a valid <c>tabindex</c>. Rendering is not checked here; the host's focus fixup
+    /// blurs a focused element that is no longer rendered.</summary>
     public static bool IsFocusable(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.Namespace != Element.HtmlNamespace || HtmlDialog.IsInert(element)
-            || (HtmlFormControls.IsSubmittable(element) && HtmlFormControls.IsActuallyDisabled(element))
+        if (HtmlDialog.IsInert(element))
+        {
+            return false;
+        }
+
+        // SVG and MathML elements take focus through tabindex.
+        if (element.Namespace != Element.HtmlNamespace)
+        {
+            return HasValidTabIndex(element);
+        }
+
+        if ((HtmlFormControls.IsSubmittable(element) && HtmlFormControls.IsActuallyDisabled(element))
             || (element.LocalName == "input" && HtmlFormControls.InputType(element) == "hidden"))
         {
             return false;
         }
 
-        return HasValidTabIndex(element) || element.LocalName switch
+        return HasValidTabIndex(element) || Editing.EditingHost.IsEditingHost(element) || element.LocalName switch
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
+            "summary" => ReflectedAttributes.IsSummaryForParentDetails(element),
             _ => false,
         };
     }
 
-    /// <summary>The focusing steps: focuses <paramref name="element"/> when it
-    /// is focusable, or when <paramref name="evenIfNotFocusable"/> is set, as
-    /// for a dialog with nothing focusable inside.</summary>
-    internal static void Focus(Element element, bool evenIfNotFocusable = false)
+    /// <summary>The focusing steps with focus trigger "other", as <c>focus()</c> runs them. An element that is not
+    /// focusable, not connected or inert is ignored. Fires <c>blur</c> and <c>focusout</c> at the element that loses
+    /// focus, then <c>focus</c> and <c>focusin</c> at <paramref name="element"/>. Returns true when
+    /// <paramref name="element"/> holds focus afterwards.</summary>
+    public static bool Focus(Element element)
     {
-        if (element.OwnerDocument is { } document && element.IsConnectedToDocument
-            && (evenIfNotFocusable || IsFocusable(element)))
+        ArgumentNullException.ThrowIfNull(element);
+        return Focus(element, evenIfNotFocusable: false, FocusConvention.None);
+    }
+
+    /// <summary>The focusing steps for a host request to focus <paramref name="element"/>, as
+    /// <see cref="Focus(Element)"/> runs them. A text control that gains focus this way gets its caret at the end,
+    /// as a user's focus does.</summary>
+    public static bool FocusFromUser(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return Focus(element, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
+    }
+
+    /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
+    /// <paramref name="hit"/> that is focusable gets focus, or the viewport does when there is none. A null hit
+    /// focuses the viewport of <paramref name="document"/>.</summary>
+    public static void FocusFromPointer(Document document, Element? hit)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        for (Node? node = hit; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
         {
-            document.FocusedElement = element;
+            if (node is Element candidate && IsFocusable(candidate))
+            {
+                Focus(candidate, evenIfNotFocusable: false, FocusConvention.CaretAtEnd);
+                return;
+            }
+        }
+
+        FocusViewport(document);
+    }
+
+    /// <summary>The unfocusing steps, as <c>blur()</c> runs them: when <paramref name="element"/> has focus, the
+    /// viewport takes it and <c>blur</c> and <c>focusout</c> fire at the element.</summary>
+    public static void Unfocus(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element)
+            && !HtmlDialog.IsInert(element))
+        {
+            FocusViewport(document);
         }
     }
 
-    /// <summary>Moves focus to <paramref name="target"/> for user input and runs the HTML focus update steps: a
-    /// text control losing focus with an uncommitted changed value fires <c>change</c>, then the old element gets
-    /// <c>blur</c> and <c>focusout</c> and the new one <c>focus</c> and <c>focusin</c>. A text control that gains
-    /// focus gets its caret at the end. Does nothing when <paramref name="target"/> already has focus, is inert,
-    /// is disconnected or is an actually disabled form control.</summary>
-    public static void FocusFromUser(Element target)
+    /// <summary>The focus fixup that "update the rendering" runs: when the focused element is no longer connected,
+    /// focusable or rendered, the viewport takes focus and <c>blur</c> and <c>focusout</c> fire at the element.
+    /// <paramref name="focusedElementIsRendered"/> is whether the host's layout has a box for the focused
+    /// element.</summary>
+    public static void FixUp(Document document, bool focusedElementIsRendered)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        FocusFromUser(target, selectAll: false);
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.FocusedElement is { } focused
+            && (!focusedElementIsRendered || !focused.IsConnectedToDocument || !IsFocusable(focused)))
+        {
+            FocusViewport(document);
+        }
     }
 
-    private static void FocusFromUser(Element target, bool selectAll)
+    /// <summary>The focusing steps for <paramref name="element"/>. With
+    /// <paramref name="evenIfNotFocusable"/> set, an element that is not focusable still takes focus, as a dialog
+    /// with nothing focusable inside does.</summary>
+    internal static bool Focus(Element element, bool evenIfNotFocusable)
+        => Focus(element, evenIfNotFocusable, FocusConvention.None);
+
+    private static bool Focus(Element element, bool evenIfNotFocusable, FocusConvention convention)
     {
-        if (target.OwnerDocument is not { } document || !target.IsConnected
-            || ReferenceEquals(document.FocusedElement, target) || HtmlDialog.IsInert(target)
-            || (HtmlFormControls.IsFormControl(target) && HtmlFormControls.IsActuallyDisabled(target)))
+        if (element.OwnerDocument is not { } document || !element.IsConnectedToDocument || HtmlDialog.IsInert(element)
+            || !(evenIfNotFocusable || IsFocusable(element)))
         {
-            return;
+            return false;
+        }
+
+        if (ReferenceEquals(document.FocusedElement, element))
+        {
+            return true;
         }
 
         var old = document.FocusedElement;
         if (old is not null)
         {
-            HtmlTextEditing.CommitChange(old);
-            if (old.FormStateIfAny is { UserEditedValue: true })
+            Blur(document, old, related: element);
+
+            // A blur listener can move focus or take the element out of the document.
+            if (document.FocusedElement is not null || !element.IsConnectedToDocument)
             {
-                HtmlFormControls.SetUserValidityOf(old, value: true);
+                return ReferenceEquals(document.FocusedElement, element);
             }
         }
 
-        document.FocusedElement = target;
-        if (old is not null)
+        // [HTML] "apply any relevant platform-specific conventions for focusing new focus target".
+        if (convention is not FocusConvention.None && HtmlFormControls.IsTextControl(element))
         {
-            old.DispatchEvent(FocusEvent("blur", bubbles: false, target, document));
-            old.DispatchEvent(FocusEvent("focusout", bubbles: true, target, document));
+            var end = HtmlFormControls.Value(element).Length;
+            var start = convention is FocusConvention.SelectAll && element.LocalName == "input" ? 0 : end;
+            HtmlFormControls.SetSelectionRange(element, start, end, "none");
         }
 
-        if (HtmlFormControls.IsTextControl(target))
-        {
-            var end = HtmlFormControls.Value(target).Length;
-            HtmlFormControls.SetSelectionRange(target, selectAll && target.LocalName == "input" ? 0 : end, end, "none");
-        }
-
-        target.DispatchEvent(FocusEvent("focus", bubbles: false, old, document));
-        target.DispatchEvent(FocusEvent("focusin", bubbles: true, old, document));
+        document.FocusedElement = element;
+        Editing.EditingHost.PlaceCaretOnFocus(element);
+        Fire(element, "focus", bubbles: false, related: old);
+        Fire(element, "focusin", bubbles: true, related: old);
+        return ReferenceEquals(document.FocusedElement, element);
     }
 
-    // [UI Events] focus events the user agent dispatches are composed.
-    private static FocusEvent FocusEvent(string type, bool bubbles, EventTarget? related, Document document)
-        => new(type, new EventInit(Bubbles: bubbles, Composed: true))
+    /// <summary>The focusing steps for the document's viewport: the focused element, if any, loses focus with no
+    /// related target.</summary>
+    internal static void FocusViewport(Document document)
+    {
+        if (document.FocusedElement is { } old)
+        {
+            Blur(document, old, related: null);
+        }
+    }
+
+    /// <summary>HTML node removing steps: when the focused element leaves the document with
+    /// <paramref name="removed"/>, the viewport takes focus. No blur fires.</summary>
+    internal static void Removed(Node removed, Document document)
+    {
+        for (Node? node = document.FocusedElement; node is not null; node = node.ParentNode ?? (node as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(node, removed))
+            {
+                document.FocusedElement = null;
+                return;
+            }
+        }
+    }
+
+    // The old-chain half of the focus update steps. The element loses focus before its blur fires, as UI Events
+    // requires, so activeElement reads the body inside blur and focusout listeners.
+    private static void Blur(Document document, Element old, Element? related)
+    {
+        HtmlTextEditing.CommitChange(old);
+        if (old.FormStateIfAny is { UserEditedValue: true })
+        {
+            HtmlFormControls.SetUserValidityOf(old, value: true);
+        }
+
+        document.FocusedElement = null;
+        Fire(old, "blur", bubbles: false, related);
+        Fire(old, "focusout", bubbles: true, related);
+    }
+
+    private static void Fire(Element target, string type, bool bubbles, Element? related)
+        => target.DispatchEvent(new FocusEvent(type, new EventInit(Bubbles: bubbles, Composed: true))
         {
             RelatedTarget = related,
-            View = document.WindowTarget,
+            View = target.OwnerDocument?.WindowTarget,
             IsTrusted = true,
-        };
+        });
 
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
     /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
@@ -141,7 +241,7 @@ public static class HtmlFocus
                 continue;
             }
 
-            FocusFromUser(candidate, selectAll: true);
+            Focus(candidate, evenIfNotFocusable: false, FocusConvention.SelectAll);
             return;
         }
     }
@@ -187,7 +287,7 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href") ? 0 : -1,
             "button" or "input" or "select" or "textarea" => 0,
-            _ => -1,
+            _ => Editing.EditingHost.IsEditingHost(element) && element.ParentNode is not Document ? 0 : -1,
         };
     }
 
@@ -214,6 +314,14 @@ public static class HtmlFocus
         }
 
         return false;
+    }
+
+    // What a focus move does to a text control's selection besides moving focus.
+    private enum FocusConvention
+    {
+        None = 0,
+        CaretAtEnd,
+        SelectAll,
     }
 
     private static bool HasValidTabIndex(Element element)

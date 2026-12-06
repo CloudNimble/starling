@@ -19,6 +19,7 @@ public sealed partial class PageSession
     // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
+    private (LaidOutPage Page, Element Element, bool Rendered)? _focusRendered;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
@@ -244,7 +245,7 @@ public sealed partial class PageSession
     /// a <see cref="PressKeyAsync"/>, with Shift held where a US keyboard needs it. Empty text fires nothing.
     /// </summary>
     /// <exception cref="NoTextControlFocusedException">
-    /// A character found no focused text control, or the text is empty and none has focus. The key events of
+    /// A character found no focused text control or editing host taking input, or the text is empty and none has focus. The key events of
     /// every character have fired by then.
     /// </exception>
     public Task<PageState> TypeTextAsync(string text, CancellationToken ct = default)
@@ -252,7 +253,7 @@ public sealed partial class PageSession
         {
             ArgumentNullException.ThrowIfNull(text);
             var document = RequirePage().Document;
-            var missing = text.Length == 0 ? NoTextControl(document.FocusedElement) : null;
+            var missing = text.Length == 0 ? NoTextControl(document, document.FocusedElement) : null;
             for (var index = 0; index < text.Length;)
             {
                 var length = char.IsSurrogatePair(text, index) ? 2 : 1;
@@ -260,7 +261,7 @@ public sealed partial class PageSession
                 index += length;
                 var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
                 var receiver = PressKey(document, character, shift);
-                missing ??= NoTextControl(receiver);
+                missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
             Relayout();
@@ -295,7 +296,7 @@ public sealed partial class PageSession
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
-        HtmlKeyboard.KeyDown(document, downTarget, down);
+        HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);
@@ -308,8 +309,9 @@ public sealed partial class PageSession
     private static Element? OutsideInert(Document document, Element? hit) =>
         hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 
-    private static NoTextControlFocusedException? NoTextControl(Element? focused) => focused switch
+    private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {
+        _ when Starling.Dom.Editing.EditingHost.ForInput(document) is not null => null,
         null => new NoTextControlFocusedException("No element is focused."),
         _ when HtmlFormControls.IsTextControl(focused) => null,
         _ => new NoTextControlFocusedException("The focused element is not a text control."),
@@ -361,10 +363,14 @@ public sealed partial class PageSession
             Dispatch(target, mouseDown);
         }
 
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary
-            && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
-            Focus(target);
+            HtmlFocus.FocusFromPointer(document, target);
+        }
+
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
+        {
+            PlaceCaretFromPointer(target, pointer.X, pointer.Y);
         }
 
         // The session follows the macOS and Linux order: contextmenu after the press.
@@ -506,6 +512,42 @@ public sealed partial class PageSession
     }
 
     private static void Focus(Element target) => HtmlFocus.FocusFromUser(target);
+
+    // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
+    private void FixUpFocus()
+    {
+        var page = RequirePage();
+        if (page.Document.FocusedElement is not { } focused)
+        {
+            return;
+        }
+
+        // Only a relayout, which replaces the page, can change whether the element has a box.
+        if (_focusRendered is not { } known || !ReferenceEquals(known.Page, page) || !ReferenceEquals(known.Element, focused))
+        {
+            _focusRendered = known = (page, focused, HasBox(page.Root, focused));
+        }
+
+        HtmlFocus.FixUp(page.Document, known.Rendered);
+
+        static bool HasBox(Box box, Element element)
+        {
+            if (ReferenceEquals(box.Element, element))
+            {
+                return true;
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (HasBox(child, element))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     private void Dispatch(EventTarget target, Event evt)
     {

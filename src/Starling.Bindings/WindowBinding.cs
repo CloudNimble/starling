@@ -733,8 +733,7 @@ public static class WindowBinding
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
 
-    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
-    /// it to the window target for host-driven document loading.</summary>
+    /// <summary>Dispatches <c>DOMContentLoaded</c> on the document for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -742,18 +741,8 @@ public static class WindowBinding
         {
             return;
         }
-        // Dispatch on the document so `document.addEventListener('DOMContentLoaded')`
-        // fires (and bubbles through the DOM ancestor chain).
+        // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
-
-        // Per HTML, DOMContentLoaded's propagation path includes the Window, so
-        // `window.addEventListener('DOMContentLoaded', …)` must also fire.
-        // The Window is a separate host EventTarget that is not part of the DOM
-        // node tree, so EventDispatcher's ParentNode walk never reaches it —
-        // fire a sibling event on the window host target to cover it. Deferred-
-        // bundle loaders very commonly register on window, not document.
-        var windowTarget = EventTargetBinding.ResolveHost(JsValue.Object(runtime.Realm.GlobalObject));
-        windowTarget?.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: false, Cancelable: false)));
 
         // HTML §iframe "process the iframe attributes": iframes that carry a src
         // straight from the parser never ran the attribute setter, so kick off
