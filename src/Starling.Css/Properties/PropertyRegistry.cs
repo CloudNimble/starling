@@ -561,6 +561,17 @@ public static partial class PropertyRegistry
             yield break;
         }
 
+        // [Spec] CSS Cascade 5 §7.3: a CSS-wide keyword on a shorthand applies to each of its longhands.
+        if (values is [var keyword] && IsCssWideKeyword(keyword) && ShorthandLonghands.TryGetValue(name, out var longhands))
+        {
+            foreach (var longhand in longhands)
+            {
+                yield return new PropertyDeclaration(longhand, keyword, important);
+            }
+
+            yield break;
+        }
+
         foreach (var item in ExpandSwitch(name, values, important))
         {
             yield return item;
