@@ -51,15 +51,9 @@ public sealed partial class DisplayListBuilder
     }
 
     // The order to replay or record the steps of a context with content state content, or null when this build keeps
-    // none for it. A 3D context, a patching build and a subtree painted without a cull keep none.
+    // none for it. A 3D context, a patching build, an editing build and a subtree painted without a cull keep none.
     private RetainedPaintOrder? RetainedFor(PaintState content)
-        => _threeD is null && _patches is null && content.Cull is not null ? _retained : null;
-
-    // Whether the editing paint marks the box's own content, so a replay paints its step whatever bounds it recorded.
-    private bool HasEditingPaint(Box box)
-        => Editing is { } editing
-           && ((box is TextBox text && editing.Text.ContainsKey(text)) || editing.Replaced.ContainsKey(box)
-               || ReferenceEquals(editing.Caret?.Owner, box) || ReferenceEquals(editing.ControlScroll?.Value, box));
+        => _threeD is null && _patches is null && Editing is null && content.Cull is not null ? _retained : null;
 
     // Paints the recorded steps of a stacking context, as PaintStackingContextChildren paints collected steps.
     private void ReplayStackingContextChildren(RetainedPaintOrder.Context context, DisplayList list, ClipFrame? openClips,
@@ -77,7 +71,7 @@ public sealed partial class DisplayListBuilder
 
             // Own content that asked to paint nothing in the build's cull rect paints nothing in its own.
             if (step.Kind is PaintStepKind.OwnContent && !step.Dirty && !step.Unbounded
-                && (step.Bounds is not { } bounds || !Intersects(bounds, cull)) && !HasEditingPaint(step.Box))
+                && (step.Bounds is not { } bounds || !Intersects(bounds, cull)))
             {
                 continue;
             }
@@ -92,8 +86,7 @@ public sealed partial class DisplayListBuilder
             {
                 painted = Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, ref open, styleOverride, images);
             }
-            else if (!step.Dirty && !step.Unbounded && step.Bounds is { } inked && !Intersects(inked, state.Cull!.Value)
-                     && !HasEditingPaint(step.Box))
+            else if (!step.Dirty && !step.Unbounded && step.Bounds is { } inked && !Intersects(inked, state.Cull!.Value))
             {
                 continue;
             }

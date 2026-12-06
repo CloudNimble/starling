@@ -156,9 +156,9 @@ public sealed class Painter
         => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null, paintOrder: null);
 
     /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.
-    /// A null <paramref name="editing"/> draws no selection, composition or caret. A frame without an
-    /// override records its paint order in <paramref name="paintOrder"/> for region repaints of the same
-    /// boxes; a frame with one drops the order there.</summary>
+    /// A null <paramref name="editing"/> draws no selection, composition or caret. A frame with neither
+    /// records its paint order in <paramref name="paintOrder"/> for region repaints of the same boxes;
+    /// any other frame drops the order there.</summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
@@ -166,9 +166,9 @@ public sealed class Painter
     {
         ArgumentNullException.ThrowIfNull(root);
         PaintList list;
-        if (paintOrder is not null && styleOverride is null)
+        if (paintOrder is not null && styleOverride is null && editing is null)
         {
-            list = new DisplayListBuilder { Editing = editing }.BuildRetained(paintOrder.PaintOrder, root, cull: null, viewport, images,
+            list = new DisplayListBuilder().BuildRetained(paintOrder.PaintOrder, root, cull: null, viewport, images,
                 scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
                 stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         }
@@ -246,8 +246,8 @@ public sealed class Painter
         var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
         var cull = new LayoutRect(viewport.X + (left / (double)scale), viewport.Y + (top / (double)scale),
             (canvasRight - left) / (double)scale, (canvasBottom - top) / (double)scale);
-        var list = paintOrder is { PaintOrder.IsEmpty: false } && styleOverride is null
-            ? new DisplayListBuilder { Editing = editing }.BuildRetained(paintOrder.PaintOrder, root, cull, viewport, images,
+        var list = paintOrder is { PaintOrder.IsEmpty: false } && styleOverride is null && editing is null
+            ? new DisplayListBuilder().BuildRetained(paintOrder.PaintOrder, root, cull, viewport, images,
                 scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
                 stickyShifts: scrollState is null ? null : scrollState.GetStickyShift)
             : new DisplayListBuilder { Editing = editing }.Build(
