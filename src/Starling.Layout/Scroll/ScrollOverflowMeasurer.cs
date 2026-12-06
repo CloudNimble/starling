@@ -1,6 +1,7 @@
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Layout.Scroll;
 
@@ -276,9 +277,129 @@ internal static class ScrollOverflowMeasurer
 
         // CSS Overflow 3 §2.2: the scrollable overflow rectangle always
         // contains the padding box, so it never measures under the scrollport.
-        store.RecordGeometry(box.Element!, portW, portH,
-            Math.Max(portW, right), Math.Max(portH, bottom));
+        // Overflow on the side before the scroll origin is unreachable, except
+        // where a reverse flex container's start side is the other end.
+        var (reverseX, reverseY) = ReversedAxes(box);
+        var rangeX = ScrollRange.Of(0, right - portW);
+        var rangeY = ScrollRange.Of(0, bottom - portH);
+        if (reverseX || reverseY)
+        {
+            var (left, top) = StartExtent(box);
+            rangeX = reverseX ? ScrollRange.Of(left, 0) : rangeX;
+            rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
+        }
+
+        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY);
     }
+
+    /// <summary>
+    /// The axis on which a flex container's start side is the right or bottom
+    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>.
+    /// Its overflow past the left or top edge is then reachable with negative
+    /// offsets (CSS Flexbox 1 §5.1). Flex layout does not reverse the lines
+    /// of <c>wrap-reverse</c>, so its cross axis keeps the normal range.
+    /// </summary>
+    private static (bool X, bool Y) ReversedAxes(Box.Box box)
+    {
+        if (box.Style is not { } style
+            || style.Get(PropertyId.Display) is not CssKeyword { Name: "flex" or "inline-flex" })
+        {
+            return (false, false);
+        }
+
+        return style.Get(PropertyId.FlexDirection) switch
+        {
+            CssKeyword { Name: "row-reverse" } => (true, false),
+            CssKeyword { Name: "column-reverse" } => (false, true),
+            _ => (false, false),
+        };
+    }
+
+    /// <summary>
+    /// The left and top of <paramref name="box"/>'s scrollable overflow,
+    /// relative to its padding box, at most 0. Only reverse flex scrollers
+    /// need it, so it is walked on demand rather than cached.
+    /// </summary>
+    private static (double Left, double Top) StartExtent(Box.Box box)
+    {
+        double left = 0, top = 0;
+        foreach (var child in box.Children)
+        {
+            if (IsOutsideScrollArea(box, child))
+            {
+                continue;
+            }
+
+            var (l, t) = ChildStart(child);
+            left = Math.Min(left, box.Padding.Left + child.Frame.X + l);
+            top = Math.Min(top, box.Padding.Top + child.Frame.Y + t);
+        }
+
+        return (left, top);
+    }
+
+    // The smallest left and top of a subtree relative to its frame origin,
+    // after its transform.
+    private static (double Left, double Top) ChildStart(Box.Box box)
+    {
+        double left, top;
+        if (box is TextBox text)
+        {
+            left = double.PositiveInfinity;
+            top = double.PositiveInfinity;
+            foreach (var f in text.Fragments)
+            {
+                left = Math.Min(left, f.X);
+                top = Math.Min(top, f.Y);
+            }
+
+            return (left, top);
+        }
+
+        left = 0;
+        top = 0;
+        if ((Classify(box) & ScrollBoxFlags.ClipsOverflow) == 0)
+        {
+            foreach (var child in box.Children)
+            {
+                if (IsOutsideScrollArea(box, child))
+                {
+                    continue;
+                }
+
+                var (l, t) = ChildStart(child);
+                left = Math.Min(left, box.Border.Left + box.Padding.Left + child.Frame.X + l);
+                top = Math.Min(top, box.Border.Top + box.Padding.Top + child.Frame.Y + t);
+            }
+        }
+
+        if (Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
+        {
+            return (left, top);
+        }
+
+        var (right, bottom) = SubtreeExtent(box, cacheable: false, trustCaches: false);
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        for (var corner = 0; corner < 4; corner++)
+        {
+            var (x, y, w) = matrix.ProjectPoint((corner & 1) == 0 ? left : right, (corner & 2) == 0 ? top : bottom);
+            if (w <= 0)
+            {
+                return (left, top);
+            }
+
+            minX = Math.Min(minX, x / w);
+            minY = Math.Min(minY, y / w);
+        }
+
+        return (minX, minY);
+    }
+
+    // A viewport-fixed box, or an out-of-flow box placed by a containing
+    // block other than its parent, is not in the parent's scrollable overflow.
+    private static bool IsOutsideScrollArea(Box.Box parent, Box.Box child)
+        => ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0 && child.FixedToViewport)
+           || !ReferenceEquals(child.ContainingBlockBox, parent);
 
     /// <summary>
     /// The scrollable extent of <paramref name="box"/>'s subtree — its border
@@ -328,6 +449,7 @@ internal static class ScrollOverflowMeasurer
             // hidden/clip) owns its inner overflow: only its border box and
             // the escapees whose containing block is outside it contribute.
             var clips = (Classify(box) & ScrollBoxFlags.ClipsOverflow) != 0;
+            var clipEdge = clips && box.Style is { } clipStyle ? OverflowClipEdge.Of(box, clipStyle, 0, 0) : null;
             double innerRight = 0, innerBottom = 0;
             var cdx = box.Border.Left + box.Padding.Left;
             var cdy = box.Border.Top + box.Padding.Top;
@@ -341,6 +463,14 @@ internal static class ScrollOverflowMeasurer
                 {
                     AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
                 }
+            }
+
+            // overflow: clip passes on its content's overflow up to its clip
+            // edge, and all of it along an axis that does not clip.
+            if (clipEdge is { } edge)
+            {
+                right = Math.Max(right, edge.ClipsX ? Math.Min(innerRight, edge.Right) : innerRight);
+                bottom = Math.Max(bottom, edge.ClipsY ? Math.Min(innerBottom, edge.Bottom) : innerBottom);
             }
         }
 

@@ -450,6 +450,23 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    public async Task Overflow_clip_adds_its_content_to_scrollable_overflow_up_to_its_clip_edge()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} .sc{overflow:auto;width:100px;height:100px} .c{width:90px;height:50px}</style>
+            <div id=margin class=sc><div class=c style="overflow:clip;overflow-clip-margin:20px"><div style="width:400px;height:400px"></div></div></div>
+            <div id=axis class=sc><div class=c style="overflow-x:clip"><div style="width:400px;height:400px"></div></div></div>
+            <script>
+            function size(id) { var e = $(id); return e.scrollWidth + 'x' + e.scrollHeight; }
+            document.title = 'margin=' + size('margin') + ' axis=' + size('axis');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("margin=110x100 axis=100x400");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scrolling-area", "4")]
     public async Task Scrollable_overflow_counts_reachable_sides_and_boxes_in_the_containing_block_chain()
@@ -479,6 +496,51 @@ public sealed class EngineClientRectTests
         // reached in a left-to-right, top-to-bottom box, so only the 70px the
         // child reaches past the right and bottom edges counts.
         title.Should().Be("escape=100x100 outer=540x100 doc=2040 own=540x100 start=170x170 min=0,0 max=70,70");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollleft", "7")]
+    public async Task Reverse_flex_scrollers_reach_start_side_overflow_with_negative_offsets()
+    {
+        using var files = new Pages();
+        var url = files.Write("reverse.html", """
+            <style>body{margin:0} .i{flex:none;width:100px;height:20px}</style>
+            <div id=row style="display:flex;flex-direction:row-reverse;overflow:auto;width:100px;height:50px">
+              <div id=r1 class=i></div><div id=r2 class=i></div><div id=r3 class=i></div>
+            </div>
+            <div id=col style="display:flex;flex-direction:column-reverse;overflow:auto;width:50px;height:100px">
+              <div style="flex:none;height:300px"></div>
+            </div>
+            <script>
+            function $(id) { return document.getElementById(id); }
+            var row = $('row'), col = $('col'), events = 0;
+            row.addEventListener('scroll', function () { events++; });
+            function left(id) { return Math.round($(id).getBoundingClientRect().left); }
+            var out = ['row=' + row.scrollWidth + ',' + row.scrollLeft + ',' + left('r3')];
+            row.scrollLeft = -1000;
+            out.push('min=' + row.scrollLeft + ',' + left('r3') + ',' + document.elementFromPoint(50, 10).id);
+            row.scrollLeft = 50;
+            out.push('max=' + row.scrollLeft);
+            row.scrollBy(-30, 0);
+            out.push('by=' + row.scrollLeft);
+            $('r2').scrollIntoView({ inline: 'start' });
+            out.push('into=' + row.scrollLeft);
+            col.scrollTop = -1000;
+            out.push('col=' + col.scrollHeight + ',' + col.scrollTop);
+            document.title = out.join(' ');
+            document.addEventListener('click', function () { document.title = 'events=' + events; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+
+        (await session.GetStateAsync()).Title.Should().Be(
+            "row=300,0,-200 min=-200,0,r3 max=0 by=-30 into=-100 col=300,-200");
+
+        var clicked = await session.ClickAsync(10, 10);
+        clicked.Value.Title.Should().Be("events=1");
     }
 
     [SpecFact]

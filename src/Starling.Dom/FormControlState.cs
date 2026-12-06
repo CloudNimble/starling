@@ -28,6 +28,11 @@ internal sealed class FormControlState
     /// no user edit is uncommitted. A commit fires <c>change</c> only when the value now differs.</summary>
     public string? UncommittedEditBaseline { get; set; }
 
+    /// <summary>Which visual line a text control's collapsed caret is on where a soft wrap makes
+    /// its offset both the end of one line and the start of the next. Every selection change
+    /// resets it to downstream.</summary>
+    public Editing.CaretAffinity CaretAffinity { get; set; }
+
     /// <summary>The user validity flag: true once the user committed a value or
     /// tried to submit the form, false again after a reset.</summary>
     public bool UserValidity { get; set; }

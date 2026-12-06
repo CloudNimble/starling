@@ -46,6 +46,9 @@ internal sealed class BoxTreeBuilder
     // descendants' font-relative values follow the frame's font.
     private Dictionary<Element, ComputedStyle>? _fontFrames;
 
+    // The root element's font for this frame when it differs from the cascade's.
+    private RootFontFrame? _rootFrame;
+
     private ComputedStyle Compute(Element el, CascadeCache cache)
     {
         if (_nowMs is not { } t)
@@ -54,15 +57,20 @@ internal sealed class BoxTreeBuilder
         }
 
         ComputedStyle? parentFrame = null;
-        if (_fontFrames is not null && FlatTree.InheritanceParent(el) is { } parent)
+        var parent = FlatTree.InheritanceParent(el);
+        if (_fontFrames is not null && parent is not null)
         {
             _fontFrames.TryGetValue(parent, out parentFrame);
         }
 
-        var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame);
+        var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame, _rootFrame);
         if (StyleEngine.FontDiffers(frame, _style.Compute(el, context: null, cache)))
         {
             (_fontFrames ??= [])[el] = frame;
+            if (parent is null)
+            {
+                _rootFrame = StyleEngine.RootFontOf(frame);
+            }
         }
 
         return frame;
@@ -80,6 +88,12 @@ internal sealed class BoxTreeBuilder
         if (StyleEngine.FontDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
         {
             (_fontFrames ??= [])[parent] = parentStyle;
+        }
+
+        if (element.OwnerDocument?.DocumentElement is { } root && _elementMap?.TryGetValue(root, out var rootBox) == true
+            && rootBox.Style is { } rootStyle && StyleEngine.FontDiffers(rootStyle, _style.Compute(root, context: null, cache)))
+        {
+            _rootFrame = StyleEngine.RootFontOf(rootStyle);
         }
     }
 
@@ -1520,12 +1534,15 @@ internal sealed class BoxTreeBuilder
         }
 
         // Like text inputs, the placeholder shows until the user types — focus
-        // alone does not clear it. Flagged so the painter mutes it.
-        if (element.GetAttribute("placeholder") is { Length: > 0 } placeholder)
-        {
-            box.AppendChild(PlaceholderText(element, placeholder, style));
-        }
+        // alone does not clear it. Flagged so the painter mutes it. An empty
+        // textarea keeps an empty run, whose one line holds the caret.
+        box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
+            ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
+            : new TextBox(string.Empty, style));
     }
+
+    // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
+    private static string NormalizePlaceholderNewlines(string placeholder) => HtmlFormControls.NormalizeNewlines(placeholder);
 
     /// <summary>
     /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's

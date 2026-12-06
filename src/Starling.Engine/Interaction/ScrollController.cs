@@ -115,9 +115,10 @@ public static class ScrollController
 
             var offset = vertical ? state.OffsetY : state.OffsetX;
             var max = vertical ? state.MaxOffsetY : state.MaxOffsetX;
+            var min = vertical ? state.MinOffsetY : state.MinOffsetX;
             // Room in the delta's direction; a scroller pinned at the rail
             // lets the delta chain to an ancestor.
-            if (delta > 0 ? offset < max : offset > 0)
+            if (delta > 0 ? offset < max : offset > min)
             {
                 return el;
             }

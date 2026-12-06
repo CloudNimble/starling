@@ -13,6 +13,15 @@ namespace Starling.Common.Image;
 /// </remarks>
 public abstract class VectorImage : ImageSource
 {
+    private readonly PixelBudget? _budget;
+
+    /// <summary>An image whose cached rasters <paramref name="budget"/>
+    /// charges, each until it leaves the cache; null for an image no page owns.</summary>
+    protected VectorImage(PixelBudget? budget)
+    {
+        _budget = budget;
+    }
+
     /// <summary>The largest raster, in pixels. A larger request draws at a
     /// reduced size with the same aspect, which the caller scales up.</summary>
     public const long MaxRasterPixels = 16L * 1024 * 1024;
@@ -21,7 +30,7 @@ public abstract class VectorImage : ImageSource
     private const int CachedRasters = 4;
 
     private readonly Lock _gate = new();
-    private readonly LinkedList<(RasterKey Key, DecodedImage Raster)> _rasters = new();
+    private readonly LinkedList<CachedRaster> _rasters = new();
 
     // The raster at the concrete size outlives the recent ones, so every
     // holder of it, such as a pixel budget charge, sees the same pixels.
@@ -86,16 +95,54 @@ public abstract class VectorImage : ImageSource
         var pixels = new byte[checked(width * height * 4)];
         Render(pixels, width, height, scale);
         var raster = DecodedImage.FromBuffer(width, height, pixels);
+        var lease = Charge(raster);
+        if (_budget is not null && lease is null)
+        {
+            // The budget has no room even without this image's other rasters:
+            // the raster serves this draw only and is not kept.
+            return raster;
+        }
+
         lock (_gate)
         {
-            _rasters.AddFirst((key, raster));
+            _rasters.AddFirst(new CachedRaster(key, raster, lease));
             while (_rasters.Count > CachedRasters)
             {
+                _rasters.Last!.Value.Lease?.Release();
                 _rasters.RemoveLast();
             }
         }
 
         return raster;
+    }
+
+    // Charges a new raster, dropping this image's cached rasters to make room.
+    private PixelLease<DecodedImage>? Charge(DecodedImage raster)
+    {
+        if (_budget is null)
+        {
+            return null;
+        }
+
+        var bytes = (long)raster.Width * raster.Height * 4;
+        while (true)
+        {
+            if (_budget.TryLease(raster, bytes) is { } lease)
+            {
+                return lease;
+            }
+
+            lock (_gate)
+            {
+                if (_rasters.Last is not { } oldest)
+                {
+                    return null;
+                }
+
+                oldest.Value.Lease?.Release();
+                _rasters.RemoveLast();
+            }
+        }
     }
 
     /// <summary>
@@ -106,4 +153,6 @@ public abstract class VectorImage : ImageSource
     protected abstract void Render(Span<byte> rgba, int width, int height, float scale);
 
     private readonly record struct RasterKey(int Width, int Height, float Scale);
+
+    private readonly record struct CachedRaster(RasterKey Key, DecodedImage Raster, PixelLease<DecodedImage>? Lease);
 }

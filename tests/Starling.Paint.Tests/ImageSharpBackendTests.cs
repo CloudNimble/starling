@@ -341,6 +341,49 @@ public sealed class ImageSharpBackendTests
     }
 
     /// <summary>
+    /// A blur spreads the shadow's ink without adding or losing any, at any
+    /// radius (CSS Text Decoration 3 §4).
+    /// </summary>
+    [TestMethod]
+    [DataRow(3.0)]
+    [DataRow(20.0)]
+    public void Blurred_text_shadow_keeps_the_ink_of_the_sharp_shadow(double blur)
+    {
+        static double Ink(double blur)
+        {
+            var list = new PaintList();
+            list.Add(new DrawTextShadow
+            {
+                Text = "Shadow",
+                X = 120,
+                BaselineY = 160,
+                FontSize = 64,
+                Color = new CssColor(0, 0, 0, 255),
+                OffsetX = 0,
+                OffsetY = 0,
+                Blur = blur,
+                Font = FontSpec.Default,
+            });
+
+            using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+            using var bmp = backend.Render(list, new LayoutSize(560, 280));
+            var ink = 0d;
+            for (var y = 0; y < bmp.Height; y++)
+            {
+                for (var x = 0; x < bmp.Width; x++)
+                {
+                    ink += 255 - bmp.GetPixel(x, y).G;
+                }
+            }
+
+            return ink;
+        }
+
+        var sharp = Ink(0);
+        Ink(blur).Should().BeApproximately(sharp, sharp * 0.03);
+    }
+
+    /// <summary>
     /// A blur radius from layout or style that would size the off-screen glyph
     /// layer beyond the allocation limit skips the shadow instead of throwing.
     /// </summary>

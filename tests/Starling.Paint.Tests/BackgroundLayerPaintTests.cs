@@ -181,7 +181,7 @@ public sealed class BackgroundLayerPaintTests
         var resolver = new Resolver(("one.png", image)) { DeviceScale = 2 };
 
         using var bmp = Render("""
-            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.jxl) type("image/x-unsupported") 2x) no-repeat"></div>
+            <div style="width:40px; height:40px; background:image-set(url(one.png) 1x, url(two.jxl) type('image/x-unsupported') 2x) no-repeat"></div>
             """, 40, 40, resolver);
 
         bmp.GetPixel(5, 5).Should().Be(Red);
@@ -431,7 +431,7 @@ public sealed class BackgroundLayerPaintTests
     [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#default-sizing", section: "5.3")]
     public void Svg_with_only_a_viewbox_is_contained_in_the_area()
     {
-        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""");
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""", currentColor: null, budget: null);
         var resolver = new Resolver(("tall.svg", image));
 
         using var bmp = Render("""<div style="width:100px; height:100px; background:url(tall.svg) no-repeat"></div>""", 100, 100, resolver);
@@ -447,7 +447,7 @@ public sealed class BackgroundLayerPaintTests
     [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#default-sizing", section: "5.3")]
     public void Svg_with_a_width_and_height_keeps_its_natural_size()
     {
-        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""");
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""", currentColor: null, budget: null);
         var resolver = new Resolver(("sized.svg", image));
 
         using var bmp = Render("""<div style="width:100px; height:100px; background:url(sized.svg) no-repeat"></div>""", 100, 100, resolver);
@@ -465,7 +465,7 @@ public sealed class BackgroundLayerPaintTests
     [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#sizing-terms", section: "5.1")]
     public void Svg_background_rasterizes_at_the_tile_size()
     {
-        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2" viewBox="0 0 2 2"><rect width="1" height="2" fill="red"/></svg>""");
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2" viewBox="0 0 2 2"><rect width="1" height="2" fill="red"/></svg>""", currentColor: null, budget: null);
         var resolver = new Resolver(("half.svg", image));
 
         using var bmp = Render("""<div style="width:100px; height:100px; background:url(half.svg) 0 0 / 100px 100px no-repeat"></div>""", 100, 100, resolver);

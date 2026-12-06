@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Common.Text;
 using Starling.Dom.Editing;
 using Starling.Dom.Events;
 
@@ -100,7 +101,7 @@ public static class HtmlTextEditing
 
     /// <summary>The caret movements of a text control. Without <paramref name="extend"/> a selection collapses
     /// to its start for a backward move or its end for a forward move; otherwise the moving end of the
-    /// selection moves while the other end stays. Home and End follow line breaks in the text, not wrapped lines.</summary>
+    /// selection moves while the other end stays. LineStart and LineEnd follow line breaks in the text.</summary>
     internal static void MoveCaret(Element control, CaretMove move, bool extend)
     {
         var value = HtmlFormControls.EditText(control);
@@ -138,16 +139,24 @@ public static class HtmlTextEditing
     }
 
     // The caret offset after a vertical move and the column it aims for, so that consecutive moves through
-    // shorter lines return to that column.
-    private sealed record GoalColumn(int Offset, int Column);
+    // shorter lines return to that column: a character count between line breaks without layout, a pen
+    // position across visual lines with it.
+    private abstract record GoalColumn(int Offset)
+    {
+        public sealed record Characters(int Offset, int Column) : GoalColumn(Offset);
+
+        public sealed record Pixels(int Offset, double X) : GoalColumn(Offset);
+    }
 
     private static readonly ConditionalWeakTable<Element, GoalColumn> GoalColumns = [];
 
     /// <summary>ArrowUp, ArrowDown, PageUp and PageDown. A single-line input moves to the start or end. In a
-    /// textarea, ArrowUp and ArrowDown move to the same column of the neighbouring line between line breaks, and
-    /// keep the column they started from across consecutive moves; from the first or last line they move to the
-    /// start or end. PageUp and PageDown move to the start or end, since layout gives a textarea one line.</summary>
-    internal static void MoveCaretVertically(Element control, bool forward, bool page, bool extend)
+    /// textarea with <paramref name="view"/>, ArrowUp and ArrowDown move to the nearest offset at the same pen
+    /// position on the neighbouring visual line, and PageUp and PageDown move by the height of the content box;
+    /// consecutive moves keep the pen position they started from. Without layout, ArrowUp and ArrowDown move by
+    /// the same column between line breaks and PageUp and PageDown move to the start or end. From the first or
+    /// last line a move goes to the start or end.</summary>
+    internal static void MoveCaretVertically(Element control, bool forward, bool page, bool extend, TextControlView? view)
     {
         var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
@@ -156,18 +165,71 @@ public static class HtmlTextEditing
         var anchor = backward ? end : start;
         var focus = backward ? start : end;
         var target = forward ? value.Length : 0;
+        var affinity = CaretAffinity.Downstream;
         GoalColumn? goal = null;
-        if (control.LocalName == "textarea" && !page)
+        GoalColumns.TryGetValue(control, out var kept);
+        if (control.LocalName == "textarea" && view is not null)
+        {
+            var lines = view.Lines;
+            var focusAffinity = start == end ? HtmlFormControls.SelectionAffinity(control) : CaretAffinity.Downstream;
+            var line = lines.LineIndexOf(focus, focusAffinity);
+            var x = kept is GoalColumn.Pixels pixels && pixels.Offset == focus ? pixels.X : lines.Lines[line].XOf(focus);
+            if (VisualLineMove(view, line, forward, page) is { } next)
+            {
+                target = lines.Lines[next].OffsetAt(x);
+                affinity = lines.AffinityOn(next, target);
+                goal = new GoalColumn.Pixels(target, x);
+            }
+        }
+        else if (control.LocalName == "textarea" && !page)
         {
             var lineStart = focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1;
-            var column = GoalColumns.TryGetValue(control, out var kept) && kept.Offset == focus ? kept.Column : focus - lineStart;
+            var column = kept is GoalColumn.Characters characters && characters.Offset == focus ? characters.Column : focus - lineStart;
             if (LogicalLineMove(value, focus, forward, column) is { } moved)
             {
                 target = moved;
-                goal = new GoalColumn(moved, column);
+                goal = new GoalColumn.Characters(moved, column);
             }
         }
 
+        SelectTo(control, anchor, target, extend, affinity);
+        if (goal is not null)
+        {
+            GoalColumns.AddOrUpdate(control, goal);
+        }
+        else
+        {
+            GoalColumns.Remove(control);
+        }
+    }
+
+    /// <summary>Home and End. In a textarea with <paramref name="view"/> they go to the start or end of the
+    /// visual line; otherwise to the start or end of the text between line breaks.</summary>
+    internal static void MoveCaretToLineEdge(Element control, bool end, bool extend, TextControlView? view)
+    {
+        if (control.LocalName != "textarea" || view is null)
+        {
+            MoveCaret(control, end ? CaretMove.LineEnd : CaretMove.LineStart, extend);
+            return;
+        }
+
+        var value = HtmlFormControls.EditText(control);
+        var start = Math.Clamp(control.SelectionStart, 0, value.Length);
+        var selectionEnd = Math.Clamp(control.SelectionEnd, start, value.Length);
+        var backward = control.SelectionDirection == "backward";
+        var anchor = backward ? selectionEnd : start;
+        var focus = backward ? start : selectionEnd;
+        var lines = view.Lines;
+        var index = lines.LineIndexOf(focus, start == selectionEnd ? HtmlFormControls.SelectionAffinity(control) : CaretAffinity.Downstream);
+        var line = lines.Lines[index];
+        var target = end ? line.End : line.Start;
+        SelectTo(control, anchor, target, extend, lines.AffinityOn(index, target));
+        GoalColumns.Remove(control);
+    }
+
+    // Moves the focus of the selection to target, or collapses the selection there.
+    private static void SelectTo(Element control, int anchor, int target, bool extend, CaretAffinity affinity)
+    {
         if (extend)
         {
             var direction = target == anchor ? "none" : target < anchor ? "backward" : "forward";
@@ -178,14 +240,31 @@ public static class HtmlTextEditing
             HtmlFormControls.SetSelectionRange(control, target, target, "none");
         }
 
-        if (goal is not null)
+        if (target == anchor || !extend)
         {
-            GoalColumns.AddOrUpdate(control, goal);
+            HtmlFormControls.SetSelectionAffinity(control, affinity);
         }
-        else
+    }
+
+    // The visual line a vertical move lands on, or null when it leaves the first or last line.
+    private static int? VisualLineMove(TextControlView view, int line, bool forward, bool page)
+    {
+        var lines = view.Lines;
+        var last = lines.Lines.Count - 1;
+        if (forward ? line == last : line == 0)
         {
-            GoalColumns.Remove(control);
+            return null;
         }
+
+        if (!page)
+        {
+            return forward ? line + 1 : line - 1;
+        }
+
+        var current = lines.Lines[line];
+        var distance = Math.Max(view.VisibleHeight, current.Height);
+        var next = lines.LineIndexAt(current.Top + (current.Height / 2) + (forward ? distance : -distance));
+        return forward ? Math.Max(next, line + 1) : Math.Min(next, line - 1);
     }
 
     // The column on the neighbouring line between line breaks, clamped to its length, or null on the first or
@@ -275,27 +354,12 @@ public static class HtmlTextEditing
         return text[..room];
     }
 
+    // Caret moves and character deletion step over whole extended grapheme clusters [UAX #29].
     private static int PreviousBoundary(string value, int offset)
-    {
-        if (offset <= 0)
-        {
-            return 0;
-        }
-
-        offset--;
-        return offset > 0 && char.IsLowSurrogate(value[offset]) && char.IsHighSurrogate(value[offset - 1]) ? offset - 1 : offset;
-    }
+        => offset <= 0 ? 0 : GraphemeBreaks.Preceding(value, Math.Min(offset, value.Length));
 
     private static int NextBoundary(string value, int offset)
-    {
-        if (offset >= value.Length)
-        {
-            return value.Length;
-        }
-
-        offset++;
-        return offset < value.Length && char.IsHighSurrogate(value[offset - 1]) && char.IsLowSurrogate(value[offset]) ? offset + 1 : offset;
-    }
+        => offset >= value.Length ? value.Length : GraphemeBreaks.Following(value, Math.Max(offset, 0));
 
     private static InputEvent InputEvent(string type, TextEdit edit, string? data, Element target, bool cancelable)
         => new(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))

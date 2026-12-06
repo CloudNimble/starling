@@ -347,6 +347,42 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-clip-edge")]
+    [DataRow("hidden")]
+    [DataRow("auto")]
+    public void Clipping_overflow_leaves_the_border_to_the_box(string overflow)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;height:600px">
+              <div id="box" style="position:absolute;left:50px;top:50px;width:100px;height:100px;border:10px solid #000;overflow:{{overflow}}">
+                <div id="child" style="margin-left:-60px;width:240px;height:50px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 155, 70)).Should().Be("child");
+        Target(BoxHitTester.HitTest(root, 165, 70)).Should().Be("box");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-4", "https://drafts.csswg.org/css-overflow-4/#overflow-clip-margin")]
+    [DataRow("overflow-clip-margin:20px", 165, 175)]
+    [DataRow("border:10px solid #000", 155, 165)]
+    public void Overflow_clip_is_hit_up_to_its_clip_edge(string style, int inside, int outside)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;height:600px">
+              <div id="clip" style="position:absolute;left:50px;top:50px;width:100px;height:100px;overflow:clip;{{style}}">
+                <div id="child" style="margin-left:-60px;width:220px;height:50px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, inside, 70)).Should().Be("child");
+        Target(BoxHitTester.HitTest(root, outside, 70)).Should().NotBe("child");
+    }
+
+    [TestMethod]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-clip")]
     public void Overflow_clip_in_a_3d_context_is_not_hit_outside_its_clip_edge()
     {
