@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -410,7 +411,7 @@ public sealed class StyleEngine
     /// Null when the difference can reach other elements: other media, font
     /// metrics or property registrations, a reordered sheet, or a changed sheet with a rule other
     /// than a style rule, <c>@media</c> or <c>@supports</c>, or with a
-    /// <c>::part()</c> selector.
+    /// <c>::part()</c> or <c>::slotted()</c> selector.
     /// </summary>
     public List<Element>? RuleInputChangeRoots(RuleInputs inputs, Document document)
     {
@@ -493,7 +494,7 @@ public sealed class StyleEngine
             {
                 foreach (var part in complex.Parts)
                 {
-                    if (part.Compound.SimpleSelectors.Any(simple => simple is PseudoElementSelector { Kind: PseudoElement.Part }))
+                    if (part.Compound.SimpleSelectors.Any(simple => simple is PartSelector or SlottedSelector))
                     {
                         return false;
                     }
@@ -777,6 +778,15 @@ public sealed class StyleEngine
                     {
                         sink.Add(attr.Name);
                     }
+                    else if (simple is PartSelector)
+                    {
+                        sink.Add("part");
+                        sink.Add("exportparts");
+                    }
+                    else if (simple is SlottedSelector slotted)
+                    {
+                        CollectReferencedAttributes(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]), sink);
+                    }
                     else if (simple is PseudoClassSelector pc)
                     {
                         switch (pc.Argument)
@@ -947,7 +957,7 @@ public sealed class StyleEngine
             sheet.BaseUrl is { } baseUrl ? WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules,
             log,
             currentLayerPath: null,
-            parentSelectors: null,
+            NamespacesOf(sheet.Rules),
             conditions: sheet.Media is { } media ? [SheetMediaCondition(media)] : [],
             ref sourceOrder);
         index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
@@ -1073,7 +1083,7 @@ public sealed class StyleEngine
         IReadOnlyList<CssRule> rules,
         ILogger log,
         string? currentLayerPath,
-        SelectorList? parentSelectors,
+        SelectorParseContext selectors,
         IReadOnlyList<RuleCondition> conditions,
         ref int sourceOrder)
     {
@@ -1088,9 +1098,9 @@ public sealed class StyleEngine
                     SelectorList parsed;
                     try
                     {
-                        parsed = parentSelectors is null
-                            ? SelectorParser.ParseSelectorList(styleRule.Prelude)
-                            : ResolveSelectorList(styleRule.Prelude, parentSelectors);
+                        parsed = selectors.Nesting is { } nesting
+                            ? SelectorParser.ParseRelativeSelectorList(styleRule.Prelude, selectors, nesting)
+                            : SelectorParser.ParseSelectorList(styleRule.Prelude, selectors);
                     }
                     catch (FormatException ex)
                     {
@@ -1119,7 +1129,7 @@ public sealed class StyleEngine
                             styleRule.NestedRulesOrEmpty,
                             log,
                             currentLayerPath,
-                            parsed,
+                            selectors with { Nesting = new PseudoClassSelector("is", parsed) },
                             conditions,
                             ref sourceOrder);
                     }
@@ -1130,7 +1140,7 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Media, atRule)),
                         ref sourceOrder);
                     break;
@@ -1140,7 +1150,7 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Supports, atRule)),
                         ref sourceOrder);
                     break;
@@ -1150,7 +1160,7 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         currentLayerPath,
-                        parentSelectors,
+                        selectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Container, atRule)),
                         ref sourceOrder);
                     break;
@@ -1179,7 +1189,7 @@ public sealed class StyleEngine
                         atRule.Rules,
                         log,
                         layerPath,
-                        parentSelectors,
+                        selectors,
                         conditions,
                         ref sourceOrder);
                     break;
@@ -2029,6 +2039,15 @@ public sealed class StyleEngine
             }
         }
 
+        if (context.PseudoElement is null)
+        {
+            GatherSlotted(element, context, matched, selectorScratch, selectorScratchSeen);
+            if (tree is not null && element.GetAttribute("part") is { } part)
+            {
+                GatherParts(element, tree, part, context, matched, selectorScratch, selectorScratchSeen);
+            }
+        }
+
         // A style attribute styles its element only, not the element's
         // pseudo-elements (CSS Style Attributes §3).
         var inlineStyle = context.PseudoElement is null ? element.GetAttribute("style") : null;
@@ -2822,6 +2841,117 @@ public sealed class StyleEngine
         }
     }
 
+    // CSS Shadow 1 §3.2.4: the ::slotted() rules of each shadow tree whose
+    // slot the element is assigned to, after flattening. A deeper slot's tree
+    // comes later in shadow-including tree order, so it is further in.
+    private void GatherSlotted(
+        Element element,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var rank = OwnTreeContextRank;
+        for (var slot = ShadowIncluding.AssignedSlot(element); slot is not null; slot = ShadowIncluding.AssignedSlot(slot))
+        {
+            rank++;
+            if (slot.GetRootNode(default) is ShadowRoot root && _shadowScopes.TryGetValue(root, out var scope))
+            {
+                GatherShadowPseudoElement(
+                    scope.Sheets, scope.Layers, slot, element, partNames: null, context.WithShadowHost(root.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+        }
+    }
+
+    // CSS Shadow 1 §5.4: the ::part() rules that reach the element through its
+    // part attribute and the exportparts of each host around it. The tree
+    // that holds a host comes before the host's shadow tree, so it is further out.
+    private void GatherParts(
+        Element element,
+        ShadowRoot tree,
+        string part,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var names = PartNames.Parse(part);
+        var rank = OwnTreeContextRank;
+        for (var root = tree; names.Count > 0;)
+        {
+            var host = root.Host;
+            if (_shadowScopes.TryGetValue(root, out var inner))
+            {
+                GatherShadowPseudoElement(
+                    inner.Sheets, inner.Layers, host, element, names, context.WithShadowHost(host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            rank--;
+            if (host.GetRootNode(default) is not ShadowRoot outer)
+            {
+                GatherShadowPseudoElement(
+                    _documentSheets, layers: null, host, element, names, context.WithShadowHost(null), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+                return;
+            }
+
+            if (_shadowScopes.TryGetValue(outer, out var outerScope))
+            {
+                GatherShadowPseudoElement(
+                    outerScope.Sheets, outerScope.Layers, host, element, names, context.WithShadowHost(outer.Host), matched, rank,
+                    selectorScratch, selectorScratchSeen);
+            }
+
+            names = PartNames.Export(host.GetAttribute("exportparts"), names);
+            root = outer;
+        }
+    }
+
+    private void GatherShadowPseudoElement(
+        List<StyleSheet> sheets,
+        LayerOrder? layers,
+        Element originating,
+        Element subject,
+        IReadOnlyCollection<string>? partNames,
+        SelectorMatchContext context,
+        MatchedStyleKey matched,
+        int contextRank,
+        List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
+        HashSet<int> selectorScratchSeen)
+    {
+        var pseudo = partNames is null ? PseudoElement.Slotted : PseudoElement.Part;
+        foreach (var sheet in sheets)
+        {
+            if (!_sheetIndexes.TryGetValue(sheet, out var sheetIndex))
+            {
+                continue;
+            }
+
+            var layerOrder = layers ?? _layerOrders[sheet.Origin];
+            sheetIndex.Selectors.GetCandidates(originating, selectorScratch, selectorScratchSeen, filterPseudoElement: true, pseudo);
+            foreach (var entry in selectorScratch)
+            {
+                var rule = entry.Value;
+                if (!ConditionsMatch(rule.Conditions, subject)
+                    || !SelectorMatcher.MatchesShadowPseudoElement(entry.Selector, originating, subject, partNames, context))
+                {
+                    continue;
+                }
+
+                matched.Add(
+                    rule.Rule.Declarations,
+                    sheet.Origin,
+                    entry.Selector.Specificity,
+                    layerOrder.GetIndex(rule.LayerPath),
+                    rule.LayerPath,
+                    contextRank,
+                    rule.ReadsAttributes);
+            }
+        }
+    }
+
     private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element element)
     {
         foreach (var condition in conditions)
@@ -2859,216 +2989,48 @@ public sealed class StyleEngine
         return true;
     }
 
-    private static SelectorList ResolveSelectorList(
-        IReadOnlyList<CssComponentValue> prelude,
-        SelectorList? parentSelectors)
+    // CSS Namespaces 3 §3: the @namespace rules at the top of a sheet. A later
+    // rule for the same prefix replaces an earlier one.
+    private static SelectorParseContext NamespacesOf(IReadOnlyList<CssRule> rules)
     {
-        if (parentSelectors is null)
+        Dictionary<string, string>? namespaces = null;
+        foreach (var rule in rules)
         {
-            return SelectorParser.ParseSelectorList(prelude);
-        }
-
-        // CSS Nesting 1 §3: textually desugar `&` and implicit-`&` against parent selectors,
-        // then reparse via SelectorParser.
-        var rawText = ComponentValuesToText(prelude).Trim();
-        var parentText = SelectorListToText(parentSelectors);
-        // Split on top-level commas to handle `& .a, & .b` correctly.
-        var pieces = SplitTopLevelCommas(rawText);
-        var rebuilt = new System.Text.StringBuilder();
-        for (var i = 0; i < pieces.Count; i++)
-        {
-            if (i > 0)
+            if (rule is not AtRule { Name: var name } at || !name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
             {
-                rebuilt.Append(", ");
-            }
-
-            var piece = pieces[i].Trim();
-            if (piece.Contains('&', StringComparison.Ordinal))
-            {
-                rebuilt.Append(piece.Replace("&", $":is({parentText})", StringComparison.Ordinal));
-            }
-            else
-            {
-                rebuilt.Append($":is({parentText}) {piece}");
-            }
-        }
-        return SelectorParser.ParseSelectorList(rebuilt.ToString());
-    }
-
-    private static List<string> SplitTopLevelCommas(string text)
-    {
-        var result = new List<string>();
-        var sb = new System.Text.StringBuilder();
-        var depth = 0;
-        foreach (var c in text)
-        {
-            if (c == '(' || c == '[')
-            {
-                depth++;
-            }
-            else if (c == ')' || c == ']')
-            {
-                depth = Math.Max(0, depth - 1);
-            }
-
-            if (c == ',' && depth == 0)
-            {
-                result.Add(sb.ToString());
-                sb.Clear();
                 continue;
             }
-            sb.Append(c);
-        }
-        result.Add(sb.ToString());
-        return result;
-    }
 
-    private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var v in values)
-        {
-            AppendComponentValueText(sb, v);
-        }
-
-        return sb.ToString();
-    }
-
-    private static void AppendComponentValueText(System.Text.StringBuilder sb, CssComponentValue value)
-    {
-        switch (value)
-        {
-            case CssTokenValue tv:
-                AppendTokenText(sb, tv.Token);
-                break;
-            case CssFunction fn:
-                sb.Append(fn.Name).Append('(');
-                foreach (var v in fn.Values)
-                {
-                    AppendComponentValueText(sb, v);
-                }
-
-                sb.Append(')');
-                break;
-            case CssSimpleBlock block:
-                sb.Append(block.StartToken switch
-                {
-                    CssTokenType.LeftParen => '(',
-                    CssTokenType.LeftSquare => '[',
-                    CssTokenType.LeftBrace => '{',
-                    _ => '(',
-                });
-                foreach (var v in block.Values)
-                {
-                    AppendComponentValueText(sb, v);
-                }
-
-                sb.Append(block.StartToken switch
-                {
-                    CssTokenType.LeftParen => ')',
-                    CssTokenType.LeftSquare => ']',
-                    CssTokenType.LeftBrace => '}',
-                    _ => ')',
-                });
-                break;
-        }
-    }
-
-    private static void AppendTokenText(System.Text.StringBuilder sb, CssToken token)
-    {
-        switch (token.Type)
-        {
-            case CssTokenType.Ident: sb.Append(token.Value); break;
-            case CssTokenType.Hash: sb.Append('#').Append(token.Value); break;
-            case CssTokenType.String: sb.Append('"').Append(token.Value).Append('"'); break;
-            case CssTokenType.Number: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
-            case CssTokenType.Percentage: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%'); break;
-            case CssTokenType.Dimension: sb.Append(token.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(token.Unit); break;
-            case CssTokenType.Delim: sb.Append(token.Delimiter); break;
-            case CssTokenType.Whitespace: sb.Append(' '); break;
-            case CssTokenType.Colon: sb.Append(':'); break;
-            case CssTokenType.Semicolon: sb.Append(';'); break;
-            case CssTokenType.Comma: sb.Append(','); break;
-            case CssTokenType.Url: sb.Append("url(").Append(token.Value).Append(')'); break;
-        }
-    }
-
-    private static string SelectorListToText(SelectorList list)
-        => string.Join(", ", list.Selectors.Select(ComplexSelectorToText));
-
-    private static string ComplexSelectorToText(ComplexSelector selector)
-    {
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < selector.Parts.Count; i++)
-        {
-            var part = selector.Parts[i];
-            if (i > 0)
+            string? prefix = null;
+            string? uri = null;
+            foreach (var value in at.Prelude)
             {
-                sb.Append(part.CombinatorFromPrevious switch
+                switch (value)
                 {
-                    SelectorCombinator.Descendant => " ",
-                    SelectorCombinator.Child => " > ",
-                    SelectorCombinator.NextSibling => " + ",
-                    SelectorCombinator.SubsequentSibling => " ~ ",
-                    _ => " ",
-                });
+                    case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                        break;
+                    case CssTokenValue { Token: { Type: CssTokenType.Ident } ident } when prefix is null && uri is null:
+                        prefix = ident.Value;
+                        break;
+                    case CssTokenValue { Token: { Type: CssTokenType.Url or CssTokenType.String } url } when uri is null:
+                        uri = url.Value;
+                        break;
+                    case CssFunction { Name: var function } url when uri is null && function.Equals("url", StringComparison.OrdinalIgnoreCase)
+                        && url.Values.FirstOrDefault(v => v is CssTokenValue { Token.Type: CssTokenType.String }) is CssTokenValue { Token: var text }:
+                        uri = text.Value;
+                        break;
+                }
             }
-            sb.Append(CompoundToText(part.Compound));
-        }
-        return sb.ToString();
-    }
 
-    private static string CompoundToText(CompoundSelector compound)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            switch (simple)
+            if (uri is not null)
             {
-                case TypeSelector t: sb.Append(t.LocalName); break;
-                case UniversalSelector: sb.Append('*'); break;
-                case IdSelector i: sb.Append('#').Append(i.Id); break;
-                case ClassSelector c: sb.Append('.').Append(c.ClassName); break;
-                case AttributeSelector a:
-                    sb.Append('[').Append(a.AnyNamespace ? "*|" : string.Empty).Append(a.WrittenName);
-                    if (a.Operator != AttributeOperator.Exists)
-                    {
-                        sb.Append(a.Operator switch
-                        {
-                            AttributeOperator.Equals => "=",
-                            AttributeOperator.Includes => "~=",
-                            AttributeOperator.DashMatch => "|=",
-                            AttributeOperator.Prefix => "^=",
-                            AttributeOperator.Suffix => "$=",
-                            AttributeOperator.Substring => "*=",
-                            _ => "=",
-                        });
-                        sb.Append('"').Append(a.Value).Append('"');
-                    }
-                    sb.Append(']');
-                    break;
-                case PseudoClassSelector pc:
-                    sb.Append(':').Append(pc.Name);
-                    if (pc.Argument is SelectorList sl)
-                    {
-                        sb.Append('(').Append(SelectorListToText(sl)).Append(')');
-                    }
-                    else if (pc.Argument is NthPattern np)
-                    {
-                        sb.Append('(').Append(np.A).Append('n').Append('+').Append(np.B).Append(')');
-                    }
-                    else if (pc.Argument is string s)
-                    {
-                        sb.Append('(').Append(s).Append(')');
-                    }
-
-                    break;
-                case PseudoElementSelector pe:
-                    sb.Append("::").Append(pe.Name);
-                    break;
+                (namespaces ??= new(StringComparer.Ordinal))[prefix ?? string.Empty] = uri;
             }
         }
-        return sb.ToString();
+
+        return namespaces is null
+            ? SelectorParseContext.NoNamespaces
+            : new SelectorParseContext { Namespaces = namespaces.ToFrozenDictionary(StringComparer.Ordinal) };
     }
 
     /// <summary>
@@ -3780,10 +3742,12 @@ public sealed class StyleEngine
         bool SharesLayerWith(T other);
     }
 
-    // Tree context ranks of the declarations that style one element: its own
-    // tree, and for a host the shadow tree it hosts, which is nested inside.
+    // Tree context ranks of the declarations that style one element, in
+    // shadow-including tree order: the trees of the hosts whose ::part() rules
+    // reach it rank below its own tree, the trees of the slots it is assigned
+    // to above, and the shadow tree it hosts above those.
     private const int OwnTreeContextRank = 0;
-    private const int HostedTreeContextRank = 1;
+    private const int HostedTreeContextRank = 1 << 16;
 
     private static int OriginRank(StyleOrigin origin, bool important)
         => (origin, important) switch

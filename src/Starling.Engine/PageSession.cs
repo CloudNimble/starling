@@ -419,6 +419,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _controlScroll = null;
         _focusRendered = null;
         _composition = null;
+        _title = null;
         ResetPointer();
     }
 
@@ -435,13 +436,28 @@ public sealed partial class PageSession : IAsyncDisposable
     private PageState State()
     {
         var scroll = _page?.ScrollState.Root;
-        return new PageState(_history.Current, _page?.Document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent,
+        return new PageState(_history.Current, _page is { } page ? Title(page.Document) : null,
             _options.Viewport, scroll?.OffsetX ?? 0, scroll?.OffsetY ?? 0,
             _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward)
         {
             HttpStatus = _page?.HttpStatus,
             Navigation = _lastNavigation,
         };
+    }
+
+    // Every call returns a state, and a document without a title element would be walked whole each time.
+    private (Document Document, int MutationVersion, string? Title)? _title;
+
+    private string? Title(Document document)
+    {
+        if (_title is { } kept && ReferenceEquals(kept.Document, document) && kept.MutationVersion == document.MutationVersion)
+        {
+            return kept.Title;
+        }
+
+        var title = document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent;
+        _title = (document, document.MutationVersion, title);
+        return title;
     }
 
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();

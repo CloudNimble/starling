@@ -155,6 +155,16 @@ public static class SelectorMatcher
 {
     private const int MaxHasDepth = 16;
 
+    private static readonly System.Collections.Frozen.FrozenSet<string> s_htmlCaseInsensitiveAttributes =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(
+        [
+            "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear",
+            "codetype", "color", "compact", "declare", "defer", "dir", "direction", "disabled", "enctype", "face",
+            "frame", "hreflang", "http-equiv", "lang", "language", "link", "media", "method", "multiple", "nohref",
+            "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected",
+            "shape", "target", "text", "type", "valign", "valuetype", "vlink",
+        ], StringComparer.Ordinal);
+
     public static bool Matches(SelectorList selectorList, Element element, SelectorMatchContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(selectorList);
@@ -228,6 +238,99 @@ public static class SelectorMatcher
             return false;
         }
 
+        return MatchesLeftOf(selector, partIndex, element, context);
+    }
+
+    /// <summary>CSS Shadow 1 §3.2.4, §5.4: whether <paramref name="selector"/>,
+    /// whose subject is a <c>::slotted()</c> or <c>::part()</c> pseudo-element,
+    /// selects <paramref name="subject"/> from <paramref name="originating"/>:
+    /// the slot it is assigned to, or the host whose shadow tree maps it to
+    /// <paramref name="partNames"/>. The selector's own tree context is
+    /// <paramref name="context"/>.</summary>
+    internal static bool MatchesShadowPseudoElement(
+        ComplexSelector selector,
+        Element originating,
+        Element subject,
+        IReadOnlyCollection<string>? partNames,
+        SelectorMatchContext context)
+    {
+        var compound = selector.RightmostCompound.SimpleSelectors;
+        var subjectContext = context.WithShadowHost(null);
+        var featureless = ReferenceEquals(originating, context.ShadowHost);
+        var namesHost = false;
+        PseudoElementSelector? pseudo = null;
+        for (var i = 0; i < compound.Count; i++)
+        {
+            var simple = compound[i];
+            if (pseudo is not null)
+            {
+                // Pseudo-classes after the pseudo-element test its subject.
+                if (!MatchesSimple(simple, subject, subjectContext))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (simple is PseudoElementSelector element)
+            {
+                pseudo = element;
+                var matched = element switch
+                {
+                    SlottedSelector slotted => MatchesCompound(slotted.Argument, subject, subjectContext),
+                    PartSelector part => partNames is not null && ContainsAll(partNames, part.Names),
+                    _ => false,
+                };
+                if (!matched)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (featureless)
+            {
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" })
+                {
+                    return false;
+                }
+
+                namesHost = true;
+            }
+
+            if (!MatchesSimple(simple, originating, context))
+            {
+                return false;
+            }
+        }
+
+        return pseudo is not null && (!featureless || namesHost)
+            && MatchesLeftOf(selector, selector.Parts.Count - 1, originating, context);
+    }
+
+    private static bool ContainsAll(IReadOnlyCollection<string> names, IReadOnlyList<string> required)
+    {
+        for (var i = 0; i < required.Count; i++)
+        {
+            if (!names.Contains(required[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The combinators left of the part at partIndex, whose compound matched element.
+    private static bool MatchesLeftOf(
+        ComplexSelector selector,
+        int partIndex,
+        Element element,
+        SelectorMatchContext context)
+    {
+        var part = selector.Parts[partIndex];
         if (partIndex == 0)
         {
             return true;
@@ -347,48 +450,33 @@ public static class SelectorMatcher
             return false;
         }
 
-        return MatchesNamespace(selector.Namespace, element);
+        return MatchesNamespace(selector.NamespaceUri, element);
     }
 
     private static bool MatchesUniversal(UniversalSelector selector, Element element)
-        => MatchesNamespace(selector.Namespace, element);
+        => MatchesNamespace(selector.NamespaceUri, element);
 
-    private static bool MatchesNamespace(string? ns, Element element)
-    {
-        // v1: treat namespace as opaque; only enforce when an explicit prefix is supplied.
-        // TODO: integrate @namespace at-rule + default namespace once the rule pipeline exposes it.
-        if (ns is null)
-        {
-            return true;
-        }
-
-        if (ns == "*")
-        {
-            return true;
-        }
-
-        if (ns.Length == 0)
-        {
-            return string.IsNullOrEmpty(element.Namespace);
-        }
-
-        return element.Prefix?.Equals(ns, StringComparison.OrdinalIgnoreCase) ?? true;
-    }
+    // CSS Namespaces 3 §5: null matches any namespace, empty only no namespace.
+    private static bool MatchesNamespace(string? uri, Element element)
+        => uri is null || string.Equals(element.Namespace ?? string.Empty, uri, StringComparison.Ordinal);
 
     private static bool MatchesAttribute(AttributeSelector selector, Element element)
     {
         // Selectors 4 §6.1: the name is ASCII case-insensitive only for an HTML
         // element in an HTML document.
-        var name = element.Namespace == Element.HtmlNamespace && (element.OwnerDocument?.IsHtml ?? true)
-            ? selector.Name
-            : selector.WrittenName;
+        var html = element.Namespace == Element.HtmlNamespace && (element.OwnerDocument?.IsHtml ?? true);
+        var name = html ? selector.Name : selector.WrittenName;
+
+        // HTML §4.16.2: these attributes of HTML elements compare without case
+        // unless the selector says otherwise.
+        var htmlDefaultInsensitive = html && s_htmlCaseInsensitiveAttributes.Contains(selector.Name);
         var attributes = element.Attributes;
         for (var i = 0; i < attributes.Count; i++)
         {
             var attribute = attributes[i];
             if ((selector.AnyNamespace || attribute.Namespace is null) &&
                 attribute.LocalName.Equals(name, StringComparison.Ordinal) &&
-                MatchesAttributeValue(selector, attribute.Value))
+                MatchesAttributeValue(selector, attribute.Value, htmlDefaultInsensitive && attribute.Namespace is null))
             {
                 return true;
             }
@@ -397,7 +485,7 @@ public static class SelectorMatcher
         return false;
     }
 
-    private static bool MatchesAttributeValue(AttributeSelector selector, string actual)
+    private static bool MatchesAttributeValue(AttributeSelector selector, string actual, bool htmlDefaultInsensitive)
     {
         if (selector.Operator == AttributeOperator.Exists)
         {
@@ -412,13 +500,19 @@ public static class SelectorMatcher
             return false;
         }
 
-        var comparison = selector.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var ignoreCase = selector.Case switch
+        {
+            AttributeValueCase.Insensitive => true,
+            AttributeValueCase.Sensitive => false,
+            _ => htmlDefaultInsensitive,
+        };
+        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return selector.Operator switch
         {
             AttributeOperator.Equals => actual.Equals(expected, comparison),
             AttributeOperator.Includes => actual
                 .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Contains(expected, selector.CaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
+                .Contains(expected, ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
             AttributeOperator.DashMatch => actual.Equals(expected, comparison) ||
                 actual.StartsWith(expected + "-", comparison),
             AttributeOperator.Prefix => actual.StartsWith(expected, comparison),
@@ -435,7 +529,7 @@ public static class SelectorMatcher
         => selector.Name switch
         {
             "root" => element.OwnerDocument?.DocumentElement == element,
-            "scope" => ScopeElement(context) == element,
+            "scope" => ReferenceEquals(ScopeElement(context, element), element),
             "empty" => IsEmpty(element),
             "first-child" => PreviousElementSibling(element) is null,
             "last-child" => NextElementSibling(element) is null,
@@ -490,9 +584,15 @@ public static class SelectorMatcher
             "default" => HtmlFormControls.IsDefault(element),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
             "state" => selector.Argument is string state && element.CustomStates?.Contains(state) == true,
-            // CSS Shadow 1 §3.2.3. The functional form :host(<compound>) is not
-            // matched yet; its argument is stored as text.
-            "host" => selector.Argument is null && ReferenceEquals(context.ShadowHost, element),
+            // CSS Shadow 1 §3.2.3: the host matches its argument as it would
+            // outside its shadow tree, where it has features.
+            "host" => ReferenceEquals(context.ShadowHost, element)
+                && (selector.Argument is null || (selector.Argument is SelectorList hostArgument && MatchesOutside(hostArgument, element, context))),
+            "host-context" => ReferenceEquals(context.ShadowHost, element)
+                && selector.Argument is SelectorList contextArgument && MatchesHostContext(contextArgument, element, context),
+            // HTML §16.4.4: details and dialog elements with the open attribute.
+            "open" => element.Namespace == Element.HtmlNamespace && element.LocalName is "details" or "dialog"
+                && element.HasAttribute("open"),
             "any-link" => IsAnyLink(element),
             "link" => IsAnyLink(element) && !IsVisited(element, context),
             "visited" => false, // privacy default: never match
@@ -505,8 +605,27 @@ public static class SelectorMatcher
             _ => false,
         };
 
-    private static Element? ScopeElement(SelectorMatchContext context)
-        => context.ScopeElement;
+    // Selectors 4 §14.1: without a scoping root, :scope is the root element.
+    private static Element? ScopeElement(SelectorMatchContext context, Element element)
+        => context.ScopeElement ?? element.OwnerDocument?.DocumentElement;
+
+    private static bool MatchesOutside(SelectorList list, Element element, SelectorMatchContext context)
+        => Matches(list, element, context.WithShadowHost(null));
+
+    // The host or a shadow-including ancestor of it matches the argument.
+    private static bool MatchesHostContext(SelectorList list, Element host, SelectorMatchContext context)
+    {
+        var outside = context.WithShadowHost(null);
+        for (Node? node = host; node is not null; node = node is ShadowRoot root ? root.Host : node.ParentNode)
+        {
+            if (node is Element element && Matches(list, element, outside))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool MatchesNth(
         object? argument,
@@ -666,7 +785,8 @@ public static class SelectorMatcher
             // For :has(F), the leftmost part is anchored relative to scope according to its leading combinator.
             return part.CombinatorFromPrevious switch
             {
-                SelectorCombinator.None => true, // descendant of scope is implicit
+                // The search already holds only descendants when nothing walked up.
+                SelectorCombinator.None => selector.Parts.Count == 1 || HasAncestor(element, scope),
                 SelectorCombinator.Child => ParentElement(element) == scope,
                 SelectorCombinator.Descendant => element == scope || HasAncestor(element, scope),
                 SelectorCombinator.NextSibling => PreviousElementSibling(element) == scope,

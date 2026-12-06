@@ -90,6 +90,13 @@ toggle on `<body>`, and a frame with no input, which is the paint share.
 dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
 ```
 
+Pass a size, a comma-separated list of actions and an input count to time
+only those, for example under a profiler:
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction 10000 hover 300
+```
+
 `relayout` relays out a page of 250, 500, 1,000 and 2,000 direct `<body>`
 children through `BrowserSession.RelayoutCurrent`. It prints the mean time per
 relayout at a new viewport width, after removing or inserting one child, and

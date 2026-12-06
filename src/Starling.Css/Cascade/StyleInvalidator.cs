@@ -147,6 +147,11 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                 {
                     _walk.Push(shadow);
                 }
+
+                if (dependencies.UsesSlotted)
+                {
+                    AssignedElements(element);
+                }
             }
 
             for (var child = node.FirstChild; child is not null; child = child.NextSibling)
@@ -179,6 +184,11 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             return;
         }
 
+        if (kind == SelectorKeyKind.PseudoClass && dependencies.TestsPartState(name) && element.HasAttribute("part"))
+        {
+            Mark(element);
+        }
+
         if (dependencies.InHas(kind, name))
         {
             HasAnchors(element, includeSubtree: true);
@@ -201,7 +211,7 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             if (SelectorDependencies.MayMatchExcept(element, compound, kind, name))
             {
                 Mark(element);
-                break;
+                ShadowPseudoElementSubjects(element, compound);
             }
         }
 
@@ -246,11 +256,82 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                     if (SelectorDependencies.MayMatchStatic(element, subject))
                     {
                         Mark(element);
-                        break;
+                        ShadowPseudoElementSubjects(element, subject);
                     }
                 }
 
                 PushChildren(_walk, element);
+            }
+        }
+    }
+
+    // A ::slotted() or ::part() compound that matches element styles the
+    // elements assigned to it as a slot, or the parts of its shadow tree.
+    private void ShadowPseudoElementSubjects(Element element, Selectors.CompoundSelector compound)
+    {
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            switch (simple)
+            {
+                case Selectors.SlottedSelector:
+                    AssignedElements(element);
+                    return;
+                case Selectors.PartSelector when element.ShadowRoot is { } shadow:
+                    Parts(shadow);
+                    return;
+            }
+        }
+    }
+
+    private void AssignedElements(Element slot)
+    {
+        if (!FlatTree.IsSlotElement(slot) || slot.GetRootNode(default) is not ShadowRoot root)
+        {
+            return;
+        }
+
+        foreach (var node in root.AssignedNodes(slot))
+        {
+            switch (node)
+            {
+                case Element assigned when FlatTree.IsSlotElement(assigned):
+                    Mark(assigned);
+                    AssignedElements(assigned);
+                    break;
+                case Element assigned:
+                    Mark(assigned);
+                    break;
+            }
+        }
+    }
+
+    // Marks the elements of a shadow tree, and of the shadow trees inside
+    // it, that carry a part name.
+    private void Parts(ShadowRoot shadow)
+    {
+        var stack = new Stack<Node>();
+        stack.Push(shadow);
+        while (stack.TryPop(out var node))
+        {
+            if (node is Element element)
+            {
+                if (element.HasAttribute("part"))
+                {
+                    Mark(element);
+                }
+
+                if (element.ShadowRoot is { } inner)
+                {
+                    stack.Push(inner);
+                }
+            }
+
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element)
+                {
+                    stack.Push(child);
+                }
             }
         }
     }
@@ -381,6 +462,15 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                     Key(element, SelectorKeyKind.PseudoClass, pseudo);
                 }
 
+                break;
+            case "open":
+                Key(element, SelectorKeyKind.PseudoClass, "open");
+                break;
+            case "part" when dependencies.UsesParts:
+                Mark(element);
+                break;
+            case "exportparts" when dependencies.UsesParts && element.ShadowRoot is { } exporting:
+                Parts(exporting);
                 break;
             case "lang" or "dir" or "contenteditable":
                 // Descendants inherit language, direction and editability.

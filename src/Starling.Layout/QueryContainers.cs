@@ -60,7 +60,7 @@ internal static class QueryContainers
     /// keeps its object.</para>
     /// </remarks>
     public static BlockBox Layout(
-        Document document, StyleEngine style, bool retainStyles, Func<StylePass, BlockBox> layoutPass)
+        Document document, StyleEngine style, bool retainStyles, Func<StylePass, PassLayout> layoutPass)
     {
         s_converged.TryGetValue(document, out var previous);
         var used = previous?.Sizes;
@@ -88,9 +88,16 @@ internal static class QueryContainers
         var converged = false;
         try
         {
-            var root = layoutPass(new StylePass(cache, retainedChanges));
+            var (root, geometryKept) = layoutPass(new StylePass(cache, retainedChanges));
             for (var pass = 1; pass < MaxPasses; pass++)
             {
+                // Sizes measured from the same geometry are the sizes used.
+                if (geometryKept && used is not null)
+                {
+                    converged = true;
+                    break;
+                }
+
                 var measured = Measure(root);
                 if (measured.Count == 0 && used is null)
                 {
@@ -113,7 +120,7 @@ internal static class QueryContainers
                 }
 
                 style.ContainerSizeReads = reads;
-                root = layoutPass(new StylePass(cache, RetainedChanges: null));
+                (root, geometryKept) = layoutPass(new StylePass(cache, RetainedChanges: null));
             }
 
             if (converged)
@@ -145,6 +152,11 @@ internal static class QueryContainers
     /// the first pass of a document, a pass after the change log restarted,
     /// or a later pass for new container sizes.</summary>
     public sealed record StylePass(CascadeCache Cache, IReadOnlyList<StyleChange>? RetainedChanges);
+
+    /// <summary>The root one pass of <see cref="Layout"/> laid out. <paramref name="GeometryKept"/>
+    /// is true when no box moved or resized since the document's last converged
+    /// layout, so the query container sizes that layout measured still hold.</summary>
+    public readonly record struct PassLayout(BlockBox Root, bool GeometryKept);
 
     /// <summary>Drains <paramref name="document"/>'s style change log, as
     /// <see cref="Document.TryDrainStyleChanges"/> does. The log restarts,
@@ -245,6 +257,11 @@ internal static class QueryContainers
         ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> reads)
     {
         var kept = NewReads();
+        if (reads.IsEmpty)
+        {
+            return kept;
+        }
+
         foreach (var (_, computed) in cache.ElementEntries)
         {
             if (reads.TryGetValue(computed, out var read))

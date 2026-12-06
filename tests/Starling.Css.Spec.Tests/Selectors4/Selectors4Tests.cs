@@ -174,10 +174,10 @@ public sealed class Selectors4Tests
     {
         var doc = new Document();
         var input = doc.CreateElement("input");
-        input.SetAttribute("type", "TEXT");
+        input.SetAttribute("name", "TEXT");
         doc.AppendChild(input);
-        Matches("[type=text i]", input).Should().BeTrue();
-        Matches("[type=text]", input).Should().BeFalse();
+        Matches("[name=text i]", input).Should().BeTrue();
+        Matches("[name=text]", input).Should().BeFalse();
     }
 
     // §4.2 Class selector
@@ -1458,14 +1458,23 @@ public sealed class Selectors4Tests
         Matches(":autofill", input).Should().BeTrue();
     }
 
-    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-user-valid-pseudo", section: "6.6")]
-    [PendingFact(":user-valid / :user-invalid require interaction tracking not yet implemented", trackingWp: "wp:spec-selectors-4")]
-    public void User_valid_pseudo_matches_after_user_interaction()
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#user-pseudos", section: "11.3")]
+    [SpecFact]
+    public void User_valid_and_user_invalid_do_not_match_before_user_interaction()
     {
         var doc = new Document();
-        var input = doc.CreateElement("input");
-        doc.AppendChild(input);
-        Matches(":user-valid", input).Should().BeTrue();
+        var root = doc.CreateElement("div");
+        var valid = doc.CreateElement("input");
+        var invalid = doc.CreateElement("input");
+        invalid.SetAttribute("required", "");
+        doc.AppendChild(root);
+        root.AppendChild(valid);
+        root.AppendChild(invalid);
+
+        Matches(":valid", valid).Should().BeTrue();
+        Matches(":invalid", invalid).Should().BeTrue();
+        Matches(":user-valid", valid).Should().BeFalse();
+        Matches(":user-invalid", invalid).Should().BeFalse();
     }
 
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-lang-pseudo", section: "6.2")]
@@ -1493,5 +1502,154 @@ public sealed class Selectors4Tests
         Matches(":focus", btn, pointerCtx).Should().BeTrue();
         Matches(":focus-visible", btn, pointerCtx).Should().BeFalse();
         Matches(":focus-visible", btn, keyboardCtx).Should().BeTrue();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-scope-pseudo", section: "14.1")]
+    [SpecFact]
+    public void Scope_without_a_scoping_root_matches_the_root_element()
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        var body = doc.CreateElement("body");
+        doc.AppendChild(html);
+        html.AppendChild(body);
+
+        Matches(":scope", html).Should().BeTrue();
+        Matches(":scope", body).Should().BeFalse();
+        Matches(":scope > body", body).Should().BeTrue();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#open-state", section: "10.3")]
+    [SpecFact]
+    public void Open_matches_details_and_dialog_with_the_open_attribute()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        doc.AppendChild(root);
+        var details = doc.CreateElement("details");
+        var dialog = doc.CreateElement("dialog");
+        var div = doc.CreateElement("div");
+        root.AppendChild(details);
+        root.AppendChild(dialog);
+        root.AppendChild(div);
+        div.SetAttribute("open", "");
+
+        Matches(":open", details).Should().BeFalse();
+        Matches(":open", dialog).Should().BeFalse();
+        details.SetAttribute("open", "");
+        dialog.SetAttribute("open", "");
+
+        Matches(":open", details).Should().BeTrue();
+        Matches(":open", dialog).Should().BeTrue();
+        Matches(":open", div).Should().BeFalse();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#relational", section: "14.1")]
+    [SpecFact]
+    public void Has_matches_a_descendant_combinator_argument_only_inside_the_anchor()
+    {
+        // <div class=a><section><p class=b/></section></div>
+        var doc = new Document();
+        var outer = doc.CreateElement("div");
+        outer.SetAttribute("class", "a");
+        doc.AppendChild(outer);
+        var anchor = doc.CreateElement("section");
+        outer.AppendChild(anchor);
+        var p = doc.CreateElement("p");
+        p.SetAttribute("class", "b");
+        anchor.AppendChild(p);
+
+        Matches("section:has(.a .b)", anchor).Should().BeFalse();
+        Matches("div:has(.a)", outer).Should().BeFalse();
+        Matches("div:has(section .b)", outer).Should().BeTrue();
+        Matches("div:has(> section > .b)", outer).Should().BeTrue();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#attribute-case", section: "6.3")]
+    [SpecFact]
+    public void Html_compares_listed_attribute_values_without_case_unless_the_selector_says_s()
+    {
+        var doc = new Document();
+        var input = doc.CreateElement("input");
+        input.SetAttribute("type", "TEXT");
+        input.SetAttribute("data-x", "ABC");
+        doc.AppendChild(input);
+
+        Matches("[type=text]", input).Should().BeTrue();
+        Matches("[type=text s]", input).Should().BeFalse();
+        Matches("[type=TEXT s]", input).Should().BeTrue();
+        Matches("[data-x=abc]", input).Should().BeFalse();
+        Matches("[data-x=abc i]", input).Should().BeTrue();
+        Matches("[data-x=ABC s]", input).Should().BeTrue();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#matches", section: "4.2")]
+    [SpecFact]
+    public void Is_and_where_drop_an_argument_that_does_not_parse_and_keep_the_rest()
+    {
+        var doc = new Document();
+        var p = doc.CreateElement("p");
+        p.SetAttribute("class", "b");
+        doc.AppendChild(p);
+
+        Matches(":is(.a!, .b)", p).Should().BeTrue();
+        Matches(":where(::before, .b)", p).Should().BeTrue();
+        Matches(":is(.b!)", p).Should().BeFalse();
+        Matches(":is(::before)", p).Should().BeFalse();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#negation", section: "4.3")]
+    [SpecFact]
+    public void Not_and_nth_child_of_take_complex_selectors()
+    {
+        // <div class=a><p/><p class=x/><p class=x/></div>
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        div.SetAttribute("class", "a");
+        doc.AppendChild(div);
+        var plain = doc.CreateElement("p");
+        var first = doc.CreateElement("p");
+        var second = doc.CreateElement("p");
+        first.SetAttribute("class", "x");
+        second.SetAttribute("class", "x");
+        div.AppendChild(plain);
+        div.AppendChild(first);
+        div.AppendChild(second);
+
+        Matches("p:not(.a > .x)", plain).Should().BeTrue();
+        Matches("p:not(.a > .x)", first).Should().BeFalse();
+        Matches(":nth-child(2 of .x)", second).Should().BeTrue();
+        Matches(":nth-child(2 of .x)", first).Should().BeFalse();
+        Matches(":nth-child(1 of .a > .x)", first).Should().BeTrue();
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-any-link-pseudo", section: "8.1")]
+    [SpecFact]
+    public void State_pseudo_classes_match_their_element_state()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        doc.AppendChild(root);
+        var link = doc.CreateElement("a");
+        link.SetAttribute("href", "/x");
+        var anchor = doc.CreateElement("a");
+        var input = doc.CreateElement("input");
+        var readOnly = doc.CreateElement("input");
+        readOnly.SetAttribute("readonly", "");
+        var popover = doc.CreateElement("div");
+        popover.SetAttribute("popover", "");
+        foreach (var child in (Element[])[link, anchor, input, readOnly, popover])
+        {
+            root.AppendChild(child);
+        }
+
+        Matches(":any-link", link).Should().BeTrue();
+        Matches(":any-link", anchor).Should().BeFalse();
+        Matches(":read-write", input).Should().BeTrue();
+        Matches(":read-only", readOnly).Should().BeTrue();
+        Matches(":read-only", root).Should().BeTrue();
+        Matches(":defined", root).Should().BeTrue();
+        Matches(":popover-open", popover).Should().BeFalse();
+        Matches(":modal", root).Should().BeFalse();
     }
 }
