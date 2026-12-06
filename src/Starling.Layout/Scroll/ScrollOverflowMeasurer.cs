@@ -361,20 +361,34 @@ internal static class ScrollOverflowMeasurer
     }
 
     /// <summary>
-    /// CSS Overflow 3 §2.2: a transformed box contributes the bounding box of
-    /// its transformed extent. <paramref name="extent"/> is relative to the
-    /// box's frame origin, and so is the result.
+    /// CSS Overflow 3 §2.2: a transformed box adds its extent after its
+    /// transform, as the bounding box of the transformed corners. A corner
+    /// behind the viewer has no finite position, so the box then counts
+    /// untransformed.
     /// </summary>
     private static (double Right, double Bottom) TransformedExtent(Box.Box box, (double Right, double Bottom) extent)
     {
-        if (!double.IsFinite(extent.Right) || !double.IsFinite(extent.Bottom)
+        if (double.IsNegativeInfinity(extent.Right)
             || Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
         {
             return extent;
         }
 
-        var bounds = new Compositor.BoxMap(Compositor.PlaneMap.FromMatrix(matrix)).MapBounds(new Rect(0, 0, extent.Right, extent.Bottom));
-        return (bounds.Right, bounds.Bottom);
+        var right = double.NegativeInfinity;
+        var bottom = double.NegativeInfinity;
+        for (var corner = 0; corner < 4; corner++)
+        {
+            var (x, y, w) = matrix.ProjectPoint((corner & 1) == 0 ? 0 : extent.Right, (corner & 2) == 0 ? 0 : extent.Bottom);
+            if (w <= 0)
+            {
+                return extent;
+            }
+
+            right = Math.Max(right, x / w);
+            bottom = Math.Max(bottom, y / w);
+        }
+
+        return (right, bottom);
     }
 
     private static bool IsScrollKeyword(CssValue? value)

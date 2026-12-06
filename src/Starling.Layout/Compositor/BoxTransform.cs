@@ -3,7 +3,6 @@ using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
-using Starling.Layout.Block;
 
 namespace Starling.Layout.Compositor;
 
@@ -19,22 +18,18 @@ public static class BoxTransform
     /// whose origin is the top-left of its border box: the parent's
     /// perspective, then <c>T(origin) × translate × rotate × scale ×
     /// transform × T(-origin)</c>. Null when nothing transforms the box: no
-    /// transform property is set, the box has no area, or the product is the
-    /// identity. Anonymous blocks and text runs are never transformed: a text
-    /// run carries its element's style but paints inside its element's transform.
+    /// transform property is set, the box has no area, or the product is the identity.
     /// </summary>
     public static TransformMatrix? TryGetLocalMatrix(Box.Box box, TransformInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
-        if ((box.Frame.Width <= 0 && box.Frame.Height <= 0)
-            || box.Kind is Box.BoxKind.AnonymousBlock
-            || box is Box.TextBox { IsPlaceholder: false })
+        if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
         {
             return null;
         }
 
-        if (inputs.StyleOf(box) is not { } style || !HasTransformProperty(style))
+        if (inputs.StyleOf(box) is not { } style || !HasTransformProperty(style) || !IsTransformable(box, style))
         {
             return null;
         }
@@ -67,6 +62,23 @@ public static class BoxTransform
             || TransformParser.AsTranslate(style.Get(PropertyId.Translate)) is not null
             || TransformParser.AsRotate(style.Get(PropertyId.Rotate)) is not null
             || TransformParser.AsScale(style.Get(PropertyId.Scale)) is not null;
+    }
+
+    /// <summary>
+    /// CSS Transforms 1 §3 transformable element: every box but a non-atomic
+    /// inline box, so a <c>display: inline</c> box ignores the transform
+    /// properties while an inline-block takes them.
+    /// </summary>
+    public static bool IsTransformable(Box.Box box, ComputedStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(style);
+        return box.Kind switch
+        {
+            Box.BoxKind.Text or Box.BoxKind.AnonymousBlock => false,
+            Box.BoxKind.Inline => style.Get(PropertyId.Display) is not CssKeyword { Name: "inline" },
+            _ => true,
+        };
     }
 
     /// <summary>True when <c>backface-visibility: hidden</c> applies to the box.</summary>
@@ -149,7 +161,7 @@ public static class BoxTransform
     {
         var (refX, refY, width, height) = ReferenceBox(box, style);
         var context = Context(box, style);
-        var (originX, originY, originZ) = ResolveOrigin(style.Get(PropertyId.TransformOrigin), width, height);
+        var (originX, originY, originZ) = TransformOrigin.Resolve(style.Get(PropertyId.TransformOrigin), width, height);
         originX += refX;
         originY += refY;
 
@@ -205,7 +217,7 @@ public static class BoxTransform
             offsetY -= scrollY;
         }
 
-        var (originX, originY, _) = ResolveOrigin(style.Get(PropertyId.PerspectiveOrigin), parent.Frame.Width, parent.Frame.Height);
+        var (originX, originY, _) = TransformOrigin.Resolve(style.Get(PropertyId.PerspectiveOrigin), parent.Frame.Width, parent.Frame.Height);
         return TransformMatrix.Perspective(px).About(originX - offsetX, originY - offsetY);
     }
 
@@ -242,50 +254,4 @@ public static class BoxTransform
 
         return parent;
     }
-
-    /// <summary>
-    /// Resolves <c>transform-origin</c> or <c>perspective-origin</c> to an
-    /// offset within a reference box. Keyword pairs accept either axis order, a
-    /// single value centres the other axis, and a third value is the z offset.
-    /// The initial value and anything unrecognised resolve to the centre.
-    /// </summary>
-    internal static (double X, double Y, double Z) ResolveOrigin(CssValue? value, double width, double height)
-    {
-        if (value is CssValueList list && list.Values.Count > 0)
-        {
-            CssValue? xv = list.Values[0];
-            CssValue? yv = list.Values.Count > 1 ? list.Values[1] : null;
-            var z = list.Values.Count > 2 && list.Values[2] is CssLength zl ? BlockLayout.ToPx(zl) : 0;
-            if (IsVerticalKeyword(xv) || IsHorizontalKeyword(yv))
-            {
-                (xv, yv) = (yv, xv);
-            }
-
-            return (ResolveAxis(xv, width), ResolveAxis(yv, height), z);
-        }
-
-        if (IsVerticalKeyword(value))
-        {
-            return (width * 0.5, ResolveAxis(value, height), 0);
-        }
-
-        return (ResolveAxis(value, width), height * 0.5, 0);
-    }
-
-    private static bool IsVerticalKeyword(CssValue? value)
-        => value is CssKeyword { Name: "top" or "bottom" };
-
-    private static bool IsHorizontalKeyword(CssValue? value)
-        => value is CssKeyword { Name: "left" or "right" };
-
-    private static double ResolveAxis(CssValue? value, double size)
-        => value switch
-        {
-            CssLength len => BlockLayout.ToPx(len),
-            CssPercentage pct => size * pct.Value / 100d,
-            CssNumber n => n.Value,
-            CssKeyword { Name: "left" or "top" } => 0,
-            CssKeyword { Name: "right" or "bottom" } => size,
-            _ => size * 0.5,
-        };
 }
