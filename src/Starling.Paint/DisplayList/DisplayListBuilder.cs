@@ -733,7 +733,7 @@ public sealed partial class DisplayListBuilder
             EmitInsetBoxShadows(box, bounds, radii, activeList, current, cull, style);
 
             // Borders. Painter renders one stroke per side that has a non-zero width.
-            EmitBorders(box, frameX, frameY, activeList, current, cull, style, radii);
+            EmitBorderOrImage(box, frameX, frameY, activeList, current, cull, style, radii, images);
 
             // CSS UI 4 §3 — outline: a ring painted OUTSIDE the border edge,
             // taking no layout space. Emitted here, before any descendant
@@ -1728,6 +1728,14 @@ public sealed partial class DisplayListBuilder
 
             // Inner shadows never escape the padding box, so its rect is the AABB.
             Emit(list, new DrawBoxShadow(padding, innerRadii, offsetX, offsetY, blur, spread, color, Inset: true), padding, current, cull);
+        }
+    }
+
+    private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
+    {
+        if (!TryEmitBorderImage(box, style, new Rect(x, y, box.Frame.Width, box.Frame.Height), list, current, cull, images))
+        {
+            EmitBorders(box, x, y, list, current, cull, style, radii);
         }
     }
 
