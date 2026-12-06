@@ -255,7 +255,7 @@ public sealed class PageSessionFrameSandboxTests
 
     [SpecFact]
     [Spec("html", AllowedToNavigate, "7.4.2.4")]
-    public async Task A_sandboxed_frame_may_navigate_a_parent_that_is_not_the_top_window()
+    public async Task A_sandboxed_frame_cannot_navigate_a_parent_that_is_not_the_top_window()
     {
         using var origins = await FrameOrigins.StartAsync();
         origins.OnA("/inner.html", """
@@ -272,8 +272,36 @@ public sealed class PageSessionFrameSandboxTests
 
         var state = (await session.NavigateAsync(parent)).Value;
 
-        state.Title.Should().Be("navigated");
+        state.Title.Should().Be("SecurityError");
         state.Url.Should().Be(parent);
+        origins.Requests.Should().NotContain("/moved.html");
+    }
+
+    [SpecFact]
+    [Spec("html", AllowedToNavigate, "7.4.2.4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation-notification", "6.4.1")]
+    public async Task Allow_top_navigation_by_user_activation_lets_a_frame_navigate_the_top_window_during_a_click()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        var landed = origins.OnA("/landed.html", "<title>landed</title>");
+        origins.OnA("/child.html", """
+            <script>
+            window.go = function () { try { top.location.href = '/landed.html'; return 'navigated'; } catch (e) { return e.name; } };
+            parent.postMessage(go(), '*');
+            </script>
+            """);
+        var parent = origins.OnA("/parent.html", Messages + """
+            <iframe sandbox="allow-scripts allow-same-origin allow-top-navigation-by-user-activation" src="/child.html"></iframe>
+            <button onclick="document.querySelector('iframe').contentWindow.go()">go</button>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var before = (await session.NavigateAsync(parent)).Value;
+        await session.ClickAsync("button");
+        var after = await session.GetStateAsync();
+
+        before.Title.Should().Be("SecurityError");
+        after.Url.Should().Be(landed);
     }
 
     [TestMethod]

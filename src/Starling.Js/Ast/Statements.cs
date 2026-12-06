@@ -144,7 +144,7 @@ public sealed record VariableDeclarator(
 public sealed record FunctionDeclaration(
     Identifier Name,
     IReadOnlyList<Expression> Params,
-    BlockStatement Body,
+    FunctionBody Body,
     bool Generator,
     JsPosition Start, JsPosition End,
     bool Async = false,

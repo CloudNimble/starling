@@ -14,6 +14,7 @@ public sealed class FrameContext
     public FrameContext(Element frame, SandboxingFlagSet sandboxingFlags)
     {
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        TargetName = frame.GetAttribute("name") ?? "";
         Document = BuildBlankDocument();
         Document.ApplySandboxingFlags(sandboxingFlags);
         DocumentUrl = "about:blank";
@@ -41,6 +42,14 @@ public sealed class FrameContext
     {
         get; private set;
     }
+
+    /// <summary>HTML navigable target name: the frame's <c>name</c> attribute when the navigable was created or
+    /// the attribute last changed, or the <c>window.name</c> its last window set. It outlives each window.</summary>
+    public string TargetName { get; set; }
+
+    /// <summary>True once the frame's src or srcdoc has been processed for this navigable, so the
+    /// parser-inserted frame pass does not process it again.</summary>
+    public bool AttributesProcessed { get; set; }
 
     /// <summary>True until the frame shows a document other than its initial about:blank.</summary>
     public bool ShowsInitialDocument

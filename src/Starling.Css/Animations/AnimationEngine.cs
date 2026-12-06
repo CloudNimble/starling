@@ -215,23 +215,23 @@ public sealed class AnimationEngine
     /// <paramref name="resolve"/> substitutes references in each keyframe value for
     /// <paramref name="element"/>; when it returns null, the keyframe declaration is
     /// invalid and is skipped.</summary>
-    public CssValue? GetEffective(Element element, PropertyId property, Func<CssValue, CssValue?>? resolve)
+    public CssValue? GetEffective(Element element, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
         => Document.Sample(element, pseudoElement: null, property, underlying: null, resolve);
 
     /// <summary>Returns the value of <paramref name="property"/> after every
     /// CSS and script animation on <paramref name="element"/> composites over
     /// <paramref name="underlying"/>, or null if no animation affects it. A
     /// keyframe missing at offset 0 or 1 takes the underlying value.</summary>
-    public CssValue? GetEffective(Element element, PropertyId property, CssValue underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? GetEffective(Element element, AnimatedProperty property, CssValue underlying, Func<CssValue, CssValue?>? resolve)
         => Document.Sample(element, pseudoElement: null, property, underlying, resolve);
 
     /// <summary>
-    /// Enumerate the distinct <see cref="PropertyId"/>s currently targeted by
+    /// Enumerate the distinct properties currently targeted by
     /// any animation on <paramref name="element"/>. Returns an empty
     /// sequence if the element has no animations or none of their
     /// keyframes touch a recognised property.
     /// </summary>
-    public IEnumerable<PropertyId> ActiveProperties(Element element) => Document.AnimatedProperties(element, pseudoElement: null);
+    public IEnumerable<AnimatedProperty> ActiveProperties(Element element) => Document.AnimatedProperties(element, pseudoElement: null);
 
     /// <summary>
     /// True when at least one animation on <paramref name="element"/>
@@ -245,10 +245,10 @@ public sealed class AnimationEngine
     public bool HasLayoutAffectingProperty(Element element)
     {
         var any = false;
-        foreach (var id in ActiveProperties(element))
+        foreach (var property in ActiveProperties(element))
         {
             any = true;
-            if (PropertyRegistry.AffectsLayout(id))
+            if (property.AffectsLayout)
             {
                 return true;
             }

@@ -57,8 +57,11 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- startup 2097152 
 ```
 
 Pages: `plain` (no script), `blocking`, `defer`, `module`, and `three`, which
-has three blocking bundles. Run each page in its own process to see its cold
-first load.
+has three blocking bundles. `fresh` loads a different bundle on each pass, so
+every pass misses the parsed-source cache. `small` does the same with a script
+of about 5 KB. Run each page in its own process to see its cold first load.
+Each pass prints the bytes allocated and the garbage collection pause, and each
+run ends with the peak working set.
 
 The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
 

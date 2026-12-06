@@ -146,7 +146,7 @@ public sealed class CascadeCache
     }
 
     internal void NoteRestyled(Element element, ComputedStyle before, ComputedStyle after)
-        => _restyled.Enqueue(new RestyledElement(element, RestyledElement.ImpactOf(before, after)));
+        => _restyled.Enqueue(new RestyledElement(element, RestyledElement.ChangeBetween(before, after)));
 
     /// <summary>The elements whose retained style a cascade replaced with a
     /// different one since the last call, in no set order. An element styled
@@ -233,45 +233,30 @@ internal enum RetainedLookup
     Dirty,
 }
 
-/// <summary>How a restyle changed an element's computed style.</summary>
-public enum RestyleImpact
+/// <summary>An element whose retained computed style a cascade replaced.
+/// <paramref name="Change"/> is the strongest <see cref="PropertyRegistry.ChangeOf"/>
+/// among the properties whose values changed, and
+/// <see cref="PropertyChange.None"/> when only custom properties or the font
+/// and length contexts descendants resolve against did.</summary>
+public sealed record RestyledElement(Element Element, PropertyChange Change)
 {
-    Unknown = 0,
-
-    /// <summary>A property that can move or size boxes changed.</summary>
-    Layout,
-
-    /// <summary>Only properties that paint into unchanged boxes changed, as
-    /// <see cref="PropertyRegistry.AffectsLayout"/> classifies them.</summary>
-    Paint,
-
-    /// <summary>No property value changed. Custom properties, or the font and
-    /// length contexts descendants resolve against, did.</summary>
-    Descendants,
-}
-
-/// <summary>An element whose retained computed style a cascade replaced.</summary>
-public sealed record RestyledElement(Element Element, RestyleImpact Impact)
-{
-    internal static RestyleImpact ImpactOf(ComputedStyle before, ComputedStyle after)
+    internal static PropertyChange ChangeBetween(ComputedStyle before, ComputedStyle after)
     {
-        var impact = RestyleImpact.Descendants;
+        var change = PropertyChange.None;
         foreach (var property in PropertyRegistry.All)
         {
-            if (CssValueEquality.DeepEquals(before.Get(property), after.Get(property)))
+            var kind = PropertyRegistry.ChangeOf(property);
+            if (kind > change && !CssValueEquality.DeepEquals(before.Get(property), after.Get(property)))
             {
-                continue;
+                change = kind;
+                if (change == PropertyChange.BoxTree)
+                {
+                    break;
+                }
             }
-
-            if (PropertyRegistry.AffectsLayout(property))
-            {
-                return RestyleImpact.Layout;
-            }
-
-            impact = RestyleImpact.Paint;
         }
 
-        return impact;
+        return change;
     }
 }
 

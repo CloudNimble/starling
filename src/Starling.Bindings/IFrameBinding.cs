@@ -260,6 +260,12 @@ public static partial class IFrameBinding
     // opaqueOrigin is the document's origin when it is opaque whatever its URL.
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin)
     {
+        // The navigable keeps the name the outgoing window had; the next window starts with it.
+        if (ctx.WindowObject is { } outgoing)
+        {
+            ctx.Context.TargetName = TargetName(outgoing);
+        }
+
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
@@ -313,12 +319,7 @@ public static partial class IFrameBinding
         }
 
         ctx.Runtime = runtime;
-        // HTML "create a new child navigable": the frame's name is the navigable's target name.
-        if (ctx.Frame.GetAttribute("name") is { Length: > 0 } name)
-        {
-            runtime.Global.DefineOwnProperty("name",
-                PropertyDescriptor.Data(JsValue.String(name), writable: true, enumerable: true, configurable: true));
-        }
+        SetWindowName(runtime.Global, ctx.Context.TargetName);
 
         WireFrameWindow(ctx, parent);
         // Propagate the same parent-env onto the child realm so an iframe
@@ -398,26 +399,34 @@ public static partial class IFrameBinding
             return;
         }
 
+        if (frame.IsConnected)
+        {
+            EnsureContext(frame).Context.AttributesProcessed = true;
+        }
+
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
-        if (TryNavigateWithoutFetch(parentRealm, frame, parentEnv, resolved, initialInsertion: true))
+        if (TryNavigateWithoutFetch(parentRealm, frame, parentEnv, resolved, initialInsertion: false))
         {
             return;
         }
 
         // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
         var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
-        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, () => RetryLoad(parentRealm, frame, src));
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame),
+            () => RetryLoad(parentRealm, frame, src));
     }
 
     // HTML "navigate" for a frame's fetched document. post is the form data of a
-    // submission that targets the frame. retry runs the navigation again when it
-    // waited for one of the page's frame slots.
+    // submission that targets the frame. client is the source document, or null when
+    // its URL does not parse. retry runs the navigation again when it waited for one
+    // of the page's frame slots.
     private static void NavigateFrame(
-        JsRealm parentRealm, Element frame, ParentEnv parentEnv, string resolved, BlobUrlEntry? blob, DocumentPost? post, Action retry)
+        JsRealm parentRealm, Element frame, ParentEnv parentEnv, string resolved, BlobUrlEntry? blob, DocumentPost? post, FetchClient? client,
+        Action retry)
     {
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
@@ -455,7 +464,6 @@ public static partial class IFrameBinding
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
-        var client = FrameClient(parentRealm, parentEnv, frame);
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -911,7 +919,14 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
+        // Script that set src or srcdoc first has processed the frame's attributes already.
+        if (!IsFrameElement(frame) || TryGetContext(frame) is { Context.AttributesProcessed: true })
+        {
+            return;
+        }
+
+        EnsureContext(frame).Context.AttributesProcessed = true;
+        if (TryLoadSrcdoc(parentRealm, frame))
         {
             return;
         }
@@ -997,12 +1012,32 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>A change to a frame's <c>name</c> attribute sets its navigable's target name.</summary>
+    public static void OnNameChanged(Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        if (TryGetContext(frame) is not { } ctx)
+        {
+            return;
+        }
+
+        ctx.Context.TargetName = frame.GetAttribute("name") ?? "";
+        if (ctx.WindowObject is { } window)
+        {
+            SetWindowName(window, ctx.Context.TargetName);
+        }
+    }
+
+    private static void SetWindowName(JsObject window, string name) =>
+        window.DefineOwnProperty("name", PropertyDescriptor.Data(JsValue.String(name), writable: true, enumerable: true, configurable: true));
+
     /// <summary>HTML iframe attribute change steps for <c>srcdoc</c>: the frame shows
     /// its srcdoc document, or its <c>src</c> once the attribute is gone.</summary>
     public static void OnSrcdocChanged(JsRealm parentRealm, Element frame)
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
+        EnsureContext(frame).Context.AttributesProcessed = true;
         if (!TryLoadSrcdoc(parentRealm, frame))
         {
             OnSrcSet(parentRealm, frame);
@@ -1099,11 +1134,11 @@ public static partial class IFrameBinding
         {
             case Js.Hosting.DocumentNavigationRequest.Load load:
                 var post = load.Post is { } form ? new DocumentPost(form.Body, form.ContentType) : null;
-                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, load.Url, load.Blob, post));
+                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, load.Url, load.Blob, post, load.Initiator));
                 break;
             case Js.Hosting.DocumentNavigationRequest.Reload when ParseUrl(ctx.DocumentUrl) is { IsHttp: true } or { IsHttps: true } or { IsFile: true }:
                 var reloaded = ctx.DocumentUrl;
-                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, reloaded, null, null));
+                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, reloaded, null, null, null));
                 break;
             case Js.Hosting.DocumentNavigationRequest.JavaScriptResult result:
                 var shown = ctx.Document;
@@ -1135,9 +1170,11 @@ public static partial class IFrameBinding
     }
 
     // A navigation the frame's own page, or script or a link with access to it,
-    // starts. It ends any load in flight, as a new src does.
+    // starts. It ends any load in flight, as a new src does. initiator is the
+    // document that started it, or null for the container.
     private static void NavigateFrameFromScript(
-        JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post)
+        JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post,
+        Js.Hosting.NavigationInitiator? initiator)
     {
         var frame = ctx.Frame;
         if (!frame.IsConnected || TryGetContext(frame) != ctx)
@@ -1151,7 +1188,9 @@ public static partial class IFrameBinding
             return;
         }
 
-        NavigateFrame(parentRealm, frame, parent, url, blob, post, () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post));
+        var client = initiator is null ? FrameClient(parentRealm, parent, frame) : InitiatorClient(parentRealm, frame, initiator);
+        NavigateFrame(parentRealm, frame, parent, url, blob, post, client,
+            () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post, initiator));
     }
 
     // A task on the event loop of the frame's container.

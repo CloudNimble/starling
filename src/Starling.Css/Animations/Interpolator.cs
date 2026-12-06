@@ -16,6 +16,21 @@ namespace Starling.Css.Animations;
 /// </summary>
 public static class Interpolator
 {
+    /// <summary>The interpolated value of <paramref name="property"/>, a
+    /// standard longhand or a custom property, at <paramref name="progress"/>.</summary>
+    public static CssValue Interpolate(AnimatedProperty property, CssValue from, CssValue to, double progress)
+        => property is AnimatedProperty.Standard standard
+            ? Interpolate(standard.Id, from, to, progress)
+            : Discrete(from, to, progress);
+
+    /// <summary><see cref="Add(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
+    public static CssValue Add(AnimatedProperty property, CssValue underlying, CssValue value)
+        => property is AnimatedProperty.Standard standard ? Add(standard.Id, underlying, value) : value;
+
+    /// <summary><see cref="Accumulate(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
+    public static CssValue Accumulate(AnimatedProperty property, CssValue underlying, CssValue value)
+        => property is AnimatedProperty.Standard standard ? Accumulate(standard.Id, underlying, value) : value;
+
     /// <summary>
     /// Returns the interpolated value of <paramref name="from"/> /
     /// <paramref name="to"/> at progress <paramref name="progress"/>. If
@@ -164,7 +179,7 @@ public static class Interpolator
     /// Combines <paramref name="value"/> with <paramref name="underlying"/> for
     /// the <c>accumulate</c> composite operation (CSS Values 4 §5.3). Transform
     /// lists with matching functions add each argument and scales add their
-    /// excess over 1. Other values add as <see cref="Add"/> does.
+    /// excess over 1. Other values add as <see cref="Add(PropertyId, CssValue, CssValue)"/> does.
     /// </summary>
     public static CssValue Accumulate(PropertyId property, CssValue underlying, CssValue value)
     {
@@ -250,12 +265,18 @@ public static class Interpolator
         Array.FindAll(Enum.GetValues<PropertyId>(), IsAnimatable);
 
     /// <summary>
-    /// True when <see cref="Interpolate"/> blends <paramref name="from"/> into <paramref name="to"/>.
+    /// True when <see cref="Interpolate(PropertyId, CssValue, CssValue, double)"/> blends <paramref name="from"/> into <paramref name="to"/>.
     /// False when the pair only switches discretely, such as <c>auto</c> to a length, and for equal references.
     /// </summary>
     public static bool CanInterpolate(PropertyId property, CssValue from, CssValue to)
         // The discrete fallback returns `from` itself before the midpoint; a blend allocates a new value.
         => IsAnimatable(property) && !ReferenceEquals(Interpolate(property, from, to, 0.25), from);
+
+    /// <summary><see cref="CanInterpolate(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
+    public static bool CanInterpolate(AnimatedProperty property, CssValue from, CssValue to)
+        => property is AnimatedProperty.Standard standard
+            ? CanInterpolate(standard.Id, from, to)
+            : !ReferenceEquals(Interpolate(property, from, to, 0.25), from);
 
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 

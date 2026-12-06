@@ -218,6 +218,34 @@ public class InputEvent : UiEvent
 
     /// <summary>Input Events §3.1 <c>getTargetRanges()</c>.</summary>
     public IReadOnlyList<StaticRange> GetTargetRanges() => TargetRanges;
+
+    /// <summary>Input Events §3.1: the content an <c>insertFromPaste</c>, <c>insertFromDrop</c> or
+    /// <c>insertReplacementText</c> edit of an editing host inserts, or null.</summary>
+    public DataTransferStore? DataTransfer { get; init; }
+}
+
+/// <summary>HTML drag data store mode. A store that script creates is read/write.</summary>
+public enum DataTransferMode
+{
+    /// <summary>Items may be read and changed.</summary>
+    ReadWrite = 0,
+
+    /// <summary>Items may be read, not changed: a paste event's store.</summary>
+    ReadOnly = 1,
+
+    /// <summary>The store has no associated data any more: its event has finished dispatching. Reads
+    /// find nothing and changes do nothing.</summary>
+    Disabled = 2,
+}
+
+/// <summary>An HTML drag data store, as events hold it: its mode and its string items. The script-facing
+/// <c>DataTransfer</c>, which adds file items, implements it above the DOM.</summary>
+public abstract class DataTransferStore
+{
+    public abstract DataTransferMode Mode { get; }
+
+    /// <summary>The string items in order, or none once the store is disabled.</summary>
+    public abstract IReadOnlyList<(string Format, string Data)> TextItems();
 }
 
 /// <summary>CompositionEvent — [UI Events §3.9](https://w3c.github.io/uievents/#interface-compositionevent).</summary>

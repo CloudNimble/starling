@@ -286,7 +286,7 @@ public sealed class StyleEngine
 
     /// <summary>The animation engine fed by <c>@keyframes</c> rules in every
     /// stylesheet attached via <see cref="AddStyleSheet(StyleSheet)"/>. Sample with
-    /// <see cref="AnimationEngine.GetEffective(Element, PropertyId, Func{CssValue, CssValue})"/> after
+    /// <see cref="AnimationEngine.GetEffective(Element, AnimatedProperty, Func{CssValue, CssValue})"/> after
     /// cascaded declarations have been fed to it. Lives on the
     /// <see cref="AnimationTimeline"/> so it outlives this engine.</summary>
     public AnimationEngine AnimationEngine => _timeline.Animations;
@@ -3035,7 +3035,7 @@ public sealed class StyleEngine
         "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
         "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
         "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
-        "font-style", "font-weight", "transform",
+        "font-style", "font-weight", "transform", "pointer-events",
     ];
 
     private static void AddDeclarations(

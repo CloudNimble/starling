@@ -856,9 +856,10 @@ public sealed partial class StarlingEngine
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
                 // first visible frame. Every script fetch starts here either way.
-                // A session that follows page navigations needs the script session on every document: links, forms and
-                // refresh run their navigation steps there. A frame's document loads into a window, so frames need one too.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
+                // PageSession runs the navigation steps of links, forms and refresh in the script session, so it asks for
+                // one on every document. A frame's document loads into a window, so frames need one too.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.ScriptSessionOnEveryDocument
+                    || HasFrames(doc);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)
@@ -1385,7 +1386,7 @@ public sealed partial class StarlingEngine
                 // An inline svg is one replaced box, so its descendants have no boxes.
                 if (el.Namespace == Starling.Dom.Svg.SvgElement.SvgNamespace && el.LocalName == "svg" && box.Children.Count == 0)
                 {
-                    PrimeSvgDescendants(el, styles);
+                    PrimeSvgDescendants(el, styles, Starling.Paint.Svg.InlineSvgScene.For(el.OwnerDocument!));
                 }
             }
             foreach (var child in box.Children)
@@ -1395,18 +1396,19 @@ public sealed partial class StarlingEngine
         }
 
         // A display: none subtree runs no animations.
-        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles)
+        // The scene keeps each shape's style from the layout that built the tree.
+        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles, Starling.Paint.Svg.InlineSvgScene scene)
         {
             foreach (var child in parent.Children)
             {
-                var style = styles.Compute(child);
+                var style = scene.LastStyle(child) ?? styles.Compute(child);
                 if (style.Get(Css.Properties.PropertyId.Display) is Css.Values.CssKeyword { Name: "none" })
                 {
                     continue;
                 }
 
                 Prime(child, style, styles.AnimationEngine);
-                PrimeSvgDescendants(child, styles);
+                PrimeSvgDescendants(child, styles, scene);
             }
         }
 
@@ -2314,6 +2316,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
+
+    /// <summary>Whether a document without script or event handler attributes still gets a script session.</summary>
+    internal bool ScriptSessionOnEveryDocument { get; init; }
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
