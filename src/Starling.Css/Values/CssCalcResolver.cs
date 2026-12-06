@@ -40,18 +40,23 @@ public static class CssCalcResolver
 
     /// <summary>True when resolving <paramref name="value"/> reads the query
     /// container size: it holds a <c>cq*</c> length.</summary>
-    public static bool UsesContainerUnits(CssValue value)
+    public static bool UsesContainerUnits(CssValue value) => UsesUnit(value, IsContainerUnit);
+
+    /// <summary>True when <paramref name="value"/> has a length relative to the element's own font: em, ex, ch, cap, ic or lh.</summary>
+    public static bool UsesFontRelativeUnits(CssValue value) => UsesUnit(value, IsFontRelativeUnit);
+
+    private static bool UsesUnit(CssValue value, Func<CssLengthUnit, bool> matches)
     {
         switch (value)
         {
             case CssLength len:
-                return IsContainerUnit(len.Unit);
+                return matches(len.Unit);
             case CssCalc calc:
-                return UsesContainerUnits(calc.Expression);
+                return UsesUnit(calc.Expression, matches);
             case CssValueList list:
                 foreach (var v in list.Values)
                 {
-                    if (UsesContainerUnits(v))
+                    if (UsesUnit(v, matches))
                     {
                         return true;
                     }
@@ -61,7 +66,7 @@ public static class CssCalcResolver
             case CssFunctionValue fn:
                 foreach (var a in fn.Arguments)
                 {
-                    if (UsesContainerUnits(a))
+                    if (UsesUnit(a, matches))
                     {
                         return true;
                     }
@@ -73,20 +78,20 @@ public static class CssCalcResolver
         }
     }
 
-    private static bool UsesContainerUnits(CalcNode node)
+    private static bool UsesUnit(CalcNode node, Func<CssLengthUnit, bool> matches)
     {
         switch (node)
         {
             case CalcLength l:
-                return IsContainerUnit(l.Unit);
+                return matches(l.Unit);
             case CalcNegate n:
-                return UsesContainerUnits(n.Operand);
+                return UsesUnit(n.Operand, matches);
             case CalcBinary b:
-                return UsesContainerUnits(b.Left) || UsesContainerUnits(b.Right);
+                return UsesUnit(b.Left, matches) || UsesUnit(b.Right, matches);
             case CalcFunction f:
                 foreach (var a in f.Arguments)
                 {
-                    if (UsesContainerUnits(a))
+                    if (UsesUnit(a, matches))
                     {
                         return true;
                     }
@@ -97,6 +102,10 @@ public static class CssCalcResolver
                 return false;
         }
     }
+
+    private static bool IsFontRelativeUnit(CssLengthUnit unit)
+        => unit is CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
+            or CssLengthUnit.Ic or CssLengthUnit.Lh;
 
     private static bool IsContainerUnit(CssLengthUnit unit)
         => unit is CssLengthUnit.Cqw or CssLengthUnit.Cqh or CssLengthUnit.Cqi or CssLengthUnit.Cqb
