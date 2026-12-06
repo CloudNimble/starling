@@ -193,8 +193,8 @@ public static class BoxHitTester
     private static Box? HitThreeDContext(Box root, HitQuery query, double frameX, double frameY)
     {
         var frame = query.Frame;
-        var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)>();
-        CollectPlanes(root, frameX, frameY, BoxTransform.TryGetMatrix(root, frame, frameX, frameY) ?? TransformMatrix.Identity, frame, planes);
+        var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix, IReadOnlyList<ThreeDOverflowClip> Clips)>();
+        CollectPlanes(root, frameX, frameY, BoxTransform.TryGetMatrix(root, frame, frameX, frameY) ?? TransformMatrix.Identity, [], frame, planes);
 
         var participants = new HashSet<Box>(ReferenceEqualityComparer.Instance);
         foreach (var plane in planes)
@@ -205,8 +205,9 @@ public static class BoxHitTester
         var candidates = new List<(int Plane, double Depth, double X, double Y)>();
         for (var i = 0; i < planes.Count; i++)
         {
-            var (box, _, _, matrix) = planes[i];
-            if (BoxTransform.IsBackFaceHidden(box, frame) || !matrix.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
+            var (box, _, _, matrix, clips) = planes[i];
+            if (BoxTransform.IsBackFaceHidden(box, frame) || !matrix.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY)
+                || !InsideClips(clips, matrix, localX, localY))
             {
                 continue;
             }
@@ -232,7 +233,7 @@ public static class BoxHitTester
             for (var i = start; i < end; i++)
             {
                 var (index, _, localX, localY) = candidates[i];
-                var (box, x, y, _) = planes[index];
+                var (box, x, y, _, _) = planes[index];
                 var hit = HitContents(box, query with { X = localX, Y = localY }, x, y, clips: null, participants);
                 if (hit is not null && query.AllHits is null)
                 {
@@ -250,13 +251,18 @@ public static class BoxHitTester
     /// Adds the plane of <paramref name="box"/>, then depth first the planes
     /// of the boxes that take part through it, in the painter's order.
     /// </summary>
-    private static void CollectPlanes(Box box, double frameX, double frameY, TransformMatrix matrix, TransformInputs frame,
-        List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)> planes)
+    private static void CollectPlanes(Box box, double frameX, double frameY, TransformMatrix matrix, IReadOnlyList<ThreeDOverflowClip> clips,
+        TransformInputs frame, List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix, IReadOnlyList<ThreeDOverflowClip> Clips)> planes)
     {
-        planes.Add((box, frameX, frameY, matrix));
+        planes.Add((box, frameX, frameY, matrix, clips));
         if (frame.StyleOf(box) is not { } style || !BoxTransform.UsesPreserveThreeD(style))
         {
             return;
+        }
+
+        if (ThreeDOverflowClip.Of(box, style, frameX, frameY, matrix) is { } ownClip)
+        {
+            clips = [.. clips, ownClip];
         }
 
         var steps = new List<PaintStep<HitState>>();
@@ -277,8 +283,21 @@ public static class BoxHitTester
             var stepX = state.OriginX + stepBox.Frame.X;
             var stepY = state.OriginY + stepBox.Frame.Y;
             var own = BoxTransform.TryGetMatrix(stepBox, frame, stepX, stepY);
-            CollectPlanes(stepBox, stepX, stepY, own is { } m ? matrix.Multiply(m) : matrix, frame, planes);
+            CollectPlanes(stepBox, stepX, stepY, own is { } m ? matrix.Multiply(m) : matrix, clips, frame, planes);
         }
+    }
+
+    private static bool InsideClips(IReadOnlyList<ThreeDOverflowClip> clips, in TransformMatrix matrix, double x, double y)
+    {
+        foreach (var clip in clips)
+        {
+            if (!clip.Contains(matrix, x, y))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Matches the distance under which the painter treats planes as coplanar.

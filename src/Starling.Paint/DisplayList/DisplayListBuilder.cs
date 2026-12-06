@@ -502,14 +502,14 @@ public sealed partial class DisplayListBuilder
     {
         var inputs = _transformInputs;
         var context = new ThreeDContext();
-        var planes = new List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)>();
+        var planes = new List<ContextPlane>();
         var outer = _threeD;
         _threeD = context;
         try
         {
             var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
             context.Members[root] = rootMatrix;
-            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, planes, styleOverride, images);
+            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, clips: [], planes, styleOverride, images);
         }
         finally
         {
@@ -519,14 +519,20 @@ public sealed partial class DisplayListBuilder
         var depthPlanes = new DepthPlane[planes.Count];
         for (var i = 0; i < planes.Count; i++)
         {
-            var (matrix, borderBox, items) = planes[i];
-            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
+            var (matrix, borderBox, items, clips) = planes[i];
+            List<PlaneHalfSpace> halfSpaces = [];
+            foreach (var clip in clips)
+            {
+                clip.AddHalfSpaces(matrix, halfSpaces);
+            }
+
+            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox), halfSpaces);
         }
 
         var layers = new PlaneLayer?[planes.Count];
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
-            var (matrix, _, items) = planes[index];
+            var (matrix, _, items, _) = planes[index];
 
             // Every piece carries the plane's items, so each is complete on
             // its own; the shared layer lets a render rasterize them once.
@@ -544,36 +550,51 @@ public sealed partial class DisplayListBuilder
     /// <summary>
     /// Paints the plane of <paramref name="box"/>, then the plane of each box
     /// that takes part through it, depth first, so the planes come out in
-    /// painting order and coplanar planes keep it.
+    /// painting order and coplanar planes keep it. <paramref name="clips"/>
+    /// are the overflow clips of the boxes <paramref name="box"/> takes part
+    /// through, and a box with <c>overflow: clip</c> adds its own for the
+    /// planes that take part through it.
     /// </summary>
     private void PaintPlaneTree(ThreeDContext context, Box box, double frameX, double frameY, TransformMatrix matrix,
-        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+        IReadOnlyList<ThreeDOverflowClip> clips, List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var first = context.Pending.Count;
-        PaintPlane(box, frameX, frameY, matrix, planes, styleOverride, images);
+        PaintPlane(box, frameX, frameY, matrix, clips, planes, styleOverride, images);
         var queued = context.Pending.GetRange(first, context.Pending.Count - first);
         context.Pending.RemoveRange(first, queued.Count);
+        if (queued.Count == 0)
+        {
+            return;
+        }
 
         var inputs = _transformInputs;
+        if (inputs.StyleOf(box) is { } boxStyle && ThreeDOverflowClip.Of(box, boxStyle, frameX, frameY, matrix) is { } own)
+        {
+            clips = [.. clips, own];
+        }
+
         foreach (var (child, x, y, parentMatrix) in queued)
         {
-            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } local ? parentMatrix.Multiply(local) : parentMatrix;
             if (inputs.StyleOf(child) is { } style && BoxTransform.UsesPreserveThreeD(style))
             {
                 context.Members[child] = childMatrix;
             }
 
-            PaintPlaneTree(context, child, x, y, childMatrix, planes, styleOverride, images);
+            PaintPlaneTree(context, child, x, y, childMatrix, clips, planes, styleOverride, images);
         }
     }
+
+    /// <summary>A plane of a 3D rendering context and the overflow clips of the boxes it takes part through.</summary>
+    private readonly record struct ContextPlane(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items, IReadOnlyList<ThreeDOverflowClip> Clips);
 
     /// <summary>
     /// Paints <paramref name="box"/> and the descendants flattened into it as
     /// one plane of a 3D rendering context. A box that takes part in the
     /// context but uses flat keeps its own filter and opacity group.
     /// </summary>
-    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix,
-        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix, IReadOnlyList<ThreeDOverflowClip> clips,
+        List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var opacity = EffectiveOpacity(box, styleOverride);
         if (opacity <= 0)
@@ -605,7 +626,7 @@ public sealed partial class DisplayListBuilder
 
         if (plane.Items.Count > 0)
         {
-            planes.Add((matrix, borderBox, plane.Items));
+            planes.Add(new ContextPlane(matrix, borderBox, plane.Items, clips));
         }
     }
 
