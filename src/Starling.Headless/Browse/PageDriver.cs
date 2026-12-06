@@ -42,6 +42,10 @@ internal sealed class PageDriver : IDisposable
     private Document? _activationDocument;
     private Navigation? _pendingNavigation;
 
+    // The input of the open page's document. It outlives relayouts, so held buttons and press targets carry over.
+    private PageInput? _input;
+    private Document? _inputDocument;
+
     public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -242,16 +246,13 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is disabled.");
         }
 
-        // [Pointer Events] a click that no pointing device caused has pointerId -1 and an empty pointerType.
-        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
-        {
-            PointerId = PointerEvent.NonPointerId,
-        };
-        var domChanged = DispatchClick(open.Page, target.Element, click);
-        return await AfterClickAsync(open, target.Element, click, domChanged, ct).ConfigureAwait(false);
+        var document = WatchClick(open.Page.Document);
+        var before = document.MutationVersion;
+        var click = Input(open).Activate(target.Element);
+        return await AfterClickAsync(open, target.Element, click, document.MutationVersion != before, ct).ConfigureAwait(false);
     }
 
-    private async Task<DriveResult> AfterClickAsync(OpenPage open, Element activated, MouseEvent click, bool domChanged,
+    private async Task<DriveResult> AfterClickAsync(OpenPage open, Element activated, PointerEvent? click, bool domChanged,
         CancellationToken ct)
     {
         var navigation = _pendingNavigation;
@@ -264,7 +265,7 @@ internal sealed class PageDriver : IDisposable
                 return await SubmitAsync(open.Page, submit.Form, submit.Submitter, ct).ConfigureAwait(false);
         }
 
-        if (!click.DefaultPrevented && UnsentFormProblem(activated) is { } problem)
+        if (click is not { DefaultPrevented: true } && UnsentFormProblem(activated) is { } problem)
         {
             return new DriveResult.Failed($"Form not sent: {problem}");
         }
@@ -320,26 +321,11 @@ internal sealed class PageDriver : IDisposable
             return new ClickResult.Done(Loaded(open));
         }
 
-        var down = MouseInput("mousedown", point, relatedTarget: null);
-        var domChanged = Dispatch(page, target, down);
-        if (!down.DefaultPrevented)
-        {
-            var before = page.Document.MutationVersion;
-            HtmlFocus.FocusFromPointer(page.Document, target);
-            domChanged |= page.Document.MutationVersion != before;
-        }
-
-        domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
-        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
-        {
-            ClientX = point.X,
-            ClientY = point.Y,
-            PointerId = PointerEvent.MousePointerId,
-            PointerType = "mouse",
-            IsPrimary = true,
-        };
-        domChanged |= DispatchClick(page, target, click);
-        if (_pendingNavigation is not null || click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row
+        var document = WatchClick(page.Document);
+        var before = document.MutationVersion;
+        var click = Input(open).Click(target, Pointer(point));
+        var domChanged = document.MutationVersion != before;
+        if (_pendingNavigation is not null || click is { DefaultPrevented: true } || ActionRow(open.Outline, target) is not { } row
             || row.Row.Kind is not RowKind.Field)
         {
             return new ClickResult.Done(await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false));
@@ -359,28 +345,11 @@ internal sealed class PageDriver : IDisposable
             return null;
         }
 
-        var page = open.Page;
-        var target = HitElement(page, point);
-        var domChanged = false;
-        if (!ReferenceEquals(target, open.Hovered))
-        {
-            if (open.Hovered is { } left)
-            {
-                domChanged |= Dispatch(page, left, MouseInput("mouseout", point, relatedTarget: target));
-            }
-
-            if (target is not null)
-            {
-                domChanged |= Dispatch(page, target, MouseInput("mouseover", point, relatedTarget: open.Hovered));
-            }
-
-            open = _open = open with { Hovered = target };
-        }
-
-        if (target is not null)
-        {
-            domChanged |= Dispatch(page, target, MouseInput("mousemove", point, relatedTarget: null));
-        }
+        var document = open.Page.Document;
+        var before = document.MutationVersion;
+        Input(open).Move(open.Hovered, HitElement(open.Page, point), Pointer(point));
+        var domChanged = document.MutationVersion != before;
+        open = _open ?? open;
 
         // Pointer moves arrive many times a second, so they skip the settle frames.
         return domChanged ? Loaded(await SettleAsync(open, domChanged, settleFrames: 0, ct).ConfigureAwait(false)) : null;
@@ -424,14 +393,21 @@ internal sealed class PageDriver : IDisposable
         return null;
     }
 
-    private static MouseEvent MouseInput(string type, ViewportPoint point, Element? relatedTarget) =>
-        new(type, new EventInit(Bubbles: true, Cancelable: true))
+    private static PointerInput Pointer(ViewportPoint point) => new(point.X, point.Y, MouseButton.Primary, EventModifiers.None);
+
+    private PageInput Input(OpenPage open)
+    {
+        if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
-            Button = 0,
-            ClientX = point.X,
-            ClientY = point.Y,
-            RelatedTarget = relatedTarget,
-        };
+            _inputDocument = open.Page.Document;
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
+                hovered => _open = _open is { } current ? current with { Hovered = hovered } : null);
+        }
+
+        return _input;
+    }
+
+    private LaidOutPage CurrentPage() => _open?.Page ?? throw new InvalidOperationException("No page is open.");
 
     private async Task<DriveResult> FollowAsync(OpenPage open, Navigation.Link link, bool domChanged, CancellationToken ct)
     {
@@ -550,9 +526,10 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is read-only.");
         }
 
-        HtmlFocus.FocusFromUser(field.Element, FocusTrigger.Keyboard);
-        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
-        HtmlTextEditing.CommitChange(field.Element);
+        var input = Input(open);
+        input.Focus(field.Element, FocusTrigger.Keyboard);
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, input.Dispatch);
+        HtmlTextEditing.CommitChange(field.Element, input.Dispatch);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
 
@@ -628,34 +605,12 @@ internal sealed class PageDriver : IDisposable
 
     private static DriveResult.Loaded Loaded(OpenPage open) => new(open.Outline.Outline);
 
-    private static bool Dispatch(LaidOutPage page, Element target, Event evt)
-        => page.Scripting?.DispatchEvent(target, evt) ?? false;
-
-    private static void DispatchAny(LaidOutPage page, EventTarget target, Event evt)
+    // Click activation reports the navigation it starts to the driver, which loads it after the click.
+    private Document WatchClick(Document document)
     {
-        if (page.Scripting is { } scripting)
-        {
-            scripting.DispatchEvent(target, evt);
-        }
-        else
-        {
-            target.DispatchEvent(evt);
-        }
-    }
-
-    // A page without scripting still gets the click's activation behavior.
-    private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)
-    {
-        WatchActivation(page.Document);
+        WatchActivation(document);
         _pendingNavigation = null;
-        if (page.Scripting is { } scripting)
-        {
-            return scripting.DispatchEvent(target, click);
-        }
-
-        var before = page.Document.MutationVersion;
-        target.DispatchEvent(click);
-        return page.Document.MutationVersion != before;
+        return document;
     }
 
     private void WatchActivation(Document document)

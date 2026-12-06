@@ -13,12 +13,6 @@ public sealed partial class PageSession
     private Element? _hoverStyleTarget;
     private readonly Dictionary<Box, ComputedStyle> _hoverPaintStyles = [];
     private (double X, double Y, int ScrollVersion)? _lastPointerHit;
-    private readonly Dictionary<MouseButton, Element> _pressTargets = [];
-    private ushort _heldButtons;
-
-    // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
-    // suppresses mousedown, mousemove and mouseup until the last button is released.
-    private bool _preventMouseEvents;
     private (LaidOutPage Page, Element Element, bool Rendered)? _focusRendered;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
@@ -46,7 +40,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
+            _input.Focus(First(selector), FocusTrigger.Keyboard);
             Relayout();
             return State();
         }, ct);
@@ -54,18 +48,15 @@ public sealed partial class PageSession
     public Task<PageState> MoveAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ProcessPendingPointerCapture();
-            UpdateHoverTarget(x, y);
+            ValidatePoint(x, y);
             var page = RequirePage();
-            if ((page.Document.PointerCapture.CaptureTarget ?? page.Style.InteractionContext?.HoveredElement) is { } target)
-            {
-                var input = new PointerInput(x, y, MouseButton.Primary, false, false, false, false);
-                DispatchPointerMove(target, input, button: -1);
-            }
+            _lastPointerHit = (x, y, page.ScrollState.OffsetVersion);
+            _input.Move(page.Style.InteractionContext?.HoveredElement, Target(Hit(x, y).Box), Pointer(x, y));
             RelayoutIfNeeded();
             return State();
         }, ct);
 
+    // Re-hovers after a scroll moved the page under a still pointer. Returns true when the hovered element changed.
     private bool UpdateHoverTarget(double x, double y)
     {
         var target = Target(Hit(x, y).Box);
@@ -77,72 +68,25 @@ public sealed partial class PageSession
             return false;
         }
 
-        DispatchBoundaryEvents(previous, target, new PointerInput(x, y, MouseButton.Primary, false, false, false, false));
+        _input.Hover(previous, target, Pointer(x, y));
+        return true;
+    }
+
+    private void SetHoverTarget(Element? target)
+    {
+        var page = RequirePage();
         page.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = target,
         };
         _hoverStyleTarget = page.Style.HoverStyleTarget(target);
-        return true;
     }
 
-    // [Pointer Events] boundary events: each pointer event comes before the
-    // matching compatibility mouse event. enter and leave go to every element
-    // the pointer entered or left, outermost first for enter.
-    private void DispatchBoundaryEvents(Element? previous, Element? target, PointerInput input)
-    {
-        var left = previous is null ? [] : ExclusiveAncestors(previous, target);
-        var entered = target is null ? [] : ExclusiveAncestors(target, previous);
-        entered.Reverse();
-        if (previous is not null)
-        {
-            Dispatch(previous, input.Pointer("pointerout", -1, _heldButtons, BoundaryInit, target));
-            foreach (var element in left)
-            {
-                Dispatch(element, input.Pointer("pointerleave", -1, _heldButtons, default, target));
-            }
+    private static PointerInput Pointer(double x, double y) => new(x, y, MouseButton.Primary, EventModifiers.None);
 
-            Dispatch(previous, input.Mouse("mouseout", 0, _heldButtons, BoundaryInit, target));
-            foreach (var element in left)
-            {
-                Dispatch(element, input.Mouse("mouseleave", 0, _heldButtons, default, target));
-            }
-        }
-
-        if (target is not null)
-        {
-            Dispatch(target, input.Pointer("pointerover", -1, _heldButtons, BoundaryInit, previous));
-            foreach (var element in entered)
-            {
-                Dispatch(element, input.Pointer("pointerenter", -1, _heldButtons, default, previous));
-            }
-
-            Dispatch(target, input.Mouse("mouseover", 0, _heldButtons, BoundaryInit, previous));
-            foreach (var element in entered)
-            {
-                Dispatch(element, input.Mouse("mouseenter", 0, _heldButtons, default, previous));
-            }
-        }
-    }
-
-    private static readonly EventInit BoundaryInit = new(Bubbles: true, Cancelable: true, Composed: true);
-
-    // The element and its ancestors up to, not including, the first one that contains other.
-    private static List<Element> ExclusiveAncestors(Element element, Element? other)
-    {
-        var list = new List<Element>();
-        for (Node? node = element; node is Element current; node = node.ParentNode)
-        {
-            if (other is not null && current.Contains(other))
-            {
-                break;
-            }
-
-            list.Add(current);
-        }
-
-        return list;
-    }
+    private static PointerInput Pointer(double x, double y, MouseButton button, bool shift, bool ctrl, bool alt, bool meta)
+        => new(x, y, button, (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
+            | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0));
 
     private bool TryRepaintHover(LaidOutPage page, Element? target)
     {
@@ -203,10 +147,10 @@ public sealed partial class PageSession
     private ComputedStyle? PaintStyle(Box box) => HoverPaintStyle(box) ?? box.Style;
 
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
-        => NavigatingAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y), ct);
 
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
-        => NavigatingAsync(() => ClickElementAsync(First(selector), 0, 0, ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(First(selector), 0, 0), ct);
 
     /// <summary>
     /// Presses <paramref name="button"/> at a viewport point and dispatches <c>pointerdown</c> and <c>mousedown</c>,
@@ -217,9 +161,7 @@ public sealed partial class PageSession
         bool alt = false, bool meta = false, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
-            var target = Target(Hit(x, y).Box);
-            Press(target is null || target.HasAttribute("disabled") ? null : target, pointer);
+            _input.Press(Target(Hit(x, y).Box), Pointer(x, y, button, shift, ctrl, alt, meta));
             Relayout();
             return State();
         }, ct);
@@ -234,9 +176,9 @@ public sealed partial class PageSession
         bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)
         => NavigatingAsync(() =>
         {
-            var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
-            var target = Target(Hit(x, y).Box);
-            return ReleaseAsync(target is null || target.HasAttribute("disabled") ? null : target, pointer, ct);
+            _input.Release(Target(Hit(x, y).Box), Pointer(x, y, button, shift, ctrl, alt, meta));
+            Relayout();
+            return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
         }, ct);
 
     /// <summary>
@@ -259,7 +201,7 @@ public sealed partial class PageSession
                 var character = text.Substring(index, length);
                 index += length;
                 var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
-                var receiver = PressKey(document, character, shift);
+                var receiver = _input.PressKey(character, shift);
                 missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
@@ -281,32 +223,10 @@ public sealed partial class PageSession
             ArgumentException.ThrowIfNullOrEmpty(key);
             var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
                 | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
-            _ = PressKey(RequirePage().Document, key, modifiers);
+            _ = _input.PressKey(key, modifiers);
             Relayout();
             return State();
         }, ct);
-
-    // keydown and keyup go through the page's scripting so keydown grants user activation. Each targets the
-    // element focused when it fires, since keydown listeners and defaults can move focus. Returns the element
-    // focused after keydown's listeners, which receives a typed character.
-    private Element? PressKey(Document document, string key, EventModifiers modifiers)
-    {
-        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
-        var downTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(downTarget, down);
-        var receiver = document.FocusedElement;
-        HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
-        var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
-        var upTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(upTarget, up);
-        HtmlKeyboard.KeyUp(document, upTarget, up);
-        return receiver;
-    }
-
-    // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The
-    // dialog's backdrop covers them, and its events target the dialog.
-    private static Element? OutsideInert(Document document, Element? hit) =>
-        hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 
     private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {
@@ -316,199 +236,15 @@ public sealed partial class PageSession
         _ => new NoTextControlFocusedException("The focused element is not a text control."),
     };
 
-    private async Task<Result<PageState, RenderError>> ClickElementAsync(Element? target, double x, double y, CancellationToken ct)
+    private Task<Result<PageState, RenderError>> ClickElementAsync(Element? target, double x, double y)
     {
-        if (target is null || target.HasAttribute("disabled"))
+        if (target is not null)
         {
-            return Result<PageState, RenderError>.Ok(State());
-        }
-        var pointer = new PointerInput(x, y, MouseButton.Primary, false, false, false, false);
-        Press(target, pointer);
-        return await ReleaseAsync(target, pointer, ct).ConfigureAwait(false);
-    }
-
-    private void Press(Element? hit, PointerInput pointer)
-    {
-        var document = RequirePage().Document;
-        var rawHit = hit;
-        hit = OutsideInert(document, hit);
-        var mask = ButtonMask(pointer.Button);
-        var first = _heldButtons == 0;
-        _heldButtons |= mask;
-        document.PointerCapture.SetButtonsActive(true);
-        ProcessPendingPointerCapture();
-        if ((document.PointerCapture.CaptureTarget ?? hit) is not { } target)
-        {
-            return;
+            _input.Click(target, Pointer(x, y));
+            Relayout();
         }
 
-        _pressTargets[pointer.Button] = target;
-        HtmlFocus.NotePointerInput(document);
-        if (first)
-        {
-            var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
-            Dispatch(target, down);
-            _preventMouseEvents = down.DefaultPrevented;
-            HtmlPopover.LightDismiss(document, target, pointerDown: true);
-            HtmlDialog.LightDismiss(document, rawHit, pointerDown: true);
-        }
-        else
-        {
-            DispatchPointerMove(target, pointer, (short)pointer.Button, mouse: false);
-        }
-
-        var mouseDown = pointer.Mouse("mousedown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
-        if (!_preventMouseEvents)
-        {
-            Dispatch(target, mouseDown);
-        }
-
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
-        {
-            HtmlFocus.FocusFromPointer(document, target);
-        }
-
-        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
-        {
-            PlaceCaretFromPointer(target, pointer.X, pointer.Y);
-        }
-
-        // The session follows the macOS and Linux order: contextmenu after the press.
-        if (pointer.Button == MouseButton.Secondary)
-        {
-            Dispatch(target, pointer.Pointer("contextmenu", (short)pointer.Button, _heldButtons, BoundaryInit, null));
-        }
-    }
-
-    private async Task<Result<PageState, RenderError>> ReleaseAsync(Element? hit, PointerInput pointer, CancellationToken ct)
-    {
-        var document = RequirePage().Document;
-        var rawHit = hit;
-        hit = OutsideInert(document, hit);
-        _heldButtons &= (ushort)~ButtonMask(pointer.Button);
-        var last = _heldButtons == 0;
-        _pressTargets.Remove(pointer.Button, out var pressed);
-        ProcessPendingPointerCapture();
-        var captured = document.PointerCapture.CaptureTarget;
-        Element? clickTarget = null;
-        if ((captured ?? hit) is { } target)
-        {
-            if (last)
-            {
-                Dispatch(target, pointer.Pointer("pointerup", (short)pointer.Button, 0, BoundaryInit, null));
-                HtmlPopover.LightDismiss(document, target, pointerDown: false);
-                HtmlDialog.LightDismiss(document, rawHit, pointerDown: false);
-            }
-            else
-            {
-                DispatchPointerMove(target, pointer, (short)pointer.Button, mouse: false);
-            }
-
-            if (!_preventMouseEvents)
-            {
-                Dispatch(target, pointer.Mouse("mouseup", (short)pointer.Button, _heldButtons, BoundaryInit, null));
-            }
-
-            clickTarget = captured ?? (target == pressed ? target : null);
-        }
-
-        if (last)
-        {
-            // [Pointer Events] implicit release of pointer capture after pointerup.
-            document.PointerCapture.SetButtonsActive(false);
-            document.PointerCapture.ReleaseImplicitly();
-            ProcessPendingPointerCapture();
-            _preventMouseEvents = false;
-        }
-
-        if (clickTarget is not null)
-        {
-            if (pointer.Button != MouseButton.Primary)
-            {
-                Dispatch(clickTarget, pointer.Pointer("auxclick", (short)pointer.Button, _heldButtons, BoundaryInit, null));
-            }
-            else
-            {
-                Dispatch(clickTarget, pointer.Pointer("click", (short)pointer.Button, _heldButtons, BoundaryInit, null));
-            }
-        }
-        Relayout();
-        return Result<PageState, RenderError>.Ok(State());
-    }
-
-    // A trusted pointermove carries itself as its one coalesced event.
-    private void DispatchPointerMove(Element target, PointerInput pointer, short button, bool mouse = true)
-    {
-        var coalesced = pointer.Pointer("pointermove", button, _heldButtons, BoundaryInit, null);
-        coalesced.IsTrusted = true;
-        coalesced.Target = target;
-        Dispatch(target, pointer.Pointer("pointermove", button, _heldButtons, BoundaryInit, null, [coalesced]));
-        if (mouse && !_preventMouseEvents)
-        {
-            Dispatch(target, pointer.Mouse("mousemove", 0, _heldButtons, BoundaryInit, null));
-        }
-    }
-
-    // [Pointer Events] "process pending pointer capture" for the mouse.
-    private void ProcessPendingPointerCapture()
-    {
-        var document = RequirePage().Document;
-        foreach (var (target, type) in document.PointerCapture.ProcessPending(document))
-        {
-            Dispatch(target, new PointerEvent(type, new EventInit(Bubbles: true, Composed: true))
-            {
-                PointerId = PointerEvent.MousePointerId,
-                PointerType = "mouse",
-                IsPrimary = true,
-                Buttons = _heldButtons,
-                View = document.WindowTarget,
-            });
-        }
-    }
-
-    // [UI Events] buttons numbers the secondary and auxiliary bits the other way round from button.
-    private static ushort ButtonMask(MouseButton button) => button switch
-    {
-        MouseButton.Primary => 1,
-        MouseButton.Auxiliary => 4,
-        MouseButton.Secondary => 2,
-        _ => throw new ArgumentOutOfRangeException(nameof(button), button, "Unknown mouse button."),
-    };
-
-    private readonly record struct PointerInput(double X, double Y, MouseButton Button, bool Shift, bool Ctrl, bool Alt,
-        bool Meta)
-    {
-        private EventModifiers Modifiers =>
-            (Shift ? EventModifiers.Shift : 0) | (Ctrl ? EventModifiers.Control : 0)
-            | (Alt ? EventModifiers.Alt : 0) | (Meta ? EventModifiers.Meta : 0);
-
-        public MouseEvent Mouse(string type, short button, int buttons, EventInit init, EventTarget? related) => new(type, init)
-        {
-            ClientX = X,
-            ClientY = Y,
-            Button = button,
-            Buttons = (ushort)buttons,
-            Modifiers = Modifiers,
-            RelatedTarget = related,
-        };
-
-        // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
-        // is 0.5 while a button is held.
-        public PointerEvent Pointer(string type, short button, int buttons, EventInit init, EventTarget? related,
-            IReadOnlyList<PointerEvent>? coalesced = null) => new(type, init)
-            {
-                ClientX = X,
-                ClientY = Y,
-                Button = button,
-                Buttons = (ushort)buttons,
-                Modifiers = Modifiers,
-                RelatedTarget = related,
-                PointerId = PointerEvent.MousePointerId,
-                PointerType = "mouse",
-                IsPrimary = true,
-                Pressure = buttons == 0 ? 0 : 0.5f,
-                CoalescedEvents = coalesced ?? [],
-            };
+        return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
     }
 
     // [HTML] "update the rendering": a focused element that is no longer focusable or rendered loses focus.
@@ -526,7 +262,7 @@ public sealed partial class PageSession
             _focusRendered = known = (page, focused, HasBox(page.Root, focused));
         }
 
-        HtmlFocus.FixUp(page.Document, known.Rendered);
+        _input.FixUpFocus(known.Rendered);
 
         static bool HasBox(Box box, Element element)
         {
@@ -547,18 +283,7 @@ public sealed partial class PageSession
         }
     }
 
-    private void Dispatch(EventTarget target, Event evt)
-    {
-        evt.IsTrusted = true;
-        if (RequirePage().Scripting is { } scripting)
-        {
-            scripting.DispatchEvent(target, evt);
-        }
-        else
-        {
-            target.DispatchEvent(evt);
-        }
-    }
+    private void Dispatch(EventTarget target, Event evt) => _input.Dispatch(target, evt);
 
     private BoxHitTester.HitResult Hit(double x, double y)
     {

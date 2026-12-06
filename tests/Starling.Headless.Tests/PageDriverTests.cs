@@ -496,6 +496,79 @@ public sealed class PageDriverTests
         stayed.Should().BeNull();
     }
 
+    private const string TrustPage = """
+        <!doctype html><title>Trust</title>
+        <style>
+          body { margin: 0 }
+          #b, #q, #h { position: absolute; left: 0; width: 200px; height: 40px; display: block; margin: 0; padding: 0; border: 0 }
+          #b { top: 0 } #q { top: 100px } #h { top: 200px }
+        </style>
+        <button id="b">Press</button>
+        <input id="q" aria-label="Query">
+        <div id="h">Hover me</div>
+        <p id="log"></p>
+        <script>
+          var seen = [];
+          ['pointerover', 'mouseover', 'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup',
+           'click', 'focus', 'beforeinput', 'input', 'change'].forEach(function (type) {
+            document.addEventListener(type, function (e) {
+              if (e.target.id) { seen.push(type + '@' + e.target.id + (e.isTrusted ? '' : ':untrusted')); }
+              document.getElementById('log').textContent = seen.join(' ');
+            }, true);
+          });
+        </script>
+        """;
+
+    [TestMethod]
+    public async Task A_click_fires_trusted_pointer_and_mouse_events_and_focuses_the_target()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var result = await driver.ClickAsync(new ViewportPoint(20, 10), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows.Should().Contain(static r =>
+            r.Name == "pointerdown@b mousedown@b focus@b pointerup@b mouseup@b click@b");
+    }
+
+    [TestMethod]
+    public async Task Activating_a_row_fires_a_trusted_click()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(outline, AccessibilityRole.Button, "Press"), CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "click@b");
+    }
+
+    [TestMethod]
+    public async Task Set_text_fires_trusted_focus_input_and_change()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.SetTextAsync(RowOf(outline, AccessibilityRole.TextField, "Query"), "hi", CancellationToken.None));
+
+        after.Rows.Should().Contain(static r => r.Name == "focus@q beforeinput@q input@q change@q");
+    }
+
+    [TestMethod]
+    public async Task Hover_fires_trusted_pointer_and_mouse_boundary_and_move_events()
+    {
+        var url = Page("a.html", TrustPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var entered = await driver.HoverAsync(new ViewportPoint(20, 210), CancellationToken.None);
+
+        Loaded(entered!).Rows.Should().Contain(static r =>
+            r.Name == "pointerover@h mouseover@h pointermove@h mousemove@h");
+    }
+
     private const string WidthPage = """
         <!doctype html><title>Width</title>
         <p id="w">unset</p>

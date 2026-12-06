@@ -81,7 +81,7 @@ public static class HtmlFocus
         ArgumentNullException.ThrowIfNull(element);
         if (IsFocusable(element))
         {
-            RunFocusingSteps(element, FocusTrigger.Script, options, CaretPlacement.Keep);
+            RunFocusingSteps(element, FocusTrigger.Script, options, CaretPlacement.Keep, EventDispatch.Direct);
         }
     }
 
@@ -92,7 +92,7 @@ public static class HtmlFocus
     {
         if (evenIfNotFocusable || IsFocusable(element))
         {
-            RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep);
+            RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
         }
 
         return element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element);
@@ -100,15 +100,17 @@ public static class HtmlFocus
 
     /// <summary>Moves focus to <paramref name="target"/> for user input and runs the focus update steps. A text
     /// control gets its caret at the end. Does nothing when <paramref name="target"/> already has focus, is inert,
-    /// is disconnected or is an actually disabled form control.</summary>
+    /// is disconnected or is an actually disabled form control. <paramref name="dispatch"/> fires the focus events
+    /// and any <c>change</c> of the element losing focus.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="trigger"/> is not keyboard or pointer.</exception>
-    public static void FocusFromUser(Element target, FocusTrigger trigger)
+    public static void FocusFromUser(Element target, FocusTrigger trigger, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(target);
-        FocusFromUser(target, trigger, CaretPlacement.End);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        FocusFromUser(target, trigger, CaretPlacement.End, dispatch);
     }
 
-    private static void FocusFromUser(Element target, FocusTrigger trigger, CaretPlacement caret)
+    private static void FocusFromUser(Element target, FocusTrigger trigger, CaretPlacement caret, Action<EventTarget, Event> dispatch)
     {
         if (trigger is not (FocusTrigger.Keyboard or FocusTrigger.Pointer))
         {
@@ -126,26 +128,28 @@ public static class HtmlFocus
             return;
         }
 
-        RunFocusingSteps(target, trigger, default, caret);
+        RunFocusingSteps(target, trigger, default, caret, dispatch);
     }
 
     /// <summary>The focus a press of the primary button gives: the nearest flat-tree inclusive ancestor of
     /// <paramref name="hit"/> that is focusable gets focus, or the viewport does when there is none. A null hit
-    /// focuses the viewport of <paramref name="document"/>.</summary>
-    public static void FocusFromPointer(Document document, Element? hit)
+    /// focuses the viewport of <paramref name="document"/>. <paramref name="dispatch"/> fires the focus events and
+    /// any <c>change</c> of the element losing focus.</summary>
+    public static void FocusFromPointer(Document document, Element? hit, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         document.InputModality = FocusTrigger.Pointer;
         for (Node? node = hit; node is not null; node = node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode)
         {
             if (node is Element candidate && IsFocusable(candidate))
             {
-                RunFocusingSteps(candidate, FocusTrigger.Pointer, default, CaretPlacement.End);
+                RunFocusingSteps(candidate, FocusTrigger.Pointer, default, CaretPlacement.End, dispatch);
                 return;
             }
         }
 
-        FocusViewport(document);
+        FocusViewport(document, dispatch);
     }
 
     /// <summary>The unfocusing steps of <c>blur()</c>: when <paramref name="element"/> has focus, focus moves to
@@ -156,31 +160,32 @@ public static class HtmlFocus
         if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element)
             && !HtmlDialog.IsInert(element))
         {
-            FocusViewport(document);
+            FocusViewport(document, EventDispatch.Direct);
         }
     }
 
     /// <summary>The focus fixup that "update the rendering" runs: when the focused element is no longer connected,
     /// focusable or rendered, the viewport takes focus and <c>blur</c> and <c>focusout</c> fire at the element.
     /// <paramref name="focusedElementIsRendered"/> is whether the host's layout has a box for the focused
-    /// element.</summary>
-    public static void FixUp(Document document, bool focusedElementIsRendered)
+    /// element. <paramref name="dispatch"/> fires the events.</summary>
+    public static void FixUp(Document document, bool focusedElementIsRendered, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         if (document.FocusedElement is { } focused
             && (!focusedElementIsRendered || !focused.IsConnectedToDocument || !IsFocusable(focused)))
         {
-            FocusViewport(document);
+            FocusViewport(document, dispatch);
         }
     }
 
     /// <summary>The focusing steps for the document's viewport: the focused element, if any, commits its change
     /// and gets <c>blur</c> and <c>focusout</c> with no related target.</summary>
-    internal static void FocusViewport(Document document)
+    internal static void FocusViewport(Document document, Action<EventTarget, Event> dispatch)
     {
         if (document.FocusedElement is { } old)
         {
-            LeaveFocus(document, old, related: null);
+            LeaveFocus(document, old, related: null, dispatch);
         }
     }
 
@@ -231,7 +236,7 @@ public static class HtmlFocus
             if (element.HasAttribute("autofocus") && IsFocusable(element))
             {
                 document.AutofocusProcessed = true;
-                RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep);
+                RunFocusingSteps(element, FocusTrigger.Script, default, CaretPlacement.Keep, EventDispatch.Direct);
                 return;
             }
         }
@@ -247,7 +252,8 @@ public static class HtmlFocus
 
     // HTML "focusing steps" and "focus update steps". Listeners of the old element's events may move focus or
     // remove the target, so the target is checked again before it takes focus.
-    private static void RunFocusingSteps(Element target, FocusTrigger trigger, FocusOptions options, CaretPlacement caret)
+    private static void RunFocusingSteps(Element target, FocusTrigger trigger, FocusOptions options, CaretPlacement caret,
+        Action<EventTarget, Event> dispatch)
     {
         if (target.OwnerDocument is not { } document || !target.IsConnectedToDocument || HtmlDialog.IsInert(target)
             || ReferenceEquals(document.FocusedElement, target))
@@ -259,7 +265,7 @@ public static class HtmlFocus
         var oldVisible = old is not null && document.FocusVisible;
         if (old is not null)
         {
-            LeaveFocus(document, old, target);
+            LeaveFocus(document, old, target, dispatch);
             if (document.FocusedElement is not null || !target.IsConnectedToDocument || HtmlDialog.IsInert(target))
             {
                 return;
@@ -282,15 +288,15 @@ public static class HtmlFocus
 
         Editing.EditingHost.PlaceCaretOnFocus(target);
 
-        target.DispatchEvent(FocusEvent("focus", bubbles: false, old, document));
-        target.DispatchEvent(FocusEvent("focusin", bubbles: true, old, document));
+        dispatch(target, FocusEvent("focus", bubbles: false, old, document));
+        dispatch(target, FocusEvent("focusin", bubbles: true, old, document));
     }
 
     // The old chain of the focus update steps: a text control commits its change, then the element loses focus
     // and gets blur and focusout. The document has no focused element while they fire, as in browsers.
-    private static void LeaveFocus(Document document, Element old, Element? related)
+    private static void LeaveFocus(Document document, Element old, Element? related, Action<EventTarget, Event> dispatch)
     {
-        HtmlTextEditing.CommitChange(old);
+        HtmlTextEditing.CommitChange(old, dispatch);
         if (old.FormStateIfAny is { UserEditedValue: true })
         {
             HtmlFormControls.SetUserValidityOf(old, value: true);
@@ -303,8 +309,8 @@ public static class HtmlFocus
 
         document.FocusedElement = null;
         document.FocusVisible = false;
-        old.DispatchEvent(FocusEvent("blur", bubbles: false, related, document));
-        old.DispatchEvent(FocusEvent("focusout", bubbles: true, related, document));
+        dispatch(old, FocusEvent("blur", bubbles: false, related, document));
+        dispatch(old, FocusEvent("focusout", bubbles: true, related, document));
     }
 
     // [Selectors 4] §6.4 leaves :focus-visible to heuristics. Chrome and Firefox both match keyboard focus and
@@ -366,10 +372,12 @@ public static class HtmlFocus
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
     /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
     /// group is one stop: its checked button, or the first button reached when none is checked. A text
-    /// input reached this way has its text selected. The ends wrap because there is no browser chrome to move to.</summary>
-    public static void NavigateSequentially(Document document, bool backward)
+    /// input reached this way has its text selected. The ends wrap because there is no browser chrome to move to.
+    /// <paramref name="dispatch"/> fires the focus events.</summary>
+    public static void NavigateSequentially(Document document, bool backward, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
         var order = new List<(Element Element, int Index)>();
         foreach (var element in document.DescendantElements())
         {
@@ -406,7 +414,7 @@ public static class HtmlFocus
                 continue;
             }
 
-            FocusFromUser(candidate, FocusTrigger.Keyboard, CaretPlacement.SelectAll);
+            FocusFromUser(candidate, FocusTrigger.Keyboard, CaretPlacement.SelectAll, dispatch);
             return;
         }
     }
