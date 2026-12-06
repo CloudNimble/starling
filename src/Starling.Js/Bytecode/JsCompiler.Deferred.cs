@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 
@@ -86,6 +88,36 @@ public sealed partial class JsCompiler
     }
 
     private JsCompiler? LiveParent => (_enclosure as LiveEnclosure)?.Parent;
+
+    /// <summary>What every compile of one syntax tree finds the same: the free
+    /// names of each nested function and whether its body can defer. A tree
+    /// from <see cref="Parse.ParsedSourceCache"/> compiles once per load, so a
+    /// later load walks only the code it emits, not every nested body.</summary>
+    /// <remarks>Only a compile of a whole script or module uses it. A function
+    /// compiled at its first call does not, so it does not keep the enclosing
+    /// tree alive.</remarks>
+    private sealed class TreeFacts
+    {
+        private static readonly ConditionalWeakTable<Program, TreeFacts> s_byTree = new();
+
+        public ConcurrentDictionary<(object Params, object Body), CaptureAnalysis.FunctionFacts> FreeNames { get; } =
+            CaptureAnalysis.NewTreeFacts();
+
+        /// <summary>Whether each nested function passes the early-error scan.</summary>
+        public ConcurrentDictionary<AstNode, bool> Accepted { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public static TreeFacts Of(Program program) => s_byTree.GetValue(program, static _ => new TreeFacts());
+    }
+
+    /// <summary>Null when the code compiles apart from a whole tree.</summary>
+    private readonly TreeFacts? _treeFacts;
+
+    /// <summary>The root compiler of a whole script or module.</summary>
+    private JsCompiler(TreeFacts treeFacts)
+    {
+        _treeFacts = treeFacts;
+        _captureAnalysis = new CaptureAnalysis(treeFacts.FreeNames);
+    }
 
     /// <summary>Compiler for a function body that is compiled from a record
     /// of its enclosing scope.</summary>
@@ -295,10 +327,28 @@ public sealed partial class JsCompiler
         IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> statements)
     {
         var defer = function.End.Offset - function.Start.Offset < DeferredSourceLimit
-            && (_earlyErrorsChecked || EarlyErrorScan.Accepts(parameters, statements, body.PrivateNames));
+            && (_earlyErrorsChecked || AcceptsEarlyErrors(function, parameters, statements, body.PrivateNames));
         return defer
             ? new FunctionCode(body)
             : new FunctionCode(body.Compile(_captureAnalysis, _earlyErrorsChecked));
+    }
+
+    private bool AcceptsEarlyErrors(AstNode function, IReadOnlyList<Expression> parameters,
+        IReadOnlyList<Statement> statements, IReadOnlyDictionary<string, string>? privateNames)
+    {
+        if (_treeFacts is null)
+        {
+            return EarlyErrorScan.Accepts(parameters, statements, privateNames);
+        }
+
+        if (_treeFacts.Accepted.TryGetValue(function, out var accepted))
+        {
+            return accepted;
+        }
+
+        accepted = EarlyErrorScan.Accepts(parameters, statements, privateNames);
+        _treeFacts.Accepted.TryAdd(function, accepted);
+        return accepted;
     }
 
     /// <summary>Push the function object of a function declaration.</summary>

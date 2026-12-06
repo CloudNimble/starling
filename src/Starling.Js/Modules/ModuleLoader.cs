@@ -361,7 +361,7 @@ public sealed partial class ModuleLoader
     /// kind the module type needs, is a failed fetch.</summary>
     private ModuleRecord CreateModule(ModuleKey key, ModuleContent content) => (key.Type, content) switch
     {
-        (ModuleType.JavaScript, ModuleContent.Text text) => CreateSourceTextModule(key.Url, text.Source),
+        (ModuleType.JavaScript, ModuleContent.Script script) => CreateSourceTextModule(key.Url, script.Compile.Take()),
         (ModuleType.Json, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, text.Source)),
         (ModuleType.Text, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsValue.String(text.Source)),
         (ModuleType.Bytes, ModuleContent.Bytes bytes) => CreateDefaultExportModule(key.Url, JsValue.Object(
@@ -369,15 +369,13 @@ public sealed partial class ModuleLoader
         _ => throw FetchFailed(key.Url),
     };
 
-    private ModuleRecord CreateSourceTextModule(string url, string source)
+    /// <summary>A module record from code that <see cref="BackgroundCompile.Module"/>
+    /// parsed under the Module goal (§16.2.1.6): module code is strict and an
+    /// implicit [+Await] context at top level, and the Module-specific early
+    /// errors (duplicate exports, escaped reserved words in import/export,
+    /// unresolvable exports, top-level new.target/super, …) ran there.</summary>
+    private ModuleRecord CreateSourceTextModule(string url, ModuleCompilation compiled)
     {
-        // §16.2.1.6 — parse under the Module goal: module code is strict and an
-        // implicit [+Await] context at top level, and the Module-specific early
-        // errors (duplicate exports, escaped reserved words in import/export,
-        // unresolvable exports, top-level new.target/super, …) run here.
-        var program = ParsedSourceCache.Shared.ParseModule(source);
-        var compiled = JsCompiler.CompileModule(program, url);
-
         var record = new ModuleRecord(
             url, compiled.Chunk, compiled.Imports, compiled.Exports, compiled.RequestedModules)
         {

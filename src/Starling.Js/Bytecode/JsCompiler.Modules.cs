@@ -72,7 +72,7 @@ public sealed partial class JsCompiler
     {
         // Parent a throwaway root so IsScriptTop is false (top-level bindings
         // become non-global) and the upvalue machinery is available.
-        var root = new JsCompiler();
+        var root = new JsCompiler(TreeFacts.Of(program));
         var c = new JsCompiler(parent: root)
         {
             _moduleBindingUpvalues = new(StringComparer.Ordinal),

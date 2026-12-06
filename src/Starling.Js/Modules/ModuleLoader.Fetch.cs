@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.ExceptionServices;
+using Starling.Js.Bytecode;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Modules;
@@ -82,8 +83,19 @@ public sealed partial class ModuleLoader
             return bytes is null ? new ModuleContent.Unavailable() : new ModuleContent.Bytes(bytes);
         }
 
+        var cache = _runtime.SourceCache;
         var source = await _host.FetchSourceAsync(key.Url, cancellationToken).ConfigureAwait(false);
-        return source is null ? new ModuleContent.Unavailable() : new ModuleContent.Text(source);
+        if (source is null)
+        {
+            return new ModuleContent.Unavailable();
+        }
+
+        // A JavaScript module parses and compiles while the rest of the graph
+        // is fetched. A source that does not parse throws when the loader
+        // takes it, as a parse on this thread would.
+        return key.Type == ModuleType.JavaScript
+            ? new ModuleContent.Script(BackgroundCompile.Module(cache, source, key.Url, cancellationToken))
+            : new ModuleContent.Text(source);
     }
 
     /// <summary>The state of one <see cref="FetchGraph"/> call. Every member
@@ -258,6 +270,9 @@ internal abstract record ModuleContent
     }
 
     public sealed record Text(string Source) : ModuleContent;
+
+    /// <summary>A JavaScript module's source and its compile, which may still run.</summary>
+    public sealed record Script(PendingCompile<ModuleCompilation> Compile) : ModuleContent;
 
     public sealed record Bytes(byte[] Data) : ModuleContent;
 
