@@ -303,6 +303,21 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transformable-element")]
+    public void Transformed_non_atomic_inline_is_hit_in_place()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px;font-size:20px;line-height:20px">
+              <div><span id="inline" style="transform:translateX(100px)">XX</span></div>
+              <div><span id="block" style="display:inline-block;width:20px;height:20px;transform:translateX(100px)"></span></div>
+            </body>
+            """, new Size(800, 600));
+
+        BoxHitTester.HitTest(root, 5, 10).Box?.Parent?.Element?.Id.Should().Be("inline", "an inline box is not transformable");
+        Target(BoxHitTester.HitTest(root, 110, 30)).Should().Be("block", "an inline-block is transformable");
+    }
+
+    [TestMethod]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#backface-visibility-property")]
     public void Hidden_back_face_is_not_hit()
     {

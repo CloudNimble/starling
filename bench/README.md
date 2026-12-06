@@ -13,7 +13,10 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoo
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
-`PaintBench` measures display-list build, not raster. `IncrementalFlexRootBench`
+`PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
+times CPU raster of one full-viewport background at a 2x device scale: a 20px
+grid, a `cover` image, a repeating-linear stripe and a conic gradient, each
+with a cold and a warm tile cache. `IncrementalFlexRootBench`
 fails in setup when a deep text change makes half or more of the full build's
 text measurements. The JS suite compares
 cold runs with prepared scripts and with reloads, and times parse alone and

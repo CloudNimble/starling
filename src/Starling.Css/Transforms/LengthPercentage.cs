@@ -23,6 +23,20 @@ public readonly record struct TransformContext(double Width, double Height)
         _ when length.Unit.IsAbsolute() => length.Unit.AbsoluteToPx(length.Value),
         _ => 0,
     };
+
+    /// <summary>A computed <c>calc()</c> of lengths and percentages in px, with percentages taken of <paramref name="basis"/>.</summary>
+    public static double ResolveCalc(CssCalc calc, double basis)
+        => CssCalcResolver.Resolve(calc, PercentageOnly with { PercentageBasisPx = basis }) switch
+        {
+            CssLength length => ToPx(length),
+            CssNumber number => number.Value,
+            _ => 0,
+        };
+
+    // A computed calc() holds only absolute lengths and percentages, so every
+    // field but the percentage basis goes unread.
+    private static readonly CssResolutionContext PercentageOnly = new(
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, double.NaN);
 }
 
 /// <summary>
@@ -74,20 +88,10 @@ public abstract record LengthPercentage
     /// <summary>A <c>calc()</c> that mixes lengths and percentages.</summary>
     public sealed record Mixed(CssCalc Calc) : LengthPercentage
     {
-        // A computed calc() holds only absolute lengths and percentages, so
-        // every field but the percentage basis goes unread.
-        private static readonly CssResolutionContext PercentageOnly = new(
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, double.NaN);
 
         public override double Resolve(double basis, in TransformContext context)
         {
-            var resolved = CssCalcResolver.Resolve(Calc, PercentageOnly with { PercentageBasisPx = basis });
-            return resolved switch
-            {
-                CssLength length => TransformContext.ToPx(length),
-                CssNumber number => number.Value,
-                _ => 0,
-            };
+            return TransformContext.ResolveCalc(Calc, basis);
         }
 
         public override bool NeedsContext => true;
