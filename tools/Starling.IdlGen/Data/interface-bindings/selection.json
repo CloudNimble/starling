@@ -11,6 +11,7 @@
   "escapeHatches": [
     "Document.getSelection",
     "Selection.getComposedRanges",
+    "Selection.modify",
     "Window.getSelection"
   ],
   "notImplemented": []

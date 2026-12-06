@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+using Starling.Dom.Events;
+
+namespace Starling.Dom.Editing;
+
+/// <summary>The editing state of one document and the single implementation of its editing
+/// operations. Host input and <c>execCommand</c> both run here. Every DOM change uses ordinary
+/// DOM methods, so mutation observers and live ranges see it.</summary>
+public sealed class Editor
+{
+    private const int HistoryLimit = 100;
+
+    // A horizontal distance past any line's end. It stays finite so that hit testing still
+    // ranks candidates by their vertical distance first.
+    private const double LineReach = 1_000_000;
+
+    private static readonly FrozenDictionary<string, string> Commands = new[]
+    {
+        "bold", "delete", "forwardDelete", "insertHTML", "insertLineBreak", "insertParagraph", "insertText",
+        "italic", "redo", "selectAll", "underline", "undo",
+    }.ToFrozenDictionary(name => name, StringComparer.OrdinalIgnoreCase);
+
+    private readonly Document _document;
+    private readonly List<EditTransaction> _undo = [];
+    private readonly List<EditTransaction> _redo = [];
+    private TypingStyle? _typingStyle;
+    private Composition? _composition;
+    private (DomPoint Point, double X)? _goal;
+
+    internal Editor(Document document) => _document = document;
+
+    /// <summary>True when the undo history holds an operation.</summary>
+    public bool CanUndo => _undo.Count > 0;
+
+    /// <summary>True when an undone operation can be applied again.</summary>
+    public bool CanRedo => _redo.Count > 0;
+
+    /// <summary>True while an input-method composition is active in an editing host.</summary>
+    public bool IsComposing => _composition is not null;
+
+    // ---- Operations -------------------------------------------------------------
+
+    /// <summary>Runs <paramref name="action"/> on the selection inside <paramref name="host"/>.
+    /// Input from the user first fires a cancelable <c>beforeinput</c> at the host with the
+    /// target ranges. When the operation changes the DOM, <c>input</c> follows. Returns false
+    /// when the selection is outside the host, the history is empty, or <c>beforeinput</c>
+    /// was cancelled.</summary>
+    public bool Perform(Element host, EditAction action, EditOrigin origin, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        if (!IsUsable(host, action))
+        {
+            return false;
+        }
+
+        if (origin == EditOrigin.User)
+        {
+            var before = Fire(dispatch, host, "beforeinput", action.InputType, action.Data, isComposing: false,
+                cancelable: true, TargetRanges(host, action));
+            if (before.DefaultPrevented || !IsUsable(host, action))
+            {
+                return false;
+            }
+        }
+
+        if (Apply(host, action))
+        {
+            Fire(dispatch, host, "input", action.InputType, action.Data, isComposing: false, cancelable: false, []);
+        }
+
+        return true;
+    }
+
+    private bool IsUsable(Element host, EditAction action) => action switch
+    {
+        EditAction.Undo => CanUndo,
+        EditAction.Redo => CanRedo,
+        _ => host.IsConnectedToDocument && ReferenceEquals(EditingHost.Of(host), host) && SelectionIn(host),
+    };
+
+    private bool SelectionIn(Element host)
+    {
+        var selection = _document.Selection;
+        return selection.AnchorNode is { } anchor && selection.FocusNode is { } focus
+            && host.Contains(anchor) && host.Contains(focus);
+    }
+
+    private bool Apply(Element host, EditAction action)
+    {
+        switch (action)
+        {
+            case EditAction.Undo:
+                return Undo();
+            case EditAction.Redo:
+                return Redo();
+        }
+
+        var selection = _document.Selection;
+        var map = CaretMap.For(host);
+        var (start, end) = SelectedRange(map);
+        var transaction = new EditTransaction(action.InputType, SelectionSnapshot.Of(selection) ?? SelectionSnapshot.Collapsed(start));
+        var operations = new EditOperations(host, transaction);
+        var collapsed = start == end;
+        DomPoint caret;
+        switch (action)
+        {
+            case EditAction.InsertText insert:
+                caret = operations.InsertText(operations.DeleteRange(start, end), insert.Text, TakeTypingStyle(start, collapsed));
+                break;
+            case EditAction.InsertParagraph:
+                caret = operations.InsertParagraph(operations.DeleteRange(start, end));
+                break;
+            case EditAction.InsertLineBreak:
+                caret = operations.InsertLineBreak(operations.DeleteRange(start, end));
+                break;
+            case EditAction.InsertFragment fragment:
+                caret = operations.InsertFragment(operations.DeleteRange(start, end), fragment.Fragment);
+                break;
+            case EditAction.Delete when !collapsed:
+                caret = operations.DeleteRange(start, end);
+                break;
+            case EditAction.Delete { Unit: DeletionUnit.Word } delete:
+                caret = EditOperations.DeletionRange(map, map.Locate(start), delete.Direction, DeletionUnit.Word) is { } word
+                    ? operations.DeleteRange(word.Start, word.End)
+                    : start;
+                break;
+            case EditAction.Delete delete:
+                caret = operations.DeleteUnit(map, map.Locate(start), delete.Direction, out _);
+                break;
+            case EditAction.ToggleFormat format when collapsed:
+                ToggleTypingStyle(host, start, format.Format);
+                return false;
+            case EditAction.ToggleFormat format:
+                {
+                    var backward = selection.Direction == "backward";
+                    var (formattedStart, formattedEnd) = operations.ToggleFormat(start, end, format.Format);
+                    if (backward)
+                    {
+                        selection.SetBaseAndExtent(formattedEnd.Node, formattedEnd.Offset, formattedStart.Node, formattedStart.Offset);
+                    }
+                    else
+                    {
+                        selection.SetBaseAndExtent(formattedStart.Node, formattedStart.Offset, formattedEnd.Node, formattedEnd.Offset);
+                    }
+
+                    return Record(transaction, SelectionSnapshot.Of(selection)!.Value, coalesce: false);
+                }
+            default:
+                return false;
+        }
+
+        selection.Collapse(caret.Node, Math.Min(caret.Offset, DomRange.NodeLength(caret.Node)));
+        var coalesce = action is EditAction.InsertText && _undo.Count > 0 && _undo[^1].InputType == "insertText"
+            && _undo[^1].After == transaction.Before;
+        return Record(transaction, SelectionSnapshot.Of(selection)!.Value, coalesce);
+    }
+
+    // The selection's range, snapped onto caret stops and kept inside the host.
+    private (DomPoint Start, DomPoint End) SelectedRange(CaretMap map)
+    {
+        var range = _document.Selection.Range!;
+        var start = new DomPoint(range.StartContainer, range.StartOffset);
+        var end = new DomPoint(range.EndContainer, range.EndOffset);
+        if (range.Collapsed)
+        {
+            var caret = map.Snap(start);
+            return (caret, caret);
+        }
+
+        return (map.Snap(start), map.Snap(end));
+    }
+
+    private bool Record(EditTransaction transaction, SelectionSnapshot after, bool coalesce)
+    {
+        transaction.After = after;
+        if (transaction.IsEmpty)
+        {
+            return false;
+        }
+
+        if (coalesce)
+        {
+            _undo[^1].Append(transaction);
+        }
+        else
+        {
+            _undo.Add(transaction);
+            if (_undo.Count > HistoryLimit)
+            {
+                _undo.RemoveAt(0);
+            }
+        }
+
+        _redo.Clear();
+        return true;
+    }
+
+    private bool Undo()
+    {
+        var transaction = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1);
+        if (!transaction.Revert())
+        {
+            ClearHistory();
+            return true;
+        }
+
+        transaction.Before.Restore(_document.Selection);
+        _redo.Add(transaction);
+        return true;
+    }
+
+    private bool Redo()
+    {
+        var transaction = _redo[^1];
+        _redo.RemoveAt(_redo.Count - 1);
+        if (!transaction.Reapply())
+        {
+            ClearHistory();
+            return true;
+        }
+
+        transaction.After.Restore(_document.Selection);
+        _undo.Add(transaction);
+        return true;
+    }
+
+    private void ClearHistory()
+    {
+        _undo.Clear();
+        _redo.Clear();
+    }
+
+    private IReadOnlyList<StaticRange> TargetRanges(Element host, EditAction action)
+    {
+        if (action is EditAction.Undo or EditAction.Redo)
+        {
+            return [];
+        }
+
+        var map = CaretMap.For(host);
+        var (start, end) = SelectedRange(map);
+        if (action is EditAction.Delete delete && start == end)
+        {
+            return EditOperations.DeletionRange(map, map.Locate(start), delete.Direction, delete.Unit) is { } range
+                ? [Static(range.Start, range.End)]
+                : [];
+        }
+
+        return [Static(start, end)];
+    }
+
+    private static StaticRange Static(DomPoint start, DomPoint end) =>
+        new(new StaticRangeInit(start.Node, start.Offset, end.Node, end.Offset));
+
+    private InputEvent Fire(Action<EventTarget, Event> dispatch, Element host, string type, string inputType, string? data,
+        bool isComposing, bool cancelable, IReadOnlyList<StaticRange> targetRanges)
+    {
+        var @event = new InputEvent(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))
+        {
+            Data = data,
+            InputType = inputType,
+            IsComposing = isComposing,
+            TargetRanges = targetRanges,
+            View = _document.WindowTarget,
+            IsTrusted = true,
+        };
+        dispatch(host, @event);
+        return @event;
+    }
+
+    // ---- Typing style -----------------------------------------------------------
+
+    private void ToggleTypingStyle(Element host, DomPoint caret, InlineFormat format)
+    {
+        var styles = _typingStyle is { } current && current.Caret == caret ? [.. current.Formats] : new List<(InlineFormat Format, bool On)>();
+        var index = styles.FindIndex(entry => entry.Format == format);
+        if (index >= 0)
+        {
+            styles.RemoveAt(index);
+        }
+        else
+        {
+            styles.Add((format, EditOperations.FormatState(host, caret, caret, format) != true));
+        }
+
+        _typingStyle = styles.Count == 0 ? null : new TypingStyle(caret, styles);
+    }
+
+    // A pending format applies to text typed at the caret where it was set. Moving the caret
+    // drops it.
+    private List<(InlineFormat Format, bool On)> TakeTypingStyle(DomPoint caret, bool collapsed)
+    {
+        var style = _typingStyle;
+        _typingStyle = null;
+        return collapsed && style is { } current && current.Caret == caret ? current.Formats : [];
+    }
+
+    private sealed record TypingStyle(DomPoint Caret, List<(InlineFormat Format, bool On)> Formats);
+
+    // ---- Composition ------------------------------------------------------------
+
+    /// <summary>Replaces the active composition's text in <paramref name="host"/>, or the
+    /// selection when no composition is active, with <paramref name="text"/>. Fires
+    /// <c>beforeinput</c>, which cannot be cancelled, and <c>input</c>, both with
+    /// <c>insertCompositionText</c> and <c>isComposing</c> set. Returns false when the selection
+    /// is outside the host.</summary>
+    public bool Compose(Element host, string text, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        if (_composition is { } active && !ReferenceEquals(active.Host, host))
+        {
+            EndComposition();
+        }
+
+        if (_composition is null)
+        {
+            if (!IsUsable(host, new EditAction.InsertText(text)))
+            {
+                return false;
+            }
+
+            var map = CaretMap.For(host);
+            var (selectedStart, selectedEnd) = SelectedRange(map);
+            var range = _document.CreateRange();
+            range.SetStart(selectedStart.Node, selectedStart.Offset);
+            range.SetEnd(selectedEnd.Node, selectedEnd.Offset);
+            _composition = new Composition(host, range, null);
+        }
+
+        var composition = _composition;
+        var target = Static(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset),
+            new DomPoint(composition.Range.EndContainer, composition.Range.EndOffset));
+        Fire(dispatch, host, "beforeinput", "insertCompositionText", text, isComposing: true, cancelable: false, [target]);
+        if (!host.IsConnectedToDocument)
+        {
+            return false;
+        }
+
+        var selection = _document.Selection;
+        var transaction = new EditTransaction("insertCompositionText", SelectionSnapshot.Of(selection)
+            ?? SelectionSnapshot.Collapsed(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset)));
+        var operations = new EditOperations(host, transaction);
+        var start = operations.DeleteRange(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset),
+            new DomPoint(composition.Range.EndContainer, composition.Range.EndOffset));
+        var caret = operations.InsertText(start, text, []);
+        var composedStart = caret.Node is Text && caret.Offset >= text.Length ? new DomPoint(caret.Node, caret.Offset - text.Length) : caret;
+        composition.Range.SetStart(composedStart.Node, composedStart.Offset);
+        composition.Range.SetEnd(caret.Node, caret.Offset);
+        selection.Collapse(caret.Node, caret.Offset);
+        transaction.After = SelectionSnapshot.Of(selection)!.Value;
+        if (composition.Transaction is { } open)
+        {
+            open.Append(transaction);
+        }
+        else
+        {
+            _composition = composition with { Transaction = transaction };
+        }
+
+        Fire(dispatch, host, "input", "insertCompositionText", text, isComposing: true, cancelable: false, []);
+        return true;
+    }
+
+    /// <summary>Ends the active composition, keeping its text, and records it as one operation in
+    /// the undo history.</summary>
+    public void EndComposition()
+    {
+        if (_composition is { Transaction: { IsEmpty: false } transaction })
+        {
+            _undo.Add(transaction);
+            _redo.Clear();
+        }
+
+        _composition = null;
+    }
+
+    private sealed record Composition(Element Host, DomRange Range, EditTransaction? Transaction);
+
+    // ---- Selection movement -------------------------------------------------------
+
+    /// <summary>Runs the default action of a key pressed in <paramref name="host"/>: an edit
+    /// from the user, a caret move or select-all.</summary>
+    public void HandleKey(Element host, EditingKey key, ICaretLayout? layout, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(key);
+        switch (key)
+        {
+            case EditingKey.Edit edit:
+                Perform(host, edit.Action, EditOrigin.User, dispatch);
+                break;
+            case EditingKey.Move move:
+                ModifySelection(move.Extend, move.Direction, move.Granularity, layout);
+                break;
+            case EditingKey.SelectAll:
+                SelectAll();
+                break;
+        }
+    }
+
+    /// <summary>Selection API §3 <c>modify()</c>: moves the focus by <paramref name="granularity"/>
+    /// inside the focus's editing host, or the body when it is not editable, then collapses the
+    /// selection there or extends it. Line moves need <paramref name="layout"/>; without it a
+    /// line is the text between line breaks and blocks.</summary>
+    public void ModifySelection(bool extend, EditDirection direction, CaretGranularity granularity, ICaretLayout? layout)
+    {
+        var selection = _document.Selection;
+        if (selection.FocusNode is not { } focusNode)
+        {
+            return;
+        }
+
+        var root = EditingHost.Of(focusNode) ?? _document.Body ?? _document.DocumentElement;
+        if (root is null || !root.Contains(focusNode))
+        {
+            return;
+        }
+
+        var forward = direction == EditDirection.Forward;
+        if (!extend && !selection.IsCollapsed && granularity == CaretGranularity.Character)
+        {
+            var range = selection.Range!;
+            var edge = forward ? new DomPoint(range.EndContainer, range.EndOffset) : new DomPoint(range.StartContainer, range.StartOffset);
+            selection.Collapse(edge.Node, edge.Offset);
+            return;
+        }
+
+        var map = CaretMap.For(root);
+        var focus = new DomPoint(focusNode, selection.FocusOffset);
+        var stop = map.Locate(focus);
+        DomPoint target;
+        double? goalX = null;
+        switch (granularity)
+        {
+            case CaretGranularity.Character:
+                target = map.Point((forward ? map.Next(stop, out _) : map.Previous(stop, out _)) ?? stop);
+                break;
+            case CaretGranularity.Word:
+                target = map.Point(map.WordBoundary(stop, forward));
+                break;
+            case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect:
+                (target, goalX) = MoveLine(map, root, focus, rect, forward, layout);
+                break;
+            case CaretGranularity.Line or CaretGranularity.Paragraph:
+                {
+                    var edge = map.ParagraphBoundary(stop, forward);
+                    var beyond = forward ? map.Next(edge, out _) : map.Previous(edge, out _);
+                    target = map.Point(beyond is { } next ? (forward ? next : map.ParagraphBoundary(next, forward: false)) : edge);
+                    break;
+                }
+            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect
+                && layout.GetPositionFromPoint(root, forward ? rect.X + LineReach : rect.X - LineReach, rect.Y + rect.Height / 2) is { } boundary:
+                target = map.Snap(boundary);
+                break;
+            case CaretGranularity.LineBoundary or CaretGranularity.ParagraphBoundary:
+                target = map.Point(map.ParagraphBoundary(stop, forward));
+                break;
+            default:
+                target = map.Point(forward ? map.Last : map.First);
+                break;
+        }
+
+        if (extend)
+        {
+            selection.Extend(target.Node, target.Offset);
+        }
+        else
+        {
+            selection.Collapse(target.Node, target.Offset);
+        }
+
+        _goal = goalX is { } x ? (target, x) : null;
+    }
+
+    private (DomPoint Target, double? GoalX) MoveLine(CaretMap map, Element root, DomPoint focus, CaretRect rect, bool forward, ICaretLayout layout)
+    {
+        var x = _goal is { } goal && goal.Point == focus ? goal.X : rect.X;
+        var y = forward ? rect.Bottom + 1 : rect.Y - 1;
+        if (layout.GetPositionFromPoint(root, x, y) is { } position
+            && layout.GetCaretRect(position) is { } landed && Math.Abs(landed.Y - rect.Y) > 0.5)
+        {
+            return (map.Snap(position), x);
+        }
+
+        return (map.Point(forward ? map.Last : map.First), null);
+    }
+
+    /// <summary>Collapses the selection at the caret stop of <paramref name="root"/> nearest to
+    /// <paramref name="point"/>, as a click does.</summary>
+    public void CollapseTo(Element root, DomPoint point)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        var caret = CaretMap.For(root).Snap(point);
+        _document.Selection.Collapse(caret.Node, caret.Offset);
+    }
+
+    /// <summary>Selects the contents of the editing host that holds the selection, or of the body
+    /// when the selection is not in one.</summary>
+    public void SelectAll()
+    {
+        var selection = _document.Selection;
+        var host = selection.FocusNode is { } focus ? EditingHost.Of(focus) : null;
+        if (host is not null)
+        {
+            var map = CaretMap.For(host);
+            var start = map.Start;
+            var end = map.End;
+            selection.SetBaseAndExtent(start.Node, start.Offset, end.Node, end.Offset);
+            return;
+        }
+
+        if ((_document.Body ?? _document.DocumentElement) is { } root)
+        {
+            selection.SelectAllChildren(root);
+        }
+    }
+
+    // ---- execCommand ------------------------------------------------------------
+
+    /// <summary>execCommand draft §"execCommand()": runs a supported, enabled command on the
+    /// selection and returns true, firing <c>input</c> at the editing host when the DOM changed.
+    /// <paramref name="parseHtml"/> parses <c>insertHTML</c> markup in the context of an element.
+    /// Unsupported and disabled commands return false.</summary>
+    public bool ExecCommand(string command, string value, Func<Element, string, DocumentFragment> parseHtml, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(parseHtml);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        if (!Commands.TryGetValue(command, out var name) || !QueryCommandEnabled(name))
+        {
+            return false;
+        }
+
+        if (name == "selectAll")
+        {
+            SelectAll();
+            return true;
+        }
+
+        if (name is "undo" or "redo")
+        {
+            EditAction history = name == "undo" ? new EditAction.Undo() : new EditAction.Redo();
+            if ((name == "undo" ? Undo() : Redo()) && HistoryHost() is { } changedHost)
+            {
+                Fire(dispatch, changedHost, "input", history.InputType, null, isComposing: false, cancelable: false, []);
+            }
+
+            return true;
+        }
+
+        var host = SelectionHost()!;
+        EditAction action = name switch
+        {
+            "bold" => new EditAction.ToggleFormat(InlineFormat.Bold),
+            "italic" => new EditAction.ToggleFormat(InlineFormat.Italic),
+            "underline" => new EditAction.ToggleFormat(InlineFormat.Underline),
+            "delete" => new EditAction.Delete(EditDirection.Backward, DeletionUnit.Character),
+            "forwardDelete" => new EditAction.Delete(EditDirection.Forward, DeletionUnit.Character),
+            "insertParagraph" => new EditAction.InsertParagraph(),
+            "insertLineBreak" => new EditAction.InsertLineBreak(),
+            "insertText" => new EditAction.InsertText(value),
+            "insertHTML" when EditingHost.IsPlaintextOnly(host) => new EditAction.InsertText(parseHtml(host, value).TextContent),
+            "insertHTML" => new EditAction.InsertFragment(parseHtml(host, value)),
+            _ => throw new System.Diagnostics.UnreachableException(),
+        };
+        Perform(host, action, EditOrigin.Script, dispatch);
+        return true;
+    }
+
+    private Element? SelectionHost()
+    {
+        var range = _document.Selection.Range;
+        if (range is null)
+        {
+            return null;
+        }
+
+        var host = EditingHost.Of(range.StartContainer);
+        return host is not null && ReferenceEquals(host, EditingHost.Of(range.EndContainer)) ? host : null;
+    }
+
+    private Element? HistoryHost()
+    {
+        var transaction = _undo.Count > 0 ? _undo[^1] : null;
+        var node = transaction?.After.Focus.Node ?? _document.Selection.FocusNode;
+        return node is not null && node.IsConnectedToDocument ? EditingHost.Of(node) : null;
+    }
+
+    /// <summary>True for a command <see cref="ExecCommand"/> implements.</summary>
+    public static bool QueryCommandSupported(string command) => Commands.ContainsKey(command);
+
+    /// <summary>execCommand draft: <c>selectAll</c> is always enabled, <c>undo</c> and <c>redo</c>
+    /// when the history allows, and the others when the selection lies in one editing host.</summary>
+    public bool QueryCommandEnabled(string command)
+    {
+        if (!Commands.TryGetValue(command, out var name))
+        {
+            return false;
+        }
+
+        return name switch
+        {
+            "selectAll" => true,
+            "undo" => CanUndo,
+            "redo" => CanRedo,
+            _ => SelectionHost() is not null,
+        };
+    }
+
+    /// <summary>True when the whole selection has the inline format of <c>bold</c>,
+    /// <c>italic</c> or <c>underline</c>, counting a pending format for the next typed text.</summary>
+    public bool QueryCommandState(string command) => FormatState(command) == true;
+
+    /// <summary>True when only part of the selection has the inline format.</summary>
+    public bool QueryCommandIndeterm(string command) => Format(command) is not null && SelectionHost() is not null && FormatState(command) is null;
+
+    /// <summary><c>"true"</c> or <c>"false"</c> for the inline format commands, else empty.</summary>
+    public string QueryCommandValue(string command) => Format(command) is null || SelectionHost() is null
+        ? string.Empty
+        : FormatState(command) == true ? "true" : "false";
+
+    private bool? FormatState(string command)
+    {
+        if (Format(command) is not { } format || SelectionHost() is not { } host)
+        {
+            return false;
+        }
+
+        var map = CaretMap.For(host);
+        var (start, end) = SelectedRange(map);
+        if (start == end && _typingStyle is { } style && style.Caret == start
+            && style.Formats.FindIndex(entry => entry.Format == format) is var index and >= 0)
+        {
+            return style.Formats[index].On;
+        }
+
+        return EditOperations.FormatState(host, start, end, format);
+    }
+
+    private static InlineFormat? Format(string command) => Commands.TryGetValue(command, out var name)
+        ? name switch
+        {
+            "bold" => InlineFormat.Bold,
+            "italic" => InlineFormat.Italic,
+            "underline" => InlineFormat.Underline,
+            _ => null,
+        }
+        : null;
+}

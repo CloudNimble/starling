@@ -18,7 +18,7 @@ Conformance tests record coverage through Spec attributes and assertions.
 | Path | Source path in webref | Contents |
 |---|---|---|
 | `css/*.json` | `ed/css/*.json` | One file per CSSWG spec — properties, at-rules, value types, selectors, prose, anchor URLs. **123 files**. |
-| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **76 files**. |
+| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **77 files**. |
 | `elements/html.json` | `ed/elements/html.json` | The HTML elements with the interface of each, unmodified. The bindings generator reads it for the tag-to-interface table. |
 | `core-dom-surface.json` | Written by `tools/Starling.IdlGen` | The members of the 11 core DOM interfaces, with their descriptors. |
 | `window-surface-baseline.txt` | Written by `tests/Starling.BindingSurface.Tests` | The interfaces, namespaces and members in `idl/` that Starling exposes on `Window`. The test fails when the list changes. |
@@ -39,7 +39,7 @@ for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
     resize-observer intersection-observer performance-timeline pointerevents webidl \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
     navigation-timing user-timing webcrypto SVG trusted-types web-locks notifications \
-    IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP; do
+    IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events; do
   cp ed/idl/$spec.idl $REPO/testdata/webref/idl/
 done
 cp ed/elements/html.json $REPO/testdata/webref/elements/
