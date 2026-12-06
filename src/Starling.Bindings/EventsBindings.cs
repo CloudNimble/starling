@@ -138,24 +138,25 @@ internal static partial class EventsBindings
     private static partial JsValue MouseEventPageY(JsRealm realm, MouseEvent self, JsObject wrapper) =>
         JsValue.Number(self.ClientY + WindowBinding.ScrollOffset(realm).Y);
 
-    // CSSOM View: while the event is dispatched, offsetX is relative to the
-    // padding edge of the target. Otherwise it is pageX.
+    // CSSOM View §10: while the event is dispatched, offsetX is relative to
+    // the padding edge of the target, in its own untransformed space.
+    // Otherwise it is pageX.
     private static partial JsValue MouseEventOffsetX(JsRealm realm, MouseEvent self, JsObject wrapper) =>
-        PaddingEdge(realm, self) is { } edge ? JsValue.Number(self.ClientX - edge.X) : MouseEventPageX(realm, self, wrapper);
+        PaddingOffset(realm, self) is { } offset ? JsValue.Number(offset.X) : MouseEventPageX(realm, self, wrapper);
 
     private static partial JsValue MouseEventOffsetY(JsRealm realm, MouseEvent self, JsObject wrapper) =>
-        PaddingEdge(realm, self) is { } edge ? JsValue.Number(self.ClientY - edge.Y) : MouseEventPageY(realm, self, wrapper);
+        PaddingOffset(realm, self) is { } offset ? JsValue.Number(offset.Y) : MouseEventPageY(realm, self, wrapper);
 
-    private static (double X, double Y)? PaddingEdge(JsRealm realm, MouseEvent self)
+    private static (double X, double Y)? PaddingOffset(JsRealm realm, MouseEvent self)
     {
         if (!self.IsBeingDispatched || self.Target is not Element target || WindowBinding.LayoutHostForRealm(realm) is not { } host
-            || !host.TryGetBoundingClientRect(target, out var rect))
+            || !host.TryMapToBox(target, self.ClientX, self.ClientY, out var x, out var y))
         {
             return null;
         }
 
-        return (rect.X + Pixels(host.GetComputedProperty(target, "border-left-width")),
-            rect.Y + Pixels(host.GetComputedProperty(target, "border-top-width")));
+        return (x - Pixels(host.GetComputedProperty(target, "border-left-width")),
+            y - Pixels(host.GetComputedProperty(target, "border-top-width")));
 
         static double Pixels(string value) =>
             value.EndsWith("px", StringComparison.Ordinal)

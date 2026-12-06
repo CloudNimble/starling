@@ -87,7 +87,7 @@ public static class BoxHitTester
         ArgumentNullException.ThrowIfNull(styleOf);
 
         var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null);
-        var hit = HitStackingContext(root, query, originX: 0, originY: 0);
+        var hit = HitStackingContext(root, query, originX: 0, originY: 0, clips: null);
         return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
     }
 
@@ -102,7 +102,7 @@ public static class BoxHitTester
         ArgumentNullException.ThrowIfNull(styleOf);
 
         var hits = new List<Box>();
-        HitStackingContext(root, new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, hits), originX: 0, originY: 0);
+        HitStackingContext(root, new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, hits), originX: 0, originY: 0, clips: null);
         return hits;
     }
 
@@ -121,28 +121,30 @@ public static class BoxHitTester
     /// Tests the paint steps of a stacking context from the topmost down
     /// (CSS 2.2 Appendix E), then the context box itself, so the box that
     /// painted the pixel under the point wins. <paramref name="query"/> holds
-    /// the point in the coordinate space the context's parent paints in.
+    /// the point in the coordinate space the context's parent paints in, and
+    /// <paramref name="clips"/> the overflow clips that apply to the box there.
     /// </summary>
-    private static Box? HitStackingContext(Box box, HitQuery query, double originX, double originY)
+    private static Box? HitStackingContext(Box box, HitQuery query, double originX, double originY, HitFrame? clips)
     {
-        var frameX = originX + box.Frame.X;
-        var frameY = originY + box.Frame.Y;
-
-        // Mirror the painter: `position: fixed` boxes are anchored to the
-        // viewport, so layout placed them in viewport-relative coords. The
-        // painter rebases them by the viewport origin (= page scroll); the
-        // hit-test does the same so a click on the painted-to-viewport box
-        // matches its (newly translated) frame.
+        double frameX, frameY;
         if (box.FixedToViewport)
         {
-            frameX += query.ViewportX;
-            frameY += query.ViewportY;
+            // Mirror the painter: a viewport-fixed box sits at its layout
+            // offset from the viewport, whatever scrolls or sticks around it.
+            var (layoutX, layoutY) = BoxCoordinates.LayoutOrigin(box);
+            frameX = query.ViewportX + layoutX;
+            frameY = query.ViewportY + layoutY;
+        }
+        else
+        {
+            frameX = originX + box.Frame.X;
+            frameY = originY + box.Frame.Y;
         }
 
         // Mirror the painter's sticky shift (scroll-model.md WP5): the frame
         // is the natural layout position; the painted position adds the
         // store-computed shift, and so must the hit test.
-        if (query.StickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box, query.Frame.StyleOf))
+        if (query.StickyShifts is not null && box.Element is { } stickyEl && BoxCoordinates.IsSticky(query.Frame.StyleOf(box)))
         {
             var shift = query.StickyShifts(stickyEl);
             frameX += shift.X;
@@ -160,12 +162,16 @@ public static class BoxHitTester
 
         if (BoxTransform.TryGetMatrix(box, query.Frame, frameX, frameY) is { } transform)
         {
-            if (!transform.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
+            // A transformed box contains every descendant, so no descendant
+            // escapes the clips around it, and inside its plane none apply.
+            if ((clips is not null && !Contains(clips.Clip, query.X, query.Y))
+                || !transform.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
             {
                 return null;
             }
 
             query = query with { X = localX, Y = localY };
+            clips = null;
         }
 
         if (box.Children.Count > 0)
@@ -173,21 +179,28 @@ public static class BoxHitTester
             var steps = new List<PaintStep<HitState>>();
             StackingOrder.Collect(
                 box,
-                ContentState(box, frameX, frameY, clip: null, query.Frame),
+                ContentState(box, frameX, frameY, clips, query.Frame),
                 query.Frame.StyleOf,
-                (b, state) => ContentState(b, state.OriginX + b.Frame.X, state.OriginY + b.Frame.Y, state.Clip, query.Frame),
+                (b, state) => EnterChildren(b, state, query.Frame),
                 steps);
             for (var i = steps.Count - 1; i >= 0; i--)
             {
-                var (kind, stepBox, state) = steps[i];
-                if (state.Clip is { } clip && !Contains(clip, query.X, query.Y))
+                var (kind, stepBox, received) = steps[i];
+                var state = Escape(stepBox, received);
+                Box? hit;
+                if (kind is PaintStepKind.StackingContext)
+                {
+                    hit = HitStackingContext(stepBox, query, state.OriginX, state.OriginY, state.Clips);
+                }
+                else if (state.Clips is { } clip && !Contains(clip.Clip, query.X, query.Y))
                 {
                     continue;
                 }
+                else
+                {
+                    hit = HitOwnContent(stepBox, query, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y);
+                }
 
-                var hit = kind is PaintStepKind.StackingContext
-                    ? HitStackingContext(stepBox, query, state.OriginX, state.OriginY)
-                    : HitOwnContent(stepBox, query, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y);
                 if (hit is not null && query.AllHits is null)
                 {
                     return hit;
@@ -195,7 +208,7 @@ public static class BoxHitTester
             }
         }
 
-        return HitOwnContent(box, query, frameX, frameY);
+        return clips is not null && !Contains(clips.Clip, query.X, query.Y) ? null : HitOwnContent(box, query, frameX, frameY);
     }
 
     private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
@@ -244,10 +257,41 @@ public static class BoxHitTester
 
     /// <summary>
     /// Where a box's children are tested: the origin of its content box, and
-    /// the overflow clip of its ancestors within the current stacking context.
-    /// Both are in the coordinate space of that context.
+    /// the overflow clips that apply to them. Both are in the coordinate space
+    /// of the current stacking context.
     /// </summary>
-    private readonly record struct HitState(double OriginX, double OriginY, Rect? Clip);
+    private readonly record struct HitState(double OriginX, double OriginY, HitFrame? Clips);
+
+    /// <summary>
+    /// The overflow clip of an ancestor, intersected with the clips that apply
+    /// to that ancestor, and the scroll offset it subtracts from its content.
+    /// <see cref="Parent"/> is the chain that applies to <see cref="Box"/>.
+    /// </summary>
+    private sealed record HitFrame(Box Box, Rect Clip, double ScrollX, double ScrollY, HitFrame? Parent);
+
+    /// <summary>
+    /// <paramref name="state"/> without the clips of the ancestors that
+    /// <paramref name="box"/> escapes (<see cref="BoxCoordinates.Escapes"/>),
+    /// and its origin without their scroll offsets.
+    /// </summary>
+    private static HitState Escape(Box box, HitState state)
+    {
+        var (x, y, frame) = state;
+        while (frame is not null && (box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        {
+            x += frame.ScrollX;
+            y += frame.ScrollY;
+            frame = frame.Parent;
+        }
+
+        return new HitState(x, y, frame);
+    }
+
+    private static HitState EnterChildren(Box box, HitState received, TransformInputs frame)
+    {
+        var state = Escape(box, received);
+        return ContentState(box, state.OriginX + box.Frame.X, state.OriginY + box.Frame.Y, state.Clips, frame);
+    }
 
     /// <summary>
     /// The state for a box's content area. `overflow` other than `visible`
@@ -256,29 +300,21 @@ public static class BoxHitTester
     /// (-X, -Y) at paint time, so the children stay clickable where they paint.
     /// A clip is a rectangle; the painter's rounded corners are not applied.
     /// </summary>
-    private static HitState ContentState(Box box, double frameX, double frameY, Rect? clip, TransformInputs frame)
+    private static HitState ContentState(Box box, double frameX, double frameY, HitFrame? clips, TransformInputs frame)
     {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
-        if (box.Kind is BoxKind.AnonymousBlock || frame.StyleOf(box) is not { } style)
+        if (box.Kind is BoxKind.AnonymousBlock || frame.StyleOf(box) is not { } style || !BoxCoordinates.ClipsOverflow(style))
         {
-            return new HitState(contentX, contentY, clip);
+            return new HitState(contentX, contentY, clips);
         }
 
-        if (ClipsOverflow(style))
-        {
-            var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-            clip = clip is { } outer ? Intersect(outer, border) : border;
-        }
-
-        if (frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && IsScrollContainer(style))
-        {
-            var off = scrollOffsets(el);
-            contentX -= off.X;
-            contentY -= off.Y;
-        }
-
-        return new HitState(contentX, contentY, clip);
+        var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        var clip = clips is not null ? Intersect(clips.Clip, border) : border;
+        var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsOverflow(style)
+            ? scrollOffsets(el)
+            : (0, 0);
+        return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, scrollX, scrollY, clips));
     }
 
     /// <summary>
@@ -337,24 +373,31 @@ public static class BoxHitTester
         var frame = new TransformInputs(styleOf, scrollOffsets);
         var originX = 0d;
         var originY = 0d;
-        Rect? clip = null;
+        HitFrame? clips = null;
         var fixedToViewport = false;
-        var transforms = new List<TransformMatrix>();
-        var scrollContainers = new List<DomElement>();
+
+        // Each transform with the clips around it, outermost first. Inside a transformed box no outer clip applies.
+        var levels = new List<(TransformMatrix Matrix, HitFrame? Outer)>();
         var target = chain[^1];
         var border = Rect.Empty;
-        foreach (var box in chain)
+        for (var i = 0; i < chain.Count; i++)
         {
-            var frameX = originX + box.Frame.X;
-            var frameY = originY + box.Frame.Y;
+            var box = chain[i];
+            double frameX, frameY;
             if (box.FixedToViewport)
             {
-                frameX += viewportX;
-                frameY += viewportY;
+                var (layoutX, layoutY) = BoxCoordinates.LayoutOrigin(box);
+                frameX = viewportX + layoutX;
+                frameY = viewportY + layoutY;
                 fixedToViewport = true;
             }
+            else
+            {
+                frameX = originX + box.Frame.X;
+                frameY = originY + box.Frame.Y;
+            }
 
-            if (stickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box, styleOf))
+            if (stickyShifts is not null && box.Element is { } stickyEl && BoxCoordinates.IsSticky(styleOf(box)))
             {
                 var shift = stickyShifts(stickyEl);
                 frameX += shift.X;
@@ -363,7 +406,8 @@ public static class BoxHitTester
 
             if (BoxTransform.TryGetMatrix(box, frame, frameX, frameY) is { } transform)
             {
-                transforms.Add(transform);
+                levels.Add((transform, clips));
+                clips = null;
             }
 
             if (ReferenceEquals(box, target))
@@ -371,33 +415,47 @@ public static class BoxHitTester
                 border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
                 if (border.Width <= 0 || border.Height <= 0)
                 {
-                    var content = ContentState(box, frameX, frameY, clip: null, frame);
+                    var content = ContentState(box, frameX, frameY, clips: null, frame);
                     border = TextBounds(box, content.OriginX, content.OriginY, frame) ?? border;
                 }
 
                 break;
             }
 
-            var state = ContentState(box, frameX, frameY, clip, frame);
-            originX = state.OriginX;
-            originY = state.OriginY;
-            clip = state.Clip;
-            if (box.Element is { } scroller && styleOf(box) is { } style && box.Kind is not BoxKind.AnonymousBlock
-                && IsScrollContainer(style))
+            var next = Escape(chain[i + 1], ContentState(box, frameX, frameY, clips, frame));
+            originX = next.OriginX;
+            originY = next.OriginY;
+            clips = next.Clips;
+        }
+
+        var scrollContainers = new List<DomElement>();
+        AddScrollContainers(clips, scrollContainers);
+        var visible = clips is { } inner ? Intersect(inner.Clip, border) : border;
+        for (var i = levels.Count - 1; i >= 0; i--)
+        {
+            var (matrix, outer) = levels[i];
+            border = Bounds(matrix, border);
+            visible = Bounds(matrix, visible);
+            if (outer is not null)
             {
-                scrollContainers.Add(scroller);
+                visible = Intersect(outer.Clip, visible);
+            }
+
+            AddScrollContainers(outer, scrollContainers);
+        }
+
+        return new Placement(border, visible, target.Border, scrollContainers, fixedToViewport);
+
+        void AddScrollContainers(HitFrame? from, List<DomElement> into)
+        {
+            for (var clip = from; clip is not null; clip = clip.Parent)
+            {
+                if (clip.Box.Element is { } scroller && styleOf(clip.Box) is { } style && BoxCoordinates.ScrollsOverflow(style))
+                {
+                    into.Add(scroller);
+                }
             }
         }
-
-        var visible = clip is { } c ? Intersect(c, border) : border;
-        for (var i = transforms.Count - 1; i >= 0; i--)
-        {
-            border = Bounds(transforms[i], border);
-            visible = Bounds(transforms[i], visible);
-        }
-
-        scrollContainers.Reverse();
-        return new Placement(border, visible, target.Border, scrollContainers, fixedToViewport);
     }
 
     // The boxes from the root down to the first box of element.
@@ -446,7 +504,7 @@ public static class BoxHitTester
             }
             else
             {
-                var content = ContentState(child, frameX, frameY, clip: null, frame);
+                var content = ContentState(child, frameX, frameY, clips: null, frame);
                 part = TextBounds(child, content.OriginX, content.OriginY, frame);
             }
 
@@ -495,29 +553,6 @@ public static class BoxHitTester
 
         return right >= left && bottom >= top ? new Rect(left, top, right - left, bottom - top) : Rect.Empty;
     }
-
-    private static bool IsStickyPositioned(Box box, Func<Box, ComputedStyle?> styleOf)
-        => styleOf(box)?.Get(PropertyId.Position) is CssKeyword k
-           && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsScrollContainer(ComputedStyle style)
-        => IsScrollKeyword(style.Get(PropertyId.OverflowX))
-           || IsScrollKeyword(style.Get(PropertyId.OverflowY));
-
-    private static bool IsScrollKeyword(CssValue? value)
-        => value is CssKeyword { Name: var n }
-           && (n.Equals("scroll", StringComparison.OrdinalIgnoreCase)
-            || n.Equals("auto", StringComparison.OrdinalIgnoreCase));
-
-    private static bool ClipsOverflow(ComputedStyle style)
-        => IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsClipKeyword(style.Get(PropertyId.OverflowX))
-           || IsScrollKeyword(style.Get(PropertyId.OverflowY)) || IsClipKeyword(style.Get(PropertyId.OverflowY));
-
-    private static bool IsClipKeyword(CssValue? value)
-        => value is CssKeyword { Name: var n }
-           && (n.Equals("hidden", StringComparison.OrdinalIgnoreCase)
-            || n.Equals("clip", StringComparison.OrdinalIgnoreCase));
-
     /// <summary>
     /// Walks a box's ancestors looking for an enclosing <c>&lt;a&gt;</c>. The
     /// inline formatter flattens span/anchor wrappers for layout but preserves

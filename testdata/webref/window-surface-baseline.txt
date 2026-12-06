@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 405 of 493
-# members: 3653 of 4236
+# members: 3655 of 4236
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -1040,6 +1040,7 @@ Element.prototype.getAttributeNames
 Element.prototype.getAttributeNode
 Element.prototype.getAttributeNodeNS
 Element.prototype.getBoundingClientRect
+Element.prototype.getBoxQuads
 Element.prototype.getClientRects
 Element.prototype.getElementsByClassName
 Element.prototype.getElementsByTagName
@@ -2240,6 +2241,7 @@ IntersectionObserver.prototype.disconnect
 IntersectionObserver.prototype.observe
 IntersectionObserver.prototype.root
 IntersectionObserver.prototype.rootMargin
+IntersectionObserver.prototype.scrollMargin
 IntersectionObserver.prototype.takeRecords
 IntersectionObserver.prototype.thresholds
 IntersectionObserver.prototype.unobserve

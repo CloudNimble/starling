@@ -123,11 +123,19 @@ public readonly record struct IntersectionMargin(MarginLength Top, MarginLength 
     /// resolve against its own size.</summary>
     public ViewportRect Expand(ViewportRect rect)
     {
-        var top = Top.Resolve(rect.Height);
-        var bottom = Bottom.Resolve(rect.Height);
-        var left = Left.Resolve(rect.Width);
-        var right = Right.Resolve(rect.Width);
-        return new ViewportRect(rect.X - left, rect.Y - top, rect.Width + left + right, rect.Height + top + bottom);
+        var (x, y, width, height) = Expand(rect.X, rect.Y, rect.Width, rect.Height);
+        return new ViewportRect(x, y, width, height);
+    }
+
+    /// <summary>The rect at (<paramref name="x"/>, <paramref name="y"/>) of
+    /// the given size grown by these margins; percentages resolve against its own size.</summary>
+    public (double X, double Y, double Width, double Height) Expand(double x, double y, double width, double height)
+    {
+        var top = Top.Resolve(height);
+        var bottom = Bottom.Resolve(height);
+        var left = Left.Resolve(width);
+        var right = Right.Resolve(width);
+        return (x - left, y - top, width + left + right, height + top + bottom);
     }
 
     public override string ToString() => $"{Top} {Right} {Bottom} {Left}";
@@ -167,12 +175,13 @@ public sealed class IntersectionObserver
 
     /// <summary>An observer of <paramref name="root"/> that queues an entry when a target crosses one of <paramref name="thresholds"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">A threshold is outside [0, 1].</exception>
-    public IntersectionObserver(IntersectionRoot root, IntersectionMargin rootMargin, IReadOnlyList<double> thresholds)
+    public IntersectionObserver(IntersectionRoot root, IntersectionMargin rootMargin, IntersectionMargin scrollMargin, IReadOnlyList<double> thresholds)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(thresholds);
         Root = root;
         Margin = rootMargin;
+        ScrollMarginValue = scrollMargin;
         _thresholds = SortedThresholds(thresholds);
     }
 
@@ -182,6 +191,13 @@ public sealed class IntersectionObserver
 
     /// <summary>The serialized root margin, as the <c>rootMargin</c> attribute returns it.</summary>
     public string RootMargin => Margin.ToString();
+
+    /// <summary>Intersection Observer §2.2 <c>scrollMargin</c>: grows the
+    /// clip rect of each scroll container between a target and the root.</summary>
+    public IntersectionMargin ScrollMarginValue { get; }
+
+    /// <summary>The serialized scroll margin, as the <c>scrollMargin</c> attribute returns it.</summary>
+    public string ScrollMargin => ScrollMarginValue.ToString();
 
     /// <summary>The thresholds in ascending order; <c>[0]</c> when none were given.</summary>
     public IReadOnlyList<double> Thresholds => _thresholds;
@@ -297,7 +313,7 @@ public sealed class IntersectionObserver
 
         var rootElement = Root is IntersectionRoot.OfElement { Element: var e } ? e : null;
         if (!SameDocument(target)
-            || host.ComputeIntersection(target, rootElement) is not { } geometry)
+            || host.ComputeIntersection(target, rootElement, ScrollMarginValue) is not { } geometry)
         {
             return new IntersectionEntry(target, time, IsIntersecting: false, Ratio: 0, default, default, rootBounds);
         }
