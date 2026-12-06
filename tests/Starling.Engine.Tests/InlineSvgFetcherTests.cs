@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
@@ -30,10 +31,13 @@ public sealed class InlineSvgFetcherTests
         return engine.Compute;
     }
 
+    private static DecodedImage Raster(ResolvedImage image) => image.Source.PixelsAtConcreteSize(300, 150);
+
     private static (byte R, byte G, byte B, byte A) Pixel(ResolvedImage image, int x, int y)
     {
-        var px = image.Source.Pixels.Span;
-        var i = (y * image.Source.Width + x) * 4;
+        var raster = Raster(image);
+        var px = raster.Pixels.Span;
+        var i = (y * raster.Width + x) * 4;
         return (px[i], px[i + 1], px[i + 2], px[i + 3]);
     }
 
@@ -67,12 +71,12 @@ public sealed class InlineSvgFetcherTests
         var ok = fetcher.TryResolveInlineSvg(svg, StylesOf("svg { color: rgb(0, 128, 255) }"), out var resolved);
 
         ok.Should().BeTrue();
-        resolved.Width.Should().Be(24);
-        resolved.Height.Should().Be(24);
+        resolved.Natural.Should().Be(NaturalSize.Of(24, 24));
 
         // A stroke ring is painted in the supplied blue (currentColor), and the
         // disc center stays transparent (fill="none").
-        var px = resolved.Source.Pixels.Span;
+        var raster = Raster(resolved);
+        var px = raster.Pixels.Span;
         int blue = 0;
         for (int i = 0; i < px.Length; i += 4)
         {
@@ -84,7 +88,7 @@ public sealed class InlineSvgFetcherTests
 
         blue.Should().BeGreaterThan(0);
 
-        int center = (12 * resolved.Source.Width + 12) * 4;
+        int center = (12 * raster.Width + 12) * 4;
         px[center + 3].Should().Be(0);
     }
 

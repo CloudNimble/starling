@@ -373,7 +373,8 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
+        // HTML: a src change does not process the attributes of an iframe that has srcdoc.
+        if (!IsFrameElement(frame) || HasSrcdoc(frame))
         {
             return;
         }
@@ -579,6 +580,13 @@ public static partial class IFrameBinding
         var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
+        RunFrameDocument(ctx, parent, url, lifetime, loaded);
+    }
+
+    // HTML: the frame's new document runs its scripts and reaches "the end".
+    // Calls loaded once the document has fired load, which can be from a later task.
+    private static void RunFrameDocument(BrowsingContext ctx, ParentEnv parent, string url, CancellationToken lifetime, Action loaded)
+    {
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
@@ -916,8 +924,23 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>HTML iframe attribute change steps for <c>srcdoc</c>: the frame shows
+    /// its srcdoc document, or its <c>src</c> once the attribute is gone.</summary>
+    public static void OnSrcdocChanged(JsRealm parentRealm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(parentRealm);
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!TryLoadSrcdoc(parentRealm, frame))
+        {
+            OnSrcSet(parentRealm, frame);
+        }
+    }
+
+    private static bool HasSrcdoc(Element frame) => frame.LocalName == "iframe" && frame.HasAttribute("srcdoc");
+
     // HTML "process the iframe attributes": an iframe with a srcdoc attribute
     // shows about:srcdoc, whose body is the attribute's value, whatever its src.
+    // The load ends any src load in flight.
     private static bool TryLoadSrcdoc(JsRealm parentRealm, Element frame)
     {
         if (frame.LocalName != "iframe" || frame.GetAttribute("srcdoc") is not { } srcdoc)
@@ -927,7 +950,6 @@ public static partial class IFrameBinding
 
         AbortFrameFetch(frame);
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(srcdoc), "text/html; charset=utf-8", [], AboutSrcdoc, []);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var settled = false;
         // The frame's module scripts can finish its load from a later task.
@@ -942,8 +964,7 @@ public static partial class IFrameBinding
 
         try
         {
-            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame),
-                session?.Lifetime ?? default, Loaded);
+            LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, session?.Lifetime ?? default, Loaded);
         }
         catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
         {
@@ -954,7 +975,18 @@ public static partial class IFrameBinding
         return true;
     }
 
-    private static readonly Url.Url AboutSrcdoc = Url.UrlParser.Parse("about:srcdoc").Value;
+    // An iframe srcdoc document: no-quirks whatever its doctype, with a copy of its
+    // container's policy container, and its container's URL as its referrer.
+    private static void LoadSrcdocIntoFrame(BrowsingContext ctx, ParentEnv parent, Element frame, string srcdoc, CancellationToken lifetime, Action loaded)
+    {
+        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
+        var document = FrameDocumentParser.ParseIframeSrcdoc(srcdoc, sandboxingFlags);
+        AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags);
+        EnvironmentPolicies.OpenInherited(document, "about:srcdoc");
+        var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
+        Js.Hosting.DocumentReferrers.Open(document, Js.Hosting.DocumentReferrers.PolicyOf(container), WindowBinding.ReferrerSource(parent.Realm, container)?.ToString());
+        RunFrameDocument(ctx, parent, "about:srcdoc", lifetime, loaded);
+    }
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {
