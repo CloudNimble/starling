@@ -41,6 +41,9 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
     /// <summary>[HTML] Whether the worker is a secure context: a dedicated
     /// worker is one exactly when its creator is.</summary>
     public required bool IsSecureContext { get; init; }
+
+    /// <summary>The cache of the window that creates the worker.</summary>
+    public required ParsedSourceCache SourceCache { get; init; }
 }
 
 /// <summary>
@@ -75,7 +78,7 @@ internal sealed class DedicatedWorkerScope
         // [HTML] "run a worker": a data: worker has a new opaque origin. A
         // blob: worker takes its entry's origin, as the blob URL's origin.
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
-        _runtime = new JsRuntime { AbortToken = thread.Termination };
+        _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
         DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
         _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies, () => LocalFiles);
@@ -364,7 +367,7 @@ internal sealed class DedicatedWorkerScope
         Chunk chunk;
         try
         {
-            chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), label);
+            chunk = JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
         }
         catch (JsParseException ex)
         {

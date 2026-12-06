@@ -4,27 +4,35 @@ using Starling.Js.Ast;
 namespace Starling.Js.Parse;
 
 /// <summary>
-/// Keeps the syntax trees of recently loaded scripts and modules, so that
-/// loading the same source text again does not parse it again.
+/// Keeps the syntax trees of recently loaded scripts and modules within a
+/// memory budget, so that loading the same source text again does not parse
+/// it again.
 /// </summary>
 /// <remarks>
-/// <para>The key is the whole source text and the goal it is parsed under. A
-/// syntax tree depends on nothing else: it holds no source name, no realm
-/// object and no state of a load. The parser is the only writer of a tree, so
-/// any number of realms and threads may compile from one tree at once.</para>
+/// <para>The key is the source text, found by its hash and confirmed by
+/// comparing the text, and the goal it is parsed under. A syntax tree depends
+/// on nothing else: it holds no source name, no realm object and no state of a
+/// load. The parser is the only writer of a tree, so any number of realms and
+/// threads may compile from one tree at once.</para>
 /// <para>Only the tree is shared. Each load compiles its own bytecode, because
 /// a <see cref="Bytecode.Chunk"/> holds inline caches and function templates
 /// that belong to one realm.</para>
-/// <para>The cache holds at most a fixed number of source characters. When a
-/// new tree does not fit, the trees unused for longest leave first. A source
-/// that fails to parse is not kept.</para>
+/// <para>An entry costs the bytes its parse allocated plus the source text.
+/// When the trees held pass the budget, the trees unused for longest leave
+/// first. A source that fails to parse is not kept. Threads that ask for a
+/// source that is being parsed wait for that parse instead of starting their
+/// own.</para>
 /// </remarks>
 public sealed class ParsedSourceCache
 {
+    /// <summary>The budget of <see cref="Shared"/> and of each engine's cache
+    /// unless the host sets one. A bundle's entry counts about 55 bytes per
+    /// source character, so this holds about 4.5 million characters of
+    /// bundles.</summary>
+    public const long DefaultBudgetBytes = 256L * 1024 * 1024;
+
     /// <summary>A shorter source parses about as fast as it is looked up.</summary>
     private const int MinCachedLength = 1024;
-
-    private const int SharedCapacity = 1024 * 1024;
 
     private enum Goal
     {
@@ -33,89 +41,178 @@ public sealed class ParsedSourceCache
         Module,
     }
 
-    private readonly record struct Key(Goal Goal, string Source);
+    /// <summary>The hash is computed once per lookup, so a multi-megabyte
+    /// source is hashed once and compared in full only on a hash match.</summary>
+    private readonly struct Key(Goal goal, string source) : IEquatable<Key>
+    {
+        public Goal Goal { get; } = goal;
 
-    private sealed record Entry(Key Key, Program Program);
+        public string Source { get; } = source;
+
+        private readonly int _hash = HashCode.Combine(goal, string.GetHashCode(source, StringComparison.Ordinal));
+
+        public bool Equals(Key other) =>
+            _hash == other._hash && Goal == other.Goal && string.Equals(Source, other.Source, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is Key other && Equals(other);
+
+        public override int GetHashCode() => _hash;
+    }
+
+    /// <summary>A tree being parsed, or a parsed tree in the use list.</summary>
+    private sealed class Entry(Key key)
+    {
+        public Key Key { get; } = key;
+
+        /// <summary>Completes with the tree, or with null when the parse
+        /// failed and each waiter must parse for itself.</summary>
+        public TaskCompletionSource<Program?> Parsed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Null while the parse runs.</summary>
+        public LinkedListNode<Entry>? Use { get; set; }
+
+        public long Bytes { get; set; }
+    }
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<Key, LinkedListNode<Entry>> _entries = [];
+    private readonly Dictionary<Key, Entry> _entries = [];
 
-    /// <summary>Most recently used first.</summary>
+    /// <summary>Parsed entries, most recently used first.</summary>
     private readonly LinkedList<Entry> _byUse = new();
 
-    private readonly int _capacity;
-    private int _heldCharacters;
+    private long _heldBytes;
 
-    /// <summary>The cache that page sessions load through. One process has one.</summary>
-    public static ParsedSourceCache Shared { get; } = new(SharedCapacity);
+    /// <summary>The cache for runtimes that no host gave a cache of their own.
+    /// One process has one.</summary>
+    public static ParsedSourceCache Shared { get; } = new(DefaultBudgetBytes);
 
     /// <summary>Creates an empty cache.</summary>
-    /// <param name="capacityInCharacters">The most source characters whose
-    /// trees the cache holds at once. A longer source is parsed and not kept.</param>
-    public ParsedSourceCache(int capacityInCharacters)
+    /// <param name="budgetBytes">The most bytes of trees and source text the
+    /// cache holds at once. A source whose entry alone passes the budget is
+    /// parsed and not kept.</param>
+    public ParsedSourceCache(long budgetBytes)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(capacityInCharacters);
-        _capacity = capacityInCharacters;
+        ArgumentOutOfRangeException.ThrowIfNegative(budgetBytes);
+        BudgetBytes = budgetBytes;
+    }
+
+    /// <summary>The most bytes of trees and source text the cache holds.</summary>
+    public long BudgetBytes { get; }
+
+    /// <summary>The bytes of trees and source text the cache holds now. Never
+    /// more than <see cref="BudgetBytes"/>.</summary>
+    public long HeldBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _heldBytes;
+            }
+        }
     }
 
     /// <summary>The syntax tree of <paramref name="source"/> as a classic
     /// script. Callers must not change the tree.</summary>
     /// <exception cref="JsParseException">The source is not a valid script.</exception>
-    public Program ParseScript(string source) => Parse(new Key(Goal.Script, source));
+    public Program ParseScript(string source) => Parse(Goal.Script, source);
 
     /// <summary>The syntax tree of <paramref name="source"/> as a module.
     /// Callers must not change the tree.</summary>
     /// <exception cref="JsParseException">The source is not a valid module.</exception>
-    public Program ParseModule(string source) => Parse(new Key(Goal.Module, source));
+    public Program ParseModule(string source) => Parse(Goal.Module, source);
 
-    private Program Parse(Key key)
+    private Program Parse(Goal goal, string source)
     {
-        ArgumentNullException.ThrowIfNull(key.Source);
-        var length = key.Source.Length;
-        if (length < MinCachedLength || length > _capacity)
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Length < MinCachedLength || SourceBytes(source) > BudgetBytes)
         {
-            return ParseNow(key);
+            return ParseNow(goal, source);
+        }
+
+        var key = new Key(goal, source);
+        Entry? inFlight;
+        Entry? started = null;
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out inFlight))
+            {
+                if (inFlight.Use is { } use)
+                {
+                    _byUse.Remove(use);
+                    _byUse.AddFirst(use);
+                    return inFlight.Parsed.Task.Result!;
+                }
+            }
+            else
+            {
+                started = new Entry(key);
+                _entries.Add(key, started);
+            }
+        }
+
+        if (started is not null)
+        {
+            return ParseAndKeep(started);
+        }
+
+        // Another thread is parsing this source. A failure there may come from
+        // that thread's stack depth, so this thread parses for itself.
+        return inFlight!.Parsed.Task.GetAwaiter().GetResult() ?? ParseNow(goal, source);
+    }
+
+    private Program ParseAndKeep(Entry entry)
+    {
+        Program program;
+        long allocated;
+        try
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            program = ParseNow(entry.Key.Goal, entry.Key.Source);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                _entries.Remove(entry.Key);
+            }
+
+            entry.Parsed.SetResult(null);
+            throw;
         }
 
         lock (_gate)
         {
-            if (_entries.TryGetValue(key, out var held))
+            entry.Bytes = allocated + SourceBytes(entry.Key.Source);
+            if (entry.Bytes > BudgetBytes)
             {
-                _byUse.Remove(held);
-                _byUse.AddFirst(held);
-                return held.Value.Program;
+                _entries.Remove(entry.Key);
+            }
+            else
+            {
+                while (_heldBytes + entry.Bytes > BudgetBytes && _byUse.Last is { } oldest)
+                {
+                    _byUse.RemoveLast();
+                    _entries.Remove(oldest.Value.Key);
+                    _heldBytes -= oldest.Value.Bytes;
+                }
+
+                entry.Use = _byUse.AddFirst(entry);
+                _heldBytes += entry.Bytes;
             }
         }
 
-        // Parsed outside the lock. Two threads that load one new source at
-        // the same time both parse it, and the first to finish is kept.
-        var program = ParseNow(key);
-        lock (_gate)
-        {
-            if (_entries.TryGetValue(key, out var raced))
-            {
-                return raced.Value.Program;
-            }
-
-            while (_heldCharacters + length > _capacity)
-            {
-                var oldest = _byUse.Last!;
-                _byUse.RemoveLast();
-                _entries.Remove(oldest.Value.Key);
-                _heldCharacters -= oldest.Value.Key.Source.Length;
-            }
-
-            _entries.Add(key, _byUse.AddFirst(new Entry(key, program)));
-            _heldCharacters += length;
-        }
-
+        entry.Parsed.SetResult(program);
         return program;
     }
 
-    private static Program ParseNow(Key key)
+    private static long SourceBytes(string source) => (long)source.Length * sizeof(char);
+
+    private static Program ParseNow(Goal goal, string source)
     {
-        var parser = new JsParser(key.Source);
-        return key.Goal switch
+        var parser = new JsParser(source);
+        return goal switch
         {
             Goal.Script => parser.ParseProgram(),
             Goal.Module => parser.ParseModule(),
