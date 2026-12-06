@@ -53,8 +53,8 @@ public abstract record EditAction
         public override string InputType => "insertHTML";
     }
 
-    /// <summary>Replaces the selection with pasted text. Its input events carry the text in
-    /// <c>dataTransfer</c>, not <c>data</c>.</summary>
+    /// <summary>Replaces the selection with pasted text. Its input events have null <c>data</c>, as
+    /// Input Events specifies for an editing host.</summary>
     public sealed record PasteText(string Text) : EditAction
     {
         public override string InputType => "insertFromPaste";
