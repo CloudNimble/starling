@@ -236,7 +236,7 @@ public static class HtmlActivation
         }
     }
 
-    private static void FireInputAndChange(Element input)
+    internal static void FireInputAndChange(Element input)
     {
         HtmlFormControls.SetUserValidityOf(input, value: true);
         input.DispatchEvent(new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
