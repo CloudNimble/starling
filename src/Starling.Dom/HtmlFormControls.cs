@@ -1232,6 +1232,10 @@ public static partial class HtmlFormControls
         return select.HasAttribute("multiple") ? 4 : 1;
     }
 
+    /// <summary>[HTML] 4.10.7: a select with <c>multiple</c> or a display size above 1 shows a list box, and any
+    /// other select a drop-down box.</summary>
+    public static bool IsListBox(Element select) => select.HasAttribute("multiple") || DisplaySize(select) > 1;
+
     /// <summary>HTML §4.10.7: the selectedness setting algorithm.</summary>
     internal static void AskForReset(Element select)
     {

@@ -1620,7 +1620,8 @@ internal sealed class BlockLayout
     internal static void CenterButtonContent(Box.Box box, double contentHeight, double usedHeight)
     {
         var dy = (contentHeight - usedHeight) / 2d;
-        var centers = box.Element is { LocalName: "button" or "select", Namespace: Starling.Dom.Element.HtmlNamespace }
+        var centers = box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || (box.Element is { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace } select && !Starling.Dom.HtmlFormControls.IsListBox(select))
             || (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element));
         if (dy <= 0
             || !centers

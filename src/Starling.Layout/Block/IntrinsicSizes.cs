@@ -178,10 +178,16 @@ internal static class IntrinsicSizes
     /// (css-contain-2 §3.1): its <c>contain-intrinsic-height</c>, or 0. Null
     /// when the block axis is not contained, and for a grid container without
     /// <c>contain-intrinsic-height</c>, whose explicit tracks size it as if
-    /// empty (see <see cref="SizedAsEmpty"/>).
+    /// empty (see <see cref="SizedAsEmpty"/>). A list box <c>select</c> is as
+    /// tall as its rows, whatever its options.
     /// </summary>
     internal static double? ContainedHeight(Box.Box box)
     {
+        if (ListBoxHeight(box) is { } rows)
+        {
+            return rows;
+        }
+
         if (!SizedAsEmpty(box))
         {
             return null;
@@ -189,6 +195,41 @@ internal static class IntrinsicSizes
 
         var value = box.Style!.Get(PropertyId.ContainIntrinsicHeight);
         return value is CssKeyword { Name: "none" } && BlockLayout.IsGridContainer(box.Style) ? null : IntrinsicSizeOverride(value);
+    }
+
+    /// <summary>[Spec] HTML §15.5.15: a list box is as tall as its display size in rows. As in Chrome, a row
+    /// is as tall as the first option's border box, or 1.2 font sizes without options. Null for other
+    /// boxes.</summary>
+    internal static double? ListBoxHeight(Box.Box box)
+    {
+        if (box.Element is not { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace } select
+            || box.GeneratedFor is not null || !Starling.Dom.HtmlFormControls.IsListBox(select))
+        {
+            return null;
+        }
+
+        var row = FirstOptionBox(box) is { Frame.Height: > 0 } option
+            ? option.Frame.Height
+            : 1.2 * (box.Style?.Get(PropertyId.FontSize) is CssLength size ? size.Value : 16);
+        return Starling.Dom.HtmlFormControls.DisplaySize(select) * row;
+    }
+
+    private static Box.Box? FirstOptionBox(Box.Box parent)
+    {
+        foreach (var child in parent.Children)
+        {
+            if (child.Element is { LocalName: "option" } && child.GeneratedFor is null)
+            {
+                return child;
+            }
+
+            if (child.Element is { LocalName: "optgroup" } && FirstOptionBox(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>True when <paramref name="box"/> has layout containment
