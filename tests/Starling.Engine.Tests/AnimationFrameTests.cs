@@ -27,6 +27,11 @@ public sealed class AnimationFrameTests
         @keyframes a { to { --angle: 360deg } }
         div { animation: a 1s linear infinite; transform: rotate(var(--angle)) }
         """)]
+    [DataRow("ending", """
+        @keyframes a { from { transform: rotate(30deg); width: 60px; opacity: 0.5 } to { transform: rotate(90deg); width: 80px; opacity: 0.8 } }
+        div { animation: a 1s linear infinite }
+        div:first-child { animation: a 0.3s linear }
+        """)]
     [DataRow("transition", """
         div { transition: transform 1s linear, opacity 1s linear }
         div.moved { transform: translateX(30px) rotate(45deg); opacity: 0.5 }
@@ -46,7 +51,7 @@ public sealed class AnimationFrameTests
             span { display: inline-block; width: 50px; height: 10px; background: #c0c000 }
             {{css}}
             </style>
-            <div></div><div><span></span></div><span></span>
+            <div>ab</div><div><span>cd</span></div><span></span>
             {{script}}
             """);
         await using var live = await Open(url);

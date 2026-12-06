@@ -417,6 +417,15 @@ public sealed partial class PageSession : IAsyncDisposable
             return;
         }
 
+        // A frame of running animations lays out again only what they move.
+        if (_styledInputs is { AnimationTimeMs: not null } animating && current.AnimationTimeMs is not null
+            && current == (animating with { AnimationTimeMs = current.AnimationTimeMs }))
+        {
+            LayoutAnimationFrame();
+            _styledInputs = current;
+            return;
+        }
+
         // A write to a text control's value changes only the control's inner text.
         if (_styledInputs is { } laidOut && current == (laidOut with { DomVersion = current.DomVersion })
             && page.Document.LayoutVersionOutsideControlValues == _layoutVersionOutsideControlValues
@@ -446,7 +455,10 @@ public sealed partial class PageSession : IAsyncDisposable
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
+        // The retained tree misses the hover, focus and media changes a full layout follows.
+        old.DiscardLayoutSession();
         _page = old.Relayout(root, old.Style, viewport);
+        _animationTree = false;
         AdoptScriptLayout();
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
@@ -454,6 +466,25 @@ public sealed partial class PageSession : IAsyncDisposable
         _styledInputs = CurrentLayoutInputs(_page);
         _layoutVersionOutsideControlValues = _page.Document.LayoutVersionOutsideControlValues;
         _page.Document.ClearControlValueWrites();
+    }
+
+    // True while the page's tree is the retained tree of animation frames,
+    // whose boxes hold styles that the frame's animations overlay at paint.
+    private bool _animationTree;
+
+    private void LayoutAnimationFrame()
+    {
+        var old = RequirePage();
+        var page = _engine.LayoutAnimationFrame(old, _frameTimeMs);
+        _animationTree = true;
+        if (ReferenceEquals(page, old))
+        {
+            return;
+        }
+
+        _page = page;
+        AdoptScriptLayout();
+        old.Dispose();
     }
 
     private void AdoptScriptLayout()

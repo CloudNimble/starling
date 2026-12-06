@@ -1215,6 +1215,22 @@ public sealed partial class StarlingEngine
         return successor;
     }
 
+    /// <summary>Lays out the animation frame at <paramref name="nowMs"/> in the
+    /// page's retained box tree: only the elements whose animations move
+    /// geometry, or that stopped animating, are built and laid out again. The
+    /// other animated elements keep their boxes and paint their styles at the
+    /// frame time. Returns <paramref name="page"/> when the tree did not
+    /// change, else its successor, which owns the page's resources.</summary>
+    internal LaidOutPage LayoutAnimationFrame(LaidOutPage page, double nowMs)
+    {
+        page.Document.RecordLayoutMutations = true;
+        var session = page.GetOrCreateLayoutSession(_loggerFactory);
+        var version = session.Version;
+        var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
+        var root = _painter.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts, nowMs);
+        return ReferenceEquals(root, page.Root) && version == session.Version ? page : page.Relayout(root, page.Style, viewport);
+    }
+
     /// <summary>Points script reads of <paramref name="page"/> at its own style engine and viewport, replacing
     /// the load-time callbacks, which captured the load's options.</summary>
     internal void AdoptScriptLayout(LaidOutPage page, Func<double?> nowMs)
