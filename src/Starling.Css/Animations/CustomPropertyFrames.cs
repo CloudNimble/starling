@@ -122,6 +122,13 @@ internal sealed class CustomPropertyFrames
         return frame;
     }
 
+    /// <summary>The frames of this clock and these animations, by element.</summary>
+    public IReadOnlyDictionary<Element, CustomPropertyFrame> Frames()
+    {
+        EnsureCurrent();
+        return _frames;
+    }
+
     /// <summary>The elements whose frame changes a property that moves geometry.</summary>
     public IEnumerable<Element> LayoutTargets()
     {
@@ -337,6 +344,23 @@ internal sealed class CustomPropertyFrames
             custom,
             (IReadOnlyList<string>?)inheritedChanges ?? [],
             (IReadOnlyDictionary<PropertyId, CssValue>?)values ?? EmptyValues);
+    }
+
+    /// <summary>The value of <paramref name="key"/> that the effects through
+    /// <paramref name="last"/> give <paramref name="element"/>, computed as a
+    /// frame computes it; null when the element has no style or no effect
+    /// sets the property.</summary>
+    internal IReadOnlyList<CssComponentValue>? SampleThrough(WebAnimations.WebAnimation last, Element element, AnimatedProperty.Custom key)
+    {
+        if (_staticStyle(element) is not { } staticStyle)
+        {
+            return null;
+        }
+
+        var parent = FlatTree.InheritanceParent(element);
+        var inherited = (parent is null ? null : _staticStyle(parent))?.CustomProperties ?? EmptyCustomProperties;
+        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name);
+        return Tokens(_animations.Document.SampleThrough(last, element, key, resolver.Underlying(), resolver.Resolve));
     }
 
     // The element's animated and transitioning custom properties; a

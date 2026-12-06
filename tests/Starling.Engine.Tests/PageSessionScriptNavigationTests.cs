@@ -659,6 +659,28 @@ public sealed class PageSessionScriptNavigationTests
     }
 
     [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#scroll-to-fragid", "7.4.6.3")]
+    public async Task A_page_without_script_follows_fragment_links_and_host_fragments_in_place()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <a id=down href="#part">down</a>
+            <p id=part style="margin-top: 2000px">part</p>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var linked = (await session.ClickAsync("#down")).Value;
+        var top = (await session.NavigateAsync(page + "#")).Value;
+
+        linked.History.Should().Equal(page, page + "#part");
+        linked.ScrollY.Should().BeGreaterThan(1000);
+        top.History.Should().Equal(page, page + "#part", page + "#");
+        top.ScrollY.Should().Be(0);
+        server.Hits("/page").Should().Be(1);
+    }
+
+    [SpecFact]
     [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
     public async Task Host_navigation_and_reload_to_a_document_fire_no_navigate_event()
     {

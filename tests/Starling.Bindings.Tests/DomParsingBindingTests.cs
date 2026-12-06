@@ -53,10 +53,10 @@ public sealed class DomParsingBindingTests
                     + doc.documentElement.getAttributeNS('urn:p', 'a') + ' ' + doc.URL + ' ' + doc.readyState);
             });
             """).Should().Equal(
-                $"text/xml false true null bar 1 {SessionPage.Url} complete",
-                $"application/xml false true null bar 1 {SessionPage.Url} complete",
-                $"application/xhtml+xml false true null bar 1 {SessionPage.Url} complete",
-                $"image/svg+xml false true null bar 1 {SessionPage.Url} complete");
+                $"text/xml true true null bar 1 {SessionPage.Url} complete",
+                $"application/xml true true null bar 1 {SessionPage.Url} complete",
+                $"application/xhtml+xml true true null bar 1 {SessionPage.Url} complete",
+                $"image/svg+xml true true null bar 1 {SessionPage.Url} complete");
     }
 
     [SpecFact]

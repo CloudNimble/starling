@@ -175,6 +175,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _frameTimeMs = time;
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
+            RunDueRefresh();
             var scrollState = page.ScrollState;
             page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
@@ -215,9 +216,10 @@ public sealed partial class PageSession : IAsyncDisposable
 
     /// <summary>
     /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
-    /// page has started so far has finished, and the inserted scripts being
-    /// fetched have arrived. The next <see cref="AdvanceAsync"/> runs those
-    /// scripts and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
+    /// page has started so far has finished, the inserted scripts being
+    /// fetched have arrived, and each <c>fetch</c>, XMLHttpRequest and response
+    /// body read has queued its completion. The next <see cref="AdvanceAsync"/>
+    /// runs those scripts, completions and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {
@@ -246,7 +248,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
         // document, even from browser UI, and fires navigate there.
-        if (_page?.Scripting is { } scripting && scripting.TryNavigateToFragment(url))
+        if (_page?.Scripting is { } scripting ? scripting.TryNavigateToFragment(url) : TryNavigateToFragmentWithoutScript(url))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -322,7 +324,6 @@ public sealed partial class PageSession : IAsyncDisposable
                         _scriptNavigation = request;
                     }
                 },
-                ScriptSessionOnEveryDocument = true,
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
@@ -353,6 +354,7 @@ public sealed partial class PageSession : IAsyncDisposable
             outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
+            StartScriptlessNavigation();
             ResetPointer();
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
@@ -425,6 +427,15 @@ public sealed partial class PageSession : IAsyncDisposable
             return;
         }
 
+        // A frame of running animations lays out again only what they move.
+        if (_styledInputs is { AnimationTimeMs: not null } animating && current.AnimationTimeMs is not null
+            && current == (animating with { AnimationTimeMs = current.AnimationTimeMs }))
+        {
+            LayoutAnimationFrame();
+            _styledInputs = current;
+            return;
+        }
+
         // A write to a text control's value changes only the control's inner text.
         if (_styledInputs is { } laidOut && current == (laidOut with { DomVersion = current.DomVersion })
             && page.Document.LayoutVersionOutsideControlValues == _layoutVersionOutsideControlValues
@@ -456,6 +467,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);
+        _animationTree = false;
         AdoptScriptLayout();
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
@@ -463,6 +475,25 @@ public sealed partial class PageSession : IAsyncDisposable
         _styledInputs = CurrentLayoutInputs(_page);
         _layoutVersionOutsideControlValues = _page.Document.LayoutVersionOutsideControlValues;
         _page.Document.ClearControlValueWrites();
+    }
+
+    // True while the page's tree is the retained tree of animation frames,
+    // whose boxes hold styles that the frame's animations overlay at paint.
+    private bool _animationTree;
+
+    private void LayoutAnimationFrame()
+    {
+        var old = RequirePage();
+        var page = _engine.LayoutAnimationFrame(old, _frameTimeMs);
+        _animationTree = true;
+        if (ReferenceEquals(page, old))
+        {
+            return;
+        }
+
+        _page = page;
+        AdoptScriptLayout();
+        old.Dispose();
     }
 
     private void AdoptScriptLayout()

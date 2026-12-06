@@ -128,9 +128,41 @@ internal sealed record FontDependents(
         return false;
     }
 
+    private bool Overlaps(IReadOnlyDictionary<PropertyId, CssValue> overridden)
+    {
+        if ((FontSize is not null && overridden.ContainsKey(PropertyId.FontSize))
+            || (LineHeight is not null && overridden.ContainsKey(PropertyId.LineHeight)))
+        {
+            return true;
+        }
+
+        foreach (var length in Lengths)
+        {
+            if (overridden.ContainsKey(length.Key))
+            {
+                return true;
+            }
+        }
+
+        foreach (var inherited in Inherited)
+        {
+            if (overridden.ContainsKey(inherited))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>These dependents without <paramref name="overridden"/>, whose values now come from elsewhere; null when none remain.</summary>
     public FontDependents? Without(IReadOnlyDictionary<PropertyId, CssValue> overridden)
     {
+        if (!Overlaps(overridden))
+        {
+            return this;
+        }
+
         var fontSize = overridden.ContainsKey(PropertyId.FontSize) ? null : FontSize;
         var lineHeight = overridden.ContainsKey(PropertyId.LineHeight) ? null : LineHeight;
         var lengths = Lengths.Where(l => !overridden.ContainsKey(l.Key)).ToArray();
@@ -310,6 +342,13 @@ internal static class FontFrame
         Dictionary<string, IReadOnlyList<CssComponentValue>>? changed = null;
         foreach (var (name, specified) in dependents.CustomLengths)
         {
+            // A custom property the frame animates keeps its animated value.
+            if (customProperties.TryGetValue(name, out var current) && style.CustomProperties.TryGetValue(name, out var own)
+                && !ReferenceEquals(current, own))
+            {
+                continue;
+            }
+
             if (style.Registrations.TryGetValue(name, out var registration))
             {
                 (changed ??= new(StringComparer.Ordinal))[name] = registration.Syntax.Compute(specified, context, CustomPropertyCascade.BaseUrlOf(specified, element.OwnerDocument?.BaseUrl));

@@ -12,6 +12,15 @@ public sealed class ComputedStyle
     // stay alive for a whole layout pass, so this is an array, not a map.
     private readonly CssValue[] _values;
 
+    // An animation frame's few values over a style's array, which the frame
+    // shares rather than copies: a frame samples every animated element.
+    private readonly FrameValue[]? _frame;
+
+    private readonly record struct FrameValue(PropertyId Id, CssValue Value);
+
+    // More frame values than this copy the array, so a read scans few entries.
+    private const int MaxFrameValues = 8;
+
     // Parsed once per style: paint reads the layers of every box each frame.
     private IReadOnlyList<BackgroundLayer>? _backgroundLayers;
 
@@ -35,6 +44,84 @@ public sealed class ComputedStyle
         ZeroAbsentLineWidths(values);
         _values = values;
         CustomProperties = customProperties;
+    }
+
+    private ComputedStyle(
+        (CssValue[] Values, FrameValue[]? Frame) storage,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+    {
+        _values = storage.Values;
+        _frame = storage.Frame;
+        CustomProperties = customProperties;
+    }
+
+    // This style's values with the overrides on top: a frame over the shared
+    // array when they are few and leave the line widths alone, else a copy.
+    private (CssValue[] Values, FrameValue[]? Frame) Merge(IReadOnlyDictionary<PropertyId, CssValue> overrides)
+    {
+        var count = (_frame?.Length ?? 0) + overrides.Count;
+        if (count <= MaxFrameValues && !TouchesLineWidths(overrides))
+        {
+            var frame = new FrameValue[count];
+            var n = 0;
+            if (_frame is not null)
+            {
+                foreach (var entry in _frame)
+                {
+                    if (!overrides.ContainsKey(entry.Id))
+                    {
+                        frame[n++] = entry;
+                    }
+                }
+            }
+
+            if (overrides is Dictionary<PropertyId, CssValue> dictionary)
+            {
+                foreach (var (id, value) in dictionary)
+                {
+                    frame[n++] = new FrameValue(id, value);
+                }
+            }
+            else
+            {
+                foreach (var (id, value) in overrides)
+                {
+                    frame[n++] = new FrameValue(id, value);
+                }
+            }
+
+            return (_values, n == frame.Length ? frame : frame[..n]);
+        }
+
+        var merged = (CssValue[])_values.Clone();
+        if (_frame is not null)
+        {
+            foreach (var entry in _frame)
+            {
+                merged[(int)entry.Id] = entry.Value;
+            }
+        }
+
+        foreach (var (id, value) in overrides)
+        {
+            merged[(int)id] = value;
+        }
+
+        ZeroAbsentLineWidths(merged);
+        return (merged, null);
+    }
+
+    private static bool TouchesLineWidths(IReadOnlyDictionary<PropertyId, CssValue> overrides)
+    {
+        foreach (var (width, style) in LineWidths)
+        {
+            if (overrides.ContainsKey(width) || overrides.ContainsKey(style))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static readonly (PropertyId Width, PropertyId Style)[] LineWidths =
@@ -102,7 +189,20 @@ public sealed class ComputedStyle
     private static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
         new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(StringComparer.Ordinal);
 
-    public CssValue Get(PropertyId property) => _values[(int)property];
+    public CssValue Get(PropertyId property) => _frame is null ? _values[(int)property] : FrameGet(property);
+
+    private CssValue FrameGet(PropertyId property)
+    {
+        foreach (var entry in _frame!)
+        {
+            if (entry.Id == property)
+            {
+                return entry.Value;
+            }
+        }
+
+        return _values[(int)property];
+    }
 
     /// <summary>
     /// Value-equality over the resolved property map — true when every property
@@ -126,7 +226,7 @@ public sealed class ComputedStyle
 
         for (var i = 0; i < _values.Length; i++)
         {
-            if (!CssValueEquality.DeepEquals(_values[i], other._values[i]))
+            if (!CssValueEquality.DeepEquals(Get((PropertyId)i), other.Get((PropertyId)i)))
             {
                 return false;
             }
@@ -252,7 +352,7 @@ public sealed class ComputedStyle
     {
         if ((uint)property < (uint)_values.Length)
         {
-            value = _values[(int)property];
+            value = Get(property);
             return true;
         }
         value = default!;
@@ -272,13 +372,7 @@ public sealed class ComputedStyle
             return this;
         }
 
-        var merged = (CssValue[])_values.Clone();
-        foreach (var kv in overrides)
-        {
-            merged[(int)kv.Key] = kv.Value;
-        }
-
-        return new ComputedStyle(merged, CustomProperties)
+        return new ComputedStyle(Merge(overrides), CustomProperties)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeightPx = RootLineHeightPx,
@@ -313,13 +407,7 @@ public sealed class ComputedStyle
         CssResolutionContext fontSizeContext,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
-        var merged = (CssValue[])_values.Clone();
-        foreach (var kv in overrides)
-        {
-            merged[(int)kv.Key] = kv.Value;
-        }
-
-        return new ComputedStyle(merged, customProperties)
+        return new ComputedStyle(Merge(overrides), customProperties)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeightPx = RootLineHeightPx,
@@ -350,7 +438,7 @@ public sealed class ComputedStyle
         {
             var id = (PropertyId)i;
             values[i] = PropertyRegistry.Inherits(id)
-                ? _values[i]
+                ? Get(id)
                 : PropertyRegistry.InitialValue(id);
         }
 
