@@ -1335,7 +1335,8 @@ internal sealed partial class InlineLayout
         double width = 0;
         double height = 0;
 
-        var textControl = box.Element is { } control && HtmlFormControls.IsTextControl(control);
+        // A blockified control wraps its value in an anonymous block.
+        var textControl = (box.Element ?? box.Parent?.Element) is { } control && HtmlFormControls.IsTextControl(control);
         foreach (var child in box.Children)
         {
             if (child is TextBox tb)
