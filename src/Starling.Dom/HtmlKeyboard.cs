@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom.Events;
+
+namespace Starling.Dom;
+
+/// <summary>
+/// The default actions of user key presses. A host dispatches each trusted <c>keydown</c> and <c>keyup</c> from
+/// <see cref="KeyboardKeys.Create"/> at <see cref="KeyTarget"/>, then passes the target and event here. The
+/// defaults fire <c>keypress</c>, edit and move the caret in text controls, run Tab focus navigation, activate
+/// elements on Enter and Space, submit forms implicitly, send Escape close requests and run Alt+Shift access
+/// keys, as Chrome and Firefox both do.
+/// </summary>
+public static class HtmlKeyboard
+{
+    // The element a Space keydown pressed, which its keyup then activates.
+    private static readonly ConditionalWeakTable<Document, Element> SpacePressed = [];
+
+    /// <summary>[UI Events] the target of a key event: the focused element, else the body, else the
+    /// document.</summary>
+    public static EventTarget KeyTarget(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return document.FocusedElement ?? document.Body ?? (EventTarget)document;
+    }
+
+    /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
+    /// <paramref name="target"/>. A cancelled event runs none.</summary>
+    public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(keydown);
+        SpacePressed.Remove(document);
+        if (keydown.DefaultPrevented)
+        {
+            return;
+        }
+
+        var key = keydown.Key;
+        var element = target as Element;
+        var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
+        switch (key)
+        {
+            case "Escape":
+                _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
+                return;
+            case "Tab" when !command:
+                HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey);
+                return;
+        }
+
+        if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey)
+        {
+            HtmlAccessKeys.Trigger(document, key);
+            return;
+        }
+
+        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command))
+        {
+            return;
+        }
+
+        if (command)
+        {
+            return;
+        }
+
+        if (key == "Enter" && element is { LocalName: "a" or "area" } link && link.HasAttribute("href"))
+        {
+            HtmlActivation.ClickFromUser(link);
+            return;
+        }
+
+        if (key == " " && element is not null && IsButtonLike(element))
+        {
+            SpacePressed.AddOrUpdate(document, element);
+        }
+
+        if (key == "Enter" || KeyboardKeys.IsCharacter(key))
+        {
+            KeyPress(document, keydown);
+        }
+    }
+
+    /// <summary>Runs the default action of <paramref name="keyup"/> after the host dispatched it at
+    /// <paramref name="target"/>: Space released at the button, checkbox, radio button or summary that its
+    /// uncancelled <c>keydown</c> pressed clicks it.</summary>
+    public static void KeyUp(Document document, EventTarget target, KeyboardEvent keyup)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(keyup);
+        if (keyup.Key != " " || !SpacePressed.TryGetValue(document, out var pressed))
+        {
+            return;
+        }
+
+        SpacePressed.Remove(document);
+        if (!keyup.DefaultPrevented && ReferenceEquals(target, pressed))
+        {
+            HtmlActivation.ClickFromUser(pressed);
+        }
+    }
+
+    // Editing and caret keys of a focused text control. Returns true when the key needs no further default.
+    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command)
+    {
+        if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
+        {
+            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.Value(control).Length, "none");
+            return true;
+        }
+
+        if (command)
+        {
+            return false;
+        }
+
+        var extend = keydown.ShiftKey;
+        switch (keydown.Key)
+        {
+            case "Backspace":
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty);
+                return true;
+            case "Delete":
+                HtmlTextEditing.Edit(control, TextEdit.DeleteContentForward, string.Empty);
+                return true;
+            case "ArrowLeft":
+                HtmlTextEditing.MoveCaret(control, CaretMove.Left, extend);
+                return true;
+            case "ArrowRight":
+                HtmlTextEditing.MoveCaret(control, CaretMove.Right, extend);
+                return true;
+            case "Home":
+                HtmlTextEditing.MoveCaret(control, CaretMove.LineStart, extend);
+                return true;
+            case "End":
+                HtmlTextEditing.MoveCaret(control, CaretMove.LineEnd, extend);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // [UI Events] keypress follows an uncancelled keydown of a character key or Enter, at the element focused
+    // now, since a keydown listener may have moved focus.
+    private static void KeyPress(Document document, KeyboardEvent keydown)
+    {
+        var target = KeyTarget(document);
+        var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View);
+        target.DispatchEvent(keypress);
+        if (keypress.DefaultPrevented || KeyTarget(document) is not Element focused)
+        {
+            return;
+        }
+
+        if (keydown.Key != "Enter")
+        {
+            HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key);
+            return;
+        }
+
+        if (focused.LocalName == "textarea")
+        {
+            HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n");
+        }
+        else if (HtmlFormControls.IsTextControl(focused))
+        {
+            HtmlTextEditing.CommitChange(focused);
+            SubmitImplicitly(focused);
+        }
+        else if (IsButtonLike(focused) && !IsCheckable(focused))
+        {
+            HtmlActivation.ClickFromUser(focused);
+        }
+    }
+
+    private static bool IsButtonLike(Element element) => element.LocalName switch
+    {
+        "button" or "summary" => true,
+        "input" => HtmlFormControls.InputType(element) is "submit" or "reset" or "button" or "image" or "checkbox" or "radio",
+        _ => false,
+    };
+
+    private static bool IsCheckable(Element element)
+        => element.LocalName == "input" && HtmlFormControls.InputType(element) is "checkbox" or "radio";
+
+    /// <summary>[HTML] §4.10.21.2 implicit submission from a field of a form.</summary>
+    private static void SubmitImplicitly(Element field)
+    {
+        if (HtmlFormControls.FormOwner(field) is not { } form)
+        {
+            return;
+        }
+
+        var blocking = 0;
+        foreach (var control in HtmlFormControls.FormControls(form))
+        {
+            if (HtmlFormControls.IsSubmitButton(control))
+            {
+                // The default button: its click submits, and a disabled one blocks implicit submission.
+                if (!HtmlFormControls.IsActuallyDisabled(control))
+                {
+                    HtmlActivation.ClickFromUser(control);
+                }
+
+                return;
+            }
+
+            if (control.LocalName == "input" && BlocksImplicitSubmission(HtmlFormControls.InputType(control)))
+            {
+                blocking++;
+            }
+        }
+
+        if (blocking <= 1)
+        {
+            HtmlActivation.Submit(form, form, submittedFromSubmitMethod: false, userInvolved: true);
+        }
+    }
+
+    private static bool BlocksImplicitSubmission(string type) => type is "text" or "search" or "url" or "tel"
+        or "email" or "password" or "date" or "month" or "week" or "time" or "datetime-local" or "number";
+}
