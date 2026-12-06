@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using Starling.Css.Tokenizer;
+using Starling.Css.Values;
 
 namespace Starling.Css.FontLoading;
 
@@ -105,14 +106,10 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
                 {
                     variant = true;
                 }
-                else if (name is "bold" or "bolder" && weight is null)
+                else if (name is "bold" or "bolder" or "lighter" && weight is null)
                 {
-                    // bolder and lighter are relative to the initial normal (400).
-                    weight = 700;
-                }
-                else if (name == "lighter" && weight is null)
-                {
-                    weight = 100;
+                    // bolder and lighter are relative to the initial normal weight.
+                    weight = FontWeightValue.Compute(new CssKeyword(name), FontWeightValue.Normal);
                 }
                 else if (s_widthKeywords.Contains(name) && width is null)
                 {
