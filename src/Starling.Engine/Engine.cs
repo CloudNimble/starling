@@ -1228,7 +1228,64 @@ public sealed partial class StarlingEngine
             var animations = page.Style.AnimationEngine;
             var running = animations.HasInFlight || page.Style.TransitionEngine.ActiveCount > 0;
             return new AnimationInputs(animations.ScriptChangeVersion, running ? nowMs() : null);
-        });
+        }, root => TryRelayoutControlValues(page, root));
+
+    /// <summary>Lays out in place, in the tree under <paramref name="root"/>, the values of the text
+    /// controls in <see cref="Document.ControlValueWrites"/>, for a tree that is current except for
+    /// those values. A text control's size does not depend on its value, so no other box changes.
+    /// Returns false when the page needs a full layout instead: a selector reads a form value, a
+    /// written control has a content-sized box, or one cannot be laid out alone. Controls may then
+    /// be partly laid out.</summary>
+    internal bool TryRelayoutControlValues(LaidOutPage page, Starling.Layout.Box.Box root)
+    {
+        var writes = page.Document.ControlValueWrites;
+        if (writes.Count == 0 || page.Style.ReadsFormValue)
+        {
+            return false;
+        }
+
+        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _loggerFactory) { ScrollState = page.ScrollState };
+        var pending = new Stack<Starling.Layout.Box.Box>();
+        pending.Push(root);
+        while (pending.TryPop(out var box))
+        {
+            if (box.Element is { } element && writes.Contains(element))
+            {
+                if (IsContentSized(box.Style) || !layout.TryRelayoutTextControlValue(box))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            foreach (var child in box.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        return true;
+
+        // [Spec] CSS Sizing 3 §3.2: an intrinsic size keyword sizes the box from its contents.
+        static bool IsContentSized(Starling.Css.Cascade.ComputedStyle? style)
+        {
+            foreach (var property in (ReadOnlySpan<Starling.Css.Properties.PropertyId>)[
+                Starling.Css.Properties.PropertyId.Width, Starling.Css.Properties.PropertyId.Height,
+                Starling.Css.Properties.PropertyId.MinWidth, Starling.Css.Properties.PropertyId.MinHeight,
+                Starling.Css.Properties.PropertyId.MaxWidth, Starling.Css.Properties.PropertyId.MaxHeight])
+            {
+                if (style?.Get(property) is Starling.Css.Values.CssKeyword { Name: "min-content" or "max-content" or "fit-content" }
+                    or Starling.Css.Values.CssFunctionValue { Name: "fit-content" })
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>Builds a new box tree for <paramref name="page"/> with its retained style engine.</summary>
     internal Starling.Layout.Box.BlockBox LayoutWithPageStyle(LaidOutPage page, LayoutSize viewport, double? nowMs)

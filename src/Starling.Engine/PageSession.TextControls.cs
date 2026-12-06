@@ -9,15 +9,18 @@ public sealed partial class PageSession
 {
     private const double TextControlCaretWidth = 1d;
 
-    // The textarea offset under a viewport point, from the lines layout gave it and its scroll, or null
-    // for a control without lines.
-    private (int Offset, CaretAffinity Affinity)? TextareaPositionAt(Element control, double x, double y)
+    // The text control offset under a viewport point, from the lines layout gave it and its scroll, or
+    // null for a control without lines.
+    private (int Offset, CaretAffinity Affinity)? TextControlPositionAt(Element control, double x, double y)
     {
         RelayoutIfNeeded();
+        return FindTextControl(control)?.PositionAtViewportPoint(x, y);
+    }
+
+    private TextControlGeometry? FindTextControl(Element control)
+    {
         var page = RequirePage();
-        return TextControlGeometry.Find(page.Root, control, page.ScrollState) is { } geometry
-            ? geometry.PositionAtViewportPoint(x, y)
-            : null;
+        return TextControlGeometry.Find(page.Root, control, page.ScrollState, ControlScrollX(control));
     }
 
     // The caret and value of the focused text control, to tell whether a key moved or edited it.
@@ -40,8 +43,7 @@ public sealed partial class PageSession
 
     private void RevealTextControlCaret(Element control)
     {
-        var page = RequirePage();
-        if (TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry)
+        if (FindTextControl(control) is not { } geometry)
         {
             return;
         }
@@ -50,9 +52,13 @@ public sealed partial class PageSession
         var focus = control.SelectionDirection == "backward" ? control.SelectionStart : control.SelectionEnd;
         var affinity = collapsed ? HtmlFormControls.SelectionAffinity(control) : CaretAffinity.Downstream;
         var (x, y) = geometry.ScrollToShow(focus, affinity, TextControlCaretWidth);
-        if ((x, y) != geometry.Scroll)
+        if (!geometry.ScrollsAsBox)
         {
-            page.ScrollState.Write(control, x, y);
+            _controlScroll = (control, x);
+        }
+        else if ((x, y) != geometry.Scroll)
+        {
+            RequirePage().ScrollState.Write(control, x, y);
         }
     }
 }

@@ -2,9 +2,10 @@
 namespace Starling.Dom.Editing;
 
 /// <summary>The visual lines of a text control's value as layout placed them. Offsets count in
-/// <see cref="HtmlFormControls.EditText"/>. Coordinates are CSS pixels from the control's
-/// content-box origin, before the control scrolls. Paint, hit testing and caret movement all read
-/// this one table.</summary>
+/// <see cref="HtmlFormControls.EditText"/>. Coordinates are CSS pixels from the content-box origin
+/// of the box that holds the value run, before the control scrolls: the control's own content box,
+/// or the anonymous block a blockified control wraps its run in. Paint, hit testing and caret
+/// movement all read this one table, for a textarea and a single-line input alike.</summary>
 public sealed class TextControlLines
 {
     private readonly IReadOnlyList<TextControlLine> _lines;

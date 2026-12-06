@@ -109,6 +109,48 @@ public sealed class LayoutEngine
     }
 
     /// <summary>
+    /// Lays out the current value of text control box <paramref name="control"/> in place, in a laid-out
+    /// tree that is current except for the control's value. The control's
+    /// size does not depend on its value, so only its run's fragments, its
+    /// <see cref="Box.Box.TextControl"/> lines and, for a scroll container, its scroll range change; every
+    /// box keeps its frame. Returns false, changing nothing, when the edit needs a full layout instead:
+    /// the control shows its placeholder now or did before, or it is not a laid-out text control.
+    /// </summary>
+    public bool TryRelayoutTextControlValue(Box.Box control)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        if (control.Element is not { } element || !HtmlFormControls.IsTextControl(element)
+            || BoxTreeBuilder.ShownControlValue(element) is not { } shown)
+        {
+            return false;
+        }
+
+        var inline = new Inline.InlineLayout(_measurer);
+        var relaid = Inline.InlineLayout.IsTextarea(element)
+            ? inline.TryRelayoutTextareaValue(control, shown)
+            : inline.TryRelayoutInputValue(control, shown);
+        if (!relaid)
+        {
+            return false;
+        }
+
+        // A scroll container's content adds nothing to its ancestors' extents, and a value outside one
+        // adds nothing either, so only the boxes inside the control hold stale extents.
+        for (var box = control.TextControl?.Text.Parent; box is not null && !ReferenceEquals(box, control); box = box.Parent)
+        {
+            box.ScrollExtentValid = false;
+        }
+
+        if (ScrollState is { } scroll && (Scroll.ScrollOverflowMeasurer.Classify(control) & Scroll.ScrollBoxFlags.ScrollContainer) != 0)
+        {
+            Scroll.ScrollOverflowMeasurer.MeasureContainerUncached(control, scroll);
+            scroll.ClampEntry(element);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Whether <paramref name="root"/> is still the tree
     /// <see cref="LayoutDocument(Document, Size, double?)"/> would build at
     /// <paramref name="nowMs"/>. <paramref name="root"/> must come from a layout

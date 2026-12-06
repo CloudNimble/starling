@@ -136,6 +136,9 @@ public sealed class StyleEngine
     /// stops matching <c>:defined</c>.</summary>
     public StyleChangeReach DefinedChangeReach() => Dependencies.PseudoClassChangeReach("defined");
 
+    /// <summary>True when some rule matches on a control's value, so a value change can restyle an element.</summary>
+    public bool ReadsFormValue => Dependencies.ReadsFormValue;
+
     /// <summary>The elements whose style can change when an element starts or
     /// stops matching <paramref name="pseudoClass"/>.</summary>
     public StyleChangeReach StatePseudoClassChangeReach(ElementStatePseudoClass pseudoClass) => pseudoClass switch

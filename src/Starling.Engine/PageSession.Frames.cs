@@ -14,6 +14,9 @@ public sealed partial class PageSession
     // animation or focus styles, so the first advance must still lay it out.
     private LayoutInputs? _styledInputs;
 
+    // The document's LayoutVersionOutsideControlValues when _styledInputs was laid out.
+    private int _layoutVersionOutsideControlValues;
+
     // The selection and DOM state the caret blink restarted at, and when.
     private (EditingSelection Selection, int DomVersion, long StartMs)? _caretBlink;
 
@@ -80,7 +83,8 @@ public sealed partial class PageSession
     {
         var focused = page.Document.FocusedElement;
         var previousScroll = _controlScroll is { } kept && ReferenceEquals(kept.Control, focused) ? kept.ScrollX : 0;
-        var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, CaretPhase(page) == true, previousScroll);
+        var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, page.ScrollState, CaretPhase(page) == true,
+            previousScroll);
         _controlScroll = focused is not null && editing?.ControlScroll is { } scroll ? (focused, scroll.ScrollX) : null;
         return editing;
     }

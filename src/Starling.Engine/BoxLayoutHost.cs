@@ -71,6 +71,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private BlockBox? _root;
     private StyleEngine? _style;
     private int _laidOutVersion;
+    // Lays out in place the text control values written since the held layout; null for a host that
+    // always lays out again. With the document's LayoutVersionOutsideControlValues when the held
+    // layout was made.
+    private Func<BlockBox, bool>? _relayoutValues;
+    private int _laidOutOutsideValues;
     // The animation state the held layout sampled; null before a page adopts the host.
     private Func<AnimationInputs>? _animationInputs;
     private AnimationInputs _laidOutAnimations;
@@ -245,8 +250,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     internal void EnsureLaidOut() => EnsureFresh("font-loading");
 
     internal void AdoptLayout(BlockBox root, StyleEngine style,
-        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs)
+        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs,
+        Func<BlockBox, bool>? relayoutValues = null)
     {
+        _relayoutValues = relayoutValues;
         _animationInputs = animationInputs;
         _laidOutAnimations = animationInputs();
         // Live sessions replace the load-time callback, which captured the
@@ -261,6 +268,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Index(root);
         _cascadeCache = new CascadeCache();
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
+        _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
         _cascadeReadyVersion = _laidOutVersion;
         _laidOut = true;
         _layoutGeneration++;
@@ -286,6 +294,18 @@ internal sealed class BoxLayoutHost : ILayoutHost
             FreshHits++;
             return;
         }
+        if (_relayoutValues is not null && _root is not null && _document is not null && _laidOut
+            && _document.LayoutVersionOutsideControlValues == _laidOutOutsideValues
+            && (_animationInputs is null || _animationInputs() == _laidOutAnimations)
+            && _relayoutValues(_root))
+        {
+            // The boxes stay the same objects, so the index holds.
+            _laidOutVersion = _document.LayoutInvalidationVersion;
+            _cascadeReadyVersion = _laidOutVersion;
+            _layoutGeneration++;
+            return;
+        }
+
         RelayoutCount++;
 
         var (root, style) = _relayout(trigger);
@@ -301,6 +321,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _cascadeCache = new CascadeCache();
         Index(root);
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
+        _laidOutOutsideValues = _document?.LayoutVersionOutsideControlValues ?? 0;
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
         _layoutGeneration++;
