@@ -234,6 +234,21 @@ internal sealed class CaretMap
         return neighbour.Stops[forward ? WordBoundaries.NextWordEnd(neighbour.Text, from) : WordBoundaries.PreviousWordStart(neighbour.Text, from)];
     }
 
+    /// <summary>The word, or run of white space or punctuation, that a double-click at <paramref name="stop"/>
+    /// selects, within its line run.</summary>
+    public (Stop Start, Stop End) WordAround(Stop stop)
+    {
+        var run = LineRun.Of(this, ParagraphBoundary(stop, forward: false));
+        var at = run.Stops.IndexOf(stop);
+        if (at < 0)
+        {
+            return (stop, stop);
+        }
+
+        var (start, end) = WordBoundaries.SegmentAt(run.Text, at);
+        return (run.Stops[start], run.Stops[end]);
+    }
+
     /// <summary>A sentence move from <paramref name="stop"/> by UAX #29 sentence boundaries,
     /// with line runs as paragraphs. Forward goes to the next sentence end, before its
     /// trailing white space, and backward to the previous sentence start; both cross into the
