@@ -122,6 +122,23 @@ public sealed class InlineSvgFetcherTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-attribute-specificity")]
+    public void Inline_svg_applies_a_transform_from_a_document_style_sheet_over_the_attribute()
+    {
+        var svg = FirstSvg(
+            """<body><svg width="20" height="20" viewBox="0 0 20 20"><rect class="r" width="4" height="4" fill="red" transform="translate(2 2)"></rect></svg></body>""");
+        var styles = StylesOf(".r { transform: translate(10px, 10px) rotate(0.25turn) }");
+
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+        fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
+
+        // rotate(90deg) about the SVG origin maps the rect to x -4..0, then the
+        // translation moves it to x 6..10, y 10..14.
+        Pixel(image, 8, 12).R.Should().Be(255, "the style sheet transform applies");
+        Pixel(image, 3, 3).A.Should().Be(0, "the transform attribute is overridden");
+    }
+
+    [TestMethod]
     [Spec("svg2", "https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes", section: "6.6")]
     public void Inline_svg_resolves_var_in_presentation_attributes()
     {

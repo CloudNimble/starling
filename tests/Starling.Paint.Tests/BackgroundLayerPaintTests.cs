@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Svg;
 using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
@@ -422,6 +423,57 @@ public sealed class BackgroundLayerPaintTests
         return left is { } l ? (l, right) : null;
     }
 
+    /// <summary>
+    /// An SVG with only a viewBox has a natural ratio but no natural size, so
+    /// background-size: auto contains it in the positioning area.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#default-sizing", section: "5.3")]
+    public void Svg_with_only_a_viewbox_is_contained_in_the_area()
+    {
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""");
+        var resolver = new Resolver(("tall.svg", image));
+
+        using var bmp = Render("""<div style="width:100px; height:100px; background:url(tall.svg) no-repeat"></div>""", 100, 100, resolver);
+
+        bmp.GetPixel(40, 90).Should().Be(Red, "the 1:2 image is 50px by 100px");
+        bmp.GetPixel(60, 50).Should().Be(White);
+    }
+
+    /// <summary>
+    /// An SVG with a width and a height keeps that natural size.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#default-sizing", section: "5.3")]
+    public void Svg_with_a_width_and_height_keeps_its_natural_size()
+    {
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>""");
+        var resolver = new Resolver(("sized.svg", image));
+
+        using var bmp = Render("""<div style="width:100px; height:100px; background:url(sized.svg) no-repeat"></div>""", 100, 100, resolver);
+
+        bmp.GetPixel(15, 10).Should().Be(Red);
+        bmp.GetPixel(15, 25).Should().Be(White);
+        bmp.GetPixel(35, 10).Should().Be(White);
+    }
+
+    /// <summary>
+    /// An SVG background rasterizes at the tile's device size, so a 2-unit
+    /// image drawn at 100px keeps a sharp edge rather than a scaled blur.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#sizing-terms", section: "5.1")]
+    public void Svg_background_rasterizes_at_the_tile_size()
+    {
+        var image = SvgImage.ParseText("""<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2" viewBox="0 0 2 2"><rect width="1" height="2" fill="red"/></svg>""");
+        var resolver = new Resolver(("half.svg", image));
+
+        using var bmp = Render("""<div style="width:100px; height:100px; background:url(half.svg) 0 0 / 100px 100px no-repeat"></div>""", 100, 100, resolver);
+
+        bmp.GetPixel(45, 50).Should().Be(Red);
+        bmp.GetPixel(55, 50).Should().Be(White);
+    }
+
     private static RenderedBitmap Render(string body, int width, int height, IImageResolver? images = null)
     {
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
@@ -464,7 +516,7 @@ public sealed class BackgroundLayerPaintTests
             }
         });
 
-    private sealed class Resolver((string Url, DecodedImage Image) entry) : IImageResolver
+    private sealed class Resolver((string Url, ImageSource Image) entry) : IImageResolver
     {
         public double DeviceScale { get; init; } = 1;
 

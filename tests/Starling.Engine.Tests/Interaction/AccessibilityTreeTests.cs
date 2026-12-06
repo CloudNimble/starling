@@ -146,7 +146,7 @@ public sealed class AccessibilityTreeTests
     {
         var doc = HtmlParser.Parse("<body><input id=\"q\" type=\"text\"></body>");
         var root = new LayoutEngine(new StyleEngine()).LayoutDocument(doc, new Size(800, 600));
-        doc.FocusedElement = doc.GetElementById("q");
+        doc.GetElementById("q")!.Focus(default);
 
         var tree = AccessibilityTreeBuilder.Build(root, doc);
         Flatten(tree).Single(n => n.Role == AccessibilityRole.TextField)

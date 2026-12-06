@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout;
 
@@ -12,13 +13,11 @@ internal static class BackgroundGeometry
 {
     /// <summary>
     /// The tiles of <paramref name="layer"/> in <paramref name="area"/>, the
-    /// positioning area in page CSS px. <paramref name="intrinsic"/> is the
-    /// image's natural size in CSS px, or null for an image without one, such
-    /// as a gradient. Returns null when the tile has no area.
+    /// positioning area in page CSS px. Returns null when the tile has no area.
     /// </summary>
-    public static BackgroundTiling? Tile(BackgroundLayer layer, Rect area, (double Width, double Height)? intrinsic)
+    public static BackgroundTiling? Tile(BackgroundLayer layer, Rect area, NaturalSize natural)
     {
-        var (width, height) = Size(layer.Size, layer.Repeat, area.Width, area.Height, intrinsic);
+        var (width, height) = Size(layer.Size, layer.Repeat, area.Width, area.Height, natural);
         if (!(width > 0) || !(height > 0) || double.IsInfinity(width) || double.IsInfinity(height))
         {
             return null;
@@ -35,26 +34,18 @@ internal static class BackgroundGeometry
     /// [Spec] CSS Backgrounds 3 §3.9: the used tile size, including the
     /// <c>round</c> adjustment that fits a whole number of tiles.
     /// </summary>
-    public static (double Width, double Height) Size(BackgroundSize size, BackgroundRepeat repeat, double areaWidth, double areaHeight, (double Width, double Height)? intrinsic)
+    public static (double Width, double Height) Size(BackgroundSize size, BackgroundRepeat repeat, double areaWidth, double areaHeight, NaturalSize natural)
     {
-        double? ratio = intrinsic is { Width: > 0, Height: > 0 } natural ? natural.Width / natural.Height : null;
+        var ratio = natural.Ratio;
         double width, height;
         var widthAuto = false;
         var heightAuto = false;
         switch (size)
         {
             case BackgroundSize.Cover or BackgroundSize.Contain:
-                if (ratio is null)
-                {
-                    (width, height) = (areaWidth, areaHeight);
-                    break;
-                }
-
-                var (nw, nh) = intrinsic!.Value;
-                var scale = size is BackgroundSize.Cover
-                    ? Math.Max(areaWidth / nw, areaHeight / nh)
-                    : Math.Min(areaWidth / nw, areaHeight / nh);
-                (width, height) = (nw * scale, nh * scale);
+                (width, height) = ratio is { } fitRatio
+                    ? Fit(fitRatio, areaWidth, areaHeight, cover: size is BackgroundSize.Cover)
+                    : (areaWidth, areaHeight);
                 break;
 
             case BackgroundSize.Explicit(var w, var h):
@@ -65,9 +56,9 @@ internal static class BackgroundGeometry
                 (width, height) = (specifiedWidth, specifiedHeight) switch
                 {
                     ({ } sw, { } sh) => (sw, sh),
-                    ({ } sw, null) => (sw, ratio is { } r ? sw / r : intrinsic?.Height ?? areaHeight),
-                    (null, { } sh) => (ratio is { } r ? sh * r : intrinsic?.Width ?? areaWidth, sh),
-                    _ => intrinsic ?? (areaWidth, areaHeight),
+                    ({ } sw, null) => (sw, ratio is { } r ? sw / r : natural.Height ?? areaHeight),
+                    (null, { } sh) => (ratio is { } r ? sh * r : natural.Width ?? areaWidth, sh),
+                    _ => DefaultSize(natural, areaWidth, areaHeight),
                 };
                 break;
 
@@ -91,6 +82,28 @@ internal static class BackgroundGeometry
         }
 
         return (roundedWidth, roundedHeight);
+    }
+
+    // [Spec] CSS Images 3 §5.3: the default sizing algorithm, with the
+    // positioning area as the default object size.
+    public static (double Width, double Height) DefaultSize(NaturalSize natural, double areaWidth, double areaHeight)
+        => (natural.Width, natural.Height, natural.Ratio) switch
+        {
+            ({ } w, { } h, _) => (w, h),
+            ({ } w, null, { } r) => (w, w / r),
+            (null, { } h, { } r) => (h * r, h),
+            ({ } w, null, null) => (w, areaHeight),
+            (null, { } h, null) => (areaWidth, h),
+            (null, null, { } r) => Fit(r, areaWidth, areaHeight, cover: false),
+            _ => (areaWidth, areaHeight),
+        };
+
+    // The largest (contain) or smallest (cover) box of the ratio that fits
+    // inside or covers the area.
+    private static (double Width, double Height) Fit(double ratio, double areaWidth, double areaHeight, bool cover)
+    {
+        var width = cover ? Math.Max(areaWidth, areaHeight * ratio) : Math.Min(areaWidth, areaHeight * ratio);
+        return (width, width / ratio);
     }
 
     // [Spec] CSS Backgrounds 3 §3.5: space places whole tiles with the first

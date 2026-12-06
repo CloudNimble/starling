@@ -18,6 +18,7 @@ internal static class DisplayItemBounds
         {
             case FillRect f: bounds = f.Bounds; return true;
             case DrawBackgroundLayer layer: bounds = layer.PaintingArea; return true;
+            case DrawBorderImage borderImage: bounds = borderImage.Bounds; return true;
             // Strokes are drawn centre-line on the rect path, so the painted
             // ring overhangs Bounds by half the pen width on every side.
             case StrokeRect s: bounds = InflateByPen(s.Bounds, s.Width); return true;

@@ -65,13 +65,129 @@ public sealed partial class DisplayListBuilder
     };
 
     /// <summary>
+    /// The glyphs that <c>background-clip: text</c> layers of a box paint
+    /// through, gathered on first use.
+    /// </summary>
+    private sealed class TextClip(Func<IReadOnlyList<ClipGlyphRun>> collect)
+    {
+        private IReadOnlyList<ClipGlyphRun>? _runs;
+
+        public IReadOnlyList<ClipGlyphRun> Runs => _runs ??= collect();
+    }
+
+    /// <summary>
+    /// The text clip of <paramref name="box"/>, or null when none of its
+    /// background layers clips to text. Descendant text boxes are placed from
+    /// (<paramref name="contentX"/>, <paramref name="contentY"/>).
+    /// </summary>
+    private TextClip? TextClipFor(Box box, ComputedStyle style, double contentX, double contentY, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        var any = BottomLayerClip(style) == BackgroundClip.Text;
+        foreach (var layer in style.BackgroundLayers)
+        {
+            any |= layer.Clip == BackgroundClip.Text;
+        }
+
+        if (!any)
+        {
+            return null;
+        }
+
+        return new TextClip(() =>
+        {
+            var runs = new List<ClipGlyphRun>();
+            foreach (var child in box.Children)
+            {
+                CollectClipGlyphRuns(child, contentX, contentY, styleOverride, runs);
+            }
+
+            return runs;
+        });
+    }
+
+    /// <summary>
+    /// Emits the background color and image layers of <paramref name="box"/>
+    /// inside <paramref name="fragment"/>. [Spec] CSS Backgrounds 3 §3.10: the
+    /// color is clipped like the bottom layer. CSS Backgrounds 4 §3.8: a layer
+    /// clipped to text paints in the border box through the glyphs of
+    /// <paramref name="text"/>; with no text it paints nothing.
+    /// </summary>
+    private void EmitBackground(Box box, ComputedStyle style, BackgroundBoxes boxes, Rect fragment, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images, TextClip? text)
+    {
+        var group = new TextClipGroup(list, boxes, fragment, text);
+        var color = style.GetColor(PropertyId.BackgroundColor);
+        var bottomClip = BottomLayerClip(style);
+        if (color.A > 0 && (bottomClip != BackgroundClip.Text || group.Open()))
+        {
+            var (colorRect, colorRadii) = boxes.Area(bottomClip == BackgroundClip.Text ? BackgroundClip.BorderBox : bottomClip);
+            colorRect = Intersect(colorRect, fragment);
+            if (colorRect.Width > 0 && colorRect.Height > 0)
+            {
+                DisplayItem fill = colorRadii.IsZero
+                    ? new FillRect(colorRect, color, FillRectPixelAlignment.Preserve)
+                    : new FillRoundedRect(colorRect, colorRadii, color);
+                Emit(list, fill, colorRect, current, cull);
+            }
+        }
+
+        EmitBackgroundLayers(box, style, boxes, fragment, canvas: null, list, current, cull, images, group);
+        group.Close();
+    }
+
+    /// <summary>
+    /// Brackets consecutive text-clipped background items in one glyph mask,
+    /// so their antialiased glyph edges composite once.
+    /// </summary>
+    private sealed class TextClipGroup(DisplayList list, BackgroundBoxes boxes, Rect fragment, TextClip? text)
+    {
+        private int _push = -1;
+
+        /// <summary>Opens the glyph mask if it is not open; false when the box has no text clip.</summary>
+        public bool Open()
+        {
+            if (text is null)
+            {
+                return false;
+            }
+
+            if (_push < 0)
+            {
+                _push = list.Items.Count;
+                list.Add(new PushMask(Intersect(boxes.BorderBox, fragment), boxes.Radii, new MaskSource.Glyphs(text.Runs), MaskModeKind.Alpha));
+            }
+
+            return true;
+        }
+
+        public void Close()
+        {
+            if (_push < 0)
+            {
+                return;
+            }
+
+            if (list.Items.Count == _push + 1 || text!.Runs.Count == 0)
+            {
+                list.TruncateTo(_push);
+            }
+            else
+            {
+                list.Add(PopMask.Instance);
+            }
+
+            _push = -1;
+        }
+    }
+
+    /// <summary>
     /// Emits the background image layers of <paramref name="box"/>, bottom
     /// layer first so the first listed layer paints on top (CSS Backgrounds 3
     /// §3.1). <paramref name="fragment"/> limits the painting to one fragment
     /// of the box; <paramref name="canvas"/> replaces every painting area for
-    /// the root background on the canvas (§3.11.1).
+    /// the root background on the canvas (§3.11.1), where a text clip does
+    /// not apply.
     /// </summary>
-    private void EmitBackgroundLayers(Box box, ComputedStyle style, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
+    private void EmitBackgroundLayers(Box box, ComputedStyle style, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images, TextClipGroup? textGroup)
     {
         var layers = style.BackgroundLayers;
 
@@ -81,6 +197,18 @@ public sealed partial class DisplayListBuilder
         var blendModes = style.Get(PropertyId.BackgroundBlendMode);
         for (var i = layers.Count - 1; i >= 0; i--)
         {
+            if (canvas is null && textGroup is not null)
+            {
+                if (layers[i].Clip != BackgroundClip.Text)
+                {
+                    textGroup.Close();
+                }
+                else if (!textGroup.Open())
+                {
+                    continue;
+                }
+            }
+
             var start = list.Items.Count;
             EmitBackgroundLayer(box, style, layers[i], boxes, fragment, canvas, list, current, cull, images);
             var mode = blendModes is CssValueList { Values.Count: > 0 } modes ? modes.Values[i % modes.Values.Count] : blendModes;
@@ -90,25 +218,21 @@ public sealed partial class DisplayListBuilder
 
     private void EmitBackgroundLayer(Box box, ComputedStyle style, BackgroundLayer layer, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
-        // The text clip paints in its own glyph-masked pass.
-        if (layer.Clip == BackgroundClip.Text && canvas is null)
-        {
-            return;
-        }
-
-        if (ResolveTileImage(layer.Image, images) is not var (image, intrinsic))
+        if (ResolveTileImage(layer.Image, images) is not var (image, natural))
         {
             return;
         }
 
         var area = PositioningArea(box, style, layer, boxes, current);
-        var tiling = BackgroundGeometry.Tile(layer, area, intrinsic ?? VectorConcreteSize(image, area));
+        var tiling = BackgroundGeometry.Tile(layer, area, natural);
         if (tiling is not { } tiles)
         {
             return;
         }
 
-        var (paint, radii) = canvas is { } canvasArea ? (canvasArea, CornerRadii.None) : boxes.Area(layer.Clip);
+        var (paint, radii) = canvas is { } canvasArea
+            ? (canvasArea, CornerRadii.None)
+            : boxes.Area(layer.Clip == BackgroundClip.Text ? BackgroundClip.BorderBox : layer.Clip);
         paint = Intersect(paint, fragment);
         if (radii.IsZero)
         {
@@ -129,14 +253,36 @@ public sealed partial class DisplayListBuilder
         Emit(list, new DrawBackgroundLayer(paint, radii, image, tiles), paint, current, cull);
     }
 
+    /// <summary>
+    /// Emits the border image of <paramref name="box"/>, whose border box is
+    /// <paramref name="borderBox"/>. Returns false when the box has no border
+    /// image or its image is not available, so the normal border paints
+    /// instead (CSS Backgrounds 3 §6.2).
+    /// </summary>
+    private static bool TryEmitBorderImage(Box box, ComputedStyle style, Rect borderBox, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
+    {
+        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images) is not var (image, natural))
+        {
+            return false;
+        }
+
+        var (area, imageWidth, imageHeight, regions) = BorderImageGeometry.Layout(borderImage, borderBox, box.Border, natural);
+        if (regions.Count > 0)
+        {
+            Emit(list, new DrawBorderImage(area, image, imageWidth, imageHeight, regions), area, current, cull);
+        }
+
+        return true;
+    }
+
     // The tile image and its natural size in CSS px, if it has one; null
     // when the layer has nothing to paint.
-    private static (BackgroundTileImage Image, (double Width, double Height)? Intrinsic)? ResolveTileImage(BackgroundImage source, IImageResolver? images)
+    private static (BackgroundTileImage Image, NaturalSize Natural)? ResolveTileImage(BackgroundImage source, IImageResolver? images)
     {
         switch (source)
         {
             case BackgroundImage.Gradient { Value.IsPaintable: true } gradient:
-                return (new BackgroundTileImage.Gradient(gradient.Value), null);
+                return (new BackgroundTileImage.Gradient(gradient.Value), default);
             case BackgroundImage.Url url when images is not null
                 && images.TryResolveUrl(url.Value, out var resolved):
                 switch (resolved)
@@ -144,11 +290,10 @@ public sealed partial class DisplayListBuilder
                     case DecodedImage { Width: > 0, Height: > 0 } decoded:
                         // [Spec] CSS Images 4 §2.2: an image-set() candidate's
                         // resolution divides its natural size.
-                        return (new BackgroundTileImage.Raster(decoded), (decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
-                    case VectorImage vector when vector.Natural is { Width: { } w, Height: { } h }:
-                        return (new BackgroundTileImage.Vector(vector), (w / url.Resolution, h / url.Resolution));
+                        return (new BackgroundTileImage.Raster(decoded), NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
                     case VectorImage vector:
-                        return (new BackgroundTileImage.Vector(vector), null);
+                        var natural = vector.Natural;
+                        return (new BackgroundTileImage.Vector(vector), NaturalSize.Partial(natural.Width / url.Resolution, natural.Height / url.Resolution, natural.Ratio));
                     default:
                         return null;
                 }
@@ -161,16 +306,6 @@ public sealed partial class DisplayListBuilder
                 return null;
         }
     }
-
-    /// <summary>
-    /// [Spec] CSS Backgrounds 3 §3.9: a vector image without a natural size
-    /// sizes against the positioning area as its default object size, so a
-    /// ratio alone fits it with <c>contain</c>. Null for other images.
-    /// </summary>
-    private static (double Width, double Height)? VectorConcreteSize(BackgroundTileImage image, Rect area)
-        => image is BackgroundTileImage.Vector { Source: var vector } && vector.Natural.Ratio is not null
-            ? vector.ConcreteSize(area.Width, area.Height)
-            : null;
 
     /// <summary>[Spec] CSS Backgrounds 3 §3.3, §3.7: the area that position and size resolve against.</summary>
     private Rect PositioningArea(Box box, ComputedStyle style, BackgroundLayer layer, BackgroundBoxes boxes, Matrix2D current)

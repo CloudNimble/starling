@@ -38,7 +38,8 @@ public static class HtmlAccessKeys
 
     /// <summary>Runs the access key of <paramref name="key"/> pressed with
     /// Alt+Shift: the first element in tree order with that assigned key gets
-    /// focus when focusable and is clicked. Returns false when no element has it.</summary>
+    /// keyboard focus when focusable, then a trusted click. Returns false when
+    /// no element has it.</summary>
     public static bool Trigger(Document document, string key)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -50,8 +51,12 @@ public static class HtmlAccessKeys
             return false;
         }
 
-        HtmlFocus.Focus(element);
-        HtmlActivation.Click(element);
+        if (HtmlFocus.IsFocusable(element))
+        {
+            HtmlFocus.FocusFromUser(element, FocusTrigger.Keyboard);
+        }
+
+        HtmlActivation.ClickFromUser(element);
         return true;
     }
 }

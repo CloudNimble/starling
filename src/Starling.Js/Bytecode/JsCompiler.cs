@@ -347,6 +347,7 @@ public sealed partial class JsCompiler
         _enclosure = parent is null ? null : new LiveEnclosure(parent);
         _earlyErrorsChecked = parent is not null && parent._earlyErrorsChecked;
         _captureAnalysis = parent?._captureAnalysis ?? new();
+        _treeFacts = parent?._treeFacts;
         _b.FunctionDepth = parent is null ? 0 : parent._b.FunctionDepth + 1;
         // A limit reached before the body's first statement, such as too many
         // hoisted locals, is reported at the function itself.
@@ -663,7 +664,7 @@ public sealed partial class JsCompiler
 
     public static Chunk Compile(Program program, string? name = "<script>")
     {
-        var c = new JsCompiler();
+        var c = new JsCompiler(TreeFacts.Of(program));
         c._b.IsStrict = program.Strict;
         c._b.SourcePath = name; // wp:M3-63 — referrer for dynamic import()
         c.RunCaptureAnalysisForScript(program);

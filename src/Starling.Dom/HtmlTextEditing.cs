@@ -22,8 +22,9 @@ public static class HtmlTextEditing
     /// disabled or read-only fires a cancelable <c>beforeinput</c>, then changes its value and fires
     /// <c>input</c>. An edit that changes nothing, such as Backspace at the start, fires no <c>input</c>.
     /// Inserted text is cut to fit <c>maxlength</c> without splitting a surrogate pair. Other targets ignore
-    /// the edit.</summary>
-    internal static void Edit(Element target, TextEdit edit, string text)
+    /// the edit. <paramref name="dispatch"/> fires the input events, so that the host can run a microtask
+    /// checkpoint after each.</summary>
+    internal static void Edit(Element target, TextEdit edit, string text, Action<EventTarget, Event> dispatch)
     {
         if (!HtmlFormControls.IsTextControl(target) || !IsEditable(target))
         {
@@ -32,7 +33,7 @@ public static class HtmlTextEditing
 
         var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText ? text : null;
         var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
-        target.DispatchEvent(before);
+        dispatch(target, before);
         if (before.DefaultPrevented || !IsEditable(target) || EditRange(target, edit, text) is not { } range)
         {
             return;
@@ -42,16 +43,18 @@ public static class HtmlTextEditing
         HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
         var caret = range.Start + range.Text.Length;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
-        target.DispatchEvent(InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false));
+        dispatch(target, InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false));
     }
 
     /// <summary>Replaces the whole value of a text control as autofill does, with <c>beforeinput</c> and
-    /// <c>input</c> of type <c>insertReplacementText</c>. A disabled or read-only control keeps its value.</summary>
-    public static void ReplaceValueFromUser(Element control, string value)
+    /// <c>input</c> of type <c>insertReplacementText</c>, fired through <paramref name="dispatch"/>. A disabled or
+    /// read-only control keeps its value.</summary>
+    public static void ReplaceValueFromUser(Element control, string value, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(control);
         ArgumentNullException.ThrowIfNull(value);
-        Edit(control, TextEdit.InsertReplacementText, value);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        Edit(control, TextEdit.InsertReplacementText, value, dispatch);
     }
 
     /// <summary>Fires <c>change</c> at <paramref name="control"/> when the user edited its value since the last

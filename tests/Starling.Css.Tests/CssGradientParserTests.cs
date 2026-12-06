@@ -105,7 +105,7 @@ public sealed class CssGradientParserTests
     {
         var g = Parse("radial-gradient(circle, red, blue)");
         g.Kind.Should().Be(CssGradientKind.Radial);
-        g.Shape.Should().Be(CssRadialShape.Circle);
+        g.Shape.Should().Be(new CssRadialShape.CircleExtent(CssRadialExtent.FarthestCorner));
         g.Stops.Should().HaveCount(2);
     }
 
@@ -114,19 +114,77 @@ public sealed class CssGradientParserTests
     {
         var g = Parse("radial-gradient(red, blue)");
         g.Kind.Should().Be(CssGradientKind.Radial);
-        g.Shape.Should().Be(CssRadialShape.Ellipse);
-        g.Size.Should().Be(CssRadialSize.FarthestCorner);
+        g.Shape.Should().Be(new CssRadialShape.EllipseExtent(CssRadialExtent.FarthestCorner));
     }
 
     [TestMethod]
     public void Radial_circle_closest_side_at_position()
     {
         var g = Parse("radial-gradient(circle closest-side at 25% 75%, red, blue)");
-        g.Shape.Should().Be(CssRadialShape.Circle);
-        g.Size.Should().Be(CssRadialSize.ClosestSide);
-        g.Position.Should().NotBeNull();
-        g.Position!.Value.FractionX.Should().Be(0.25);
-        g.Position.Value.FractionY.Should().Be(0.75);
+        g.Shape.Should().Be(new CssRadialShape.CircleExtent(CssRadialExtent.ClosestSide));
+        g.Position.Should().Be(new BackgroundPosition(
+            new BackgroundPositionAxis(BackgroundEdge.Start, LinearLengthPercentage.Percentage(25)),
+            new BackgroundPositionAxis(BackgroundEdge.Start, LinearLengthPercentage.Percentage(75))));
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#radial-gradient-syntax", section: "3.2.1")]
+    [DataRow("radial-gradient(20px, red, blue)", "circle 20")]
+    [DataRow("radial-gradient(circle 20px, red, blue)", "circle 20")]
+    [DataRow("radial-gradient(20px circle at 10px 5px, red, blue)", "circle 20")]
+    [DataRow("radial-gradient(40px 50%, red, blue)", "ellipse 40px 50%")]
+    [DataRow("radial-gradient(ellipse 0 10px, red, blue)", "ellipse 0px 10px")]
+    [DataRow("radial-gradient(ellipse farthest-side, red, blue)", "ellipse farthest-side")]
+    [DataRow("radial-gradient(closest-corner circle, red, blue)", "circle closest-corner")]
+    public void Radial_size_forms_parse_to_their_ending_shape(string source, string expected)
+    {
+        var shape = Parse(source).Shape;
+
+        var actual = shape switch
+        {
+            CssRadialShape.Circle c => $"circle {c.Radius}",
+            CssRadialShape.Ellipse e => $"ellipse {e.RadiusX.Serialize()} {e.RadiusY.Serialize()}",
+            CssRadialShape.CircleExtent c => $"circle {Keyword(c.Extent)}",
+            CssRadialShape.EllipseExtent e => $"ellipse {Keyword(e.Extent)}",
+            _ => "?",
+        };
+        actual.Should().Be(expected);
+
+        static string Keyword(CssRadialExtent extent) => extent switch
+        {
+            CssRadialExtent.ClosestSide => "closest-side",
+            CssRadialExtent.ClosestCorner => "closest-corner",
+            CssRadialExtent.FarthestSide => "farthest-side",
+            _ => "farthest-corner",
+        };
+    }
+
+    [TestMethod]
+    [Spec("css-images-3", "https://www.w3.org/TR/css-images-3/#radial-gradient-syntax", section: "3.2.1")]
+    [DataRow("radial-gradient(circle 50%, red, blue)")]
+    [DataRow("radial-gradient(circle 10px 20px, red, blue)")]
+    [DataRow("radial-gradient(ellipse 10px, red, blue)")]
+    [DataRow("radial-gradient(-10px, red, blue)")]
+    [DataRow("radial-gradient(10px -5px, red, blue)")]
+    [DataRow("radial-gradient(10px 20px 30px, red, blue)")]
+    [DataRow("radial-gradient(closest-side 10px, red, blue)")]
+    [DataRow("radial-gradient(circle circle, red, blue)")]
+    [DataRow("radial-gradient(circle sideways, red, blue)")]
+    [DataRow("radial-gradient(circle at, red, blue)")]
+    [DataRow("radial-gradient(circle at left 10px top, red, blue)")]
+    [DataRow("radial-gradient(at 10px 10px 10px, red, blue)")]
+    public void Invalid_radial_prelude_makes_the_gradient_invalid(string source)
+        => TryParse(source).Should().BeFalse();
+
+    [TestMethod]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#position", section: "9.5")]
+    public void Radial_position_accepts_lengths_and_edge_offsets()
+    {
+        var g = Parse("radial-gradient(at right 10px bottom 20%, red, blue)");
+
+        g.Position.Should().Be(new BackgroundPosition(
+            new BackgroundPositionAxis(BackgroundEdge.End, LinearLengthPercentage.Length(10)),
+            new BackgroundPositionAxis(BackgroundEdge.End, LinearLengthPercentage.Percentage(20))));
     }
 
     [TestMethod]
@@ -148,9 +206,9 @@ public sealed class CssGradientParserTests
         g.Kind.Should().Be(CssGradientKind.Conic);
         g.Line.Should().NotBeNull();
         g.Line!.AngleDegrees.Should().Be(122);
-        g.Position.Should().NotBeNull();
-        g.Position!.Value.FractionX.Should().Be(0.5);
-        g.Position.Value.FractionY.Should().Be(0.5);
+        g.Position.Should().Be(new BackgroundPosition(
+            new BackgroundPositionAxis(BackgroundEdge.Start, LinearLengthPercentage.Percentage(50)),
+            new BackgroundPositionAxis(BackgroundEdge.Start, LinearLengthPercentage.Percentage(50))));
     }
 
     [TestMethod]
