@@ -111,7 +111,7 @@ public sealed class ModuleGraphFetchTests
             _html.AppendChild(_head);
             _html.AppendChild(_document.CreateElement("body"));
 
-            _session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            _session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: _document,
                 BaseUrl: s_documentUrl,
                 Fetcher: FetchAsync,

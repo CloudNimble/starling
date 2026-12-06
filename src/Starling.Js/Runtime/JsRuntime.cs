@@ -40,6 +40,11 @@ public sealed partial class JsRuntime
     /// cancellation is observed; the engine's navigation catch unwraps it.</summary>
     public CancellationToken AbortToken { get; set; }
 
+    /// <summary>The cache that this runtime's script and module loads parse
+    /// through. A host that owns several runtimes, such as the windows and
+    /// workers of one engine, gives them one cache.</summary>
+    public Parse.ParsedSourceCache SourceCache { get; set; } = Parse.ParsedSourceCache.Shared;
+
     /// <summary>Compatibility wrapper for <c>console.*</c> output. Prefer
     /// <see cref="JsRealm.ConsoleSink"/> for new host integrations.</summary>
     public Action<string, string> ConsoleSink
@@ -88,7 +93,7 @@ public sealed partial class JsRuntime
     /// realms a script can reach from this one, such as
     /// <c>$262.createRealm()</c>. A runtime made with <c>new JsRuntime()</c>
     /// shares nothing.</summary>
-    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry);
+    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry) { SourceCache = SourceCache };
 
     private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry)
     {
