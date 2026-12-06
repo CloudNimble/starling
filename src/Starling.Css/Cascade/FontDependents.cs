@@ -202,11 +202,21 @@ internal static class FontFrame
     /// <paramref name="parentFrame"/>, or the cascade's parent when null, in
     /// a document whose root font for the frame is <paramref name="root"/>,
     /// or the cascade's when null: the font size, line height and font- or
-    /// root-relative lengths resolve again, and inherited font-dependent
-    /// values come from the parent's frame.
+    /// root-relative lengths resolve again, and the values the element
+    /// inherited come from the parent's frame.
     /// </summary>
     public static ComputedStyle FollowParent(Element element, ComputedStyle style, ComputedStyle? parentFrame, RootFontFrame? root)
     {
+        if (parentFrame is not null && style.Inherited is { } inherited)
+        {
+            var taken = new Dictionary<PropertyId, CssValue>();
+            inherited.Follow(style, parentFrame, taken);
+            if (taken.Count > 0)
+            {
+                style = style.WithFrame(taken, style.CustomProperties);
+            }
+        }
+
         if (style.FontDependents is not { } dependents || (parentFrame is null && (root is null || !dependents.UsesRootUnits)))
         {
             return style;

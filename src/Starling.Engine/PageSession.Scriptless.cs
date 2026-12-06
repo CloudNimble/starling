@@ -24,6 +24,7 @@ public sealed partial class PageSession
         }
 
         var document = page.Document;
+        HtmlFocus.RunAutofocus(document);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             ReferenceEquals(_page?.Document, document) && FollowHyperlinkWithoutScript(anchor, href, userInvolved));
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -97,11 +98,13 @@ public sealed partial class PageSession
     // part, or to the top when nothing is indicated.
     private bool TryNavigateToFragmentWithoutScript(string url)
     {
-        if (_page is not { Scripting: null } page || !NavigationTargets.IsFragmentNavigation(url, _history.Reload()))
+        if (_page is not { Scripting: null } page || Url.UrlParser.Parse(url) is not { IsOk: true } parsed
+            || !NavigationTargets.IsFragmentNavigation(url, _history.Reload()))
         {
             return false;
         }
 
+        url = parsed.Value.ToString();
         _history.Commit(url, new SerializedValue.Null(), _history.CurrentEntry.NavigationState, replace: url == _history.Reload());
         var host = new BoxLayoutHost(page.Root, page.Style, page.Document, relayout: null, page.ScrollState);
         if (NavigationTargets.IndicatedPart(page.Document, url) is { } target)

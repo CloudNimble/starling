@@ -183,6 +183,9 @@ public sealed class ComputedStyle
     /// <summary>The declarations a frame's animated custom properties resolve again; null when nothing reads a custom property.</summary>
     internal VarDependents? VarDependents { get; init; }
 
+    /// <summary>The properties this style took from its parent; null when none.</summary>
+    internal InheritedProperties? Inherited { get; init; }
+
     /// <summary>The registered custom properties the cascade computed this style with.</summary>
     internal IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Registrations { get; init; } = NoRegistrations;
 
@@ -380,6 +383,7 @@ public sealed class ComputedStyle
             FontSizeContext = FontSizeContext,
             FontDependents = FontDependents?.Without(overrides),
             VarDependents = VarDependents,
+            Inherited = Inherited?.Without(overrides),
             Registrations = Registrations,
         };
     }
@@ -415,6 +419,7 @@ public sealed class ComputedStyle
             FontSizeContext = fontSizeContext,
             FontDependents = FontDependents,
             VarDependents = VarDependents,
+            Inherited = Inherited,
             Registrations = Registrations,
         };
     }

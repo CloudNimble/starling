@@ -28,6 +28,11 @@ public sealed partial class StarlingEngine
 
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 
+    // HTML "relevant mutations" and "environment changes" select another source only for an img with srcset or one
+    // in a picture element.
+    private static bool HasEnvironmentImages(Document document) =>
+        document.GetElementsByTagName("img").Any(static img => img.HasAttribute("srcset") || img.ParentNode is Element { LocalName: "picture" });
+
     /// <summary>
     /// Paints the documents that the <c>&lt;iframe&gt;</c> elements of one document show.
     /// The documents come from the frames' windows, so a frame shows its live DOM.
