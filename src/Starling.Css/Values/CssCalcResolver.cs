@@ -22,8 +22,33 @@ public static class CssCalcResolver
                 : pct,
             CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
             CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
+            CssClipPath clip => clip.MapLengths(lp => Resolve(lp, ctx)),
             _ => value,
         };
+
+    /// <summary>
+    /// Resolves the lengths of <paramref name="value"/> to px and keeps
+    /// percentages, which have no basis until a reference box is known.
+    /// Returns <paramref name="value"/> when nothing changes.
+    /// </summary>
+    public static CssLengthPercentage Resolve(CssLengthPercentage value, CssResolutionContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(ctx);
+        if (value.Length is { Unit: CssLengthUnit.Px } || value.IsPercentage)
+        {
+            return value;
+        }
+
+        CssValue resolved = value.Calc is { } calc ? Resolve(calc, ctx) : Resolve(value.Length!, ctx);
+        return resolved switch
+        {
+            CssLength l => CssLengthPercentage.FromLength(l),
+            CssPercentage pct => CssLengthPercentage.FromPercentage(pct.Value),
+            CssCalc c => ReferenceEquals(c, value.Calc) ? value : CssLengthPercentage.FromCalc(c),
+            _ => value,
+        };
+    }
 
     // A loop, not a lambda: a lambda's closure would be allocated on every
     // Resolve call, including the many that return the value unchanged.
@@ -73,6 +98,14 @@ public static class CssCalcResolver
                 }
 
                 return false;
+            case CssClipPath clip:
+                var uses = false;
+                clip.MapLengths(lp =>
+                {
+                    uses |= lp.Length is { } l ? matches(l.Unit) : lp.Calc is { } c && UsesUnit(c.Expression, matches);
+                    return lp;
+                });
+                return uses;
             default:
                 return false;
         }
