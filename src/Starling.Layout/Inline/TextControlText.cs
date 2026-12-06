@@ -113,11 +113,22 @@ internal sealed partial class InlineLayout
 
         var key = ParagraphKey(textarea.Style, textStyle, contentWidth);
         var environment = _measurer.FontEnvironment;
-        TextareaAssembly assembly;
+        TextareaAssembly? assembly;
         if (holder.Last is { } last && Equals(last.Environment, environment) && string.Equals(last.Key, key, StringComparison.Ordinal))
         {
-            assembly = ReferenceEquals(last.Run, run) ? last : last.CopyTo(run);
-            Update(assembly, run.Text, context);
+            // A pass that cleared the run's fragments leaves nothing to splice into.
+            assembly = !ReferenceEquals(last.Run, run) ? last.CopyTo(run)
+                : run.Fragments.Count == last.Starts.Count ? last
+                : null;
+            if (assembly is null)
+            {
+                assembly = new TextareaAssembly(run, environment, key);
+                Build(assembly, run.Text, context);
+            }
+            else
+            {
+                Update(assembly, run.Text, context);
+            }
         }
         else
         {
