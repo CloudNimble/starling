@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom.Events;
+
 namespace Starling.Dom;
 
 /// <summary>The setRangeText selection modes (HTML §4.10.6).</summary>
@@ -32,11 +35,30 @@ public static partial class HtmlFormControls
         }
     }
 
-    /// <summary>Sets the selection without type checks, clamped to the value. The engine's
-    /// editing paths use it.</summary>
+    /// <summary>Sets the selection from user input without type checks, clamped to the text. A change schedules
+    /// <c>selectionchange</c>, and a change to a selection that is not collapsed also fires <c>select</c>, as
+    /// in browsers.</summary>
     public static void SetSelectionRange(Element element, int start, int end, string direction)
     {
-        var length = Value(element).Length;
+        if (ApplySelection(element, start, end, direction))
+        {
+            NoteSelectionChanged(element, fireSelect: element.SelectionStart != element.SelectionEnd);
+        }
+    }
+
+    // [HTML] "set the selection range": every change from the selection API fires select.
+    private static void SetSelectionRangeFromApi(Element element, int start, int end, string direction)
+    {
+        if (ApplySelection(element, start, end, direction))
+        {
+            NoteSelectionChanged(element, fireSelect: true);
+        }
+    }
+
+    // Returns true when the selection or its direction changed.
+    private static bool ApplySelection(Element element, int start, int end, string direction)
+    {
+        var length = EditText(element).Length;
         var e = Math.Clamp(end, 0, length);
         var s = Math.Clamp(start, 0, length);
         if (s > e)
@@ -44,9 +66,43 @@ public static partial class HtmlFormControls
             s = e;
         }
 
+        var d = direction is "forward" or "backward" ? direction : "none";
+        if (element.SelectionStart == s && element.SelectionEnd == e && element.SelectionDirection == d)
+        {
+            return false;
+        }
+
         element.SelectionStart = s;
         element.SelectionEnd = e;
-        element.SelectionDirection = direction is "forward" or "backward" ? direction : "none";
+        element.SelectionDirection = d;
+        return true;
+    }
+
+    private static readonly ConditionalWeakTable<Element, object> PendingSelectionChange = [];
+
+    // [HTML] 4.10.6 queues select as an element task. [Selection API] "schedule a selectionchange event" fires
+    // one bubbling selectionchange at the control however many changes happen before its task runs.
+    private static void NoteSelectionChanged(Element element, bool fireSelect)
+    {
+        if (element.OwnerDocument is not { } document)
+        {
+            return;
+        }
+
+        if (fireSelect)
+        {
+            HtmlPopover.QueueTask(document, () => element.DispatchEvent(
+                new Event("select", new EventInit(Bubbles: true)) { IsTrusted = true }));
+        }
+
+        if (!PendingSelectionChange.TryGetValue(element, out _) && HtmlPopover.QueueTask(document, () =>
+            {
+                PendingSelectionChange.Remove(element);
+                element.DispatchEvent(new Event("selectionchange", new EventInit(Bubbles: true)) { IsTrusted = true });
+            }))
+        {
+            PendingSelectionChange.AddOrUpdate(element, PendingSelectionChange);
+        }
     }
 
     public static int? SelectionStartOf(Element element) => SupportsSelectionApi(element) ? element.SelectionStart : null;
@@ -60,7 +116,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionStart(Element element, int start)
     {
         RequireSelectionApi(element);
-        SetSelectionRange(element, start, Math.Max(start, element.SelectionEnd), element.SelectionDirection);
+        SetSelectionRangeFromApi(element, start, Math.Max(start, element.SelectionEnd), element.SelectionDirection);
     }
 
     /// <summary>The selectionEnd setter.</summary>
@@ -68,7 +124,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionEnd(Element element, int end)
     {
         RequireSelectionApi(element);
-        SetSelectionRange(element, element.SelectionStart, end, element.SelectionDirection);
+        SetSelectionRangeFromApi(element, element.SelectionStart, end, element.SelectionDirection);
     }
 
     /// <summary>The selectionDirection setter. A value other than forward or backward is none.</summary>
@@ -76,7 +132,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionDirection(Element element, string direction)
     {
         RequireSelectionApi(element);
-        SetSelectionRange(element, element.SelectionStart, element.SelectionEnd, direction);
+        SetSelectionRangeFromApi(element, element.SelectionStart, element.SelectionEnd, direction);
     }
 
     /// <summary>setSelectionRange(). The start and end are unsigned long values.</summary>
@@ -84,7 +140,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionRangeChecked(Element element, uint start, uint end, string? direction)
     {
         RequireSelectionApi(element);
-        SetSelectionRange(element, Clamp(start), Clamp(end), direction ?? "none");
+        SetSelectionRangeFromApi(element, Clamp(start), Clamp(end), direction ?? "none");
     }
 
     private static int Clamp(uint value) => value > int.MaxValue ? int.MaxValue : (int)value;
@@ -94,7 +150,7 @@ public static partial class HtmlFormControls
     {
         if (SupportsSelectionApi(element))
         {
-            SetSelectionRange(element, 0, Value(element).Length, "none");
+            SetSelectionRangeFromApi(element, 0, EditText(element).Length, "none");
         }
     }
 
@@ -104,7 +160,7 @@ public static partial class HtmlFormControls
     public static void SetRangeText(Element element, string replacement, uint? start, uint? end, SelectionMode mode)
     {
         RequireSelectionApi(element);
-        var value = Value(element);
+        var value = EditText(element);
         long rangeStart = start ?? (uint)element.SelectionStart;
         long rangeEnd = end ?? (uint)element.SelectionEnd;
         if (rangeStart > rangeEnd)
@@ -139,7 +195,7 @@ public static partial class HtmlFormControls
                 break;
         }
 
-        SetSelectionRange(element, selectionStart, selectionEnd, "none");
+        SetSelectionRangeFromApi(element, selectionStart, selectionEnd, "none");
     }
 
     public static int TextLength(Element textarea) => Value(textarea).Length;

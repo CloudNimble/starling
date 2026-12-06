@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Dom.Events;
 
 namespace Starling.Dom;
@@ -12,6 +13,16 @@ internal enum TextEdit
     DeleteContentBackward,
     DeleteContentForward,
     InsertReplacementText,
+
+    /// <summary>Deletes back to the start of a word.</summary>
+    DeleteWordBackward,
+
+    /// <summary>Deletes forward to the start of the next word, as on Windows and Linux.</summary>
+    DeleteWordForward,
+
+    /// <summary>Deletes forward to the end of a word, as on macOS. Its <c>inputType</c> is also
+    /// <c>deleteWordForward</c>.</summary>
+    DeleteWordForwardToEnd,
 }
 
 /// <summary>User editing of text controls: insertion and deletion with <c>beforeinput</c> and <c>input</c>, caret
@@ -39,7 +50,7 @@ public static class HtmlTextEditing
             return;
         }
 
-        var value = HtmlFormControls.Value(target);
+        var value = HtmlFormControls.EditText(target);
         HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
         var caret = range.Start + range.Text.Length;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
@@ -76,10 +87,10 @@ public static class HtmlTextEditing
 
     /// <summary>The caret movements of a text control. Without <paramref name="extend"/> a selection collapses
     /// to its start for a backward move or its end for a forward move; otherwise the moving end of the
-    /// selection moves while the other end stays. Line moves follow line breaks in the value, not wrapped lines.</summary>
+    /// selection moves while the other end stays. Home and End follow line breaks in the text, not wrapped lines.</summary>
     internal static void MoveCaret(Element control, CaretMove move, bool extend)
     {
-        var value = HtmlFormControls.Value(control);
+        var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
         var end = Math.Clamp(control.SelectionEnd, start, value.Length);
         var backward = control.SelectionDirection == "backward";
@@ -98,6 +109,9 @@ public static class HtmlTextEditing
             CaretMove.Right => NextBoundary(value, focus),
             CaretMove.LineStart => focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1,
             CaretMove.LineEnd => value.IndexOf('\n', focus) is var next and >= 0 ? next : value.Length,
+            CaretMove.WordStartBackward => WordBoundaries.PreviousWordStart(value, focus),
+            CaretMove.WordStartForward => WordBoundaries.NextWordStart(value, focus),
+            CaretMove.WordEndForward => WordBoundaries.NextWordEnd(value, focus),
             _ => focus,
         };
         if (!extend)
@@ -110,6 +124,83 @@ public static class HtmlTextEditing
         HtmlFormControls.SetSelectionRange(control, Math.Min(anchor, moved), Math.Max(anchor, moved), direction);
     }
 
+    // The caret offset after a vertical move and the column it aims for, so that consecutive moves through
+    // shorter lines return to that column.
+    private sealed record GoalColumn(int Offset, int Column);
+
+    private static readonly ConditionalWeakTable<Element, GoalColumn> GoalColumns = [];
+
+    /// <summary>ArrowUp, ArrowDown, PageUp and PageDown. A single-line input moves to the start or end. In a
+    /// textarea, ArrowUp and ArrowDown move to the same column of the neighbouring line between line breaks, and
+    /// keep the column they started from across consecutive moves; from the first or last line they move to the
+    /// start or end. PageUp and PageDown move to the start or end, since layout gives a textarea one line.</summary>
+    internal static void MoveCaretVertically(Element control, bool forward, bool page, bool extend)
+    {
+        var value = HtmlFormControls.EditText(control);
+        var start = Math.Clamp(control.SelectionStart, 0, value.Length);
+        var end = Math.Clamp(control.SelectionEnd, start, value.Length);
+        var backward = control.SelectionDirection == "backward";
+        var anchor = backward ? end : start;
+        var focus = backward ? start : end;
+        var target = forward ? value.Length : 0;
+        GoalColumn? goal = null;
+        if (control.LocalName == "textarea" && !page)
+        {
+            var lineStart = focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1;
+            var column = GoalColumns.TryGetValue(control, out var kept) && kept.Offset == focus ? kept.Column : focus - lineStart;
+            if (LogicalLineMove(value, focus, forward, column) is { } moved)
+            {
+                target = moved;
+                goal = new GoalColumn(moved, column);
+            }
+        }
+
+        if (extend)
+        {
+            var direction = target == anchor ? "none" : target < anchor ? "backward" : "forward";
+            HtmlFormControls.SetSelectionRange(control, Math.Min(anchor, target), Math.Max(anchor, target), direction);
+        }
+        else
+        {
+            HtmlFormControls.SetSelectionRange(control, target, target, "none");
+        }
+
+        if (goal is not null)
+        {
+            GoalColumns.AddOrUpdate(control, goal);
+        }
+        else
+        {
+            GoalColumns.Remove(control);
+        }
+    }
+
+    // The column on the neighbouring line between line breaks, clamped to its length, or null on the first or
+    // last line.
+    private static int? LogicalLineMove(string value, int focus, bool forward, int column)
+    {
+        var lineStart = focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1;
+        if (forward)
+        {
+            var lineEnd = value.IndexOf('\n', focus);
+            if (lineEnd < 0)
+            {
+                return null;
+            }
+
+            var nextEnd = value.IndexOf('\n', lineEnd + 1);
+            return Math.Min(lineEnd + 1 + column, nextEnd < 0 ? value.Length : nextEnd);
+        }
+
+        if (lineStart == 0)
+        {
+            return null;
+        }
+
+        var previousStart = lineStart == 1 ? 0 : value.LastIndexOf('\n', lineStart - 2) + 1;
+        return Math.Min(previousStart + column, lineStart - 1);
+    }
+
     private static bool IsEditable(Element control)
         => !HtmlFormControls.IsActuallyDisabled(control)
             && !(control.HasAttribute("readonly")
@@ -120,7 +211,7 @@ public static class HtmlTextEditing
     // The span the edit replaces and its replacement, or null when the edit would change nothing.
     private static EditSpan? EditRange(Element control, TextEdit edit, string text)
     {
-        var value = HtmlFormControls.Value(control);
+        var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
         var end = Math.Clamp(control.SelectionEnd, start, value.Length);
         switch (edit)
@@ -130,6 +221,15 @@ public static class HtmlTextEditing
                 break;
             case TextEdit.DeleteContentForward when start == end:
                 end = NextBoundary(value, end);
+                break;
+            case TextEdit.DeleteWordBackward when start == end:
+                start = WordBoundaries.PreviousWordStart(value, start);
+                break;
+            case TextEdit.DeleteWordForward when start == end:
+                end = WordBoundaries.NextWordStart(value, end);
+                break;
+            case TextEdit.DeleteWordForwardToEnd when start == end:
+                end = WordBoundaries.NextWordEnd(value, end);
                 break;
             case TextEdit.InsertText or TextEdit.InsertLineBreak:
                 text = FitMaxLength(control, value.Length - (end - start), text);
@@ -194,6 +294,8 @@ public static class HtmlTextEditing
                 TextEdit.DeleteContentBackward => "deleteContentBackward",
                 TextEdit.DeleteContentForward => "deleteContentForward",
                 TextEdit.InsertReplacementText => "insertReplacementText",
+                TextEdit.DeleteWordBackward => "deleteWordBackward",
+                TextEdit.DeleteWordForward or TextEdit.DeleteWordForwardToEnd => "deleteWordForward",
                 _ => throw new ArgumentOutOfRangeException(nameof(edit), edit, "Unknown edit."),
             },
             View = target.OwnerDocument?.WindowTarget,
@@ -209,4 +311,7 @@ internal enum CaretMove
     Right,
     LineStart,
     LineEnd,
+    WordStartBackward,
+    WordStartForward,
+    WordEndForward,
 }
