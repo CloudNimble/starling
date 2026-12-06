@@ -27,6 +27,7 @@ public sealed class Editor
     private TypingStyle? _typingStyle;
     private Composition? _composition;
     private (DomPoint Point, double X)? _goal;
+    private (int SelectionVersion, DomPoint Point)? _upstream;
 
     internal Editor(Document document) => _document = document;
 
@@ -38,6 +39,26 @@ public sealed class Editor
 
     /// <summary>True while an input-method composition is active in an editing host.</summary>
     public bool IsComposing => _composition is not null;
+
+    /// <summary>The affinity of the selection's focus. A caret move that ends a line at a soft
+    /// wrap sets <see cref="CaretAffinity.Upstream"/>; any later selection change resets it.</summary>
+    public CaretAffinity FocusAffinity
+    {
+        get
+        {
+            var selection = _document.Selection;
+            return _upstream is { } upstream && upstream.SelectionVersion == selection.Version
+                && selection.FocusNode is { } node && upstream.Point == new DomPoint(node, selection.FocusOffset)
+                ? CaretAffinity.Upstream
+                : CaretAffinity.Downstream;
+        }
+    }
+
+    /// <summary>The range of the active composition in an editing host, or null.</summary>
+    public StaticRange? CompositionRange => _composition is { } composition
+        ? Static(new DomPoint(composition.Range.StartContainer, composition.Range.StartOffset),
+            new DomPoint(composition.Range.EndContainer, composition.Range.EndOffset))
+        : null;
 
     // ---- Operations -------------------------------------------------------------
 
@@ -433,8 +454,10 @@ public sealed class Editor
 
         var map = CaretMap.For(root);
         var focus = new DomPoint(focusNode, selection.FocusOffset);
+        var affinity = FocusAffinity;
         var stop = map.Locate(focus);
         DomPoint target;
+        var targetAffinity = CaretAffinity.Downstream;
         double? goalX = null;
         switch (granularity)
         {
@@ -447,8 +470,8 @@ public sealed class Editor
             case CaretGranularity.Sentence or CaretGranularity.SentenceBoundary:
                 target = map.Point(map.SentenceBoundary(stop, forward, toBoundary: granularity == CaretGranularity.SentenceBoundary));
                 break;
-            case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect:
-                (target, goalX) = MoveLine(map, root, focus, rect, forward, layout);
+            case CaretGranularity.Line when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect:
+                (target, targetAffinity, goalX) = MoveLine(map, root, focus, rect, forward, layout);
                 break;
             case CaretGranularity.Line or CaretGranularity.Paragraph:
                 {
@@ -457,9 +480,9 @@ public sealed class Editor
                     target = map.Point(beyond is { } next ? (forward ? next : map.ParagraphBoundary(next, forward: false)) : edge);
                     break;
                 }
-            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop)) is { } rect
+            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect
                 && layout.GetPositionFromPoint(root, forward ? rect.X + LineReach : rect.X - LineReach, rect.Y + rect.Height / 2) is { } boundary:
-                target = map.Snap(boundary);
+                (target, targetAffinity) = Snapped(map, boundary);
                 break;
             case CaretGranularity.LineBoundary or CaretGranularity.ParagraphBoundary:
                 target = map.Point(map.ParagraphBoundary(stop, forward));
@@ -479,28 +502,47 @@ public sealed class Editor
         }
 
         _goal = goalX is { } x ? (target, x) : null;
+        SetFocusAffinity(targetAffinity);
     }
 
-    private (DomPoint Target, double? GoalX) MoveLine(CaretMap map, Element root, DomPoint focus, CaretRect rect, bool forward, ICaretLayout layout)
+    private void SetFocusAffinity(CaretAffinity affinity)
+    {
+        var selection = _document.Selection;
+        _upstream = affinity == CaretAffinity.Upstream && selection.FocusNode is { } node
+            ? (selection.Version, new DomPoint(node, selection.FocusOffset))
+            : null;
+    }
+
+    // A position snapped onto a caret stop keeps its affinity only when snapping left it in place.
+    private static (DomPoint Point, CaretAffinity Affinity) Snapped(CaretMap map, CaretPosition position)
+    {
+        var point = map.Snap(position.Point);
+        return (point, point == position.Point ? position.Affinity : CaretAffinity.Downstream);
+    }
+
+    private (DomPoint Target, CaretAffinity Affinity, double? GoalX) MoveLine(CaretMap map, Element root, DomPoint focus, CaretRect rect,
+        bool forward, ICaretLayout layout)
     {
         var x = _goal is { } goal && goal.Point == focus ? goal.X : rect.X;
         var y = forward ? rect.Bottom + 1 : rect.Y - 1;
         if (layout.GetPositionFromPoint(root, x, y) is { } position
-            && layout.GetCaretRect(position) is { } landed && Math.Abs(landed.Y - rect.Y) > 0.5)
+            && layout.GetCaretRect(position.Point, position.Affinity) is { } landed && Math.Abs(landed.Y - rect.Y) > 0.5)
         {
-            return (map.Snap(position), x);
+            var (target, affinity) = Snapped(map, position);
+            return (target, affinity, x);
         }
 
-        return (map.Point(forward ? map.Last : map.First), null);
+        return (map.Point(forward ? map.Last : map.First), CaretAffinity.Downstream, null);
     }
 
     /// <summary>Collapses the selection at the caret stop of <paramref name="root"/> nearest to
-    /// <paramref name="point"/>, as a click does.</summary>
-    public void CollapseTo(Element root, DomPoint point)
+    /// <paramref name="position"/>, as a click does.</summary>
+    public void CollapseTo(Element root, CaretPosition position)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var caret = CaretMap.For(root).Snap(point);
+        var (caret, affinity) = Snapped(CaretMap.For(root), position);
         _document.Selection.Collapse(caret.Node, caret.Offset);
+        SetFocusAffinity(affinity);
     }
 
     /// <summary>Selects the contents of the editing host that holds the selection, or of the body
