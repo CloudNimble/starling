@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -964,7 +963,7 @@ public sealed class StyleEngine
             sheet.BaseUrl is { } baseUrl ? WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules,
             log,
             currentLayerPath: null,
-            NamespacesOf(sheet.Rules),
+            SelectorParseContext.ForRules(sheet.Rules),
             conditions: sheet.Media is { } media ? [SheetMediaCondition(media)] : [],
             scope: null,
             ref sourceOrder);
@@ -3131,48 +3130,6 @@ public sealed class StyleEngine
 
     // CSS Namespaces 3 §3: the @namespace rules at the top of a sheet. A later
     // rule for the same prefix replaces an earlier one.
-    private static SelectorParseContext NamespacesOf(IReadOnlyList<CssRule> rules)
-    {
-        Dictionary<string, string>? namespaces = null;
-        foreach (var rule in rules)
-        {
-            if (rule is not AtRule { Name: var name } at || !name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            string? prefix = null;
-            string? uri = null;
-            foreach (var value in at.Prelude)
-            {
-                switch (value)
-                {
-                    case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Ident } ident } when prefix is null && uri is null:
-                        prefix = ident.Value;
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Url or CssTokenType.String } url } when uri is null:
-                        uri = url.Value;
-                        break;
-                    case CssFunction { Name: var function } url when uri is null && function.Equals("url", StringComparison.OrdinalIgnoreCase)
-                        && url.Values.FirstOrDefault(v => v is CssTokenValue { Token.Type: CssTokenType.String }) is CssTokenValue { Token: var text }:
-                        uri = text.Value;
-                        break;
-                }
-            }
-
-            if (uri is not null)
-            {
-                (namespaces ??= new(StringComparer.Ordinal))[prefix ?? string.Empty] = uri;
-            }
-        }
-
-        return namespaces is null
-            ? SelectorParseContext.NoNamespaces
-            : new SelectorParseContext { Namespaces = namespaces.ToFrozenDictionary(StringComparer.Ordinal) };
-    }
-
     /// <summary>
     /// SVG 2 §6.6: a presentation attribute is an author-level declaration with
     /// zero specificity that every author style sheet overrides. A value that

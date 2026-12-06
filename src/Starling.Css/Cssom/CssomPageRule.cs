@@ -15,7 +15,7 @@ public sealed class CssomPageRule : CssomGroupingRule
     private string _selectorText;
 
     internal CssomPageRule(AtRule source, string selectorText)
-        : base(source.Rules, CssomRuleContext.PageRule)
+        : base(source.Rules, CssomRuleContext.PageRule, SelectorParseContext.Default)
     {
         _source = source;
         _selectorText = selectorText;

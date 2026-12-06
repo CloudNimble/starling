@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Parser;
+using Starling.Css.Selectors;
 using Starling.Dom;
 
 namespace Starling.Css.Cssom;
@@ -40,10 +41,32 @@ public sealed class CssomRuleList
         _changed = changed;
     }
 
-    internal CssomRuleList(CssomRule rule, Action changed)
+    internal CssomRuleList(CssomRule rule, Action changed, SelectorParseContext selectors)
     {
         OwnerRule = rule;
         _changed = changed;
+        _selectors = selectors;
+    }
+
+    // A rule list in a rule takes the context of the sheet it was parsed in.
+    private readonly SelectorParseContext? _selectors;
+
+    /// <summary>CSS Namespaces 3 §3: the context the selectors of this list's
+    /// rules parse in, with the prefixes the sheet's <c>@namespace</c> rules declare.</summary>
+    internal SelectorParseContext Selectors => _selectors ?? SheetSelectors();
+
+    private SelectorParseContext SheetSelectors()
+    {
+        Dictionary<string, string>? namespaces = null;
+        foreach (var rule in Rules)
+        {
+            if (rule is CssomNamespaceRule ns)
+            {
+                (namespaces ??= new(StringComparer.Ordinal))[ns.Prefix] = ns.NamespaceURI;
+            }
+        }
+
+        return namespaces is null ? SelectorParseContext.Default : new() { Namespaces = namespaces };
     }
 
     internal CssomStyleSheet? OwnerSheet { get; }
@@ -68,7 +91,7 @@ public sealed class CssomRuleList
     /// <summary>Appends a parsed rule while the owner is built. Raises no change.</summary>
     internal void Add(CssRule source, CssomRuleContext context)
     {
-        var rule = CssomRule.Create(source, context);
+        var rule = CssomRule.Create(source, context, Selectors);
         // Appending to a style sheet can only misplace @import and @namespace,
         // so other rules skip the check that walks the list.
         if (rule.IsExposed && (context != CssomRuleContext.StyleSheet || rule is CssomImportRule or CssomNamespaceRule)
@@ -106,7 +129,7 @@ public sealed class CssomRuleList
     internal int InsertRule(string text, int index, CssomRuleContext context)
     {
         CheckIndex(index);
-        return Insert(CssomRule.Parse(text, context), index, context);
+        return Insert(CssomRule.Parse(text, context, Selectors), index, context);
     }
 
     /// <summary>Inserts a parsed rule at <paramref name="index"/> after the

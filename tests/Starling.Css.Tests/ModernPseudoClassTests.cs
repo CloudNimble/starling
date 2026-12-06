@@ -157,14 +157,14 @@ public sealed class ModernPseudoClassTests
     }
 
     [TestMethod]
-    public void Namespace_prefix_parses_without_throwing()
+    public void Namespace_prefix_must_be_declared_except_for_any_namespace()
     {
-        // We don't enforce namespace semantics in v1; just ensure these parse and match local name.
         var doc = new Document();
         var circle = doc.CreateElement("circle");
         doc.AppendChild(circle);
 
-        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("svg|circle"), circle).Should().BeTrue();
+        var undeclared = () => SelectorParser.ParseSelectorList("svg|circle");
+        undeclared.Should().Throw<FormatException>();
         SelectorMatcher.Matches(SelectorParser.ParseSelectorList("*|circle"), circle).Should().BeTrue();
     }
 }
