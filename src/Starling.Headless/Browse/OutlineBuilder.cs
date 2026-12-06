@@ -48,8 +48,12 @@ internal static class OutlineBuilder
         }
 
         var title = root.Name.Length > 0 ? root.Name : page.Title ?? "";
-        return new BuiltOutline(title, page.Url, rows, page.HttpStatus);
+        return new BuiltOutline(title, CurrentUrl(page), rows, page.HttpStatus);
     }
+
+    /// <summary>The document's URL now. It differs from <see cref="LaidOutPage.Url"/> once the page changes its own address, as history.pushState does.</summary>
+    internal static string CurrentUrl(LaidOutPage page) =>
+        Starling.Js.Hosting.DocumentAddress.For(page.Document)?.CurrentUrl ?? page.Url;
 
     private static void Flatten(AccessibilityNode node, int depth, List<BuiltRow> rows)
     {

@@ -109,6 +109,28 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task A_link_the_page_handles_with_pushState_shows_the_new_url()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>First</title>
+            <a id="soft" href="?view=2">Soft</a>
+            <script>
+              document.getElementById('soft').addEventListener('click', e => {
+                e.preventDefault();
+                history.pushState(null, '', e.target.href);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var soft = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Link, "Soft"), CancellationToken.None));
+
+        soft.Title.Should().Be("First");
+        soft.Url.Should().Be(url + "?view=2");
+    }
+
+    [TestMethod]
     public async Task A_javascript_link_runs_in_the_page_and_its_string_result_replaces_the_document_at_its_url()
     {
         var url = Page("js.html", """
