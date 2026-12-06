@@ -25,13 +25,67 @@ public sealed class ImageFormatSnifferTests
     [TestMethod]
     public void DetectsWebp()
     {
-        byte[] header =
-        [
-            (byte)'R', (byte)'I', (byte)'F', (byte)'F',
-            0x00, 0x00, 0x00, 0x00,
-            (byte)'W', (byte)'E', (byte)'B', (byte)'P',
-        ];
-        ImageFormatSniffer.Detect(header).Should().Be(ImageFormat.Webp);
+        ImageFormatSniffer.Detect("RIFF\x24\0\0\0WEBPVP8L"u8).Should().Be(ImageFormat.Webp);
+    }
+
+    [TestMethod]
+    public void RiffWithoutAVp8ChunkIsNotWebp()
+    {
+        // [Spec] MIME Sniffing §6.1: the WebP pattern includes "VP" after "WEBP".
+        ImageFormatSniffer.Detect("RIFF\x24\0\0\0WEBPXXXX"u8).Should().Be(ImageFormat.Unknown);
+    }
+
+    [TestMethod]
+    public void DetectsIcoAndCur()
+    {
+        // [Spec] MIME Sniffing §6.1: 00 00 01 00 and 00 00 02 00 are image/x-icon.
+        ImageFormatSniffer.Detect([0, 0, 1, 0, 1, 0]).Should().Be(ImageFormat.Ico);
+        ImageFormatSniffer.Detect([0, 0, 2, 0, 1, 0]).Should().Be(ImageFormat.Ico);
+        ImageFormatSniffer.Detect([0, 0, 3, 0, 1, 0]).Should().Be(ImageFormat.Unknown);
+    }
+
+    [TestMethod]
+    public void DetectsAvifByMajorBrand()
+    {
+        ImageFormatSniffer.Detect(TestImages.Fixture("quad.avif")).Should().Be(ImageFormat.Avif);
+        ImageFormatSniffer.Detect(TestImages.Fixture("orange10.avif")).Should().Be(ImageFormat.Avif);
+    }
+
+    [TestMethod]
+    public void DetectsAvifByCompatibleBrand()
+    {
+        ImageFormatSniffer.Detect(Ftyp("mif1", "miaf", "avif")).Should().Be(ImageFormat.Avif);
+        ImageFormatSniffer.Detect(Ftyp("msf1", "avis")).Should().Be(ImageFormat.Avif);
+    }
+
+    [TestMethod]
+    public void HeicAndMp4AreNotAvif()
+    {
+        ImageFormatSniffer.Detect(Ftyp("heic", "mif1", "heic")).Should().Be(ImageFormat.Unknown);
+        ImageFormatSniffer.Detect(Ftyp("isom", "isom", "mp41")).Should().Be(ImageFormat.Unknown);
+    }
+
+    [TestMethod]
+    public void FtypBoxLongerThanTheDataIsNotAvif()
+    {
+        var box = Ftyp("avif", "mif1");
+        ImageFormatSniffer.Detect(box.AsSpan(0, box.Length - 4)).Should().Be(ImageFormat.Unknown);
+    }
+
+    /// <summary>An ISO base media file type box: major brand, minor version
+    /// 0, then the compatible brands.</summary>
+    private static byte[] Ftyp(string major, params string[] compatible)
+    {
+        var box = new byte[16 + (compatible.Length * 4)];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(box, box.Length);
+        "ftyp"u8.CopyTo(box.AsSpan(4));
+        System.Text.Encoding.ASCII.GetBytes(major).CopyTo(box, 8);
+        for (var i = 0; i < compatible.Length; i++)
+        {
+            System.Text.Encoding.ASCII.GetBytes(compatible[i]).CopyTo(box, 16 + (i * 4));
+        }
+
+        return box;
     }
 
     [TestMethod]

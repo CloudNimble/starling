@@ -3,7 +3,7 @@ using Starling.Bindings;
 using Starling.Dom;
 namespace Starling.Js.Hosting;
 
-public readonly record struct IntersectionEntry(Element Target, bool Intersecting, double Ratio, LayoutRect Bounds, LayoutRect Intersection, LayoutRect RootBounds);
+public readonly record struct IntersectionEntry(Element Target, bool Intersecting, double Ratio, ViewportRect Bounds, ViewportRect Intersection, ViewportRect RootBounds);
 public sealed class IntersectionObserver(Element? root, string rootMargin, IReadOnlyList<double> thresholds)
 {
     private readonly List<Element> _targets = new();
@@ -63,7 +63,7 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
         _targets.Clear();
         _lastBucket.Clear();
     }
-    public bool HasPending(LayoutRect viewport, ILayoutHost? host)
+    public bool HasPending(ViewportRect viewport, ILayoutHost? host)
     {
         foreach (var target in _targets)
         {
@@ -75,7 +75,7 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
         }
         return false;
     }
-    public IReadOnlyList<IntersectionEntry> Gather(LayoutRect viewport, ILayoutHost? host)
+    public IReadOnlyList<IntersectionEntry> Gather(ViewportRect viewport, ILayoutHost? host)
     {
         if (_targets.Count == 0)
         {
@@ -98,7 +98,7 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
 
         return entries;
     }
-    private LayoutRect ResolveRoot(ILayoutHost? host, LayoutRect viewport)
+    private ViewportRect ResolveRoot(ILayoutHost? host, ViewportRect viewport)
         => Root is { } r && host is not null && host.TryGetBoundingClientRect(r, out var rr)
             ? rr
             : viewport;
@@ -109,8 +109,8 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
     /// the spec queues a new entry. With no layout host at all (e.g. a non-laid-out
     /// test realm) the target is treated as fully on-screen so content gated on the
     /// observer firing still appears.</summary>
-    private int ComputeBucket(ILayoutHost? host, LayoutRect viewport, Element target,
-        out bool intersecting, out double ratio, out LayoutRect bounds, out LayoutRect inter)
+    private int ComputeBucket(ILayoutHost? host, ViewportRect viewport, Element target,
+        out bool intersecting, out double ratio, out ViewportRect bounds, out ViewportRect inter)
     {
         bounds = default;
         inter = default;
@@ -138,7 +138,7 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
         var iw = Math.Max(0, ax - ix);
         var ih = Math.Max(0, ay - iy);
         var interArea = iw * ih;
-        inter = new LayoutRect(ix, iy, iw, ih);
+        inter = new ViewportRect(ix, iy, iw, ih);
 
         var targetArea = bounds.Width * bounds.Height;
         ratio = targetArea > 0 ? interArea / targetArea : (interArea > 0 ? 1 : 0);

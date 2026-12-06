@@ -6,6 +6,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Inline;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 
@@ -2456,23 +2457,14 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    /// <summary>One line's share of a <c>display:inline</c> box, in the inline
-    /// formatting context's coordinates. <see cref="InkRight"/> excludes white
-    /// space; it is <see cref="double.NegativeInfinity"/> when the line has none.</summary>
-    private record struct InlineLineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
-
     /// <summary>
-    /// Paints the background and border of a <c>display:inline</c> box, which
-    /// has no frame of its own. Each line fragment surrounds the box's content
-    /// area on that line (CSS 2.1 §10.6.1) with its block-axis padding and
-    /// border. [Spec] CSS Break 3 §5.4 <c>box-decoration-break: slice</c>:
-    /// only the first fragment has the start edge and only the last has the
-    /// end edge, and the background images paint as if the fragments were
-    /// laid end to end in one box.
+    /// Paints the background and border of a <c>display:inline</c> box around
+    /// each of its line fragments. [Spec] CSS Break 3 §5.4
+    /// <c>box-decoration-break: slice</c>: the background images paint as if
+    /// the fragments were laid end to end in one box.
     /// </summary>
     private void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, IImageResolver? images)
     {
-        var padding = metrics.Padding;
         var border = metrics.Border;
         var bg = style.GetColor(PropertyId.BackgroundColor);
         var paintsBackground = bg.A > 0 && !IsTextClip(style);
@@ -2483,42 +2475,24 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var lines = new List<InlineLineExtent>();
-        CollectInlineLineExtents(box, lines);
-
-        var top = padding.Top + border.Top;
-        var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
-        var fragments = new List<(Rect Rect, bool First, bool Last)>(lines.Count);
+        var fragments = new List<InlineBoxFragment>();
+        InlineBoxFragments.Collect((InlineBox)box, metrics, fragments);
         var sliceWidth = 0d;
-        for (var i = 0; i < lines.Count; i++)
+        foreach (var fragment in fragments)
         {
-            var line = lines[i];
-            var first = i == 0;
-            var last = i == lines.Count - 1;
-
-            // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
-            // removed, so a fragment the box continues past ends at its last ink.
-            var right = last ? line.Right : line.InkRight;
-            if (double.IsNegativeInfinity(right))
-            {
-                continue;
-            }
-
-            var left = line.Left - (first ? padding.Left + border.Left : 0);
-            right += last ? padding.Right + border.Right : 0;
-            var rect = new Rect(x + left, y + line.BaselineY - metrics.ContentAreaAscent - top, right - left, height);
-            if (rect.Width <= 0)
-            {
-                continue;
-            }
-
-            fragments.Add((rect, first, last));
-            sliceWidth += rect.Width;
+            sliceWidth += Math.Max(0, fragment.BorderBox.Width);
         }
 
         var offset = 0d;
-        foreach (var (rect, first, last) in fragments)
+        foreach (var fragment in fragments)
         {
+            var local = fragment.BorderBox;
+            if (local.Width <= 0)
+            {
+                continue;
+            }
+
+            var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
             if (paintsBackground)
             {
                 Emit(list, new FillRect(rect, bg, FillRectPixelAlignment.Preserve), rect, current, cull);
@@ -2526,20 +2500,20 @@ public sealed partial class DisplayListBuilder
 
             if (hasLayers)
             {
-                var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, height);
-                EmitBackgroundLayers(box, style, new BackgroundBoxes(slice, border, padding, CornerRadii.None), rect, canvas: null, list, current, cull, images);
+                var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
+                EmitBackgroundLayers(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, canvas: null, list, current, cull, images);
             }
 
-            offset += rect.Width;
+            offset += local.Width;
 
             if (hasBorder)
             {
                 Emit(list, new DrawBorderSides(
                     rect, default,
                     border.Top,
-                    last ? border.Right : 0,
+                    fragment.HasEndEdge ? border.Right : 0,
                     border.Bottom,
-                    first ? border.Left : 0,
+                    fragment.HasStartEdge ? border.Left : 0,
                     style.GetColor(PropertyId.BorderTopColor),
                     style.GetColor(PropertyId.BorderRightColor),
                     style.GetColor(PropertyId.BorderBottomColor),
@@ -2549,50 +2523,6 @@ public sealed partial class DisplayListBuilder
                     ReadBorderSideStyle(style, PropertyId.BorderBottomStyle),
                     ReadBorderSideStyle(style, PropertyId.BorderLeftStyle)), rect, current, cull);
             }
-        }
-    }
-
-    /// <summary>Groups the text fragments of <paramref name="box"/> and of the
-    /// <c>display:inline</c> boxes inside it by line, in line order.</summary>
-    private static void CollectInlineLineExtents(Box box, List<InlineLineExtent> lines)
-    {
-        foreach (var child in box.Children)
-        {
-            switch (child)
-            {
-                case TextBox text:
-                    foreach (var frag in text.Fragments)
-                    {
-                        AddToLine(lines, frag);
-                    }
-
-                    break;
-                case InlineBox nested when nested.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
-                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(nested.Style):
-                    CollectInlineLineExtents(nested, lines);
-                    break;
-            }
-        }
-
-        static void AddToLine(List<InlineLineExtent> lines, TextFragment frag)
-        {
-            var inkRight = string.IsNullOrWhiteSpace(frag.Text) ? double.NegativeInfinity : frag.X + frag.Width;
-            for (var i = 0; i < lines.Count; i++)
-            {
-                var line = lines[i];
-                if (line.Y.Equals(frag.Y))
-                {
-                    lines[i] = line with
-                    {
-                        Left = Math.Min(line.Left, frag.X),
-                        Right = Math.Max(line.Right, frag.X + frag.Width),
-                        InkRight = Math.Max(line.InkRight, inkRight),
-                    };
-                    return;
-                }
-            }
-
-            lines.Add(new InlineLineExtent(frag.Y, frag.Y + frag.Baseline, frag.X, frag.X + frag.Width, inkRight));
         }
     }
 

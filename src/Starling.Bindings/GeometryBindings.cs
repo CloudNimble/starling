@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.InteropServices;
 using Starling.Css.Geometry;
+using Starling.Js.Hosting;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
@@ -32,28 +33,28 @@ internal static partial class GeometryBindings
         realm.GlobalObject.DefineOwnProperty(alias,
             PropertyDescriptor.Data(JsValue.Object(IdlInterfaces.InterfaceObject(realm, name)), writable: true, enumerable: false, configurable: true));
 
-    /// <summary>A layout box as a new <c>DOMRect</c>.</summary>
-    internal static JsValue WrapRect(JsRealm realm, LayoutRect rect)
+    /// <summary>A client rect as a new <c>DOMRect</c>.</summary>
+    internal static JsValue WrapRect(JsRealm realm, ViewportRect rect)
     {
         InstallWindow(realm);
         return IdlInterfaces.Wrap(realm, ToDomRect(rect));
     }
 
-    /// <summary>A layout box as a new <c>DOMRectReadOnly</c>.</summary>
-    internal static JsValue WrapReadOnlyRect(JsRealm realm, LayoutRect rect)
+    /// <summary>A content box as a new <c>DOMRectReadOnly</c>.</summary>
+    internal static JsValue WrapReadOnlyRect(JsRealm realm, ContentBoxRect rect)
     {
         InstallWindow(realm);
         return IdlInterfaces.Wrap(realm, new DomRectReadOnly(rect.X, rect.Y, rect.Width, rect.Height));
     }
 
-    /// <summary>Layout boxes as a new <c>DOMRectList</c>.</summary>
-    internal static JsValue WrapRectList(JsRealm realm, IEnumerable<LayoutRect> rects)
+    /// <summary>Client rects as a new <c>DOMRectList</c>.</summary>
+    internal static JsValue WrapRectList(JsRealm realm, IEnumerable<ViewportRect> rects)
     {
         InstallWindow(realm);
         return IdlInterfaces.Wrap(realm, new DomRectList(rects.Select(ToDomRect).ToArray()));
     }
 
-    private static DomRect ToDomRect(LayoutRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
+    private static DomRect ToDomRect(ViewportRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 
     private static partial JsValue DOMPointReadOnlyStaticFromPoint(JsRealm realm, JsValue[] args) =>
         IdlInterfaces.Wrap(realm, DomPointReadOnly.FromPoint(ToPointInit(realm, IdlMarshal.Argument(args, 0))));
