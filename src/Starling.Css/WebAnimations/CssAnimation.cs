@@ -73,7 +73,22 @@ public sealed class CssAnimation : WebAnimation
     public override void Cancel()
     {
         CanceledByScript = true;
+        NotifyCanceling();
         base.Cancel();
+    }
+
+    /// <summary>
+    /// Called before the animation leaves a running, paused or finished state for idle,
+    /// while its current time still holds the time it is canceled at.
+    /// </summary>
+    internal Action<CssAnimation>? Canceling { get; set; }
+
+    private void NotifyCanceling()
+    {
+        if (PlayState != WebAnimations.AnimationPlayState.Idle)
+        {
+            Canceling?.Invoke(this);
+        }
     }
 
     /// <summary>Applies a changed <c>animation-*</c> declaration for the same name.</summary>
@@ -103,7 +118,11 @@ public sealed class CssAnimation : WebAnimation
     }
 
     /// <summary>Stops the animation because its name left <c>animation-name</c>.</summary>
-    internal void CancelFromStyle() => base.Cancel();
+    internal void CancelFromStyle()
+    {
+        NotifyCanceling();
+        base.Cancel();
+    }
 }
 
 /// <summary>The keyframe effect of a <see cref="CssAnimation"/>: its

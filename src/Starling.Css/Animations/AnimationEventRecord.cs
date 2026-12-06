@@ -14,6 +14,7 @@ public enum AnimationEventKind : byte
     TransitionStart,
     TransitionEnd,
     TransitionCancel,
+    AnimationCancel,
 }
 
 /// <summary>

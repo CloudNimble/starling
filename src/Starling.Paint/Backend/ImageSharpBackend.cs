@@ -77,7 +77,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// Rasters that outlive a frame. A backend made for one frame takes its
     /// owner's caches so the next frame reuses the rasters.
     /// </summary>
-    internal PaintCaches Caches { get; init; } = new();
+    // Made on first use: a backend that takes its owner's caches does not build its own.
+    internal PaintCaches Caches
+    {
+        get => _caches ??= new PaintCaches();
+        init => _caches = value;
+    }
+
+    private PaintCaches? _caches;
 
     private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
