@@ -141,6 +141,29 @@ public sealed class NavigationApiTests
     }
 
     [SpecFact]
+    [Spec("html", Html + "#potentially-reset-the-focus", "7.2.6.10")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#autofocus-delegate", "6.6.3")]
+    public void A_finished_interception_focuses_the_first_focusable_autofocus_element()
+    {
+        using var page = new SessionPage();
+
+        page.Run("""
+            var skipped = document.body.appendChild(document.createElement('button'));
+            skipped.disabled = true;
+            skipped.autofocus = true;
+            var field = document.body.appendChild(document.createElement('input'));
+            field.autofocus = true;
+            field.addEventListener('focus', () => log('focus input'));
+            navigation.onnavigate = e => e.intercept();
+            navigation.navigate('#next').finished.then(() => log('active ' + document.activeElement.localName));
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("focus input", "active input");
+        page.Errors.Should().BeEmpty();
+    }
+
+    [SpecFact]
     [Spec("html", Html + "#dom-navigateevent-intercept", "7.2.6.9")]
     public void Intercept_commits_a_cross_document_navigation_in_the_same_document()
     {

@@ -482,9 +482,18 @@ public sealed class Document : Node
             {
                 var old = field;
                 field = value;
-                old?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
-                value?.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
+                NoteFocusChange(old);
+                NoteFocusChange(value);
             }
+        }
+    }
+
+    // The hosts of the shadow trees around a focused element match :focus too.
+    private static void NoteFocusChange(Element? element)
+    {
+        for (var current = element; current is not null; current = (current.GetRootNode(default) as ShadowRoot)?.Host)
+        {
+            current.NoteStatePseudoClassChange(ElementStatePseudoClass.Focus);
         }
     }
 
