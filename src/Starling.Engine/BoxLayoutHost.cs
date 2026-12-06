@@ -41,6 +41,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private readonly Dictionary<Element, List<Box>> _splitBoxes = new(ReferenceEqualityComparer.Instance);
     private readonly BoxGeometry _geometry;
     private readonly List<Rect> _fragmentScratch = [];
+    private readonly List<int> _sourceIndexScratch = [];
     private readonly List<ViewportRect> _rectScratch = [];
     private readonly Document? _document;
     /// <summary>Recompute delegate. The string argument is the trigger reason
@@ -527,6 +528,118 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
     }
 
+    public bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
+    {
+        EnsureFresh("scrollIntoView");
+        bounds = default;
+        if (!_boxByElement.TryGetValue(element, out var box) || !_boxByElement.TryGetValue(ancestor, out var ancestorBox))
+        {
+            return false;
+        }
+
+        _rectScratch.Clear();
+        if (!AppendBoundsIn(box, ancestorBox))
+        {
+            return false;
+        }
+
+        if (_splitBoxes.TryGetValue(element, out var pieces))
+        {
+            foreach (var piece in pieces)
+            {
+                AppendBoundsIn(piece, ancestorBox);
+            }
+        }
+
+        bounds = Union(_rectScratch);
+        return true;
+    }
+
+    private bool AppendBoundsIn(Box box, Box ancestor)
+    {
+        var parent = box.Parent;
+        while (parent is not null && !ReferenceEquals(parent, ancestor))
+        {
+            parent = parent.Parent;
+        }
+
+        if (parent is null)
+        {
+            return false;
+        }
+
+        _fragmentScratch.Clear();
+        BoxGeometry.AppendFragments(box, _fragmentScratch);
+        var map = _geometry.ToAncestor(box, ancestor);
+        foreach (var fragment in _fragmentScratch)
+        {
+            _rectScratch.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
+        }
+
+        return true;
+    }
+
+    public bool TryConvertPoint(Node from, QuadBox fromBox, Node to, QuadBox toBox, double x, double y, out GeometryPoint point)
+    {
+        EnsureFresh("convertPointFromNode");
+        point = default;
+        if (!TryEdgeSpace(from, fromBox, out var fromMap, out var fromX, out var fromY)
+            || !TryEdgeSpace(to, toBox, out var toMap, out var toX, out var toY))
+        {
+            return false;
+        }
+
+        var vx = x + fromX;
+        var vy = y + fromY;
+        fromMap?.TryMapPoint(vx, vy, out vx, out vy);
+        toMap?.TryMapBack(vx, vy, out vx, out vy);
+        point = new GeometryPoint(vx - toX, vy - toY);
+        return true;
+    }
+
+    // The map from a node's first-fragment border-box space to the viewport,
+    // and the origin of its chosen edge in that space. A document is the
+    // viewport itself, so it has no map.
+    private bool TryEdgeSpace(Node node, QuadBox edge, out BoxMap? map, out double originX, out double originY)
+    {
+        map = null;
+        originX = 0;
+        originY = 0;
+        if (node is Document)
+        {
+            return true;
+        }
+
+        if (FirstBox(node) is not { } box)
+        {
+            return false;
+        }
+
+        _fragmentScratch.Clear();
+        if (box is TextBox text)
+        {
+            if (text.Fragments.Count > 0)
+            {
+                var f = text.Fragments[0];
+                _fragmentScratch.Add(new Rect(f.X, f.Y, f.Width, f.Height));
+            }
+        }
+        else
+        {
+            BoxGeometry.AppendFragments(box, _fragmentScratch);
+        }
+
+        if (_fragmentScratch.Count > 0)
+        {
+            var r = EdgeRect(box, _fragmentScratch[0], edge, first: true, last: _fragmentScratch.Count == 1);
+            originX = r.X;
+            originY = r.Y;
+        }
+
+        map = _geometry.ToViewport(box);
+        return true;
+    }
+
     public bool TryMapToBox(Element element, double x, double y, out double localX, out double localY)
     {
         EnsureFresh("offsetX");
@@ -548,11 +661,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
 
-        // Fragments hold the text after white-space processing, in content
-        // order. Matching each rendered character to its source character
-        // finds the fragments' share of [start, end): a collapsed run of white
-        // space renders as one space, or as nothing at a line start.
-        var data = text.Data;
+        // Fragments hold the text after text-transform and white-space
+        // processing, in content order. Matching each rendered character to
+        // its transformed character, then to the source character that one
+        // came from, finds the fragments' share of [start, end): a collapsed
+        // run of white space renders as one space, or as nothing at a line
+        // start, and a full case mapping renders one source character as more.
+        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
         var source = 0;
         var fragments = box.Fragments;
         var lineY = double.NaN;
@@ -588,6 +703,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                     }
                 }
 
+                at = at < _sourceIndexScratch.Count ? _sourceIndexScratch[at] : text.Data.Length;
                 if (at >= start && at < end)
                 {
                     first = first < 0 ? k : first;

@@ -15,6 +15,8 @@ public sealed class DocumentBaseUrlTests
     private const string FrozenBaseUrl = "https://html.spec.whatwg.org/multipage/semantics.html#set-the-frozen-base-url";
     private const string FollowHyperlinks = "https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2";
     private const string FormSubmission = "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm";
+    private const string ElementTarget = "https://html.spec.whatwg.org/multipage/links.html#get-an-element's-target";
+    private const string FallbackBaseUrl = "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#fallback-base-url";
     private const string CssImport = "https://drafts.csswg.org/css-cascade-5/#at-import";
 
     [SpecFact]
@@ -187,6 +189,107 @@ public sealed class DocumentBaseUrlTests
 
         (await TextAsync(session, "#out")).Should().Be(
             "/app/deep/x.html /other/x.html /other/sub/x.html /other/sub/x.html /changed/x.html /third/x.html /third/x.html /third/x.html");
+    }
+
+    [SpecFact]
+    [Spec("html", ElementTarget, "4.6.4")]
+    public async Task Links_and_forms_without_a_target_use_the_base_target()
+    {
+        using var site = new Site();
+        site.Write("next.html", "<title>next</title>");
+        site.Write("index.html", """
+            <!doctype html><html><head><title>start</title><base target="other"></head><body>
+            <a id="link" href="next.html">next</a>
+            <form id="form" action="next.html"></form>
+            <script>
+                document.getElementById('link').click();
+                document.getElementById('form').submit();
+            </script>
+            </body></html>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(site.Directory);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var session = new PageSession();
+
+        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+
+        loaded.Url.Should().Be(origin + "/index.html");
+        loaded.Title.Should().Be("start");
+    }
+
+    [SpecFact]
+    [Spec("html", ElementTarget, "4.6.4")]
+    public async Task An_explicit_target_wins_over_the_base_target()
+    {
+        using var site = new Site();
+        site.Write("next.html", "<title>next</title>");
+        site.Write("index.html", """
+            <!doctype html><html><head><base target="other"></head><body>
+            <a id="link" href="next.html" target="_self">next</a>
+            <script>document.getElementById('link').click();</script>
+            </body></html>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(site.Directory);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var session = new PageSession();
+
+        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+
+        loaded.Url.Should().Be(origin + "/next.html");
+    }
+
+    [SpecFact]
+    [Spec("html", ElementTarget, "4.6.4")]
+    public async Task The_base_target_is_read_when_a_form_submits()
+    {
+        using var site = new Site();
+        site.Write("next.html", "<title>next</title>");
+        site.Write("index.html", """
+            <!doctype html><html><head><base id="base" target="other"></head><body>
+            <form id="form" action="next.html"></form>
+            <script>
+                document.getElementById('base').target = '_self';
+                document.getElementById('form').submit();
+            </script>
+            </body></html>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(site.Directory);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var session = new PageSession();
+
+        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+
+        loaded.Url.Should().Be(origin + "/next.html?");
+    }
+
+    [SpecFact]
+    [Spec("html", FallbackBaseUrl, "2.4.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context", "7.3.1.2")]
+    public async Task About_blank_and_srcdoc_frames_inherit_their_creators_base_url()
+    {
+        using var site = new Site();
+        site.Write("app/deep/index.html", """
+            <!doctype html><html><head><base href="/assets/"></head><body>
+            <iframe id="blank"></iframe>
+            <iframe id="srcdoc" srcdoc="<a id=l href='x.html'></a><script>parent.document.getElementById('srcdoc-out').textContent = new URL(document.baseURI).pathname + ' ' + new URL(document.getElementById('l').href).pathname;</script>"></iframe>
+            <p id="blank-out"></p><p id="srcdoc-out"></p>
+            <script>
+                var doc = document.getElementById('blank').contentDocument;
+                var a = doc.createElement('a');
+                a.href = 'x.html';
+                document.getElementById('blank-out').textContent = new URL(doc.baseURI).pathname + ' ' + new URL(a.href).pathname;
+            </script>
+            </body></html>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(site.Directory);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/app/deep/index.html")).IsOk.Should().BeTrue();
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
+
+        (await TextAsync(session, "#blank-out")).Should().Be("/assets/ /assets/x.html");
+        (await TextAsync(session, "#srcdoc-out")).Should().Be("/assets/ /assets/x.html");
     }
 
     private static async Task<string> TextAsync(PageSession session, string selector) =>
