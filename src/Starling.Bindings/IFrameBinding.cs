@@ -910,13 +910,8 @@ public static partial class IFrameBinding
         }
     }
 
-    /// <summary>HTML §iframe — synchronously load a parser-inserted iframe's
-    /// <c>src</c> during the parent's load lifecycle (DOMContentLoaded). Unlike
-    /// <see cref="OnSrcSet"/> (which fetches off-thread for a script-driven src
-    /// write), this fetches + parses inline so <c>contentDocument</c> is ready
-    /// before the parent's <c>load</c> event, which conformance tests wait on.
-    /// The subframe fetch is same-origin/localhost and small, matching the
-    /// already-synchronous external-script fetch in <see cref="ExecuteFrameScripts"/>.</summary>
+    /// <summary>HTML "process the iframe attributes" for a parser-inserted frame: it
+    /// navigates to its <c>src</c> as a script-set <c>src</c> does.</summary>
     public static void LoadSubframeNow(JsRealm parentRealm, Element frame)
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
@@ -946,72 +941,9 @@ public static partial class IFrameBinding
             return;
         }
 
-        if (parentEnv.Http is null)
-        {
-            return; // no HTTP client → nothing to fetch through
-        }
-
-        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
-        if (!MayEmbed(parentRealm, frame, resolved))
-        {
-            IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-            ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
-            FireLoad(parentRealm, frame);
-            return;
-        }
-
-        if (!MayLoad(frame, resolved))
-        {
-            ShowRefusal(frame, sandboxingFlags);
-            return;
-        }
-
-        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
-        {
-            return;
-        }
-
-        var ctx = EnsureContext(frame);
-        var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
-        using var deadline = BlockingDeadline(fetch.Token);
-        var aborted = false;
-        try
-        {
-            Result<DocumentBody, string> fetched;
-            try
-            {
-                var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
-                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, blob, post: null, frame, deadline.Token).GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException ex)
-            {
-                aborted = fetch.IsCancellationRequested;
-                fetched = Result<DocumentBody, string>.Err(ex.Message);
-            }
-
-            session?.EndFrameLoad();
-            session = null;
-            if (!aborted)
-            {
-                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, deadline.Token);
-            }
-        }
-        catch (Exception ex)
-        {
-            IFrameBindingLog.SubframeSyncLoadFailed(parentEnv.Log, ex, resolved);
-        }
-        finally
-        {
-            session?.EndFrameLoad();
-            EndFrameFetch(frame, fetch);
-            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
-        }
-
-        if (!aborted)
-        {
-            FireLoad(parentRealm, frame);
-        }
+        var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame),
+            () => RetryLoad(parentRealm, frame, src));
     }
 
     /// <summary>A change to a frame's <c>name</c> attribute sets its navigable's target name.</summary>
@@ -1309,9 +1241,6 @@ internal static partial class IFrameBindingLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "subframe script error in {Label}")]
     public static partial void SubframeScriptError(ILogger logger, Exception ex, string label);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "subframe sync load failed: {Url}")]
-    public static partial void SubframeSyncLoadFailed(ILogger logger, Exception ex, string url);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "X-Frame-Options refused framing {Url}")]
     public static partial void SubframeRefused(ILogger logger, string url);
