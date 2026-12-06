@@ -47,7 +47,7 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(transitions);
         _animations = animations;
         _transitions = transitions;
-        _customFrames = new CustomPropertyFrames(animations, transitions, StaticStyle);
+        _customFrames = new CustomPropertyFrames(animations, transitions, StaticStyle, FrameFont);
     }
 
     private ComputedStyle? StaticStyle(Element element) => _beforeChange.TryGetValue(element, out var style) ? style : null;
@@ -318,6 +318,9 @@ public sealed class AnimationCompositor
         if (at != _samplesAt)
         {
             _samples.Clear();
+            _parentFrames.Clear();
+            _passesOn.Clear();
+            AddElementsAnimating(static _ => true, _passesOn);
             _samplesAt = at;
         }
         else if (_samples.TryGetValue(element, out var sample) && ReferenceEquals(sample.Base, baseStyle))
@@ -329,8 +332,87 @@ public sealed class AnimationCompositor
         // effect whose keyframes leave an offset out reads the underlying
         // value, so the frame overlays the style Compose started from.
         var underlying = _composedFrom.TryGetValue(baseStyle, out var from) ? from : baseStyle;
-        var frame = Overlay(element, underlying, rootFrame: null);
+        var parentFrame = ParentFrame(element);
+        var followed = parentFrame is null ? underlying : FontFrame.FollowParent(element, underlying, parentFrame, root: null);
+        var frame = Overlay(element, followed, rootFrame: null);
         _samples[element] = (baseStyle, frame);
+        return frame;
+    }
+
+    /// <summary>
+    /// The length context <paramref name="element"/>'s font gives it in this
+    /// frame: the font it inherits from an animated ancestor, under its own
+    /// animated font size and line height. Null when it is the cascade's.
+    /// A font keyframe that reads a custom property reads its static value,
+    /// since the custom properties' frame reads this font.
+    /// </summary>
+    private CssResolutionContext? FrameFont(Element element, ComputedStyle staticStyle)
+    {
+        var parentFrame = ParentFrame(element);
+        var transitioned = _transitions.ActiveProperties(element);
+        var animated = new List<AnimatedProperty>();
+        _animations.Document.CollectAnimatedProperties(element, pseudoElement: null, animated);
+        var font = AnimatedProperty.For(PropertyId.FontSize);
+        var lineHeight = AnimatedProperty.For(PropertyId.LineHeight);
+        if (parentFrame is null && !animated.Contains(font) && !animated.Contains(lineHeight)
+            && !transitioned.Contains(font) && !transitioned.Contains(lineHeight))
+        {
+            return null;
+        }
+
+        var style = parentFrame is null ? staticStyle : FontFrame.FollowParent(element, staticStyle, parentFrame, root: null);
+        var resolver = new KeyframeValueResolver();
+        resolver.Reset(element, style, staticStyle.CustomProperties);
+        var isRoot = FlatTree.InheritanceParent(element) is null;
+        var customProperties = staticStyle.CustomProperties;
+        var overrides = new Dictionary<PropertyId, CssValue>();
+        var context = style.LengthContext;
+        var fontSize = SampleFirst(element, PropertyId.FontSize, style, resolver, animated, transitioned);
+        var fontPx = fontSize is CssLength { Unit: CssLengthUnit.Px } px ? px.Value : style.LengthContext.FontSizePx;
+        resolver.LengthContext = style.LengthContext;
+        var animatedLineHeight = SampleFirst(element, PropertyId.LineHeight, style, resolver, animated, transitioned);
+        if (fontSize is not null || animatedLineHeight is not null)
+        {
+            context = FontFrame.Resolve(element, style, fontPx, style.FontSizeContext, parentFrame: null, animatedLineHeight, overrides, root: null, isRoot, ref customProperties);
+        }
+
+        return context.Equals(staticStyle.LengthContext) ? null : context;
+    }
+
+    // The animated elements, whose frames may give their children other values.
+    private readonly HashSet<Element> _passesOn = new(ReferenceEqualityComparer.Instance);
+
+    // Each parent's frame as its children inherit it, or null when it is the cascade's.
+    private readonly Dictionary<Element, ComputedStyle?> _parentFrames = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The style <paramref name="element"/> inherits from in this frame: its
+    /// parent's computed style with the parent's own animations and what the
+    /// parent inherits from an animated ancestor (CSS Cascade 5 §7.2). Null
+    /// when no ancestor animates, so the cascade's parent stands.
+    /// </summary>
+    private ComputedStyle? ParentFrame(Element element)
+    {
+        if (_passesOn.Count == 0 || FlatTree.InheritanceParent(element) is not { } parent)
+        {
+            return null;
+        }
+
+        if (_parentFrames.TryGetValue(parent, out var known))
+        {
+            return known;
+        }
+
+        ComputedStyle? frame = null;
+        var grandFrame = ParentFrame(parent);
+        if ((grandFrame is not null || _passesOn.Contains(parent)) && StaticStyle(parent) is { } parentStatic)
+        {
+            var followed = grandFrame is null ? parentStatic : FontFrame.FollowParent(parent, parentStatic, grandFrame, root: null);
+            var composed = Overlay(parent, followed, rootFrame: null);
+            frame = ReferenceEquals(composed, parentStatic) ? null : composed;
+        }
+
+        _parentFrames[parent] = frame;
         return frame;
     }
 

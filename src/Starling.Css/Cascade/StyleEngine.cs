@@ -1274,6 +1274,37 @@ public sealed class StyleEngine
     }
 
     /// <summary>
+    /// True when <paramref name="frame"/>, a style for one frame, gives its
+    /// children other values than <paramref name="staticStyle"/> does: a
+    /// different font, or any property value a child may take by inheritance
+    /// or the <c>inherit</c> keyword.
+    /// </summary>
+    public static bool FrameDiffers(ComputedStyle frame, ComputedStyle staticStyle)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(staticStyle);
+        if (ReferenceEquals(frame, staticStyle))
+        {
+            return false;
+        }
+
+        if (!frame.LengthContext.Equals(staticStyle.LengthContext))
+        {
+            return true;
+        }
+
+        foreach (var property in PropertyRegistry.All)
+        {
+            if (!ReferenceEquals(frame.Get(property), staticStyle.Get(property)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Brings the style of every element of <paramref name="root"/>'s flat
     /// tree up to date in <paramref name="cache"/>, so later
     /// <see cref="Compute(Element, SelectorMatchContext?, CascadeCache?)"/>
@@ -2168,6 +2199,7 @@ public sealed class StyleEngine
         List<PropertyId>? inheritedDependents = null;
         List<VarDependent>? varDependents = null;
         List<PropertyId>? inheritedVarDependents = null;
+        ulong[]? inherited = null;
         foreach (var property in PropertyRegistry.All)
         {
             CssValue value;
@@ -2187,6 +2219,16 @@ public sealed class StyleEngine
             else
             {
                 value = PropertyRegistry.InitialValue(property);
+            }
+
+            // A declared value is never the parent's instance, so the value
+            // is the parent's only by inheritance or a CSS-wide keyword.
+            if (parentStyle is not null && ReferenceEquals(value, parentStyle.Get(property))
+                && (cascaded is null
+                    ? PropertyRegistry.Inherits(property)
+                    : cascaded.Value is CssKeyword { Name: "inherit" or "unset" or "revert" or "revert-layer" } or CssPendingSubstitution))
+            {
+                InheritedProperties.Add(ref inherited, property);
             }
 
             if (parentStyle?.FontDependents is { } parentDependents && ReferenceEquals(value, parentStyle.Get(property))
@@ -2231,6 +2273,7 @@ public sealed class StyleEngine
             FontSizeContext = fontSizeContext,
             FontDependents = fontDependents,
             VarDependents = CollectVarDependents(varDependents, inheritedVarDependents, customWinners),
+            Inherited = InheritedProperties.Of(inherited),
             Registrations = CustomPropertyRegistrations,
         };
         if (t_containerRead is { } read)
