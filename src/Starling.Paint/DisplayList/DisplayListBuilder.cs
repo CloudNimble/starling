@@ -746,6 +746,7 @@ public sealed partial class DisplayListBuilder
             // children (the select's option label paints later, to the left
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
+            EmitMarker(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top, activeList, current, cull, styleOverride);
         }
         else if (selfVisible
             && box is InlineBox { Metrics: { } inlineMetrics }
@@ -753,6 +754,41 @@ public sealed partial class DisplayListBuilder
             && inlineStyle.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
         {
             EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle, images);
+        }
+    }
+
+    /// <summary>Paints the list marker of <paramref name="box"/>, whose content box starts at (<paramref name="contentX"/>, <paramref name="contentY"/>).</summary>
+    private void EmitMarker(Box box, double contentX, double contentY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        if (box.Marker is not { } marker)
+        {
+            return;
+        }
+
+        var rect = new Rect(contentX + marker.Frame.X, contentY + marker.Frame.Y, marker.Frame.Width, marker.Frame.Height);
+        var color = marker.Style.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
+        switch (marker.Content)
+        {
+            case MarkerContent.Text when marker.Label is { } label:
+                EmitTextFragments(label, contentX, contentY, list, current, cull, styleOverride);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Disc }:
+                Emit(list, new FillRoundedRect(rect, round, color), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Circle }:
+                Emit(list, new StrokeRoundedRect(rect, round, color, 1), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
+                Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
+                break;
+            case MarkerContent.Image image:
+                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+                break;
+            case MarkerContent.Gradient gradient:
+                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
+                Emit(list, new DrawBackgroundLayer(rect, CornerRadii.None, new BackgroundTileImage.Gradient(gradient.Value), tiling), rect, current, cull);
+                break;
         }
     }
 
