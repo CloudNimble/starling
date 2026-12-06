@@ -115,13 +115,33 @@ internal abstract class SvgNode
     /// <summary>The painted bounds a full draw found, in root user space, or null.</summary>
     public SvgRetainedBounds? Retained { get; set; }
 
-    /// <summary>Forgets the retained bounds of this node and its descendants.</summary>
+    /// <summary>The hit extent last found for this node, with the style and viewport it was found for.</summary>
+    public (SvgStyle Style, Vector2 Viewport, SvgHitExtent Extent)? HitExtent { get; set; }
+
+    /// <summary>The index over the children's hit extents, for a container.</summary>
+    public SvgHitIndex? HitIndex { get; set; }
+
+    /// <summary>
+    /// Forgets the retained bounds of this node and its descendants, and the
+    /// hit extents and indexes of this node and its ancestors, after a change
+    /// to the node's own fields or children.
+    /// </summary>
     public void ForgetBounds()
+    {
+        ForgetRetained();
+        for (var current = this; current is not null; current = current.Parent)
+        {
+            current.HitExtent = null;
+            current.HitIndex = null;
+        }
+    }
+
+    private void ForgetRetained()
     {
         Retained = null;
         foreach (var child in _children)
         {
-            child.ForgetBounds();
+            child.ForgetRetained();
         }
     }
 
@@ -255,6 +275,43 @@ internal abstract class SvgNode
             _path = (viewport, path);
             return path;
         }
+
+        private (IPath Path, bool EvenOdd, ClipShape Region)? _fill;
+        private (IPath Path, SvgStyle Pen, ClipShape Region)? _stroke;
+
+        /// <summary>The fill area of <paramref name="path"/>, this shape's outline, in its user space.</summary>
+        public ClipShape FillRegion(IPath path, bool evenOdd)
+        {
+            if (_fill is not { } cached || !ReferenceEquals(cached.Path, path) || cached.EvenOdd != evenOdd)
+            {
+                cached = (path, evenOdd, SvgRenderer.Region(path, evenOdd, Matrix3x2.Identity));
+                _fill = cached;
+            }
+
+            return cached.Region;
+        }
+
+        /// <summary>
+        /// The area <paramref name="pen"/> strokes along <paramref name="path"/>,
+        /// this shape's outline, in its user space: the same outline for hit
+        /// testing and <c>isPointInStroke</c>, kept while the pen is unchanged.
+        /// </summary>
+        public ClipShape StrokeRegion(IPath path, SvgStyle pen)
+        {
+            if (_stroke is not { } cached || !ReferenceEquals(cached.Path, path) || !SamePen(cached.Pen, pen))
+            {
+                cached = (path, pen, SvgRenderer.Region(SvgRenderer.StrokeOutline(path, pen), evenOdd: false, Matrix3x2.Identity));
+                _stroke = cached;
+            }
+
+            return cached.Region;
+        }
+
+        private static bool SamePen(SvgStyle a, SvgStyle b)
+            => ReferenceEquals(a, b)
+                || (a.StrokeWidth == b.StrokeWidth && a.StrokeLineCap == b.StrokeLineCap && a.StrokeLineJoin == b.StrokeLineJoin
+                    && a.StrokeMiterLimit == b.StrokeMiterLimit && a.StrokeDashOffset == b.StrokeDashOffset
+                    && (a.StrokeDashArray ?? []).AsSpan().SequenceEqual(b.StrokeDashArray ?? []));
 
         /// <summary>Lines, polylines, polygons and paths take markers.</summary>
         public bool TakesMarkers => Geometry is SvgGeometry.Line or SvgGeometry.Poly or SvgGeometry.PathData;

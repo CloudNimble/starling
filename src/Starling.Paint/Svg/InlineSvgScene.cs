@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -243,7 +242,11 @@ public sealed class InlineSvgScene
         var style = entry.Style;
         return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport,
             ToNearestViewport(node, toViewport, viewportTransform, viewport), path,
-            IsKeyword(style.Get(PropertyId.FillRule), "evenodd"), StrokeWidthOf(style));
+            IsKeyword(style.Get(PropertyId.FillRule), "evenodd"), StrokeWidthOf(style))
+        {
+            Shape = node as SvgNode.Shape,
+            Pen = node.InPlaceStyle(image.RootStyle),
+        };
     }
 
     // [Spec] SVG 2 §4.4.2 getCTM: the matrix ends in the space of the
@@ -759,9 +762,19 @@ public sealed record SvgElementGeometry(
     public bool IsPointInFill(double x, double y)
         => Path is not null && SvgRenderer.FillContains(Path, EvenOdd, new Vector2((float)x, (float)y));
 
-    /// <summary>True when the user-space point is in the stroke area by the stroke width.</summary>
+    /// <summary>
+    /// [Spec] SVG 2 §13.5: true when the user-space point is in the stroke
+    /// area, with the element's width, caps, joins, miter limit and dashes:
+    /// the area pointer hit testing uses.
+    /// </summary>
     public bool IsPointInStroke(double x, double y)
-        => Path is not null && StrokeWidth > 0 && SvgRenderer.FillContains(Path.GenerateOutline(StrokeWidth), evenOdd: false, new Vector2((float)x, (float)y));
+        => Path is not null && Shape is { } shape && Pen is { StrokeWidth: > 0 } pen
+            && shape.StrokeRegion(Path, pen).Contains((float)x, (float)y);
+
+    // The shape and resolved style the stroke area comes from.
+    internal SvgNode.Shape? Shape { get; init; }
+
+    internal SvgStyle? Pen { get; init; }
 
     /// <summary>The bounding box mapped into the svg's content box, as axis-aligned bounds.</summary>
     public Layout.Rect Bounds
