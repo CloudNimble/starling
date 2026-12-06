@@ -77,6 +77,46 @@ public static class TextTransforms
         return changed?.ToString() ?? text;
     }
 
+    /// <summary>
+    /// <paramref name="text"/> with <paramref name="style"/>'s <c>text-transform</c>
+    /// applied one character for one, using simple case mappings, so offsets
+    /// into the result index <paramref name="text"/> directly.
+    /// </summary>
+    public static string ApplyKeepingLength(string text, ComputedStyle? style)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        switch (style?.Get(PropertyId.TextTransform) is CssKeyword { Name: var name } ? name : null)
+        {
+            case "uppercase":
+                return text.ToUpperInvariant();
+            case "lowercase":
+                return text.ToLowerInvariant();
+            case "capitalize":
+                var chars = text.ToCharArray();
+                var atWordStart = true;
+                for (var i = 0; i < chars.Length; i++)
+                {
+                    if (char.IsWhiteSpace(chars[i]))
+                    {
+                        atWordStart = true;
+                    }
+                    else
+                    {
+                        if (atWordStart && char.IsLetter(chars[i]))
+                        {
+                            chars[i] = char.ToUpperInvariant(chars[i]);
+                        }
+
+                        atWordStart = false;
+                    }
+                }
+
+                return new string(chars);
+            default:
+                return text;
+        }
+    }
+
     private static void AppendIdentity(List<int>? sourceIndex, int length)
     {
         if (sourceIndex is null)

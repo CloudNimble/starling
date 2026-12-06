@@ -163,6 +163,41 @@ public sealed class BorderImagePaintTests
         bmp.GetPixel(50, 50).Should().Be(White);
     }
 
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration", section: "5.4")]
+    public void Inline_box_border_image_slices_across_its_line_fragments()
+    {
+        // Two fragments: the first has the start edge, the second the end edge.
+        using var bmp = Render("""
+            <div style="width:60px; padding:10px; font:16px/30px sans-serif; color:transparent">
+            <span style="border:4px solid #808080; border-image:linear-gradient(90deg, red, blue) 1">aaaa bbbb</span>
+            </div>
+            """, 100, 100);
+
+        BitmapPixels.CountExact(bmp, 0x80, 0x80, 0x80).Should().Be(0, "the border image replaces the border");
+        var firstLeft = FirstStrongColumn(bmp, 10 + 15, maxX: 20);
+        firstLeft.Should().BeInRange(9, 11, "the first fragment draws the start edge at the content edge");
+        var secondLeft = FirstStrongColumn(bmp, 10 + 30 + 15, maxX: 20);
+        secondLeft.Should().Be(-1, "the second fragment has no start edge");
+        var top = bmp.GetPixel(12, 10 + 30 + 7 - 4 + 1);
+        top.Item3.Should().BeGreaterThan(top.Item1, "the second fragment shows the right part of the joined gradient");
+    }
+
+    // The first column before maxX in row y whose pixel is strongly colored, or -1.
+    private static int FirstStrongColumn(RenderedBitmap bmp, int y, int maxX)
+    {
+        for (var x = 0; x < maxX; x++)
+        {
+            var p = bmp.GetPixel(x, y);
+            if (p.Item1 + p.Item3 > 200 && p.Item2 < 60)
+            {
+                return x;
+            }
+        }
+
+        return -1;
+    }
+
     private static DecodedImage Grid()
     {
         (byte, byte, byte, byte)[,] cells =

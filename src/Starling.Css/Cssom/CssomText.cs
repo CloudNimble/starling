@@ -56,6 +56,13 @@ internal static class CssomText
     {
         switch (value)
         {
+            case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                if (sb.Length > 0 && sb[^1] != ' ')
+                {
+                    sb.Append(' ');
+                }
+
+                break;
             case CssTokenValue { Token: var token }:
                 sb.Append(Token(token));
                 break;
@@ -124,6 +131,6 @@ internal static class CssomText
     public static string IdentOrString(string name, Func<string, bool> needsString) =>
         needsString(name) ? SelectorSerializer.SerializeString(name) : SelectorSerializer.SerializeIdent(name);
 
-    private static string Collapse(string text) =>
-        string.Join(' ', text.Split([' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries));
+    // White space tokens append as single spaces, so only the ends remain.
+    private static string Collapse(string text) => text.Trim(' ');
 }
