@@ -592,15 +592,10 @@ public static class EventTargetBinding
                 }
             }
         }
-        catch (JsThrow jt)
+        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
         {
             ev.ListenerThrew = true;
-            ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
-        }
-        catch (Exception ex)
-        {
-            ev.ListenerThrew = true;
-            realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {ex.Message}");
+            ErrorReporting.ReportCallbackException(realm, ex, "Uncaught (in event listener)");
         }
         finally
         {

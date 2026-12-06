@@ -7,7 +7,7 @@ namespace Starling.Codecs;
 /// <see cref="DecodedImage"/> (straight RGBA8888, top-down, tightly packed).
 /// </summary>
 /// <remarks>
-/// Each platform backend (macOS ImageIO, Windows WIC, Linux libpng/libjpeg/
+/// Each platform backend (macOS ImageIO, Windows WIC, Linux libpng/libjpeg/libavif/
 /// libwebp) implements this. <see cref="NativeImageDecoder"/> is the public
 /// entry point that dispatches to the right one via <see cref="OperatingSystem"/>
 /// runtime guards.
@@ -16,7 +16,7 @@ internal interface IImageDecoder
 {
     /// <summary>
     /// Decode <paramref name="bytes"/> — a complete encoded image file
-    /// (PNG/JPEG/WebP) — into a <see cref="DecodedImage"/>. The caller owns the
+    /// (PNG, JPEG, WebP or AVIF) — into a <see cref="DecodedImage"/>. The caller owns the
     /// returned image and must dispose it.
     /// </summary>
     /// <exception cref="ImageDecodeException">

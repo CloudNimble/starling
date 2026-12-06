@@ -228,7 +228,9 @@ public static class SelectionModel
         return f.Text.Length;
     }
 
-    private static (double Left, double Right) SubFragmentBounds(
+    /// <summary>The pen-X extent of the code units [<paramref name="startChar"/>,
+    /// <paramref name="endChar"/>) of <paramref name="f"/>, relative to its origin.</summary>
+    internal static (double Left, double Right) SubFragmentBounds(
         BoxHitTester.PlacedFragment f, int startChar, int endChar)
     {
         if (f.Text.Length == 0 || f.Width <= 0)

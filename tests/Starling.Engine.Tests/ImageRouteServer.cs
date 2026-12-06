@@ -19,6 +19,7 @@ internal sealed class ImageRouteServer : IDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _aborted = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _served = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _requestHeads = new(StringComparer.Ordinal);
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
 
@@ -34,6 +35,27 @@ internal sealed class ImageRouteServer : IDisposable
     public string Origin => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
 
     public int Hits(string path) => _hits.TryGetValue(path, out var hits) ? hits : 0;
+
+    /// <summary>The value of header <paramref name="name"/> in the last request
+    /// for <paramref name="path"/>, or null.</summary>
+    public string? RequestHeader(string path, string name)
+    {
+        if (!_requestHeads.TryGetValue(path, out var head))
+        {
+            return null;
+        }
+
+        foreach (var line in head.Split("\r\n"))
+        {
+            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon > 0 && line.AsSpan(0, colon).Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return line[(colon + 1)..].Trim();
+            }
+        }
+
+        return null;
+    }
 
     public void Page(string path, string html) =>
         _routes[path] = () => Response(200, "text/html", Encoding.UTF8.GetBytes("<!doctype html><html><head></head><body>" + html + "</body></html>"));
@@ -110,6 +132,7 @@ internal sealed class ImageRouteServer : IDisposable
                 var request = Encoding.ASCII.GetString(buffer, 0, length);
                 var parts = request[..request.IndexOf('\r', StringComparison.Ordinal)].Split(' ');
                 var path = parts.Length > 1 ? parts[1] : "/";
+                _requestHeads[path] = request;
                 _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
                 Signal(_requested, path).TrySetResult();
                 if (_holds.TryGetValue(path, out var hold) && !hold.Task.IsCompleted)

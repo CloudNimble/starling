@@ -180,10 +180,11 @@ internal static class EventDispatcher
             {
                 entry.Listener(@event);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 @event.ListenerThrew = true;
-                // Swallow listener exceptions per spec (browsers report to console, we drop on the floor in v1).
+                // A listener's own failure does not stop the dispatch. Host cancellation does: it ends the
+                // session's script, so it propagates to the host.
                 EventDispatcherLog.ListenerException(NullLogger.Instance, ex, @event.Type);
             }
             finally

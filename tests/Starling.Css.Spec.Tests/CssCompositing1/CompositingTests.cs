@@ -154,4 +154,38 @@ public sealed class CompositingTests
     [SpecFact]
     public void Isolation_is_not_inherited()
         => PropertyRegistry.Inherits(PropertyId.Isolation).Should().BeFalse();
+
+    // ---- invalid values are dropped (CSS Syntax 3 §8.2) ----
+
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#mix-blend-mode")]
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#isolation")]
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#background-blend-mode", section: "3.4.3")]
+    [SpecFact]
+    public void Values_outside_the_grammar_are_dropped()
+    {
+        string[] invalid =
+        [
+            "mix-blend-mode: bogus;",
+            "mix-blend-mode: multiply screen;",
+            "mix-blend-mode: multiply, screen;",
+            "isolation: bogus;",
+            "background-blend-mode: plus-lighter;",
+            "background-blend-mode: multiply, bogus;",
+            "background-blend-mode: multiply screen;",
+            "background-blend-mode: multiply, inherit;",
+        ];
+        foreach (var css in invalid)
+        {
+            Expand(css).Should().BeEmpty($"'{css}' is outside the property's grammar");
+        }
+    }
+
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#mix-blend-mode")]
+    [SpecFact]
+    public void Blend_properties_accept_css_wide_keywords()
+    {
+        ValueOf("mix-blend-mode: inherit;", PropertyId.MixBlendMode).Should().Be(new CssKeyword("inherit"));
+        ValueOf("isolation: initial;", PropertyId.Isolation).Should().Be(new CssKeyword("initial"));
+        ValueOf("background-blend-mode: unset;", PropertyId.BackgroundBlendMode).Should().Be(new CssKeyword("unset"));
+    }
 }

@@ -318,6 +318,17 @@ public sealed class TextBox : Box
     /// drawn from this text run. Painter consumes this list.
     /// </summary>
     public List<TextFragment> Fragments { get; } = [];
+
+    /// <summary>
+    /// The content area of the run's first available font (CSS 2.1 §10.6.1)
+    /// in CSS px, set by inline layout: the distance from its top to the
+    /// baseline, and its height. Each fragment's text box spans it around the
+    /// fragment's baseline.
+    /// </summary>
+    public double ContentAreaAscent { get; internal set; }
+
+    /// <inheritdoc cref="ContentAreaAscent"/>
+    public double ContentAreaHeight { get; internal set; }
 }
 
 /// <summary>
