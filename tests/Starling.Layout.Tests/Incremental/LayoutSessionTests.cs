@@ -423,6 +423,29 @@ public sealed class LayoutSessionTests
         LayoutVerifier.FindFirstDivergence(after, FullRebuild(doc)).Should().BeNull();
     }
 
+    [SpecFact]
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#animation-behavior-of-custom-properties", "2.6")]
+    public void An_animated_custom_property_relays_the_box_that_reads_it()
+    {
+        const string css = """
+            @property --x { syntax: "<length>"; inherits: true; initial-value: 0px; }
+            @keyframes grow { from { --x: 0px } to { --x: 100px } }
+            section { animation: grow 1s linear }
+            #d { width: var(--x); height: 10px }
+            """;
+        var doc = Parse("<body><section><div id=d></div></section></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style, loggerFactory: NullLoggerFactory.Instance);
+
+        style.AnimationEngine.Tick(0);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        style.AnimationEngine.Tick(500);
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
+
+        FindById(after, "d")!.Frame.Width.Should().Be(50);
+    }
+
     private static IEnumerable<string> AllText(Box.Box box)
     {
         if (box is Box.TextBox { Text: { Length: > 0 } t })

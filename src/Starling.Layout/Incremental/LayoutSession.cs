@@ -854,6 +854,15 @@ public sealed class LayoutSession
                     return false;
                 }
             }
+
+            // Restyling an element recomputes its frame, so the targets are copied first.
+            foreach (var el in _style.Compositor.CustomPropertyLayoutTargets().ToArray())
+            {
+                if (!MarkAnimated(el, nowMs))
+                {
+                    return false;
+                }
+            }
         }
 
         return RecountIfNeeded(nowMs);
