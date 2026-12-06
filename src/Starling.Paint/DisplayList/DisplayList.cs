@@ -7,6 +7,10 @@ public sealed class DisplayList
 
     public IReadOnlyList<DisplayItem> Items => _items;
 
+    /// <summary>Set while a retained build measures one paint step: it collects the bounds of every
+    /// item the step asks to add, culled or not.</summary>
+    internal DisplayListBuilder.StepInk? Ink { get; set; }
+
     public void Add(DisplayItem item)
     {
         ArgumentNullException.ThrowIfNull(item);

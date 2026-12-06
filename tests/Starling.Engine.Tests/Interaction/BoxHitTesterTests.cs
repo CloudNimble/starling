@@ -21,6 +21,37 @@ public sealed class BoxHitTesterTests
     private static BlockBox Layout(string html, Size viewport)
         => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
+    [TestMethod]
+    [DataRow("li { position: relative; margin-top: -6px; background: #eee } li:nth-child(odd) { z-index: 1 }")]
+    [DataRow("ul { position: relative; z-index: 0 } li:nth-child(3n) { position: relative; z-index: -1; margin: -4px 0 }")]
+    [DataRow("ul { border-radius: 30px; overflow: hidden; height: 150px }")]
+    [DataRow("ul { height: 120px; overflow: auto } li:nth-child(2) { pointer-events: none }")]
+    [DataRow("li:nth-child(2n) { transform: rotate(3deg) translateX(10px) } li:nth-child(5) { visibility: hidden }")]
+    [DataRow("li:nth-child(4) { position: fixed; top: 100px; left: 120px } li:nth-child(6) { position: sticky; top: 0 }")]
+    [DataRow("li:nth-child(3) { clip-path: circle(20px) } li:nth-child(7) { float: right; width: 60px }")]
+    public void An_indexed_hit_test_finds_the_box_a_fresh_one_finds(string rule)
+    {
+        var html = new System.Text.StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif } ul { margin: 0; padding: 8px }")
+            .Append(rule).Append("</style><dialog open style='position: absolute; top: 200px'>top</dialog><ul>");
+        for (var i = 0; i < 14; i++)
+        {
+            html.Append("<li>item number ").Append(i).Append(" <span>tail</span></li>");
+        }
+
+        var root = Layout(html.Append("</ul>").ToString(), new Size(300, 300));
+        var index = new BoxHitTester.HitIndex();
+        index.KeyTo(root);
+        for (var y = 0.5; y < 300; y += 7)
+        {
+            for (var x = 0.5; x < 300; x += 13)
+            {
+                var fresh = BoxHitTester.HitTest(root, x, y, 0, 0, null, null, static box => box.Style, index: null);
+                var indexed = BoxHitTester.HitTest(root, x, y, 0, 0, null, null, static box => box.Style, index);
+                indexed.Box.Should().BeSameAs(fresh.Box, $"the point ({x}, {y}) hits the same box");
+            }
+        }
+    }
+
     /// <summary>
     /// The inline formatter emits a fragment for the space between two
     /// words on the same line; this is the precondition the hit-tester and

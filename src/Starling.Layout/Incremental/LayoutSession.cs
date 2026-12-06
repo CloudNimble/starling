@@ -152,6 +152,13 @@ public sealed class LayoutSession
     /// <summary>The <see cref="LayoutFrame"/> calls that built every box.</summary>
     public int FrameRebuilds { get; private set; }
 
+    /// <summary>Changes with each layout pass, so it holds while no box has moved.</summary>
+    public int GeometryVersion { get; private set; }
+
+    /// <summary>Changes when a restyle that keeps every box's frame changes a property
+    /// <see cref="Compositor.StackingOrder.ChangesContexts"/> names.</summary>
+    public int StackingVersion { get; private set; }
+
     /// <summary>The <see cref="LayoutFrame"/> calls that rebuilt only the boxes
     /// of restyled elements and changed child lists.</summary>
     public int FrameRestyles { get; private set; }
@@ -488,6 +495,14 @@ public sealed class LayoutSession
             if (restyledOnly && _framePaintOnly is { } paintOnly)
             {
                 _paintDamage?.AddRange(paintOnly);
+                foreach (var damage in paintOnly)
+                {
+                    if (damage.Box.Style is not { } after || Compositor.StackingOrder.ChangesContexts(damage.Before, after))
+                    {
+                        StackingVersion++;
+                        break;
+                    }
+                }
             }
             else
             {
@@ -1552,6 +1567,7 @@ public sealed class LayoutSession
         ITextMeasurer measurer, Size viewport, CancellationToken abort, bool incremental,
         List<Box.Box>? scrollSink = null)
     {
+        GeometryVersion++;
         var root = _root!;
         var block = new BlockLayout(measurer, viewport, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);

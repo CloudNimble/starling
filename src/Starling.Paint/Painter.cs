@@ -153,21 +153,35 @@ public sealed class Painter
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
-        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null);
+        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null, paintOrder: null);
 
     /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.
-    /// A null <paramref name="editing"/> draws no selection, composition or caret.</summary>
+    /// A null <paramref name="editing"/> draws no selection, composition or caret. A frame with neither
+    /// records its paint order in <paramref name="paintOrder"/> for region repaints of the same boxes;
+    /// any other frame drops the order there.</summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
-        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing)
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var list = new DisplayListBuilder { Editing = editing }.Build(
-            root, viewport, styleOverride, images,
-            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
-            canvasRect: viewport,
-            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        PaintList list;
+        if (paintOrder is not null && styleOverride is null && editing is null)
+        {
+            list = new DisplayListBuilder().BuildRetained(paintOrder.PaintOrder, root, cull: null, viewport, images,
+                scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        }
+        else
+        {
+            paintOrder?.ForgetPaintOrder();
+            list = new DisplayListBuilder { Editing = editing }.Build(
+                root, viewport, styleOverride, images,
+                scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+                canvasRect: viewport,
+                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        }
+
         using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
         return backend.Render(list, viewport, scale);
     }
@@ -176,7 +190,7 @@ public sealed class Painter
     private const int RegionGuardPixels = 16;
 
     /// <summary>
-    /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>
+    /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?)"/>
     /// for an animation frame whose display list <paramref name="displayList"/>
     /// takes from the last frame when <paramref name="builtFrom"/> and
     /// <paramref name="changing"/> allow; see <see cref="RetainedDisplayList.Frame"/>.
@@ -199,7 +213,7 @@ public sealed class Painter
     /// <summary>
     /// Paints again, into <paramref name="pixels"/>, the device pixels of a CPU viewport frame that
     /// <paramref name="region"/> touches, and leaves the others. <paramref name="pixels"/> holds the RGBA of
-    /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>
+    /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?)"/>
     /// painted at the same viewport and scale; the caller guarantees nothing outside the region changed
     /// since. <paramref name="region"/> is in page coordinates. Returns false, leaving the pixels as they
     /// were, when the region paints an effect that reads pixels outside it, so only a full paint is exact.
@@ -207,7 +221,8 @@ public sealed class Painter
     public bool RepaintCpuViewportRegion(
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
-        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, byte[] pixels, LayoutRect region)
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
+        byte[] pixels, LayoutRect region)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(pixels);
@@ -231,16 +246,20 @@ public sealed class Painter
         var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
         var cull = new LayoutRect(viewport.X + (left / (double)scale), viewport.Y + (top / (double)scale),
             (canvasRight - left) / (double)scale, (canvasBottom - top) / (double)scale);
-        var list = new DisplayListBuilder { Editing = editing }.Build(
-            root, cull, styleOverride, images,
-            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
-            canvasRect: viewport,
-            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        var list = paintOrder is { PaintOrder.IsEmpty: false } && styleOverride is null && editing is null
+            ? new DisplayListBuilder().BuildRetained(paintOrder.PaintOrder, root, cull, viewport, images,
+                scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift)
+            : new DisplayListBuilder { Editing = editing }.Build(
+                root, cull, styleOverride, images,
+                scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+                canvasRect: viewport,
+                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         return RasterRegion(list, viewport, scale, webFonts, pixels, region);
     }
 
     /// <summary>
-    /// <see cref="RepaintCpuViewportRegion(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, byte[], LayoutRect)"/>
+    /// <see cref="RepaintCpuViewportRegion(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?, RetainedDisplayList?, byte[], LayoutRect)"/>
     /// for an animation frame, from the display list <paramref name="displayList"/> takes from the last
     /// frame; see <see cref="RetainedDisplayList.Frame"/>.
     /// </summary>

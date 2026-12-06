@@ -378,7 +378,8 @@ internal sealed class PageDriver : IDisposable
             scroll.OffsetY,
             page.ScrollOffsetLookup,
             page.StickyShiftLookup,
-            static box => box.Style);
+            static box => box.Style,
+            index: null);
         for (var box = hit.Box; box is not null; box = box.Parent)
         {
             if ((box.BackdropOf ?? box.Element) is { } element)

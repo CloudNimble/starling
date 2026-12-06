@@ -46,7 +46,7 @@ public sealed class StickyHitTestTests
         store.Write(doc.GetElementById("sc")!, 0, 100);
 
         var hit = BoxHitTester.HitTest(root, 100, 10, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.IsHit.Should().BeTrue();
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("st"),
@@ -60,7 +60,7 @@ public sealed class StickyHitTestTests
         store.Write(doc.GetElementById("sc")!, 0, 100);
 
         var hit = BoxHitTester.HitTest(root, 100, 30, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("content"),
             "the header vacated its natural slot; the content that scrolled in owns it");
@@ -72,7 +72,7 @@ public sealed class StickyHitTestTests
         var (root, doc, store) = Layout();
 
         var hit = BoxHitTester.HitTest(root, 100, 50, viewportX: 0, viewportY: 0,
-            store.GetOffset, store.GetStickyShift, static box => box.Style);
+            store.GetOffset, store.GetStickyShift, static box => box.Style, index: null);
 
         hit.Box!.Element.Should().BeSameAs(doc.GetElementById("st"));
     }

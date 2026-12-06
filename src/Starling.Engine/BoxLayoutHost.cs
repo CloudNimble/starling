@@ -1369,7 +1369,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var hit = _scrollState is null
             ? BoxHitTester.HitTest(_root, x, y)
             : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
-                _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style);
+                _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style, index: null);
         return InlineSvgHitTest.Target(hit.Box, x, y, static box => box.Style, _scrollState);
     }
 

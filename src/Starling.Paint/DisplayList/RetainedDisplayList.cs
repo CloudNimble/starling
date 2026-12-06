@@ -9,18 +9,49 @@ namespace Starling.Paint.DisplayList;
 
 /// <summary>
 /// The display list of the last frame, which the next frame takes with new
-/// transforms, opacities and filters when only those change on known elements.
+/// transforms, opacities and filters when only those change on known elements,
+/// and the paint order of the last whole frame painted at the boxes' own styles,
+/// which a region repaint replays.
 /// </summary>
 public sealed class RetainedDisplayList
 {
     private DisplayListBuilder.Patchable? _patchable;
     private object? _builtFor;
 
-    /// <summary>Drops the last list and the boxes it was built from, so the next frame builds again.</summary>
+    internal DisplayListBuilder.RetainedPaintOrder PaintOrder { get; } = new();
+
+    /// <summary>Drops the last list, the paint order and the boxes they were built from, so the next frame builds again.</summary>
     public void Clear()
     {
         _patchable = null;
         _builtFor = null;
+        PaintOrder.Clear();
+    }
+
+    /// <summary>Drops the paint order, for a frame that paints from anything but the boxes it recorded.</summary>
+    public void ForgetPaintOrder() => PaintOrder.Clear();
+
+    /// <summary>
+    /// Records that <paramref name="box"/>, in the tree the paint order was recorded from,
+    /// took its current style in place of <paramref name="before"/> with its geometry kept.
+    /// A change to how it forms or paints its stacking context drops the paint order.
+    /// </summary>
+    public void Restyled(Box box, ComputedStyle before)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(before);
+        if (PaintOrder.IsEmpty)
+        {
+            return;
+        }
+
+        if (box.Style is not { } after || Starling.Layout.Compositor.StackingOrder.ChangesContexts(before, after))
+        {
+            PaintOrder.Clear();
+            return;
+        }
+
+        PaintOrder.Restyled(box);
     }
 
     /// <summary>
@@ -50,6 +81,7 @@ public sealed class RetainedDisplayList
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(styleOf);
+        PaintOrder.Clear();
         if (changing is not null && _patchable is { } patchable && Equals(_builtFor, inputs)
             && patchable.TryPatch(changing, styleOf))
         {

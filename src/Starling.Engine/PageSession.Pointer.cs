@@ -15,6 +15,9 @@ public sealed partial class PageSession
 {
     private Element? _hoverStyleTarget;
     private (double X, double Y, object? Geometry)? _lastPointerHit;
+
+    // Kept between hit tests of an unanimated tree while its geometry, scroll offsets and stacking styles hold.
+    private readonly BoxHitTester.HitIndex _hitIndex = new();
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
@@ -68,8 +71,9 @@ public sealed partial class PageSession
             return State();
         }, ct);
 
-    // A move, press, release or wheel turn leaves the pointer here, which a later frame hit tests again.
-    private void NoteMove(double x, double y) => _lastPointerHit = (x, y, null);
+    // A move, press, release or wheel turn leaves the pointer here, hit tested against the current geometry. A later
+    // frame hit tests it again once that geometry changes.
+    private void NoteMove(double x, double y) => _lastPointerHit = (x, y, PointerGeometry());
 
     // Once a frame, hit tests a still pointer again when layout, an animation, the DOM or a scroll may have moved
     // content under it, firing the boundary events a move would. Returns true when the hovered element changed.
@@ -91,10 +95,13 @@ public sealed partial class PageSession
     }
 
     // What decides which box lies under a still pointer: the laid-out inputs, without the hover, focus and active
-    // state that only restyle, and the scroll offsets.
-    private (LayoutInputs?, int) PointerGeometry()
-        => (_styledInputs is { } inputs ? inputs with { Hovered = null, Focused = null, Active = null } : null,
-            RequirePage().ScrollState.OffsetVersion);
+    // state that only restyle, the box tree and the layout passes run over it, and the scroll offsets.
+    private (LayoutInputs?, object, int, int) PointerGeometry()
+    {
+        var page = RequirePage();
+        return (_styledInputs is { } inputs ? inputs with { Hovered = null, Focused = null, Active = null } : null,
+            page.Root, page.LayoutSessionIfAny?.GeometryVersion ?? 0, page.ScrollState.OffsetVersion);
+    }
 
     private void SetHoverTarget(Element? target)
     {
@@ -340,8 +347,15 @@ public sealed partial class PageSession
         ValidatePoint(x, y);
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
+        BoxHitTester.HitIndex? index = null;
+        if (!_animationTree && page.LayoutSessionIfAny is { } session)
+        {
+            index = _hitIndex;
+            index.KeyTo((page.Root, session.GeometryVersion, session.StackingVersion, page.ScrollState.OffsetVersion));
+        }
+
         return BoxHitTester.HitTest(page.Root, x + scroll.OffsetX, y + scroll.OffsetY,
-            scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup, PaintStyle);
+            scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup, PaintStyle, index);
     }
 
     private Element? HitTarget(double x, double y)

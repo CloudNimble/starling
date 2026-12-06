@@ -767,6 +767,18 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private void PaintStackingContextChildren(Box box, DisplayList list, PaintState content, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
+        var retained = RetainedFor(content);
+        if (retained is not null && !_recording)
+        {
+            if (retained.TryGet(box, content, openClips, out var kept))
+            {
+                ReplayStackingContextChildren(kept, list, openClips, styleOverride, images);
+                return;
+            }
+
+            retained = null;
+        }
+
         var steps = new List<PaintStep<PaintState>>();
         StackingOrder.Collect(
             box,
@@ -775,14 +787,17 @@ public sealed partial class DisplayListBuilder
             (b, state) => EnterChildren(b, state, styleOverride),
             steps);
 
+        var records = retained is null ? null : new RetainedPaintOrder.Step[steps.Count];
         var open = openClips;
-        foreach (var step in steps)
+        for (var index = 0; index < steps.Count; index++)
         {
+            var step = steps[index];
             _abort.ThrowIfCancellationRequested();
             var mark = list.Items.Count;
             var openBefore = open;
             var state = Escape(step.Box, step.State);
-            if (openClips is not null && !IsWithin(state.Clips, openClips))
+            var escapes = openClips is not null && !IsWithin(state.Clips, openClips);
+            if (escapes)
             {
                 _escapedOpenClips = true;
             }
@@ -790,13 +805,28 @@ public sealed partial class DisplayListBuilder
             bool painted;
             if (step.Kind is PaintStepKind.StackingContext)
             {
+                if (records is not null)
+                {
+                    records[index] = new RetainedPaintOrder.Step(step.Kind, step.Box, state, escapes);
+                }
+
                 painted = Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, ref open, styleOverride, images);
             }
             else
             {
                 open = SwitchClips(list, open, state.Clips);
                 var start = list.Items.Count;
-                PaintOwnContent(step.Box, list, state, styleOverride, images);
+                if (records is not null)
+                {
+                    var record = new RetainedPaintOrder.Step(step.Kind, step.Box, state, escapes);
+                    records[index] = record;
+                    PaintRecordedOwnContent(record, list, state, styleOverride, images);
+                }
+                else
+                {
+                    PaintOwnContent(step.Box, list, state, styleOverride, images);
+                }
+
                 painted = list.Items.Count > start;
             }
 
@@ -809,6 +839,10 @@ public sealed partial class DisplayListBuilder
         }
 
         SwitchClips(list, open, openClips);
+        if (records is not null)
+        {
+            retained!.Record(box, new RetainedPaintOrder.Context(content, openClips, records));
+        }
     }
 
     /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
@@ -994,14 +1028,14 @@ public sealed partial class DisplayListBuilder
 
     /// <summary>Where a box's content paints: the origin of its content box, the
     /// active transform and cull rect, and the clips of non-context ancestors.</summary>
-    private readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
+    internal readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
 
     /// <summary>The overflow clip and scroll offset of <see cref="Box"/>, which
     /// its descendants paint inside unless they escape it. <see cref="Parent"/>
     /// is the chain that applies to <see cref="Box"/>, and <see cref="CullBefore"/>
     /// the cull rect before this clip tightened it. A frame without a box only
     /// translates, at the boundary of an <see cref="Isolate"/> split.</summary>
-    private sealed class ClipFrame(Box? box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
+    internal sealed class ClipFrame(Box? box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
     {
         public Box? Box { get; } = box;
 
@@ -1030,9 +1064,16 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private static void Emit(DisplayList list, DisplayItem item, Rect bounds, Matrix2D current, Rect? cull)
     {
-        if (cull is { } c && !Intersects(TransformedAabb(bounds, current), c))
+        if (cull is { } c)
         {
-            return;
+            var aabb = TransformedAabb(bounds, current);
+            list.Ink?.Include(aabb);
+            if (!Intersects(aabb, c))
+            {
+                return;
+            }
+
+            list.Ink?.CountEmitted();
         }
 
         list.Add(item);
@@ -2534,8 +2575,9 @@ public sealed partial class DisplayListBuilder
             {
                 var top = Math.Min(frag.Y, frag.Y + frag.Baseline - fontSize);
                 var bottom = Math.Max(frag.Y + frag.Height, frag.Y + frag.Baseline + (fontSize * 0.3));
-                var reachBox = new Rect(x + frag.X - reach, y + top - reach, frag.Width + (2 * reach), bottom - top + (2 * reach));
-                if (!Intersects(TransformedAabb(reachBox, current), visible))
+                var reachBox = TransformedAabb(new Rect(x + frag.X - reach, y + top - reach, frag.Width + (2 * reach), bottom - top + (2 * reach)), current);
+                list.Ink?.Include(reachBox);
+                if (!Intersects(reachBox, visible))
                 {
                     continue;
                 }
