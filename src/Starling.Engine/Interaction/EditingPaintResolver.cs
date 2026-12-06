@@ -147,9 +147,12 @@ internal sealed class EditingPaintResolver
 
     private void MarkSelection(CaretGeometry geometry, DomRange range, Dictionary<TextBox, IReadOnlyList<TextMark>> marks)
     {
+        // A text node the range reaches lies under its common ancestor, and that test costs no
+        // walk over siblings, which IntersectsNode makes for each node.
+        var common = range.CommonAncestorContainer;
         foreach (var placed in geometry.Fragments)
         {
-            if (!range.IntersectsNode(placed.Text))
+            if (!common.Contains(placed.Text) || !range.IntersectsNode(placed.Text))
             {
                 continue;
             }

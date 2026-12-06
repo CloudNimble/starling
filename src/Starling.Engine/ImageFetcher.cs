@@ -260,7 +260,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, DecodeOrNullAsync(absolute, Js.Hosting.DocumentReferrers.ForElement(img), ct)));
+            pending.Add((img, density, DecodeOrNullAsync(absolute, HtmlImageElements.CorsMode(img), Js.Hosting.DocumentReferrers.ForElement(img), ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -488,8 +488,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
-        => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
+    private Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => DecodeOrNullAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct);
+
+    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => (await FetchAndDecodeAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
 
     /// <summary>
     /// Fetches and decodes <paramref name="url"/> for the fetcher's document, through the Fetch Standard's rules for

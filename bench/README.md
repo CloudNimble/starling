@@ -79,6 +79,17 @@ toggle on `<body>`, and a frame with no input, which is the paint share.
 dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
 ```
 
+`pageopen` opens a small page through one `PageSession` again and again after
+20 warm-up opens. It prints the median, 10th and 90th percentile time per open,
+and the median and 10th percentile time to create the page's script session.
+`plain` has no script and gets no session. `script` has one small inline
+script. Pass a count of opens and one case to run only that case.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- pageopen 200
+dotnet run -c Release --project bench/Starling.PageLoadBench -- pageopen 200 script
+```
+
 The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
 
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
-using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Dom;
 
@@ -66,7 +65,6 @@ internal sealed partial class SelectorDependencies
     private bool _usesFormValue;
     private bool _usesFocusWithin;
     private readonly List<ComplexSelector> _hoverPrefixes = [];
-    private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
     private bool _hasSiblings;
@@ -95,14 +93,14 @@ internal sealed partial class SelectorDependencies
 
     public bool UsesEmpty { get; private set; }
 
-    public void AddRule(SelectorList selectors, IReadOnlyList<CssDeclaration> declarations)
+    public void AddRule(SelectorList selectors)
     {
         foreach (var complex in selectors.Selectors)
         {
             _pseudoElements |= complex.TargetPseudoElement is not null;
         }
 
-        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true, declarations);
+        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true);
     }
 
     public void UnionWith(SelectorDependencies other)
@@ -120,7 +118,6 @@ internal sealed partial class SelectorDependencies
         UnionKeys(other);
         _has.AddRange(other._has);
         _hoverPrefixes.AddRange(other._hoverPrefixes);
-        _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
         _hasSiblings |= other._hasSiblings;
         _pseudoElements |= other._pseudoElements;
@@ -150,10 +147,6 @@ internal sealed partial class SelectorDependencies
 
         return null;
     }
-
-    public bool CanRepaintHoverDecoration(Element target)
-        => (target.ParentElement is not { } parent || HoverStyleTarget(parent) is null)
-            && !_layoutHoverPrefixes.Any(prefix => SelectorMatcher.Matches(prefix, target, s_staticContext));
 
     /// <summary>The elements whose style can change when the attribute
     /// <paramref name="name"/> of <paramref name="element"/> changes from
@@ -519,8 +512,7 @@ internal sealed partial class SelectorDependencies
 
     // hasArgument: the list is the relative selector list of a :has().
     // subjectContext: the list's subjects are the rule's subject.
-    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext,
-        IReadOnlyList<CssDeclaration>? declarations)
+    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext)
     {
         foreach (var complex in list.Selectors)
         {
@@ -561,13 +553,12 @@ internal sealed partial class SelectorDependencies
                     }
                 }
 
-                WalkCompound(complex, i, has, sibling, subjectContext, declarations);
+                WalkCompound(complex, i, has, sibling, subjectContext);
             }
         }
     }
 
-    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling, bool subjectContext,
-        IReadOnlyList<CssDeclaration>? declarations)
+    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling, bool subjectContext)
     {
         var compound = complex.Parts[partIndex].Compound;
         var subject = subjectContext && partIndex == complex.Parts.Count - 1;
@@ -602,15 +593,7 @@ internal sealed partial class SelectorDependencies
                     _usesFocusWithin |= pseudo.Name == "focus-within";
                     if (pseudo.Name == "hover")
                     {
-                        var prefix = HoverPrefix(complex, partIndex);
-                        _hoverPrefixes.Add(prefix);
-                        // Only a top-level hover on the rule's subject can be repainted locally.
-                        // A nested selector, combinator or pseudo-element can restyle another box.
-                        if (declarations is null || partIndex != complex.Parts.Count - 1 || complex.TargetPseudoElement is not null
-                            || declarations.Any(d => d.Name is not ("text-decoration" or "text-decoration-line")))
-                        {
-                            _layoutHoverPrefixes.Add(prefix);
-                        }
+                        _hoverPrefixes.Add(HoverPrefix(complex, partIndex));
                     }
                     Add(pseudo.Name, has is not null, sibling, _hasPseudoClasses, _siblingPseudoClasses);
                     switch (pseudo.Argument)
@@ -619,13 +602,13 @@ internal sealed partial class SelectorDependencies
                             _nestedHas |= has is not null;
                             var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
-                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false, declarations: null);
+                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false);
                             break;
                         case SelectorList nested:
-                            Walk(nested, has, hasArgument: false, sibling, subject, declarations: null);
+                            Walk(nested, has, hasArgument: false, sibling, subject);
                             break;
                         case NthArgument { OfSelector: { } of }:
-                            Walk(of, has, hasArgument: false, siblingContext: true, subject, declarations: null);
+                            Walk(of, has, hasArgument: false, siblingContext: true, subject);
                             break;
                     }
 

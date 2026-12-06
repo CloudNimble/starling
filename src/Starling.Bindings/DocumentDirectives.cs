@@ -40,7 +40,7 @@ public static class DocumentDirectives
 
     /// <summary>CSP §6.4.1.1 form-action pre-navigation check for a form of
     /// <paramref name="document"/> that submits to <paramref name="url"/>.</summary>
-    internal static bool AllowsFormAction(Document document, StarlingUrl url)
+    public static bool AllowsFormAction(Document document, StarlingUrl url)
     {
         if (DocumentCsp.For(document) is not { IsEmpty: false } list)
         {

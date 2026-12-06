@@ -856,10 +856,10 @@ public sealed partial class StarlingEngine
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
                 // first visible frame. Every script fetch starts here either way.
-                // PageSession runs the navigation steps of links, forms and refresh in the script session, so it asks for
-                // one on every document. A frame's document loads into a window, so frames need one too.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.ScriptSessionOnEveryDocument
-                    || HasFrames(doc);
+                // A frame's document loads into a window, so frames need a session too. So do a javascript: URL a
+                // link or form can follow, and an about:blank document, which its opener or the host scripts.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc)
+                    || Js.Hosting.NavigationTargets.HasJavaScriptUrl(doc) || doc.Url.ToString().StartsWith("about:blank", StringComparison.Ordinal);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)
@@ -1658,6 +1658,7 @@ public sealed partial class StarlingEngine
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
         CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
     {
+        using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
         var http = _httpFactory();
 
         // Stand up the JS backend. The session owns the realm, the simulated
@@ -2414,9 +2415,6 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
-
-    /// <summary>Whether a document without script or event handler attributes still gets a script session.</summary>
-    internal bool ScriptSessionOnEveryDocument { get; init; }
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
