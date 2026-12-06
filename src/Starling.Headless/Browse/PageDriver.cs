@@ -549,7 +549,7 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element, FocusTrigger.Keyboard);
-        HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text, (target, evt) => DispatchAny(open.Page, target, evt));
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
@@ -635,6 +635,18 @@ internal sealed class PageDriver : IDisposable
 
     private static bool Dispatch(LaidOutPage page, Element target, Event evt)
         => page.Scripting?.DispatchEvent(target, evt) ?? false;
+
+    private static void DispatchAny(LaidOutPage page, EventTarget target, Event evt)
+    {
+        if (page.Scripting is { } scripting)
+        {
+            scripting.DispatchEvent(target, evt);
+        }
+        else
+        {
+            target.DispatchEvent(evt);
+        }
+    }
 
     // A page without scripting still gets the click's activation behavior.
     private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)
