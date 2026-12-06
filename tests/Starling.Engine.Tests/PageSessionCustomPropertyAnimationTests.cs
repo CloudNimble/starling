@@ -193,6 +193,49 @@ public sealed class PageSessionCustomPropertyAnimationTests
     }
 
     [SpecFact]
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#at-import", "2")]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-cssstylesheet", "6.1.2")]
+    [DataRow("imported by a style element", "<style>@import url(css/site.css);</style>", "", "/css/img/a.png")]
+    [DataRow("imported by an imported sheet", "<style>@import url(css/outer.css);</style>", "", "/css/deep/img/a.png")]
+    [DataRow("a linked sheet edited through CSSOM", "<link rel=\"stylesheet\" href=\"css/site.css\">",
+        "document.styleSheets[0].insertRule('p {}', 0);", "/css/img/a.png")]
+    [DataRow("a constructed sheet with a base URL", "", "adopt({ baseURL: 'css/' });", "/css/img/a.png")]
+    [DataRow("a constructed sheet without one", "", "adopt({});", "/img/a.png")]
+    public async Task A_registered_url_computes_against_its_sheet_base_url(string name, string markup, string setup, string expected)
+    {
+        _ = name;
+        using var files = new Pages();
+        Directory.CreateDirectory(Path.Combine(files.Directory, "css", "deep"));
+        File.WriteAllText(Path.Combine(files.Directory, "css", "site.css"), "div { --u: url(img/a.png) }");
+        File.WriteAllText(Path.Combine(files.Directory, "css", "outer.css"), "@import url(deep/inner.css);");
+        File.WriteAllText(Path.Combine(files.Directory, "css", "deep", "inner.css"), "div { --u: url(img/a.png) }");
+        var url = files.Write("base.html", $$"""
+            <style>@property --u { syntax: "<url>"; inherits: true; initial-value: url("data:,"); }</style>
+            {{markup}}
+            <div><p></p></div>
+            <script>
+            function adopt(options) {
+              var sheet = new CSSStyleSheet(options);
+              sheet.replaceSync('div { --u: url(img/a.png) }');
+              document.adoptedStyleSheets = [sheet];
+            }
+            document.addEventListener('click', function(){
+              {{setup}}
+              var u = getComputedStyle(document.querySelector('p')).getPropertyValue('--u');
+              var dir = location.href.slice(0, location.href.lastIndexOf('/'));
+              document.title = u.replace(dir, '');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be($"url(\"{expected}\")");
+    }
+
+    [SpecFact]
     [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#substitute-a-var", "3")]
     [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", "7.3")]
     [DataRow("revert-layer", "50px")]

@@ -986,8 +986,9 @@ public sealed class StyleEngine
     }
 
     // A custom property value keeps its sheet's base URL, which a registered
-    // <url> resolves against when it computes.
-    private static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
+    // <url> resolves against when it computes. A value that already has one
+    // came from an imported sheet and keeps it.
+    internal static IReadOnlyList<CssRule> WithBaseUrl(IReadOnlyList<CssRule> rules, Starling.Url.Url baseUrl)
     {
         CssRule[]? rewritten = null;
         for (var i = 0; i < rules.Count; i++)
@@ -1016,7 +1017,8 @@ public sealed class StyleEngine
         for (var i = 0; i < rule.Declarations.Count; i++)
         {
             var declaration = rule.Declarations[i];
-            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && ContainsUrl(declaration.Value))
+            if (declaration.Name.StartsWith("--", StringComparison.Ordinal) && declaration.Value is not SourcedComponentValues { BaseUrl: not null }
+                && ContainsUrl(declaration.Value))
             {
                 declarations ??= [.. rule.Declarations];
                 var text = declaration.Value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(declaration.Value);
