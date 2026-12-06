@@ -62,7 +62,6 @@ internal sealed class LinkResourceLoader
     private readonly StylesheetFetcher _stylesheets;
     private readonly ScriptFetcher _scripts;
     private readonly StarlingHttpClient _http;
-    private readonly StarlingUrl _baseUrl;
     private readonly FetchClient _client;
     private readonly IScriptSession _session;
     // Ends with the navigation or with the page, whichever comes first.
@@ -86,13 +85,12 @@ internal sealed class LinkResourceLoader
     private long _scannedVersion = -1;
 
     public LinkResourceLoader(
-        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, StarlingUrl baseUrl, FetchClient client, IScriptSession session,
+        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, FetchClient client, IScriptSession session,
         CancellationToken ct)
     {
         _stylesheets = stylesheets;
         _scripts = scripts;
         _http = http;
-        _baseUrl = baseUrl;
         _client = client;
         _session = session;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -363,7 +361,7 @@ internal sealed class LinkResourceLoader
 
     private Request? CreateRequest(Element link)
     {
-        if (link.IsConnected && _stylesheets.TryGetSheetUrl(link, _baseUrl) is { } sheetUrl)
+        if (link.IsConnected && _stylesheets.TryGetSheetUrl(link) is { } sheetUrl)
         {
             // HTML §4.6.7.17: the link's load waits for its critical
             // subresources, the imported sheets. A failed import does not fail
@@ -403,13 +401,11 @@ internal sealed class LinkResourceLoader
             return new Request(link, Task.CompletedTask, static () => false, null);
         }
 
-        var parsed = UrlParser.Parse(href, _baseUrl);
-        if (parsed.IsErr)
+        if (link.OwnerDocument?.ResolveUrl(href) is not { } url)
         {
             return null;
         }
 
-        var url = parsed.Value;
         var moduleFetch = _scripts.FetchSourceAsync(
             url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
             SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
@@ -424,12 +420,11 @@ internal sealed class LinkResourceLoader
     {
         var asValue = link.GetAttribute("as");
         if (asValue is null || !Destinations.Contains(asValue)
-            || link.GetAttribute("href") is not { Length: > 0 } href || UrlParser.Parse(href, _baseUrl) is not { IsOk: true } parsed)
+            || link.GetAttribute("href") is not { Length: > 0 } href || link.OwnerDocument?.ResolveUrl(href) is not { } url)
         {
             return null;
         }
 
-        var url = parsed.Value;
         var fetch = asValue.ToLowerInvariant() switch
         {
             "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, _ct)),
@@ -549,7 +544,7 @@ internal sealed class LinkResourceLoader
     }
 
     // The URLs of the sheet and its ancestors, outermost first. An inline
-    // sheet has the document's base URL.
+    // sheet has the document base URL.
     private List<StarlingUrl>? Chain(CssomStyleSheet sheet)
     {
         var chain = new List<StarlingUrl>();
@@ -557,7 +552,12 @@ internal sealed class LinkResourceLoader
         {
             if (current.Href is null)
             {
-                chain.Add(_baseUrl);
+                if (_document is null)
+                {
+                    return null;
+                }
+
+                chain.Add(_document.BaseUrl);
             }
             else if (UrlParser.Parse(current.Href) is { IsOk: true } href)
             {

@@ -6,8 +6,6 @@ using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.ServerSentEvents;
 using Starling.Net.WebSockets;
-using Starling.Url;
-using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Bindings;
 
@@ -100,8 +98,6 @@ public static class WebSocketBinding
             }
         });
 
-    internal static StarlingUrl? BaseUrl(JsRealm realm, Document document) =>
-        UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } parsed ? parsed.Value : null;
 
     internal static EventTarget Target(JsRealm realm, object implementation) =>
         EventTargetBinding.ResolveHost(IdlInterfaces.Wrap(realm, implementation))
@@ -144,7 +140,7 @@ internal static partial class WebSocketsBindings
         return () =>
         {
             var page = WebSocketBinding.Page(realm);
-            var target = WebSocketTarget.Parse(url, WebSocketBinding.BaseUrl(realm, page.Document), protocols);
+            var target = WebSocketTarget.Parse(url, page.Document.BaseUrl, protocols);
             if (target.IsErr)
             {
                 throw DomExceptionBinding.Throw(realm, "SyntaxError", target.Error);
@@ -255,14 +251,14 @@ internal static partial class ServerSentEventsBindings
         return () =>
         {
             var page = WebSocketBinding.Page(realm);
-            var created = ScriptEventSource.Create(url, WebSocketBinding.BaseUrl(realm, page.Document), withCredentials);
+            var created = ScriptEventSource.Create(url, page.Document.BaseUrl, withCredentials);
             if (created.IsErr)
             {
                 throw DomExceptionBinding.Throw(realm, "SyntaxError", created.Error);
             }
 
             var source = created.Value;
-            var referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null;
+            var referrer = Url.UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null;
             source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
                 EnvironmentLocalFiles.Of(realm, page.Document), new Net.Fetch.FetchReferrer(referrer, Js.Hosting.DocumentReferrers.PolicyOf(page.Document)),
                 ev => Dispatch(realm, source, ev));
