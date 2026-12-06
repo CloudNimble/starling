@@ -541,6 +541,29 @@ public sealed class Painter
         }
     }
 
+    /// <summary>
+    /// Lay <paramref name="document"/> out for a frame through
+    /// <paramref name="session"/>'s <see cref="Starling.Layout.Incremental.LayoutSession.LayoutFrame"/>,
+    /// which rebuilds only the boxes the changes since its last frame reach.
+    /// </summary>
+    public Starling.Layout.Box.BlockBox LayoutDocumentFrame(
+        Starling.Layout.Incremental.LayoutSession session,
+        Document document,
+        LayoutSize viewport,
+        FontFaceRegistry? webFonts,
+        double? nowMs,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(document);
+
+        var measurer = GetOrCreateIncrementalMeasurer(webFonts);
+        using (StarlingTelemetry.Span("paint", "layout.frame"))
+        {
+            return session.LayoutFrame(document, viewport, measurer, nowMs, ct);
+        }
+    }
+
     // Measurer cache for the incremental relayout path. Building an
     // ImageSharp measurer parses the whole font collection (bundled + system
     // + web fonts) — about 4 ms, which the live loop paid on EVERY animation

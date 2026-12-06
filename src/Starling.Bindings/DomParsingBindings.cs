@@ -25,14 +25,7 @@ internal static partial class DomParsingBindings
         var parserRealm = WindowBinding.ActiveRealm(realm, associated) ?? realm;
         WindowBinding.SetParsedDocumentUrl(document, WindowBinding.UrlFor(parserRealm, associated));
 
-        // HTML §8.5.1 creates a Document, never an XMLDocument.
-        var wrapper = DomWrappers.Wrap(realm, document);
-        if (realm.DocumentPrototype is { } documentPrototype)
-        {
-            wrapper.SetPrototypeOf(documentPrototype);
-        }
-
-        return JsValue.Object(wrapper);
+        return JsValue.Object(DomWrappers.Wrap(realm, document));
     }
 
     // Web IDL overload resolution picks open(url, name, features) for three or
@@ -134,13 +127,7 @@ internal static partial class DomParsingBindings
             // A new Document's URL is about:blank. Its origin is that of the
             // current global's associated Document.
             WindowBinding.SetParsedDocumentUrl(document, "about:blank");
-            var wrapper = DomWrappers.Wrap(realm, document);
-            if (realm.DocumentPrototype is { } documentPrototype)
-            {
-                wrapper.SetPrototypeOf(documentPrototype);
-            }
-
-            return JsValue.Object(wrapper);
+            return JsValue.Object(DomWrappers.Wrap(realm, document));
         });
     }
 }

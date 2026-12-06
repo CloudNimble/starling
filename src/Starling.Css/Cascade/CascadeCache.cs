@@ -146,11 +146,18 @@ public sealed class CascadeCache
     }
 
     internal void NoteRestyled(Element element, ComputedStyle before, ComputedStyle after)
-        => _restyled.Enqueue(new RestyledElement(element, RestyledElement.ChangeBetween(before, after)));
+        => _restyled.Enqueue(new RestyledElement(element, RestyledElement.ChangeBetween(before, after), before, after));
+
+    // The element matched its selectors again and kept its style, but the
+    // rules of its pseudo-elements may now match differently.
+    internal void NoteRematched(Element element, ComputedStyle style)
+        => _restyled.Enqueue(new RestyledElement(element, PropertyChange.BoxTree, style, style));
 
     /// <summary>The elements whose retained style a cascade replaced with a
-    /// different one since the last call, in no set order. An element styled
-    /// for the first time, or after its entry was removed, is not listed.</summary>
+    /// different one since the last call, and, while a rule targets a
+    /// pseudo-element, those that matched their selectors again, in no set
+    /// order. An element styled for the first time, or after its entry was
+    /// removed, is not listed.</summary>
     public IReadOnlyList<RestyledElement> TakeRestyled()
     {
         if (_restyled.IsEmpty)
@@ -237,8 +244,10 @@ internal enum RetainedLookup
 /// <paramref name="Change"/> is the strongest <see cref="PropertyRegistry.ChangeOf"/>
 /// among the properties whose values changed, and
 /// <see cref="PropertyChange.None"/> when only custom properties or the font
-/// and length contexts descendants resolve against did.</summary>
-public sealed record RestyledElement(Element Element, PropertyChange Change)
+/// and length contexts descendants resolve against did.
+/// <paramref name="Before"/> is the style the cascade replaced and
+/// <paramref name="After"/> the one it put in its place.</summary>
+public sealed record RestyledElement(Element Element, PropertyChange Change, ComputedStyle Before, ComputedStyle After)
 {
     internal static PropertyChange ChangeBetween(ComputedStyle before, ComputedStyle after)
     {

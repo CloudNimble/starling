@@ -580,7 +580,7 @@ internal sealed class BoxTreeBuilder
     /// current DOM children, reusing each unchanged child's already-laid-out box
     /// subtree and building only the inserted/changed one, then re-bucketing the
     /// parent's direct child run (localized anonymous re-wrap). The parent's
-    /// subtree is re-cascaded first, so a child whose computed style shifted — e.g.
+    /// subtree is brought up to date in <paramref name="cache"/> first, so a child whose computed style shifted — e.g.
     /// a positional <c>:nth-child</c> selector firing as a sibling moved — is
     /// detected and rebuilt; only style-unchanged subtrees are reused, which keeps
     /// it sound for sibling/positional selectors. Returns false (asking the caller
@@ -588,7 +588,7 @@ internal sealed class BoxTreeBuilder
     /// hoisting this localized path doesn't handle, and for a shadow host or a
     /// slot, whose boxes do not come from its DOM children.
     /// </summary>
-    public bool SpliceChildren(Element parentElement, Box.Box parentBox)
+    public bool SpliceChildren(Element parentElement, Box.Box parentBox, CascadeCache cache)
     {
         // A split inline's children are spread over several pieces and its
         // blocks sit in the enclosing block, so only a full build is sound.
@@ -600,13 +600,13 @@ internal sealed class BoxTreeBuilder
             return false;
         }
 
-        var cache = new CascadeCache();
         _style.PrecomputeTree(parentElement, cache);
         var blockify = EstablishesFlexOrGridItems(parentBox.Style);
 
         // The element boxes currently contributed by this parent's DOM children,
         // for pruning the ones whose nodes were removed.
         var oldElementBoxes = CollectChildElementBoxes(parentBox);
+        var oldTextBoxes = CollectChildTextBoxes(parentBox);
         foreach (var old in oldElementBoxes)
         {
             if (old.IsInlineSplitPiece || (old.Element?.ParentNode is { } domParent && domParent != parentElement))
@@ -685,6 +685,14 @@ internal sealed class BoxTreeBuilder
             if (old.Element is { } e && !kept.Contains(e))
             {
                 PruneElementEntries(old);
+            }
+        }
+
+        foreach (var old in oldTextBoxes)
+        {
+            if (old.TextNode is { } t && !ReferenceEquals(t.ParentNode, parentElement))
+            {
+                PruneTextEntry(old);
             }
         }
 
@@ -802,6 +810,33 @@ internal sealed class BoxTreeBuilder
         return list;
     }
 
+    // The text boxes a parent's DOM text children contribute, directly or through an anonymous block.
+    private static List<TextBox> CollectChildTextBoxes(Box.Box parentBox)
+    {
+        var list = new List<TextBox>();
+        foreach (var c in parentBox.Children)
+        {
+            if (c is TextBox text)
+            {
+                list.Add(text);
+            }
+            else if (c.Kind == BoxKind.AnonymousBlock)
+            {
+                list.AddRange(c.Children.OfType<TextBox>());
+            }
+        }
+
+        return list;
+    }
+
+    private void PruneTextEntry(TextBox box)
+    {
+        if (_textMap is not null && box.TextNode is { } t && _textMap.TryGetValue(t, out var mapped) && ReferenceEquals(mapped, box))
+        {
+            _textMap.Remove(t);
+        }
+    }
+
     private void PruneElementEntries(Box.Box box)
     {
         if (_elementMap is null)
@@ -812,6 +847,11 @@ internal sealed class BoxTreeBuilder
         if (box.Element is { } e)
         {
             _elementMap.Remove(e);
+        }
+
+        if (box is TextBox text)
+        {
+            PruneTextEntry(text);
         }
 
         foreach (var child in box.Children)
