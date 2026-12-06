@@ -116,6 +116,22 @@ public abstract class VectorImage : ImageSource
         return raster;
     }
 
+    /// <summary>Drops every cached raster and its budget charge, for an
+    /// image whose content changed.</summary>
+    protected void DropRasters()
+    {
+        lock (_gate)
+        {
+            foreach (var cached in _rasters)
+            {
+                cached.Lease?.Release();
+            }
+
+            _rasters.Clear();
+            _concrete = null;
+        }
+    }
+
     // Charges a new raster, dropping this image's cached rasters to make room.
     private PixelLease<DecodedImage>? Charge(DecodedImage raster)
     {

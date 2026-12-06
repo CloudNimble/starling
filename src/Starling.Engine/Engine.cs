@@ -1431,21 +1431,49 @@ public sealed partial class StarlingEngine
         }
 
         _primedTrees.Add(root, this);
-        PrimeBox(root, page.Style.AnimationEngine);
+        PrimeBox(root, page.Style);
 
-        static void PrimeBox(Starling.Layout.Box.Box box, Css.Animations.AnimationEngine engine)
+        static void PrimeBox(Starling.Layout.Box.Box box, Css.Cascade.StyleEngine styles)
         {
             if (box.Element is { } el && box.Style is { } style)
             {
-                var decls = Css.Animations.AnimationCompositor.BuildDeclarations(style);
-                if (decls.Count > 0)
+                Prime(el, style, styles.AnimationEngine);
+
+                // An inline svg is one replaced box, so its descendants have no boxes.
+                if (el.Namespace == Starling.Dom.Svg.SvgElement.SvgNamespace && el.LocalName == "svg" && box.Children.Count == 0)
                 {
-                    engine.OnAnimationsCascaded(el, decls);
+                    PrimeSvgDescendants(el, styles, Starling.Paint.Svg.InlineSvgScene.For(el.OwnerDocument!));
                 }
             }
             foreach (var child in box.Children)
             {
-                PrimeBox(child, engine);
+                PrimeBox(child, styles);
+            }
+        }
+
+        // A display: none subtree runs no animations.
+        // The scene keeps each shape's style from the layout that built the tree.
+        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles, Starling.Paint.Svg.InlineSvgScene scene)
+        {
+            foreach (var child in parent.Children)
+            {
+                var style = scene.LastStyle(child) ?? styles.Compute(child);
+                if (style.Get(Css.Properties.PropertyId.Display) is Css.Values.CssKeyword { Name: "none" })
+                {
+                    continue;
+                }
+
+                Prime(child, style, styles.AnimationEngine);
+                PrimeSvgDescendants(child, styles, scene);
+            }
+        }
+
+        static void Prime(Starling.Dom.Element el, Css.Cascade.ComputedStyle style, Css.Animations.AnimationEngine engine)
+        {
+            var decls = Css.Animations.AnimationCompositor.BuildDeclarations(style);
+            if (decls.Count > 0)
+            {
+                engine.OnAnimationsCascaded(el, decls);
             }
         }
     }

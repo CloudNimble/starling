@@ -30,16 +30,18 @@ internal static class ClipPathReference
             return null;
         }
 
+        var scene = InlineSvgScene.For(document);
         var size = new Vector2((float)borderBox.Width, (float)borderBox.Height);
         return SvgImageDecoder.ClipPathRegion(
-            ToXml(clip),
-            reference => document.GetElementById(reference) is { } target ? ToXml(target) : null,
+            scene.NodeOf(clip) ?? ToXml(clip),
+            reference => document.GetElementById(reference) is { } target ? scene.NodeOf(target) ?? ToXml(target) : null,
             size,
             new RectangleF(0, 0, size.X, size.Y),
             Matrix3x2.CreateTranslation((float)borderBox.X, (float)borderBox.Y));
     }
 
-    // The decoder reads SVG markup, so the DOM subtree is handed to it as XML.
+    // An svg no layout has reached is not in the scene, so its markup is read
+    // without the cascade.
     private static XElement ToXml(Element element)
     {
         var xml = new XElement(element.LocalName);

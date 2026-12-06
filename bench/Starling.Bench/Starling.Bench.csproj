@@ -11,7 +11,8 @@
       Benchmarks reference subsystem projects directly rather than going
       through Starling.Engine. This keeps each bench scoped to the layer it
       measures. Starling.Bindings is here only for WindowGlobalReadBench,
-      which reads the members of a real Window global.
+      which reads the members of a real Window global. Starling.Engine is
+      here only for InlineSvgBench, which measures a page session's frames.
 
     -->
     <ProjectReference Include="..\..\src\Starling.Common\Starling.Common.csproj" />
@@ -24,5 +25,6 @@
     <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
     <ProjectReference Include="..\..\src\Starling.Js\Starling.Js.csproj" />
     <ProjectReference Include="..\..\src\Starling.Bindings\Starling.Bindings.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
   </ItemGroup>
 </Project>

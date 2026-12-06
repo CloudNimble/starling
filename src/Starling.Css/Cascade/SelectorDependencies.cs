@@ -27,7 +27,7 @@ public enum StyleChangeReach
 /// <summary>What the selectors of a set of style sheets read beyond each
 /// element's own subtree: names under <c>:has()</c>, names in sibling and
 /// <c>of S</c> selectors, and the compounds inside <c>:has()</c>.</summary>
-internal sealed class SelectorDependencies
+internal sealed partial class SelectorDependencies
 {
     // Pseudo-classes that match only through a SelectorMatchContext.
     private static readonly HashSet<string> s_statePseudoClasses =
@@ -69,12 +69,16 @@ internal sealed class SelectorDependencies
     private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
+    private bool _hasSiblings;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
     /// anchor matches.</summary>
-    private sealed class HasDependency(CompoundSelector anchor)
+    private sealed class HasDependency(CompoundSelector anchor, AnchorReach reach)
     {
         public CompoundSelector Anchor { get; } = anchor;
+
+        /// <summary>The elements a change of the anchor's match can restyle.</summary>
+        public AnchorReach Reach { get; } = reach;
 
         public List<CompoundSelector> Compounds { get; } = [];
 
@@ -91,7 +95,7 @@ internal sealed class SelectorDependencies
     public bool UsesEmpty { get; private set; }
 
     public void AddRule(SelectorList selectors, IReadOnlyList<CssDeclaration> declarations)
-        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, declarations);
+        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true, declarations);
 
     public void UnionWith(SelectorDependencies other)
     {
@@ -103,10 +107,14 @@ internal sealed class SelectorDependencies
         _siblingAttributeNames.UnionWith(other._siblingAttributeNames);
         _hasPseudoClasses.UnionWith(other._hasPseudoClasses);
         _siblingPseudoClasses.UnionWith(other._siblingPseudoClasses);
+        _hasIds.UnionWith(other._hasIds);
+        _siblingIds.UnionWith(other._siblingIds);
+        UnionKeys(other);
         _has.AddRange(other._has);
         _hoverPrefixes.AddRange(other._hoverPrefixes);
         _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
+        _hasSiblings |= other._hasSiblings;
         UsesEmpty |= other.UsesEmpty;
         _usesFormValidity |= other._usesFormValidity;
         _usesFormValue |= other._usesFormValue;
@@ -411,10 +419,10 @@ internal sealed class SelectorDependencies
     }
 
     /// <summary>False only when each of <paramref name="compounds"/> has a
-    /// type, id, class or attribute presence test, or a state pseudo-class,
-    /// that <paramref name="element"/> fails without interaction state.</summary>
-    public static bool MayMatchWithoutInteraction(Element element, List<CompoundSelector> compounds)
-        => MayMatchAny(element, compounds, interactive: false, exactEmpty: false);
+    /// type, id, class or attribute presence test that
+    /// <paramref name="element"/> fails.</summary>
+    public static bool MayMatchAnyStatic(Element element, List<CompoundSelector> compounds)
+        => MayMatchAny(element, compounds, interactive: true, exactEmpty: false);
 
     private static bool MayMatchAny(Element element, List<CompoundSelector> compounds, bool interactive, bool exactEmpty)
     {
@@ -501,15 +509,21 @@ internal sealed class SelectorDependencies
     }
 
     // hasArgument: the list is the relative selector list of a :has().
-    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext,
+    // subjectContext: the list's subjects are the rule's subject.
+    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext,
         IReadOnlyList<CssDeclaration>? declarations)
     {
         foreach (var complex in list.Selectors)
         {
             var sibling = siblingContext;
-            foreach (var part in complex.Parts)
+            for (var i = 0; i < complex.Parts.Count; i++)
             {
-                sibling |= part.CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
+                if (complex.Parts[i].CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling)
+                {
+                    sibling = true;
+                    _hasSiblings |= has is not null;
+                    NoteStructure(complex, i, has, subjectContext);
+                }
             }
 
             // Within a relative :has() argument, the leading parts reached only
@@ -538,15 +552,16 @@ internal sealed class SelectorDependencies
                     }
                 }
 
-                WalkCompound(complex, i, has, sibling, declarations);
+                WalkCompound(complex, i, has, sibling, subjectContext, declarations);
             }
         }
     }
 
-    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling,
+    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling, bool subjectContext,
         IReadOnlyList<CssDeclaration>? declarations)
     {
         var compound = complex.Parts[partIndex].Compound;
+        var subject = subjectContext && partIndex == complex.Parts.Count - 1;
         foreach (var simple in compound.SimpleSelectors)
         {
             switch (simple)
@@ -554,12 +569,24 @@ internal sealed class SelectorDependencies
                 case ClassSelector c:
                     _classNames.Add(c.ClassName);
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
+                    IndexKey(_classKeys, c.ClassName, complex, partIndex, has, subjectContext);
+                    break;
+                case IdSelector id:
+                    Add(id.Id, has is not null, sibling, _hasIds, _siblingIds);
+                    IndexKey(_idKeys, id.Id, complex, partIndex, has, subjectContext);
                     break;
                 case AttributeSelector attribute:
                     _attributeNames.Add(attribute.Name);
                     Add(attribute.Name, has is not null, sibling, _hasAttributeNames, _siblingAttributeNames);
+                    IndexKey(_attributeKeys, attribute.Name, complex, partIndex, has, subjectContext);
                     break;
                 case PseudoClassSelector pseudo:
+                    IndexKey(_pseudoClassKeys, pseudo.Name, complex, partIndex, has, subjectContext);
+                    if (s_positionalPseudoClasses.Contains(pseudo.Name))
+                    {
+                        NoteStructure(complex, partIndex, has, subjectContext);
+                    }
+
                     UsesEmpty |= pseudo.Name == "empty";
                     _usesFormValidity |= pseudo.Name is "valid" or "invalid" or "user-valid" or "user-invalid";
                     _usesFormValue |= s_formValuePseudoClasses.Contains(pseudo.Name);
@@ -581,15 +608,15 @@ internal sealed class SelectorDependencies
                     {
                         case SelectorList nested when pseudo.Name == "has":
                             _nestedHas |= has is not null;
-                            var dependency = new HasDependency(compound);
+                            var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
-                            Walk(nested, dependency, hasArgument: true, sibling, declarations: null);
+                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false, declarations: null);
                             break;
                         case SelectorList nested:
-                            Walk(nested, has, hasArgument: false, sibling, declarations: null);
+                            Walk(nested, has, hasArgument: false, sibling, subject, declarations: null);
                             break;
                         case NthArgument { OfSelector: { } of }:
-                            Walk(of, has, hasArgument: false, siblingContext: true, declarations: null);
+                            Walk(of, has, hasArgument: false, siblingContext: true, subject, declarations: null);
                             break;
                     }
 

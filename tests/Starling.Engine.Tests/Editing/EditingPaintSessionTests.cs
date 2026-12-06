@@ -223,6 +223,43 @@ public sealed class EditingPaintSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps", "6.6.4")]
+    public async Task System_focus_changes_fire_in_the_focused_frame_and_reach_its_hasFocus()
+    {
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+        var path = Path.Combine(Path.GetTempPath(), "starling-frame-focus-" + Guid.NewGuid() + ".html");
+        await File.WriteAllTextAsync(path, """
+            <!doctype html><b id=log></b>
+            <iframe id=frame srcdoc="<input id=inner><script>document.getElementById('inner').focus();
+              function note(e) {
+                var log = parent.document.getElementById('log');
+                log.textContent += e.type + ':' + (e.target === window ? 'window' : e.target.id) + ':' + document.hasFocus() + ':' + parent.document.hasFocus() + ' ';
+              }
+              ['focus', 'blur'].forEach(function (type) { window.addEventListener(type, note, true); });
+            </script>"></iframe>
+            <script>
+            ['focus', 'blur'].forEach(function (type) { window.addEventListener(type, function (e) { document.getElementById('log').textContent += 'top-' + e.type + ':' + (e.target === window ? 'window' : e.target.id) + ':' + document.hasFocus() + ' '; }, true); });
+            window.onload = function () { document.getElementById('log').textContent = document.activeElement.id + ' '; };
+            </script>
+            """);
+        try
+        {
+            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        await session.AdvanceAsync(1_000);
+        await session.SetFocusAsync(PageFocus.Unfocused);
+        await session.SetFocusAsync(PageFocus.Focused);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "frame blur:inner:false:false blur:window:false:false top-blur:frame:false top-blur:window:false top-focus:window:true top-focus:frame:true focus:window:true:true focus:inner:true:true ");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus", "6.6.5")]
     public async Task A_focused_page_hides_the_caret_once_it_loses_system_focus()
     {
