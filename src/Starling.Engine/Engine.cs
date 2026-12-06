@@ -803,6 +803,9 @@ public sealed partial class StarlingEngine
             var u = fetched.FinalUrl;
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
+            // The page's layout and script hooks capture options for the page's life, and the load hooks capture the
+            // outgoing page.
+            options = options.WithoutLoadHooks();
             var doc = CreateDocument(fetched.Source, u);
             doc.InitializeVisibilityState(options.Visibility);
             HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
