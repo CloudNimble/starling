@@ -5,6 +5,23 @@ namespace Starling.Js.Hosting;
 /// to refresh the document's own URL.</summary>
 public sealed record DeclarativeRefresh(long Seconds, string? Url)
 {
+    /// <summary>The refresh of the first <c>&lt;meta http-equiv=refresh&gt;</c> with a content attribute in
+    /// <paramref name="document"/>, or null when there is none or its value does not refresh.</summary>
+    public static DeclarativeRefresh? Of(Starling.Dom.Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        foreach (var element in document.DescendantElements())
+        {
+            if (element.LocalName == "meta" && element.GetAttribute("content") is { } content
+                && string.Equals(element.GetAttribute("http-equiv")?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase))
+            {
+                return Parse(content);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>HTML "shared declarative refresh steps", steps 1 to 11. Returns null for a value that does not
     /// refresh.</summary>
     public static DeclarativeRefresh? Parse(string input)
