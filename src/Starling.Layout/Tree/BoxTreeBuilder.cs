@@ -1573,11 +1573,20 @@ internal sealed class BoxTreeBuilder
     // value without a placeholder is an empty run, whose one line holds the caret. Focus alone does
     // not hide the placeholder.
     private void AppendControlValue(Element control, ComputedStyle style, Box.Box box)
-        => box.AppendChild(ShownControlValue(control) is { } shown
-            ? new TextBox(shown, style) { IsControlValue = true }
-            : PlaceholderText(control, control.LocalName == "textarea"
+        => box.AppendChild(ControlRun(_style, control, style));
+
+    /// <summary>The run text control <paramref name="control"/> shows now: its value, or its
+    /// placeholder, styled by <c>::placeholder</c>, while the value is empty.</summary>
+    public static TextBox ControlRun(StyleEngine styles, Element control, ComputedStyle controlStyle)
+    {
+        ArgumentNullException.ThrowIfNull(styles);
+        ArgumentNullException.ThrowIfNull(controlStyle);
+        return ShownControlValue(control) is { } shown
+            ? new TextBox(shown, controlStyle) { IsControlValue = true }
+            : PlaceholderText(styles, control, control.LocalName == "textarea"
                 ? NormalizePlaceholderNewlines(control.GetAttribute("placeholder")!)
-                : control.GetAttribute("placeholder")!, style));
+                : control.GetAttribute("placeholder")!, controlStyle);
+    }
 
     /// <summary>The text the value run of text control <paramref name="control"/> shows, or null when
     /// the control shows its placeholder.</summary>
@@ -1606,7 +1615,10 @@ internal sealed class BoxTreeBuilder
     /// <c>visibility</c> there applies to the placeholder alone.
     /// </summary>
     private TextBox PlaceholderText(Element control, string placeholder, ComputedStyle controlStyle)
-        => new(placeholder, _style.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+        => PlaceholderText(_style, control, placeholder, controlStyle);
+
+    private static TextBox PlaceholderText(StyleEngine styles, Element control, string placeholder, ComputedStyle controlStyle)
+        => new(placeholder, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
 
     private static string SelectedOptionLabel(Element select)
     {
