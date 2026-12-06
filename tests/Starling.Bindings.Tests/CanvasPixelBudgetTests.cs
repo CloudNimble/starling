@@ -40,6 +40,13 @@ public sealed class CanvasPixelBudgetTests
         var img = image('a.png'), imgB = image('b.png'), imgC = image('c.png');
         """;
 
+    // A worker served from a data: URL, so no request leaves the process. It
+    // logs the size of each buffer the page sends it.
+    private const string EchoWorker = """
+        var worker = new Worker('data:text/javascript,onmessage%20%3D%20function%20(e)%20%7B%20postMessage(e.data.byteLength)%3B%20%7D%3B');
+        worker.onmessage = function (e) { log('worker:' + e.data); };
+        """;
+
     [SpecFact]
     [Spec("html", Canvas + "#concept-canvas-set-bitmap-dimensions", "4.12.5")]
     public void A_canvas_past_the_budget_draws_nothing_until_a_resize_frees_room()
@@ -133,11 +140,11 @@ public sealed class CanvasPixelBudgetTests
 
     [SpecFact]
     [Spec("html", Canvas + "#initialize-an-imagedata", "4.12.5.1.17")]
-    public void Image_data_past_the_budget_throws_RangeError_and_a_transfer_returns_its_charge()
+    public async Task Image_data_past_the_budget_throws_RangeError_and_a_transfer_returns_its_charge()
     {
         // One 16 by 16 image data, a 1 by 1 canvas and a one-pixel read.
         using var page = Page(16 * 16 * 4 + 8 + 4);
-        page.Run(Helpers + """
+        page.Run(Helpers + EchoWorker + """
             var ctx = drawn(1, 1);
             var data = new ImageData(16, 16);
             var out = [attempt(function () { new ImageData(16, 16); }),
@@ -145,14 +152,14 @@ public sealed class CanvasPixelBudgetTests
                        attempt(function () { ctx.createImageData(data); }),
                        attempt(function () { ctx.getImageData(0, 0, 16, 16); }),
                        attempt(function () { ctx.getImageData(0, 0, 1, 1); })];
-            var worker = new Worker('worker.js');
             worker.postMessage(data.data.buffer, [data.data.buffer]);
             out.push(data.data.length, attempt(function () { new ImageData(16, 16); }));
             log(out.join('|'));
             """);
+        await page.PumpUntilLogged(2);
 
         page.Errors.Should().BeEmpty();
-        page.Log.Should().Equal("RangeError|RangeError|RangeError|RangeError|ok|0|ok");
+        page.Log.Should().Equal("RangeError|RangeError|RangeError|RangeError|ok|0|ok", "worker:1024");
     }
 
     [SpecFact]
@@ -222,17 +229,20 @@ public sealed class CanvasPixelBudgetTests
     }
 
     [TestMethod]
-    public void Transferring_image_data_returns_its_charge_at_once()
+    public async Task Transferring_image_data_returns_its_charge_at_once()
     {
         var pixels = new PixelBudget(1 << 20);
         using var page = new SessionPage(pixels, Resolve);
-        page.Run("""
+        page.Run(EchoWorker + """
             var data = new ImageData(16, 16);
-            new Worker('worker.js').postMessage(data.data.buffer, [data.data.buffer]);
+            worker.postMessage(data.data.buffer, [data.data.buffer]);
             """);
+        var usedAfterTransfer = pixels.UsedBytes;
+        await page.PumpUntilLogged(1);
 
+        usedAfterTransfer.Should().Be(0);
         page.Errors.Should().BeEmpty();
-        pixels.UsedBytes.Should().Be(0);
+        page.Log.Should().Equal("worker:1024");
     }
 
     [TestMethod]
