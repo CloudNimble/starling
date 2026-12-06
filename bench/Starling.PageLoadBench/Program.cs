@@ -17,7 +17,8 @@ namespace Starling.PageLoadBench;
 /// script text that no earlier pass loaded, so no pass finds its syntax tree
 /// in the process's parsed-source cache. <c>small</c> loads a script of about
 /// 5 KB and ignores the size argument. <c>typing</c> runs <see cref="TypingBench"/>,
-/// <c>interaction</c> runs <see cref="InteractionFrameBench"/>, <c>relayout</c> runs
+/// <c>interaction</c> runs <see cref="InteractionFrameBench"/>, <c>firstpaint</c> runs
+/// <see cref="FirstPaintBench"/>, <c>relayout</c> runs
 /// <see cref="RelayoutBench"/> and <c>pageopen</c> runs <see cref="PageOpenBench"/> instead.
 /// </summary>
 internal static class Program
@@ -41,6 +42,13 @@ internal static class Program
                 openDir.Delete(recursive: true);
             }
 
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "firstpaint")
+        {
+            await FirstPaintBench.RunAsync(args.Length > 1 && args[1] != "all" ? args[1] : null,
+                args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 11).ConfigureAwait(false);
             return 0;
         }
 

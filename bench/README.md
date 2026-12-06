@@ -97,6 +97,17 @@ only those, for example under a profiler:
 dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction 10000 hover 300
 ```
 
+`firstpaint` opens the github, xcom-nasa, nginx.org and words snapshots
+from `file:` URLs and prints the time and allocation from the start of
+navigation to the first frame. The first pass is cold; the warm figure is the
+median of the later passes, each in a new `PageSession`. Run it from inside the
+repository. Pass a page name and a pass count to run one page.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- firstpaint
+dotnet run -c Release --project bench/Starling.PageLoadBench -- firstpaint nginx 21
+```
+
 `relayout` relays out a page of 250, 500, 1,000 and 2,000 direct `<body>`
 children through `BrowserSession.RelayoutCurrent`. It prints the mean time per
 relayout at a new viewport width, after removing or inserting one child, and
