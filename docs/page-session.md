@@ -189,6 +189,10 @@ A zero-delay chain therefore costs page time. Its first six hops run at once, th
 
 One microtask checkpoint runs at most 100,000 jobs. The jobs left over run first on the next pump, before any timer or frame. A promise chain that never ends therefore gets no timers or frames, but each `AdvanceAsync` still returns, and the eight-second limit ends its load. A synchronous script that never returns still blocks the call until the navigation is cancelled.
 
+An XML document, top-level or framed, takes its encoding from a byte order mark, then the `Content-Type` charset, then the `encoding` of its XML declaration, else UTF-8. A UTF-16 document without a byte order mark is recognized from its first bytes.
+
+`XMLHttpRequest` follows the XHR standard for responses. `responseType` accepts only `""`, `arraybuffer`, `blob`, `document`, `json` and `text`, and ignores other strings. Setting it or calling `overrideMimeType()` after the response starts loading throws `InvalidStateError`. `responseText` decodes with the `overrideMimeType()` charset, then the response charset, else UTF-8. An XML response without either uses its XML declaration. `responseXML` and a `document` response parse XML responses. Only a `document` response type parses HTML, without running its scripts. XML that is not well-formed gives null. A `blob` response has the response type, or the `overrideMimeType()` type. `json` always decodes as UTF-8. `response` returns the same object on each read. Reading `responseText` with another non-text type, or `responseXML` with a type other than `""` or `document`, throws `InvalidStateError`. A failed request has a null `response` for every non-text type. A `document` response has the page's origin. Synchronous requests are not supported.
+
 `AbortSignal.timeout` and the `XMLHttpRequest` `timeout` count page time, like timers. While a request is in flight, load moves the clock with real time, so a timeout does not fire before a response that arrives in time.
 
 An idle callback's `timeRemaining()` counts real time, because the page clock stands still during an idle period. Worker timers use the same nesting rule on their real-time clock.

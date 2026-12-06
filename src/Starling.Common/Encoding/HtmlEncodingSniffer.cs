@@ -65,6 +65,73 @@ public static partial class HtmlEncodingSniffer
         return new DecodedHtml(DecoderFor(name).GetString(body), name);
     }
 
+    /// <summary>[Encoding] "decode": a byte order mark selects its encoding, else
+    /// <paramref name="encodingName"/> decodes the bytes.</summary>
+    public static DecodedHtml DecodeWith(string encodingName, ReadOnlySpan<byte> body)
+    {
+        if (SniffBom(body) is { } bom)
+        {
+            return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
+        }
+
+        if (encodingName == WhatwgEncodingLabels.Canonical.Replacement)
+        {
+            return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", encodingName);
+        }
+
+        return new DecodedHtml(DecoderFor(encodingName).GetString(body), encodingName);
+    }
+
+    /// <summary>Decodes an XML document as RFC 7303 §3 and XML 1.0 Appendix F order it: the byte order
+    /// mark, then the transport charset, then the bytes of a BOM-less UTF-16 <c>&lt;?xml</c>, then the
+    /// <c>encoding</c> of the XML declaration, else UTF-8.</summary>
+    /// <param name="contentType">The transport <c>Content-Type</c>, whose charset counts, or null.</param>
+    /// <param name="body">The document bytes.</param>
+    public static DecodedHtml DecodeXml(string? contentType, ReadOnlySpan<byte> body)
+    {
+        if (SniffBom(body) is { } bom)
+        {
+            return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
+        }
+
+        var name = ExtractCharset(contentType) is { } charset && WhatwgEncodingLabels.TryGetCanonicalName(charset) is { } transport
+            ? transport
+            : body switch
+            {
+                [0x3C, 0x00, 0x3F, 0x00, ..] => WhatwgEncodingLabels.Canonical.Utf16Le,
+                [0x00, 0x3C, 0x00, 0x3F, ..] => WhatwgEncodingLabels.Canonical.Utf16Be,
+                _ => XmlDeclarationEncoding(body) ?? WhatwgEncodingLabels.Canonical.Utf8,
+            };
+        if (name == WhatwgEncodingLabels.Canonical.Replacement)
+        {
+            return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", name);
+        }
+
+        return new DecodedHtml(DecoderFor(name).GetString(body), name);
+    }
+
+    // XML 1.0 §4.3.3: the EncodingDecl of an XML declaration at the very start. Bytes readable as ASCII
+    // cannot be UTF-16, so a UTF-16 label there means UTF-8, as the HTML prescan rules it.
+    private static string? XmlDeclarationEncoding(ReadOnlySpan<byte> body)
+    {
+        if (!body.StartsWith("<?xml"u8))
+        {
+            return null;
+        }
+
+        var end = body.IndexOf("?>"u8);
+        var declaration = System.Text.Encoding.Latin1.GetString(end < 0 ? body[..Math.Min(body.Length, 1024)] : body[..end]);
+        var match = XmlEncodingDeclRegex().Match(declaration);
+        if (!match.Success || WhatwgEncodingLabels.TryGetCanonicalName(match.Groups["label"].Value) is not { } name)
+        {
+            return null;
+        }
+
+        return name is WhatwgEncodingLabels.Canonical.Utf16Le or WhatwgEncodingLabels.Canonical.Utf16Be
+            ? WhatwgEncodingLabels.Canonical.Utf8
+            : name;
+    }
+
     /// <summary>Returns the Encoding Standard name the sniffing algorithm selects.</summary>
     public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body)
     {
@@ -171,6 +238,9 @@ public static partial class HtmlEncodingSniffer
 
         return WhatwgEncodingLabels.TryGetCanonicalName(label);
     }
+
+    [GeneratedRegex("""^<\?xml\s+version\s*=\s*(?:"[^"]*"|'[^']*')\s+encoding\s*=\s*(?:"(?<label>[A-Za-z][A-Za-z0-9._-]*)"|'(?<label>[A-Za-z][A-Za-z0-9._-]*)')""", RegexOptions.CultureInvariant)]
+    private static partial Regex XmlEncodingDeclRegex();
 
     [GeneratedRegex("""<meta\s[^>]*?charset\s*=\s*(?:"(?<label>[^"]*)"|'(?<label>[^']*)'|(?<label>[^\s"'>;/]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MetaCharsetRegex();
