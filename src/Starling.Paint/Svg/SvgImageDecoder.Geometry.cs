@@ -325,15 +325,16 @@ public static partial class SvgImageDecoder
         }
 
         var document = image.Document;
+        var transform = viewportTransform * Matrix3x2.CreateTranslation(-x0, -y0);
         var ctx = new SvgRenderContext(document.Sheet, document.PaintServers, document.ElementsById, viewport)
         {
             DeviceWidth = regionWidth,
             DeviceHeight = regionHeight,
             HostScale = scale,
             Cull = new RectangleF(0, 0, regionWidth, regionHeight),
+            RootToDevice = transform,
         };
         var rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(image.CurrentColor) };
-        var transform = viewportTransform * Matrix3x2.CreateTranslation(-x0, -y0);
         using var region = new Image<Rgba32>(regionWidth, regionHeight, new Rgba32(0, 0, 0, 0));
         region.Mutate(imageCtx => imageCtx.Paint(canvas => RenderElement(canvas, image.Root, rootStyle, transform, ctx)));
         foreach (var disposable in ctx.Pending)

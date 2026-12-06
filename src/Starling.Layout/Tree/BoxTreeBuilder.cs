@@ -213,9 +213,19 @@ internal sealed class BoxTreeBuilder
                 continue;
             }
 
+            if (display != "contents" && string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase))
+            {
+                // The svg's drawing reads every descendant's style, though they have no boxes.
+                if (!SvgDescendantsKeepStaticStyle(element, cache, nowMs))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
             if (display != "contents"
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
                     || element.LocalName is "select" or "textarea"))
             {
@@ -223,6 +233,19 @@ internal sealed class BoxTreeBuilder
             }
 
             if (!ChildrenKeepStaticStyle(element, cache, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool SvgDescendantsKeepStaticStyle(Element svg, CascadeCache cache, double nowMs)
+    {
+        foreach (var child in svg.Children)
+        {
+            if (!KeepsStaticStyle(child, cache, nowMs, out _) || !SvgDescendantsKeepStaticStyle(child, cache, nowMs))
             {
                 return false;
             }

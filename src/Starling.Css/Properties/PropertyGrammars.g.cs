@@ -361,6 +361,7 @@ internal static class PropertyGrammars
         ["translate"] = "none | <length-percentage> [ <length-percentage> <length>? ]?",
         ["unicode-bidi"] = "normal | embed | isolate | bidi-override | isolate-override | plaintext",
         ["user-select"] = "auto | text | none | contain | all",
+        ["vector-effect"] = "none | non-scaling-stroke | non-scaling-size | non-rotation | fixed-position",
         ["vertical-align"] = "baseline | sub | super | text-top | text-bottom | middle | top | bottom | <length-percentage>",
         ["view-timeline"] = "[ <'view-timeline-name'> [ <'view-timeline-axis'> || <'view-timeline-inset'> ]? ]#",
         ["view-timeline-axis"] = "[ block | inline | x | y ]#",

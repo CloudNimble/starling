@@ -218,6 +218,13 @@ public static partial class SvgImageDecoder
     {
         string name = el.Name.LocalName;
 
+        if (ctx.Cull is { } cull && ctx.RootToDevice is { } rootToDevice && ctx.Indirect == 0
+            && el.Annotation<RetainedBounds>() is { } retained && retained.Viewport == ctx.Viewport
+            && !Pad(TransformBounds(retained.Root, rootToDevice), 2f).IntersectsWith(cull))
+        {
+            return;
+        }
+
         // Skip non-rendered containers (but their <style> was already harvested).
         // <pattern> / <linearGradient> / <radialGradient> are paint servers:
         // their content is resolved only when a shape references them via
@@ -316,37 +323,37 @@ public static partial class SvgImageDecoder
                 case "path":
                     {
                         var p = SvgPathParser.Parse(Attr(el, "d"));
-                        DrawShape(canvas, p, style, transform, ctx);
+                        DrawShape(canvas, p, style, transform, ctx, owner: el);
                         RenderMarkers(canvas, p, style, transform, ctx);
                         break;
                     }
                 case "rect":
-                    DrawShape(canvas, BuildRect(el, ctx.Viewport), style, transform, ctx);
+                    DrawShape(canvas, BuildRect(el, ctx.Viewport), style, transform, ctx, owner: el);
                     break;
                 case "circle":
-                    DrawShape(canvas, BuildCircle(el, ctx.Viewport), style, transform, ctx);
+                    DrawShape(canvas, BuildCircle(el, ctx.Viewport), style, transform, ctx, owner: el);
                     break;
                 case "ellipse":
-                    DrawShape(canvas, BuildEllipse(el, ctx.Viewport), style, transform, ctx);
+                    DrawShape(canvas, BuildEllipse(el, ctx.Viewport), style, transform, ctx, owner: el);
                     break;
                 case "line":
                     {
                         var p = BuildLine(el, ctx.Viewport);
-                        DrawShape(canvas, p, style, transform, ctx, strokeOnly: true);
+                        DrawShape(canvas, p, style, transform, ctx, strokeOnly: true, owner: el);
                         RenderMarkers(canvas, p, style, transform, ctx);
                         break;
                     }
                 case "polyline":
                     {
                         var p = BuildPoly(el, close: false);
-                        DrawShape(canvas, p, style, transform, ctx);
+                        DrawShape(canvas, p, style, transform, ctx, owner: el);
                         RenderMarkers(canvas, p, style, transform, ctx);
                         break;
                     }
                 case "polygon":
                     {
                         var p = BuildPoly(el, close: true);
-                        DrawShape(canvas, p, style, transform, ctx);
+                        DrawShape(canvas, p, style, transform, ctx, owner: el);
                         RenderMarkers(canvas, p, style, transform, ctx);
                         break;
                     }
@@ -451,7 +458,15 @@ public static partial class SvgImageDecoder
             }
             else
             {
-                RenderElement(canvas, refEl, style, useTransform, ctx);
+                ctx.Indirect++;
+                try
+                {
+                    RenderElement(canvas, refEl, style, useTransform, ctx);
+                }
+                finally
+                {
+                    ctx.Indirect--;
+                }
             }
         }
         finally
@@ -1089,7 +1104,15 @@ public static partial class SvgImageDecoder
         {
             foreach (var child in maskEl.Elements())
             {
-                RenderElement(mc, child, maskStyle, transform, ctx);
+                ctx.Indirect++;
+                try
+                {
+                    RenderElement(mc, child, maskStyle, transform, ctx);
+                }
+                finally
+                {
+                    ctx.Indirect--;
+                }
             }
         }));
 
@@ -1383,7 +1406,15 @@ public static partial class SvgImageDecoder
             var markerStyle = new SvgStyle { CurrentColor = style.CurrentColor };
             foreach (var child in marker.Elements())
             {
-                RenderElement(canvas, child, markerStyle, mt, ctx);
+                ctx.Indirect++;
+                try
+                {
+                    RenderElement(canvas, child, markerStyle, mt, ctx);
+                }
+                finally
+                {
+                    ctx.Indirect--;
+                }
             }
         }
         finally
@@ -1392,8 +1423,11 @@ public static partial class SvgImageDecoder
         }
     }
 
+    // owner is the element drawn in its own place in the tree, which a
+    // partial redraw may then skip by its retained bounds.
     private static void DrawShape(
-        DrawingCanvas canvas, IPath? path, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx, bool strokeOnly = false)
+        DrawingCanvas canvas, IPath? path, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx, bool strokeOnly = false,
+        XElement? owner = null)
     {
         if (path is null)
         {
@@ -1407,12 +1441,15 @@ public static partial class SvgImageDecoder
         }
 
         // A miter join reaches at most miterlimit half stroke widths from the outline.
-        if (ctx.Cull is { } cull
-            && !Pad(TransformBounds(path.Bounds, transform),
-                (float)Math.Max(4, style.StrokeMiterLimit) * style.StrokeWidth * (style.NonScalingStroke ? ctx.HostScale : DeviceScale(transform)) / 2f + 2f)
-                .IntersectsWith(cull))
+        if (ctx.Cull is { } cull)
         {
-            return;
+            var reach = Pad(TransformBounds(path.Bounds, transform),
+                (float)Math.Max(4, style.StrokeMiterLimit) * style.StrokeWidth * (style.NonScalingStroke ? ctx.HostScale : DeviceScale(transform)) / 2f);
+            Retain(owner, reach, style, ctx);
+            if (!Pad(reach, 2f).IntersectsWith(cull))
+            {
+                return;
+            }
         }
 
         bool hasFillRef = style.FillRef is not null;
@@ -1654,7 +1691,15 @@ public static partial class SvgImageDecoder
             {
                 foreach (var child in pattern.Elements())
                 {
-                    RenderElement(tileCanvas, child, contentStyle, tileTransform, ctx);
+                    ctx.Indirect++;
+                    try
+                    {
+                        RenderElement(tileCanvas, child, contentStyle, tileTransform, ctx);
+                    }
+                    finally
+                    {
+                        ctx.Indirect--;
+                    }
                 }
             }));
         }
@@ -2428,6 +2473,14 @@ public static partial class SvgImageDecoder
         /// shape draws nothing; null for a full draw.</summary>
         public RectangleF? Cull { get; init; }
 
+        /// <summary>In a partial redraw, the map from root user space to the
+        /// device; null for a full draw.</summary>
+        public Matrix3x2? RootToDevice { get; init; }
+
+        /// <summary>How many references deep the walk is: content drawn for a
+        /// use, pattern, mask or marker rather than in its own place.</summary>
+        public int Indirect { get; set; }
+
         /// <summary>Set when a partial redraw met content that draws outside
         /// its shape's bounds, such as a filter, mask, blend, group opacity or
         /// marker, so the redraw must be a full one.</summary>
@@ -2438,6 +2491,28 @@ public static partial class SvgImageDecoder
         /// loop).</summary>
         public HashSet<XElement> ActiveEffects { get; } = [];
     }
+
+    // Keeps a shape's painted bounds in root user space for later partial
+    // redraws. Only a shape that paints inside them qualifies: a non-scaling
+    // stroke's reach depends on the raster scale, and markers and effects
+    // reach past the outline.
+    private static void Retain(XElement? owner, RectangleF device, SvgStyle style, SvgRenderContext ctx)
+    {
+        if (owner is null || ctx.Indirect != 0 || ctx.ActiveEffects.Count != 0 || style.NonScalingStroke
+            || style.MarkerStart is not null || style.MarkerMid is not null || style.MarkerEnd is not null
+            || ctx.RootToDevice is not { } rootToDevice || !Matrix3x2.Invert(rootToDevice, out var deviceToRoot))
+        {
+            return;
+        }
+
+        owner.RemoveAnnotations<RetainedBounds>();
+        owner.AddAnnotation(new RetainedBounds(TransformBounds(device, deviceToRoot), ctx.Viewport));
+    }
+
+    /// <summary>The painted bounds of a shape in root user space, for a
+    /// viewport of <see cref="Viewport"/>. Whoever changes the shape or an
+    /// ancestor removes it.</summary>
+    internal sealed record RetainedBounds(RectangleF Root, Vector2 Viewport);
 
     /// <summary>Maximum <c>&lt;use&gt;</c>/<c>&lt;pattern&gt;</c> reference nesting before
     /// resolution gives up, guarding against recursive references.</summary>

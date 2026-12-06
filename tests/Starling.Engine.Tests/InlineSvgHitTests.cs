@@ -51,6 +51,7 @@ public sealed class InlineSvgHitTests
     [DataRow("""<g id="g" transform="scale(2)"><rect id="r" width="20" height="20"/></g>""", 30, 30, "r")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 17, 50, "s")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 20, 50, "r")]
+    [DataRow("""<style>.thin{vector-effect:non-scaling-stroke}</style><g transform="scale(4)"><rect id="r" class="thin" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2"/></g>""", 17, 50, "s")]
     public async Task Element_from_point_reaches_the_shape_under_the_point(string content, int x, int y, string expected)
     {
         using var files = new Pages();
@@ -63,6 +64,28 @@ public sealed class InlineSvgHitTests
             """);
 
         (await OutAsync(session)).Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview", "7")]
+    [DataRow("")]
+    [DataRow("#box{height:100px;overflow:auto}")]
+    public async Task Scroll_into_view_brings_an_svg_child_to_the_top(string scroller)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <style>{{scroller}}</style>
+            <div id="box"><div style="height:300px"></div>
+            <svg id="s" width="100" height="400"><rect id="r" y="200" width="50" height="50"/></svg>
+            <div style="height:600px"></div></div>
+            <script>
+              var r = document.getElementById('r');
+              r.scrollIntoView();
+              document.getElementById('out').textContent = Math.round(r.getBoundingClientRect().top);
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("0");
     }
 
     [SpecFact]
@@ -166,6 +189,8 @@ public sealed class InlineSvgHitTests
     [DataRow("""<path id="r" d="M0 0H40V40H0Z M10 10H30V30H10Z" fill-rule="evenodd"/>""", "[r.isPointInFill({x: 20, y: 20}), r.isPointInFill({x: 5, y: 5})]", "false,true")]
     [DataRow("""<rect id="r" x="10" y="20" width="30" height="40" stroke-width="4"/>""", "[r.isPointInStroke({x: 11, y: 30}), r.isPointInStroke({x: 20, y: 30})]", "true,false")]
     [DataRow("""<rect id="r" width="10" height="10" display="none"/>""", "[b.width, r.getCTM()]", "0,")]
+    [DataRow("""<svg x="10" y="20"><rect id="r" width="10" height="10" transform="translate(5 5)"/></svg>""", "[c.a, c.b, c.c, c.d, c.e, c.f]", "1,0,0,1,15,25")]
+    [DataRow("""<svg x="10" y="20"><rect id="r" width="10" height="10" transform="translate(5 5)"/></svg>""", "[s.a, s.b, s.c, s.d, s.e, s.f]", "2,0,0,2,35,55")]
     public async Task Geometry_methods_measure_an_element(string content, string expression, string expected)
     {
         using var files = new Pages();
@@ -180,6 +205,23 @@ public sealed class InlineSvgHitTests
             """);
 
         (await OutAsync(session)).Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/types.html#__svg__SVGGraphicsElement__getScreenCTM", "4.6")]
+    public async Task The_screen_matrix_follows_css_transforms_around_the_svg()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <div style="transform:translate(10px,4px) rotate(90deg);transform-origin:0 0;margin-left:60px">
+            <svg width="50" height="50"><rect id="r" width="10" height="10" transform="translate(5 5)"/></svg></div>
+            <script>
+              var s = document.getElementById('r').getScreenCTM();
+              document.getElementById('out').textContent = [s.a, s.b, s.c, s.d, s.e, s.f].map(Math.round).join(',');
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("0,1,-1,0,65,9");
     }
 
     [SpecFact]

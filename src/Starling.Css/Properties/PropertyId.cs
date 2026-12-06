@@ -335,6 +335,7 @@ public enum PropertyId
     StrokeMiterlimit,
     StopOpacity,
     PaintOrder,
+    VectorEffect,
     MarkerStart,
     MarkerMid,
     MarkerEnd,

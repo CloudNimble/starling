@@ -533,6 +533,7 @@ public static partial class PropertyRegistry
             PropertyId.StrokeLinejoin => new CssKeyword("miter"),
             PropertyId.StrokeMiterlimit => new CssNumber(4),
             PropertyId.PaintOrder => new CssKeyword("normal"),
+            PropertyId.VectorEffect => new CssKeyword("none"),
             PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
             PropertyId.TableLayout => new CssKeyword("auto"),
@@ -557,6 +558,17 @@ public static partial class PropertyRegistry
     {
         if (values.Count == 0)
         {
+            yield break;
+        }
+
+        // [Spec] CSS Cascade 5 §7.3: a CSS-wide keyword on a shorthand applies to each of its longhands.
+        if (values is [var keyword] && IsCssWideKeyword(keyword) && ShorthandLonghands.TryGetValue(name, out var longhands))
+        {
+            foreach (var longhand in longhands)
+            {
+                yield return new PropertyDeclaration(longhand, keyword, important);
+            }
+
             yield break;
         }
 
