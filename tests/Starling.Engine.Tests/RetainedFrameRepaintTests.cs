@@ -204,12 +204,22 @@ public sealed class RetainedFrameRepaintTests
     [DataRow(1.0, 240, "")]
     [DataRow(1.0, 10, "dialog")]
     [DataRow(1.0, 10, "animation")]
+    [DataRow(1.0, 10, "transform")]
+    [DataRow(1.0, 10, "opacity")]
     public async Task Opening_highlighting_and_closing_a_select_picker_match_full_paints(double scale, int top, string twist)
     {
         var html = new StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif }")
             .Append("#s { position: absolute; left: 30px; top: ").Append(top).Append("px; width: 120px }")
             .Append("li:nth-child(odd) { background-color: rgb(220, 240, 220) }")
-            .Append("@keyframes k { to { background-color: rgb(0, 0, 255) } } #spin { width: 20px; height: 20px; animation: k 1s linear infinite }")
+            .Append("@keyframes k { to { background-color: rgb(0, 0, 255) } } @keyframes t { to { transform: translateX(200px) } }")
+            .Append("@keyframes o { to { opacity: 0.2 } } #spin { width: 20px; height: 20px; background-color: rgb(200, 0, 0) }")
+            .Append(twist switch
+            {
+                "animation" => "#spin { animation: k 1s linear infinite }",
+                "transform" => "#spin { position: absolute; left: 0; top: 60px; animation: t 1s linear infinite }",
+                "opacity" => "#spin { position: absolute; left: 60px; top: 50px; width: 100px; height: 60px; animation: o 1s linear infinite }",
+                _ => "",
+            })
             .Append("</style>")
             .Append(twist == "dialog" ? "<dialog id=top style='margin: 0; padding: 0; border: 0; inset: 0 auto auto 0; width: 300px; height: 300px'>" : "")
             .Append("<ul>");
@@ -218,7 +228,7 @@ public sealed class RetainedFrameRepaintTests
             html.Append("<li>row ").Append(i).Append("</li>");
         }
 
-        html.Append("</ul>").Append(twist == "animation" ? "<div id=spin></div>" : "")
+        html.Append("</ul>").Append(twist is "animation" or "transform" or "opacity" ? "<div id=spin></div>" : "")
             .Append("<select id=s>");
         for (var i = 0; i < 30; i++)
         {
@@ -261,7 +271,7 @@ public sealed class RetainedFrameRepaintTests
         foreach (var (name, act) in steps)
         {
             await act();
-            if (twist == "animation")
+            if (twist is "animation" or "transform" or "opacity")
             {
                 clock += 16;
                 await session.AdvanceAsync(clock);
