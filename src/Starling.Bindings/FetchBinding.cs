@@ -333,6 +333,11 @@ public static class FetchBinding
         return DomExceptionBinding.Make(realm, "AbortError", "The operation was aborted.");
     }
 
+    /// <summary>Completes once no request of <paramref name="runtime"/> that
+    /// <see cref="HasPendingFetches"/> counts is left: each has queued its completion.</summary>
+    internal static Task WhenFetchesQueued(JsRuntime runtime) =>
+        PendingFetches.TryGetValue(runtime, out var counter) ? counter.WhenIdle() : Task.CompletedTask;
+
     // Register on the script thread before dispatching work. Release only
     // after publishing its completion to the runtime's microtask queue.
     internal static IDisposable TrackFetch(JsRuntime runtime)
@@ -344,13 +349,44 @@ public static class FetchBinding
 
     private sealed class PendingFetchCounter
     {
+        private readonly Lock _lock = new();
         private int _count;
+        private TaskCompletionSource? _idle;
 
         public int Count => Volatile.Read(ref _count);
 
-        public void Increment() => Interlocked.Increment(ref _count);
+        public void Increment()
+        {
+            lock (_lock)
+            {
+                _count++;
+            }
+        }
 
-        public void Decrement() => Interlocked.Decrement(ref _count);
+        public void Decrement()
+        {
+            TaskCompletionSource? idle = null;
+            lock (_lock)
+            {
+                if (--_count == 0)
+                {
+                    idle = _idle;
+                    _idle = null;
+                }
+            }
+
+            idle?.TrySetResult();
+        }
+
+        public Task WhenIdle()
+        {
+            lock (_lock)
+            {
+                return _count == 0
+                    ? Task.CompletedTask
+                    : (_idle ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            }
+        }
     }
 
     private readonly struct PendingFetchScope : IDisposable

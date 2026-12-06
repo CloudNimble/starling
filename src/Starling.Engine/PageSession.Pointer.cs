@@ -92,7 +92,9 @@ public sealed partial class PageSession
         ActiveElement = _input.ActiveElement,
     };
 
-    private static ComputedStyle? PaintStyle(Box box) => box.Style;
+    // The style PaintFrame paints a box with: a relayout bakes animations
+    // into the tree, and an animation frame overlays them.
+    private ComputedStyle? PaintStyle(Box box) => _animationTree ? RequirePage().FrameStyleLookup(box) : box.Style;
 
     /// <summary>
     /// Clicks the primary button at a viewport point: the pointer moves there if it is elsewhere, then the button

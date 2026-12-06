@@ -162,8 +162,16 @@ internal sealed class CssAnimationEffect : KeyframeEffect
 
     public void UpdateFromStyle(AnimationDeclaration declaration)
     {
+        // A layout primes every animation from its style again; one whose
+        // declaration and timing hold has not changed.
+        var timing = TimingFrom(Timing, declaration, _scriptTiming);
+        if (_declaration.Equals(declaration) && timing.Equals(Timing))
+        {
+            return;
+        }
+
         _declaration = declaration;
-        SetTiming(TimingFrom(Timing, declaration, _scriptTiming));
+        SetTiming(timing);
     }
 
     private protected override void OnScriptTimingUpdate(OptionalEffectTiming update)

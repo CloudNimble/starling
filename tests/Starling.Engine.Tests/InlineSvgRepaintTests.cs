@@ -118,6 +118,25 @@ public sealed class InlineSvgRepaintTests
         Differences(after, expected).Should().Be(0);
     }
 
+    [SpecFact]
+    public async Task A_text_change_after_a_hover_frame_paints_the_new_text()
+    {
+        const string Shapes = """<rect id="a" x="5" y="5" width="20" height="20"/><text id="t" x="5" y="80" font-size="20">AB</text>""";
+        using var files = new Pages();
+        using var expected = await StillAsync(files, "expected.html", "", Shapes.Replace(">AB<", ">BBBB<", StringComparison.Ordinal));
+        await using var session = await LiveAsync(files, "live.html", "#a:hover{fill:#0a0}", Shapes + """
+            <script>document.addEventListener('keydown', function () { document.getElementById('t').firstChild.data = 'BBBB'; });</script>
+            """);
+        await session.MoveAsync(10, 10);
+        using var hovered = await session.RenderAsync();
+        await session.MoveAsync(95, 95);
+        using var left = await session.RenderAsync();
+        await session.PressKeyAsync("a");
+        using var after = await session.RenderAsync();
+
+        Differences(after, expected).Should().Be(0);
+    }
+
     private static async Task<PageSession> LiveAsync(Pages files, string name, string css, string shapes)
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"

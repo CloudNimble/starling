@@ -25,6 +25,9 @@ public sealed partial class PageSession
 
     private RetainedFrame? _retainedFrame;
 
+    // The last animation frame's display list.
+    private readonly Paint.DisplayList.RetainedDisplayList _displayList = new();
+
     // The text controls whose value layout changed in place since the last frame.
     private readonly HashSet<Element> _repaintControls = new(ReferenceEqualityComparer.Instance);
 
@@ -77,6 +80,7 @@ public sealed partial class PageSession
         var scroll = page.ScrollState.Root;
         var viewport = new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height);
         var scale = (float)_options.DeviceScaleFactor;
+        Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>? paintStyle = _animationTree ? page.FrameStyleLookup : null;
         var editing = ResolveEditingPaint(page);
         var inputs = CurrentFrameInputs()!.Value;
         var damage = page.LayoutSessionIfAny is { } session ? session.TakePaintDamage() : [];
@@ -88,10 +92,19 @@ public sealed partial class PageSession
             pixels = retained.Pixels;
             frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
         }
+        else if (_animationTree && editing is null)
+        {
+            // A frame whose animations change only transforms, opacities and
+            // filters takes the last frame's display list with the new values.
+            var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
+            var builtFrom = (page.DisplayListVersion, page.LayoutVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
+            frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
+                page.WebFonts, page.ScrollState, page.FrameStyleLookup);
+        }
         else
         {
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                styleOverride: null, editing);
+                paintStyle, editing);
         }
 
         if (pixels is null)
@@ -114,7 +127,7 @@ public sealed partial class PageSession
             foreach (var region in regions)
             {
                 if (!_painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                    styleOverride: null, editing, target, region))
+                    paintStyle, editing, target, region))
                 {
                     return false;
                 }

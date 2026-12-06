@@ -175,19 +175,21 @@ public sealed class FrameFetchGuardTests
     }
 
     [SpecFact]
-    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#fetch-a-classic-script", "4.12.1.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#scriptEndTag", "13.2.6.4.8")]
     [DataRow("script")]
     [DataRow("parser")]
-    public async Task A_held_script_of_a_frame_document_ends_and_the_frame_loads(string inserter)
+    public async Task A_held_script_of_a_frame_document_runs_once_it_arrives_and_the_frame_loads(string inserter)
     {
         using var server = await ImageRouteServer.StartAsync();
         server.Hold("/held.js");
-        server.Page("/framed", "<script src='/held.js'></script><script>document.body.textContent = 'after';</script>");
+        server.Raw("/held.js", () => ImageRouteServer.Response(200, "text/javascript", "window.ran = true;"u8.ToArray()));
+        server.Page("/framed", "<script src='/held.js'></script><script>document.body.textContent = window.ran ? 'after' : 'skipped';</script>");
 
-        var outcome = await FrameOutcomeAsync(server, "/framed", inserter).WaitAsync(TimeSpan.FromSeconds(30));
+        var outcome = FrameOutcomeAsync(server, "/framed", inserter);
+        await server.Requested("/held.js").WaitAsync(TimeSpan.FromSeconds(10));
+        server.Release("/held.js");
 
-        outcome.Should().Be("doc:after:/framed");
-        await server.Aborted("/held.js").WaitAsync(TimeSpan.FromSeconds(5));
+        (await outcome.WaitAsync(TimeSpan.FromSeconds(30))).Should().Be("doc:after:/framed");
     }
 
     private static async Task<(ImageRouteServer Server, PageSession Session)> StartHeldFrameAsync(string change)

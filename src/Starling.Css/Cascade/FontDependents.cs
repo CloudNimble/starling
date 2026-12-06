@@ -128,9 +128,41 @@ internal sealed record FontDependents(
         return false;
     }
 
+    private bool Overlaps(IReadOnlyDictionary<PropertyId, CssValue> overridden)
+    {
+        if ((FontSize is not null && overridden.ContainsKey(PropertyId.FontSize))
+            || (LineHeight is not null && overridden.ContainsKey(PropertyId.LineHeight)))
+        {
+            return true;
+        }
+
+        foreach (var length in Lengths)
+        {
+            if (overridden.ContainsKey(length.Key))
+            {
+                return true;
+            }
+        }
+
+        foreach (var inherited in Inherited)
+        {
+            if (overridden.ContainsKey(inherited))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>These dependents without <paramref name="overridden"/>, whose values now come from elsewhere; null when none remain.</summary>
     public FontDependents? Without(IReadOnlyDictionary<PropertyId, CssValue> overridden)
     {
+        if (!Overlaps(overridden))
+        {
+            return this;
+        }
+
         var fontSize = overridden.ContainsKey(PropertyId.FontSize) ? null : FontSize;
         var lineHeight = overridden.ContainsKey(PropertyId.LineHeight) ? null : LineHeight;
         var lengths = Lengths.Where(l => !overridden.ContainsKey(l.Key)).ToArray();
