@@ -11,11 +11,12 @@ using Starling.Layout.Box;
 namespace Starling.Layout.Inline;
 
 // The value of a <textarea> laid out as a block of text. Each line between line feeds is a
-// paragraph laid out by the inline formatting context on its own and cached per control, so an
-// edit re-shapes only the paragraphs it changed.
+// paragraph laid out by the inline formatting context on its own. A control keeps its last layout,
+// so a later layout at the same width and style lays out only the paragraphs an edit touched and
+// moves the rest.
 internal sealed partial class InlineLayout
 {
-    private static readonly ConditionalWeakTable<Element, ParagraphCache> ParagraphCaches = [];
+    private static readonly ConditionalWeakTable<Element, TextareaHolder> TextareaLayouts = [];
 
     // The properties a paragraph's line boxes depend on, besides its text and the width.
     private static readonly PropertyId[] ParagraphProperties =
@@ -97,76 +98,252 @@ internal sealed partial class InlineLayout
             wrapper.Frame = new Rect(0, 0, contentWidth, 0);
         }
 
-        var containerStyle = textarea.Style;
-        var textStyle = run.Style ?? containerStyle;
-        var cache = ParagraphCaches.GetOrCreateValue(textarea.Element!);
-        cache.Begin(_measurer.FontEnvironment, ParagraphKey(containerStyle, textStyle, contentWidth, run.IsPlaceholder));
+        var textStyle = run.Style ?? textarea.Style;
+        var context = ParagraphContextFor(textarea.Style, textStyle, contentWidth);
+        var holder = TextareaLayouts.GetOrCreateValue(textarea.Element!);
+        if (run.IsPlaceholder)
+        {
+            holder.Last = null;
+            var placeholder = new TextareaAssembly(run, _measurer.FontEnvironment, string.Empty);
+            Build(placeholder, run.Text, context);
+            var empty = new TextControlLines([new TextControlLine(0, 0, 0, context.LineHeight, [(float)context.EmptyLineX])]);
+            textarea.TextControl = new TextControlLayout(run, empty, placeholder.Starts, placeholder.Ends, showsPlaceholder: true);
+            return;
+        }
 
-        var text = run.Text;
-        var ws = WhiteSpaceMode.Resolve(textStyle);
+        var key = ParagraphKey(textarea.Style, textStyle, contentWidth);
+        var environment = _measurer.FontEnvironment;
+        TextareaAssembly assembly;
+        if (holder.Last is { } last && Equals(last.Environment, environment) && string.Equals(last.Key, key, StringComparison.Ordinal))
+        {
+            assembly = ReferenceEquals(last.Run, run) ? last : last.CopyTo(run);
+            Update(assembly, run.Text, context);
+        }
+        else
+        {
+            assembly = new TextareaAssembly(run, environment, key);
+            Build(assembly, run.Text, context);
+        }
+
+        holder.Last = assembly;
+        textarea.TextControl = assembly.Published ??= new TextControlLayout(run, new TextControlLines(assembly.Lines), assembly.Starts,
+            assembly.Ends, showsPlaceholder: false);
+    }
+
+    /// <summary>Lays out a new <paramref name="value"/> of a laid-out textarea in place. Its box keeps
+    /// its size, so only its lines change. Returns false, changing nothing, when the control needs a
+    /// full layout instead: it has no lines yet, or the edit swaps the value and the placeholder.</summary>
+    internal bool TryRelayoutTextareaValue(Box.Box textarea, string value)
+    {
+        if (textarea.TextControl is not { ShowsPlaceholder: false } layout || value.Length == 0 || layout.Text.Text.Length == 0)
+        {
+            return false;
+        }
+
+        var contentWidth = Math.Max(0, textarea.Frame.Width - textarea.Border.Horizontal - textarea.Padding.Horizontal);
+        layout.Text.Text = value;
+        LayoutTextareaValue(textarea, contentWidth);
+        return true;
+    }
+
+    private ParagraphContext ParagraphContextFor(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)
+    {
         var fontSize = ResolveFontSize(textStyle);
         var spec = ResolveFontSpec(textStyle);
         var lineHeight = ResolveLineHeight(textStyle, fontSize, spec);
-        var baseline = _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec);
-        var emptyLineX = EmptyLineX(containerStyle, fontSize, contentWidth);
-        ComputedStyle? laterStyle = null;
+        var laterStyle = containerStyle?.WithOverrides(NoTextIndent);
+        return new ParagraphContext(containerStyle, laterStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
+            _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec),
+            EmptyLineX(containerStyle, fontSize, width), EmptyLineX(laterStyle, fontSize, width));
+    }
 
-        run.Fragments.Clear();
-        var lines = new List<TextControlLine>();
+    // Lays out every paragraph of text into an empty assembly.
+    private void Build(TextareaAssembly assembly, string text, ParagraphContext context)
+    {
+        assembly.Run.Fragments.Clear();
+        LayParagraphs(text, 0, text.Length, 0, context, assembly.Run.Fragments, assembly.Starts, assembly.Ends, assembly.Lines,
+            assembly.Paragraphs);
+        assembly.Text = text;
+    }
+
+    // Lays out only the paragraphs that the change from the assembly's text to text touches, between
+    // their longest common prefix and suffix, and moves the paragraphs after them.
+    private void Update(TextareaAssembly assembly, string text, ParagraphContext context)
+    {
+        var old = assembly.Text;
+        if (string.Equals(old, text, StringComparison.Ordinal))
+        {
+            assembly.Text = text;
+            return;
+        }
+
+        var prefix = old.AsSpan().CommonPrefixLength(text);
+        var suffix = CommonSuffixLength(old.AsSpan(prefix), text.AsSpan(prefix));
+        var delta = text.Length - old.Length;
+        var paragraphs = assembly.Paragraphs;
+        var first = ParagraphAt(paragraphs, prefix);
+        var last = ParagraphAt(paragraphs, old.Length - suffix);
+        var from = paragraphs[first];
+        var to = paragraphs[last];
+
+        var fragments = new List<TextFragment>();
         var starts = new List<int>();
         var ends = new List<int>();
-        var top = 0d;
-        var paragraphStart = 0;
+        var lines = new List<TextControlLine>();
+        var slots = new List<ParagraphSlot>();
+        var height = LayParagraphs(text, from.Start, to.Start + to.Length + delta, from.Top, context, fragments, starts, ends, lines, slots);
+
+        var fragmentFrom = from.FirstFragment;
+        var fragmentCount = to.FirstFragment + to.FragmentCount - fragmentFrom;
+        var lineFrom = from.FirstLine;
+        var lineCount = to.FirstLine + to.LineCount - lineFrom;
+        var heightDelta = height - (to.Top + to.Height - from.Top);
+        var runFragments = assembly.Run.Fragments;
+        Splice(runFragments, fragmentFrom, fragmentCount, fragments);
+        Splice(assembly.Starts, fragmentFrom, fragmentCount, starts);
+        Splice(assembly.Ends, fragmentFrom, fragmentCount, ends);
+        Splice(assembly.Lines, lineFrom, lineCount, lines);
+
+        // LayParagraphs numbered the new fragments and lines from zero.
+        for (var i = 0; i < slots.Count; i++)
+        {
+            slots[i] = slots[i] with { FirstFragment = slots[i].FirstFragment + fragmentFrom, FirstLine = slots[i].FirstLine + lineFrom };
+        }
+
+        Splice(paragraphs, first, last - first + 1, slots);
+
+        for (var i = fragmentFrom + fragments.Count; i < runFragments.Count; i++)
+        {
+            if (heightDelta != 0)
+            {
+                runFragments[i] = runFragments[i] with { Y = runFragments[i].Y + heightDelta };
+            }
+
+            assembly.Starts[i] += delta;
+            assembly.Ends[i] += delta;
+        }
+
+        for (var i = lineFrom + lines.Count; i < assembly.Lines.Count; i++)
+        {
+            assembly.Lines[i] = assembly.Lines[i].Shifted(delta, heightDelta);
+        }
+
+        var fragmentShift = fragments.Count - fragmentCount;
+        var lineShift = lines.Count - lineCount;
+        for (var i = first + slots.Count; i < paragraphs.Count; i++)
+        {
+            var slot = paragraphs[i];
+            paragraphs[i] = slot with
+            {
+                Start = slot.Start + delta,
+                Top = slot.Top + heightDelta,
+                FirstFragment = slot.FirstFragment + fragmentShift,
+                FirstLine = slot.FirstLine + lineShift,
+            };
+        }
+
+        assembly.Text = text;
+    }
+
+    // Lays out the paragraphs of text[start, end), where start begins a paragraph and end ends one,
+    // from top down. Appends their fragments, fragment offsets, lines and paragraphs in value
+    // coordinates, numbering fragments and lines from the lists' current ends, and returns their height.
+    private double LayParagraphs(string text, int start, int end, double top, ParagraphContext context, List<TextFragment> fragments,
+        List<int> starts, List<int> ends, List<TextControlLine> lines, List<ParagraphSlot> slots)
+    {
+        var y = top;
+        var paragraphStart = start;
         while (true)
         {
-            var paragraphEnd = ws.PreserveNewlines ? text.IndexOf('\n', paragraphStart) : -1;
+            var paragraphEnd = context.WhiteSpace.PreserveNewlines ? text.IndexOf('\n', paragraphStart, end - paragraphStart) : -1;
             if (paragraphEnd < 0)
             {
-                paragraphEnd = text.Length;
+                paragraphEnd = end;
             }
 
-            var paragraph = text[paragraphStart..paragraphEnd];
-            var first = paragraphStart == 0;
-            var lines0 = cache.Get(paragraph, first);
-            if (lines0 is null)
+            var firstParagraph = paragraphStart == 0;
+            var laid = paragraphEnd == paragraphStart
+                ? EmptyParagraph(firstParagraph ? context.EmptyLineX : context.LaterEmptyLineX, context.LineHeight, context.Baseline)
+                : LayoutParagraph(text[paragraphStart..paragraphEnd], firstParagraph ? context.ContainerStyle : context.LaterStyle,
+                    context.TextStyle, context.Width, context.WhiteSpace.CollapseSpaces);
+            slots.Add(new ParagraphSlot(paragraphStart, paragraphEnd - paragraphStart, y, laid.Height, fragments.Count,
+                laid.Fragments.Length, lines.Count, laid.Lines.Length));
+            foreach (var fragment in laid.Fragments)
             {
-                var style = first ? containerStyle : laterStyle ??= containerStyle?.WithOverrides(NoTextIndent);
-                lines0 = paragraph.Length == 0
-                    ? EmptyParagraph(first ? emptyLineX : EmptyLineX(laterStyle, fontSize, contentWidth), lineHeight, baseline)
-                    : LayoutParagraph(paragraph, style, textStyle, contentWidth, ws.CollapseSpaces);
-                cache.Put(paragraph, first, lines0);
+                fragments.Add(fragment with { Y = fragment.Y + y });
             }
 
-            foreach (var fragment in lines0.Fragments)
+            for (var i = 0; i < laid.FragmentStarts.Length; i++)
             {
-                run.Fragments.Add(fragment with { Y = fragment.Y + top });
+                starts.Add(paragraphStart + laid.FragmentStarts[i]);
+                ends.Add(paragraphStart + laid.FragmentEnds[i]);
             }
 
-            for (var i = 0; i < lines0.FragmentStarts.Length; i++)
+            foreach (var line in laid.Lines)
             {
-                starts.Add(paragraphStart + lines0.FragmentStarts[i]);
-                ends.Add(paragraphStart + lines0.FragmentEnds[i]);
+                lines.Add(new TextControlLine(paragraphStart + line.Start, paragraphStart + line.End, y + line.Top, line.Height, line.Stops));
             }
 
-            foreach (var line in lines0.Lines)
+            y += laid.Height;
+            if (paragraphEnd == end)
             {
-                lines.Add(new TextControlLine(paragraphStart + line.Start, paragraphStart + line.End, top + line.Top, line.Height, line.Stops));
-            }
-
-            top += lines0.Height;
-            if (paragraphEnd == text.Length)
-            {
-                break;
+                return y - top;
             }
 
             paragraphStart = paragraphEnd + 1;
         }
+    }
 
-        cache.End();
-        var valueLines = run.IsPlaceholder
-            ? new TextControlLines([new TextControlLine(0, 0, 0, lineHeight, [(float)emptyLineX])])
-            : new TextControlLines([.. lines]);
-        textarea.TextControl = new TextControlLayout(run, valueLines, [.. starts], [.. ends], run.IsPlaceholder);
+    private static int CommonSuffixLength(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+    {
+        var limit = Math.Min(a.Length, b.Length);
+        var length = 0;
+        while (length < limit && a[a.Length - 1 - length] == b[b.Length - 1 - length])
+        {
+            length++;
+        }
+
+        return length;
+    }
+
+    // The paragraph that holds offset: the last one that starts at or before it.
+    private static int ParagraphAt(List<ParagraphSlot> paragraphs, int offset)
+    {
+        var low = 0;
+        var high = paragraphs.Count - 1;
+        while (low < high)
+        {
+            var mid = (low + high + 1) / 2;
+            if (paragraphs[mid].Start <= offset)
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid - 1;
+            }
+        }
+
+        return low;
+    }
+
+    // Replaces list[index, index + count) with replacement, overwriting in place where it can.
+    private static void Splice<T>(List<T> list, int index, int count, List<T> replacement)
+    {
+        var common = Math.Min(count, replacement.Count);
+        for (var i = 0; i < common; i++)
+        {
+            list[index + i] = replacement[i];
+        }
+
+        if (count > common)
+        {
+            list.RemoveRange(index + common, count - common);
+        }
+        else if (replacement.Count > common)
+        {
+            list.InsertRange(index + common, replacement.GetRange(common, replacement.Count - common));
+        }
     }
 
     private static TextBox? FindRun(Box.Box box)
@@ -187,10 +364,10 @@ internal sealed partial class InlineLayout
         return null;
     }
 
-    private static string ParagraphKey(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width, bool placeholder)
+    private static string ParagraphKey(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)
     {
         var key = new StringBuilder();
-        key.Append(width.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(placeholder ? "|p" : "|v");
+        key.Append(width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         foreach (var style in (ReadOnlySpan<ComputedStyle?>)[containerStyle, textStyle])
         {
             foreach (var property in ParagraphProperties)
@@ -372,66 +549,54 @@ internal sealed partial class InlineLayout
     /// <summary>A paragraph's laid-out fragments, the offsets each covers, and its lines.</summary>
     private sealed record ParagraphLines(double Height, TextFragment[] Fragments, int[] FragmentStarts, int[] FragmentEnds, ParagraphLine[] Lines);
 
-    /// <summary>The paragraphs of one control laid out at one width and style. Each layout keeps
-    /// the paragraphs it used and drops the rest.</summary>
-    private sealed class ParagraphCache
+    /// <summary>What a textarea's paragraphs are laid out with: the first paragraph's style,
+    /// which keeps <c>text-indent</c>, the later paragraphs' style, the run's style and the width.</summary>
+    private readonly record struct ParagraphContext(ComputedStyle? ContainerStyle, ComputedStyle? LaterStyle, ComputedStyle? TextStyle,
+        double Width, WhiteSpaceMode WhiteSpace, double LineHeight, double Baseline, double EmptyLineX, double LaterEmptyLineX);
+
+    /// <summary>A paragraph of the value at offset <see cref="Start"/>, <see cref="Length"/> code units
+    /// before its line feed, with the fragments and lines that draw it.</summary>
+    private readonly record struct ParagraphSlot(int Start, int Length, double Top, double Height, int FirstFragment, int FragmentCount,
+        int FirstLine, int LineCount);
+
+    private sealed class TextareaHolder
     {
-        private object? _environment;
-        private string? _key;
-        private Dictionary<string, ParagraphLines> _current = new(StringComparer.Ordinal);
-        private Dictionary<string, ParagraphLines> _next = new(StringComparer.Ordinal);
-        private (string Text, ParagraphLines Lines)? _first;
-        private (string Text, ParagraphLines Lines)? _nextFirst;
+        public TextareaAssembly? Last { get; set; }
+    }
 
-        public void Begin(object environment, string key)
+    /// <summary>A textarea value laid out at one width, style and set of fonts: the run whose
+    /// fragments draw it, the value offsets of each fragment, its lines and its paragraphs.</summary>
+    private sealed class TextareaAssembly(TextBox run, object environment, string key)
+    {
+        public TextBox Run { get; } = run;
+
+        public object Environment { get; } = environment;
+
+        public string Key { get; } = key;
+
+        public string Text { get; set; } = string.Empty;
+
+        public List<int> Starts { get; } = [];
+
+        public List<int> Ends { get; } = [];
+
+        public List<TextControlLine> Lines { get; } = [];
+
+        public List<ParagraphSlot> Paragraphs { get; } = [];
+
+        public TextControlLayout? Published { get; set; }
+
+        // The same layout for the run of a rebuilt box tree, which starts with no fragments.
+        public TextareaAssembly CopyTo(TextBox other)
         {
-            if (!Equals(_environment, environment) || !string.Equals(_key, key, StringComparison.Ordinal))
-            {
-                _environment = environment;
-                _key = key;
-                _current.Clear();
-                _first = null;
-            }
-
-            _next.Clear();
-            _nextFirst = null;
-        }
-
-        // The first paragraph takes text-indent, so it is kept apart from the others.
-        public ParagraphLines? Get(string text, bool first)
-        {
-            if (first)
-            {
-                return _first is { } kept && string.Equals(kept.Text, text, StringComparison.Ordinal) ? kept.Lines : null;
-            }
-
-            if (_current.TryGetValue(text, out var lines))
-            {
-                _next.TryAdd(text, lines);
-                return lines;
-            }
-
-            return null;
-        }
-
-        public void Put(string text, bool first, ParagraphLines lines)
-        {
-            if (first)
-            {
-                _nextFirst = (text, lines);
-            }
-            else
-            {
-                _next.TryAdd(text, lines);
-            }
-        }
-
-        public void End()
-        {
-            _nextFirst ??= _first;
-            (_current, _next) = (_next, _current);
-            _next.Clear();
-            _first = _nextFirst;
+            var copy = new TextareaAssembly(other, Environment, Key) { Text = Text };
+            other.Fragments.Clear();
+            other.Fragments.AddRange(Run.Fragments);
+            copy.Starts.AddRange(Starts);
+            copy.Ends.AddRange(Ends);
+            copy.Lines.AddRange(Lines);
+            copy.Paragraphs.AddRange(Paragraphs);
+            return copy;
         }
     }
 }

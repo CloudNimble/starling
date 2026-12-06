@@ -14,7 +14,7 @@ public sealed partial class PageSession
         => StateAsync(() =>
         {
             _input.Focus(First(selector), FocusTrigger.Keyboard);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -42,7 +42,7 @@ public sealed partial class PageSession
                 missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
-            Relayout();
+            RelayoutIfNeeded();
             return missing is null ? State() : throw missing;
         }, ct);
 
@@ -62,7 +62,7 @@ public sealed partial class PageSession
             var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
                 | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
             _ = _input.PressKey(key, modifiers);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 

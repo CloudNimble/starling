@@ -183,7 +183,7 @@ public sealed partial class PageSession
             ValidatePoint(x, y);
             NoteMove(x, y);
             _input.Press(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -201,7 +201,7 @@ public sealed partial class PageSession
             ValidatePoint(x, y);
             NoteMove(x, y);
             _input.Release(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
-            Relayout();
+            RelayoutIfNeeded();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
         }, ct);
 
@@ -209,7 +209,7 @@ public sealed partial class PageSession
     {
         NoteMove(pointer.X, pointer.Y);
         _input.Click(pointer);
-        Relayout();
+        RelayoutIfNeeded();
         return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
     }
 
