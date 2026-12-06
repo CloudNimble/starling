@@ -250,6 +250,25 @@ public static class HtmlPopover
             : null;
     }
 
+    // HTML "get the target popover": the popover a command button's popover command acts on, else the
+    // popover target element.
+    private static Element? TargetPopover(Element invoker)
+    {
+        if (invoker.LocalName == "button" && invoker.Namespace == Element.HtmlNamespace
+            && ReflectedAttributes.GetElement(invoker, "commandfor") is { } target)
+        {
+            return HtmlCommands.Command(invoker) is "toggle-popover" or "show-popover" or "hide-popover"
+                && HtmlFormControls.InputType(invoker) != "reset"
+                && !HtmlFormControls.IsActuallyDisabled(invoker)
+                && !(HtmlFormControls.FormOwner(invoker) is not null && HtmlFormControls.IsSubmitButton(invoker))
+                && State(target) != PopoverState.None
+                ? target
+                : null;
+        }
+
+        return TargetElement(invoker);
+    }
+
     // HTML "check popover validity". ignoreDomState lets a popover whose
     // attribute was removed, or that left the document, still be hidden.
     private static bool CheckValidity(Element element, bool expectedToBeShowing, bool throwExceptions,
@@ -527,7 +546,7 @@ public static class HtmlPopover
         Element? invoked = null;
         for (var node = target; node is not null; node = FlatParent(node))
         {
-            if (node is Element element && TargetElement(element) is { } popover
+            if (node is Element element && TargetPopover(element) is { } popover
                 && State(popover) is PopoverState.Auto or PopoverState.Hint && IsOpen(popover))
             {
                 invoked = popover;
