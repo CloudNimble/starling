@@ -542,8 +542,9 @@ internal sealed class PageDriver : IDisposable
         => SettleAsync(open.Page, open.LaidOutVersion, domChanged, settleFrames, ct);
 
     /// <summary>
-    /// Pumps the page's event loop, lays it out again if the DOM changed, and
-    /// makes it the open page with a fresh outline.
+    /// Pumps the page's event loop, loads the documents the page navigated to, lays
+    /// the page shown out again if its DOM changed, and makes it the open page with a
+    /// fresh outline.
     /// </summary>
     private async Task<OpenPage> SettleAsync(
         LaidOutPage page,
@@ -552,6 +553,44 @@ internal sealed class PageDriver : IDisposable
         int settleFrames,
         CancellationToken ct)
     {
+        for (var hop = 0; ; hop++)
+        {
+            domChanged |= await PumpAsync(page, settleFrames, ct).ConfigureAwait(false);
+            if (hop == PageSession.MaxPageNavigationsPerCall
+                || await _session.FollowPageNavigationsAsync(page, _options, ct).ConfigureAwait(false) is not { IsOk: true } followed)
+            {
+                break;
+            }
+
+            // A failed navigation keeps the page; a loaded one replaces it.
+            if (ReferenceEquals(_open?.Page, page))
+            {
+                _open = null;
+            }
+
+            page.Dispose();
+            page = followed.Value;
+            laidOutVersion = page.Document.LayoutInvalidationVersion;
+            domChanged = false;
+        }
+
+        if (domChanged || page.Document.LayoutInvalidationVersion != laidOutVersion)
+        {
+            var successor = _session.RelayoutCurrent(page, _options);
+            page.Dispose();
+            page = successor;
+            laidOutVersion = page.Document.LayoutInvalidationVersion;
+        }
+
+        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
+        _open = open;
+        return open;
+    }
+
+    // Runs the page's script tasks for settleFrames frames. True when the DOM changed.
+    private async Task<bool> PumpAsync(LaidOutPage page, int settleFrames, CancellationToken ct)
+    {
+        var domChanged = false;
         if (page.Scripting is { } scripting)
         {
             if (!ReferenceEquals(scripting, _clockOwner))
@@ -581,17 +620,7 @@ internal sealed class PageDriver : IDisposable
             }
         }
 
-        if (domChanged || page.Document.LayoutInvalidationVersion != laidOutVersion)
-        {
-            var successor = _session.RelayoutCurrent(page, _options);
-            page.Dispose();
-            page = successor;
-            laidOutVersion = page.Document.LayoutInvalidationVersion;
-        }
-
-        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
-        _open = open;
-        return open;
+        return domChanged;
     }
 
     private (OpenPage Open, BuiltRow Row)? Row(int row)

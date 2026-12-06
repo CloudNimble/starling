@@ -109,11 +109,11 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
-    public async Task A_javascript_link_runs_in_the_page_and_keeps_its_url()
+    public async Task A_javascript_link_runs_in_the_page_and_its_string_result_replaces_the_document_at_its_url()
     {
         var url = Page("js.html", """
             <!doctype html><title>First</title>
-            <a href="javascript:document.body.appendChild(document.createElement('p')).textContent='Ran%20it'">Run</a>
+            <a href="javascript:document.title = 'Ran'; '<p>' + document.title + '%20it</p>'">Run</a>
             <script>document.title = 'First';</script>
             """);
         using var driver = NewDriver();
@@ -123,6 +123,29 @@ public sealed class PageDriverTests
 
         after.Url.Should().Be(url);
         after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Ran it");
+        after.Rows.Should().NotContain(r => r.Role == AccessibilityRole.Link);
+    }
+
+    [TestMethod]
+    public async Task Script_location_changes_a_form_post_redirect_and_a_meta_refresh_load_their_documents()
+    {
+        using var server = EchoHttpServer.Start(
+            new Dictionary<string, string>
+            {
+                ["/start"] = "<!doctype html><title>Start</title><button onclick=\"location.href = '/scripted'\">Go</button>",
+                ["/scripted"] = "<!doctype html><title>Scripted</title><form method=post action=/submit><input name=q value=v aria-label=Query><button>Send</button></form>",
+                ["/refresh"] = "<!doctype html><title>Refresh</title><meta http-equiv=refresh content=\"0; url=/landed\">",
+            },
+            new Dictionary<string, string> { ["/submit"] = "/refresh" });
+        using var driver = NewDriver();
+        var start = Loaded(await driver.OpenAsync(server.Url("/start"), CancellationToken.None));
+
+        var scripted = Loaded(await driver.ActivateAsync(RowOf(start, AccessibilityRole.Button, "Go"), CancellationToken.None));
+        var landed = Loaded(await driver.ActivateAsync(RowOf(scripted, AccessibilityRole.Button, "Send"), CancellationToken.None));
+
+        scripted.Url.Should().Be(server.Url("/scripted"));
+        landed.Url.Should().Be(server.Url("/landed"));
+        landed.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "GET /landed");
     }
 
     [TestMethod]
