@@ -22,9 +22,13 @@ public static class CssCalcResolver
                 : pct,
             CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
             CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
-            CssClipPath clip => clip.MapLengths(lp => Resolve(lp, ctx)),
+            CssClipPath clip => ResolveClipPath(clip, ctx),
             _ => value,
         };
+
+    // Separate from Resolve so the lambda's closure is allocated only for clip paths.
+    private static CssClipPath ResolveClipPath(CssClipPath clip, CssResolutionContext ctx)
+        => clip.MapLengths(lp => Resolve(lp, ctx));
 
     /// <summary>
     /// Resolves the lengths of <paramref name="value"/> to px and keeps
@@ -99,16 +103,22 @@ public static class CssCalcResolver
 
                 return false;
             case CssClipPath clip:
-                var uses = false;
-                clip.MapLengths(lp =>
-                {
-                    uses |= lp.Length is { } l ? matches(l.Unit) : lp.Calc is { } c && UsesUnit(c.Expression, matches);
-                    return lp;
-                });
-                return uses;
+                return ClipPathUsesUnit(clip, matches);
             default:
                 return false;
         }
+    }
+
+    // Separate from UsesUnit so the lambda's closure is allocated only for clip paths.
+    private static bool ClipPathUsesUnit(CssClipPath clip, Func<CssLengthUnit, bool> matches)
+    {
+        var uses = false;
+        clip.MapLengths(lp =>
+        {
+            uses |= lp.Length is { } l ? matches(l.Unit) : lp.Calc is { } c && UsesUnit(c.Expression, matches);
+            return lp;
+        });
+        return uses;
     }
 
     private static bool UsesUnit(CalcNode node, Func<CssLengthUnit, bool> matches)
