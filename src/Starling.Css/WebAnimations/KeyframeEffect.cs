@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Animations;
-using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -150,9 +149,9 @@ public class KeyframeEffect : AnimationEffect
     }
 
     /// <summary>The longhands that any keyframe sets.</summary>
-    public IEnumerable<PropertyId> TargetProperties()
+    public IEnumerable<AnimatedProperty> TargetProperties()
     {
-        var seen = new HashSet<PropertyId>();
+        var seen = new HashSet<AnimatedProperty>();
         foreach (var frame in Keyframes)
         {
             foreach (var property in frame.Properties)
@@ -177,7 +176,7 @@ public class KeyframeEffect : AnimationEffect
     /// <paramref name="resolve"/> substitutes references in keyframe values;
     /// a null result drops that keyframe's value.
     /// </summary>
-    public CssValue? Sample(PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? Sample(AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         if (ComputedTiming.Progress is not { } progress)
         {
@@ -187,7 +186,7 @@ public class KeyframeEffect : AnimationEffect
         return SampleAt(property, progress, underlying, resolve);
     }
 
-    internal CssValue? SampleAt(PropertyId property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    internal CssValue? SampleAt(AnimatedProperty property, double progress, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         var frames = new List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>();
         foreach (var frame in Keyframes)
@@ -287,7 +286,7 @@ public class KeyframeEffect : AnimationEffect
         return count;
     }
 
-    private static CssValue Composited(PropertyId property, CompositeOperation operation, CssValue? underlying, CssValue value)
+    private static CssValue Composited(AnimatedProperty property, CompositeOperation operation, CssValue? underlying, CssValue value)
     {
         if (underlying is null)
         {
@@ -302,14 +301,14 @@ public class KeyframeEffect : AnimationEffect
         };
     }
 
-    private static CssValue? FindValue(EffectKeyframe frame, PropertyId property, Func<CssValue, CssValue?>? resolve)
+    private static CssValue? FindValue(EffectKeyframe frame, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
     {
         CssValue? found = null;
         foreach (var keyframeProperty in frame.Properties)
         {
             foreach (var longhand in keyframeProperty.Longhands)
             {
-                if (longhand.Property == property)
+                if (longhand.Property.Equals(property))
                 {
                     found = longhand.Value;
                 }
