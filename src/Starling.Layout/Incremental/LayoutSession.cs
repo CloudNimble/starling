@@ -99,6 +99,10 @@ public sealed class LayoutSession
     /// or null when it has none.</summary>
     public Box.Box? BoxOf(Element element) => _elementMap.GetValueOrDefault(element);
 
+    /// <summary>The text run the retained tree last built for <paramref name="text"/>, or null when it
+    /// has none. The run may have left the tree since; check that it is under <see cref="Root"/>.</summary>
+    public TextBox? BoxOf(Starling.Dom.Text text) => _textMap.GetValueOrDefault(text);
+
     // The paint-only changes since TakePaintDamage, or null when a layout since
     // changed anything else.
     private List<PaintDamage>? _paintDamage;

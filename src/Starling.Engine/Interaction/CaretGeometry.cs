@@ -15,6 +15,12 @@ internal sealed class CaretGeometry : ICaretLayout
     private readonly Dictionary<Text, (int First, int Last)> _byText = new(ReferenceEqualityComparer.Instance);
     private readonly BlockBox _root;
 
+    // Null when every fragment was collected up front; otherwise the boxes that text nodes and
+    // elements are looked up in, and the text nodes found to have no fragments.
+    private readonly BoxLookup? _lookup;
+    private readonly HashSet<Text> _unplaced = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Collects every text fragment of the tree under <paramref name="root"/>.</summary>
     public CaretGeometry(BlockBox root)
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -23,8 +29,69 @@ internal sealed class CaretGeometry : ICaretLayout
         Collect(root, 0, 0, cursors);
     }
 
-    /// <summary>The text fragments in tree order, each matched to its DOM offsets.</summary>
-    internal IReadOnlyList<Placed> Fragments => _fragments;
+    /// <summary>Places the fragments of a text node only when a caret or a selection asks for it,
+    /// from the boxes <paramref name="lookup"/> holds for text nodes and elements. A box that is not
+    /// in the tree under <paramref name="root"/> is not rendered.</summary>
+    public CaretGeometry(BlockBox root, BoxLookup lookup)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(lookup);
+        _root = root;
+        _lookup = lookup;
+    }
+
+    /// <summary>The boxes of a laid-out tree: the run of a text node and the box of an element.</summary>
+    internal sealed record BoxLookup(Func<Text, TextBox?> TextBox, Func<Element, Box?> ElementBox);
+
+    /// <summary>The fragments of <paramref name="text"/> in line order, each matched to its DOM offsets.</summary>
+    internal IEnumerable<Placed> FragmentsOf(Text text)
+    {
+        if (!TryPlace(text, out var range))
+        {
+            yield break;
+        }
+
+        for (var i = range.First; i <= range.Last; i++)
+        {
+            yield return _fragments[i];
+        }
+    }
+
+    private bool TryPlace(Text text, out (int First, int Last) range)
+    {
+        if (_byText.TryGetValue(text, out range))
+        {
+            return true;
+        }
+
+        if (_lookup is null || _unplaced.Contains(text) || _lookup.TextBox(text) is not { } run || run.Fragments.Count == 0
+            || BorderBoxOrigin(run) is not var (frameX, frameY))
+        {
+            _unplaced.Add(text);
+            return false;
+        }
+
+        var cursor = 0;
+        AddFragments(text, run, frameX, frameY, ref cursor);
+        return _byText.TryGetValue(text, out range);
+    }
+
+    // The document position of a box's border box, as Collect accumulates it, or null when the box
+    // is not in the tree under the root.
+    private (double X, double Y)? BorderBoxOrigin(Box box)
+    {
+        var x = box.Frame.X;
+        var y = box.Frame.Y;
+        var current = box;
+        while (current.Parent is { } parent)
+        {
+            x += parent.Frame.X + parent.Border.Left + parent.Padding.Left;
+            y += parent.Frame.Y + parent.Border.Top + parent.Padding.Top;
+            current = parent;
+        }
+
+        return ReferenceEquals(current, _root) ? (x, y) : null;
+    }
 
     public CaretRect? GetCaretRect(DomPoint point, CaretAffinity affinity) => Locate(point, affinity)?.Rect;
 
@@ -32,7 +99,7 @@ internal sealed class CaretGeometry : ICaretLayout
     /// that holds it, or the block of an empty line.</summary>
     internal LocatedCaret? Locate(DomPoint point, CaretAffinity affinity)
     {
-        if (point.Node is Text text && _byText.TryGetValue(text, out var range))
+        if (point.Node is Text text && TryPlace(text, out var range))
         {
             // Upstream, a position at the start of a wrapped line draws at the end of the line before.
             if (affinity == CaretAffinity.Upstream)
@@ -80,17 +147,70 @@ internal sealed class CaretGeometry : ICaretLayout
 
         for (Node? node = point.Node; node is not null; node = node.ParentNode)
         {
-            foreach (var line in _emptyBlocks)
+            if (EmptyLineOf(node) is { } line)
             {
-                if (ReferenceEquals(line.Block, node))
-                {
-                    var rect = line.Rect;
-                    return new LocatedCaret(line.Box, line.OriginX, line.OriginY, new CaretRect(rect.X, rect.Y, rect.Height));
-                }
+                var rect = line.Rect;
+                return new LocatedCaret(line.Box, line.OriginX, line.OriginY, new CaretRect(rect.X, rect.Y, rect.Height));
             }
         }
 
         return null;
+    }
+
+    private EmptyLine? EmptyLineOf(Node node)
+    {
+        if (_lookup is null)
+        {
+            foreach (var line in _emptyBlocks)
+            {
+                if (ReferenceEquals(line.Block, node))
+                {
+                    return line;
+                }
+            }
+
+            return null;
+        }
+
+        if (node is not Element element || _lookup.ElementBox(element) is not BlockBox box || BorderBoxOrigin(box) is not var (frameX, frameY))
+        {
+            return null;
+        }
+
+        return EmptyLineAt(box, element, frameX, frameY);
+    }
+
+    // An empty line, such as a block holding only a placeholder br, has no fragments but still takes a caret.
+    private static EmptyLine? EmptyLineAt(Box box, Element element, double frameX, double frameY)
+    {
+        if (box is not BlockBox || box.Frame.Height <= 0 || HasBlockChild(box) || HasPlacedText(box))
+        {
+            return null;
+        }
+
+        var contentX = frameX + box.Border.Left + box.Padding.Left;
+        var contentY = frameY + box.Border.Top + box.Padding.Top;
+        var height = box.Frame.Height - box.Border.Vertical - box.Padding.Vertical;
+        return new EmptyLine(element, new BoxHitTester.PlacedFragment(contentX, contentY, 0, Math.Max(height, 1), string.Empty),
+            box, frameX, frameY);
+    }
+
+    private static bool HasPlacedText(Box box)
+    {
+        if (box is TextBox { TextNode: not null } text)
+        {
+            return text.Fragments.Count > 0;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (HasPlacedText(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public TextControlView? GetTextControlView(Element control)
@@ -100,6 +220,11 @@ internal sealed class CaretGeometry : ICaretLayout
 
     public CaretPosition? GetPositionFromPoint(Element root, double x, double y)
     {
+        if (_lookup is not null)
+        {
+            return PositionFromPlaced(root, x, y);
+        }
+
         var candidates = new List<BoxHitTester.PlacedFragment>();
         var targets = new List<object>();
         foreach (var placed in _fragments)
@@ -120,6 +245,11 @@ internal sealed class CaretGeometry : ICaretLayout
             }
         }
 
+        return Pick(candidates, targets, x, y);
+    }
+
+    private CaretPosition? Pick(List<BoxHitTester.PlacedFragment> candidates, List<object> targets, double x, double y)
+    {
         var caret = SelectionModel.CaretFromPoint(candidates, x, y);
         if (!caret.IsValid)
         {
@@ -150,17 +280,7 @@ internal sealed class CaretGeometry : ICaretLayout
         if (box is TextBox { TextNode: { } text } textBox)
         {
             var cursor = cursors.GetValueOrDefault(text);
-            for (var i = 0; i < textBox.Fragments.Count; i++)
-            {
-                var fragment = textBox.Fragments[i];
-                var (start, end) = Align(text.Data, fragment.Text, ref cursor);
-                var placed = new BoxHitTester.PlacedFragment(frameX + fragment.X, frameY + fragment.Y, fragment.Width, fragment.Height,
-                    fragment.Text, fragment.Shaped);
-                _fragments.Add(new Placed(text, start, end, placed, new RunFragment(textBox, i, frameX, frameY)));
-                var index = _fragments.Count - 1;
-                _byText[text] = _byText.TryGetValue(text, out var range) ? (range.First, index) : (index, index);
-            }
-
+            AddFragments(text, textBox, frameX, frameY, ref cursor);
             cursors[text] = cursor;
             return;
         }
@@ -178,15 +298,59 @@ internal sealed class CaretGeometry : ICaretLayout
             Collect(child, contentX, contentY, cursors);
         }
 
-        // An empty line, such as a block holding only a placeholder br, has no fragments
-        // but still takes a caret.
-        if (_fragments.Count == before && box.Element is { } element && box is BlockBox && box.Frame.Height > 0
-            && !HasBlockChild(box))
+        if (_fragments.Count == before && box.Element is { } element && EmptyLineAt(box, element, frameX, frameY) is { } line)
         {
-            var height = box.Frame.Height - box.Border.Vertical - box.Padding.Vertical;
-            _emptyBlocks.Add(new EmptyLine(element, new BoxHitTester.PlacedFragment(contentX, contentY, 0, Math.Max(height, 1), string.Empty),
-                box, frameX, frameY));
+            _emptyBlocks.Add(line);
         }
+    }
+
+    private void AddFragments(Text text, TextBox textBox, double frameX, double frameY, ref int cursor)
+    {
+        for (var i = 0; i < textBox.Fragments.Count; i++)
+        {
+            var fragment = textBox.Fragments[i];
+            var (start, end) = Align(text.Data, fragment.Text, ref cursor);
+            var placed = new BoxHitTester.PlacedFragment(frameX + fragment.X, frameY + fragment.Y, fragment.Width, fragment.Height,
+                fragment.Text, fragment.Shaped);
+            _fragments.Add(new Placed(text, start, end, placed, new RunFragment(textBox, i, frameX, frameY)));
+            var index = _fragments.Count - 1;
+            _byText[text] = _byText.TryGetValue(text, out var range) ? (range.First, index) : (index, index);
+        }
+    }
+
+    // GetPositionFromPoint over the text nodes and empty lines under root, placed on demand.
+    private CaretPosition? PositionFromPlaced(Element root, double x, double y)
+    {
+        var candidates = new List<BoxHitTester.PlacedFragment>();
+        var targets = new List<object>();
+        foreach (var node in root.Descendants())
+        {
+            if (node is Text text)
+            {
+                foreach (var placed in FragmentsOf(text))
+                {
+                    candidates.Add(placed.Fragment);
+                    targets.Add(placed);
+                }
+            }
+        }
+
+        if (EmptyLineOf(root) is { } own)
+        {
+            candidates.Add(own.Rect);
+            targets.Add(own.Block);
+        }
+
+        foreach (var node in root.Descendants())
+        {
+            if (node is Element element && EmptyLineOf(element) is { } line)
+            {
+                candidates.Add(line.Rect);
+                targets.Add(line.Block);
+            }
+        }
+
+        return Pick(candidates, targets, x, y);
     }
 
     private static bool HasBlockChild(Box box)

@@ -36,9 +36,10 @@ internal sealed class EditingPaintResolver
 
     /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.
     /// <paramref name="controlScrollX"/> is how far the text of the focused text control was scrolled in
-    /// the last frame, when the control does not scroll as a box.</summary>
+    /// the last frame, when the control does not scroll as a box.
+    /// <paramref name="boxes"/>, when given, finds the boxes of the selected nodes without a walk over the tree.</summary>
     public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, ScrollStateStore scroll, bool caretVisible,
-        double controlScrollX)
+        double controlScrollX, CaretGeometry.BoxLookup? boxes = null)
     {
         var resolver = new EditingPaintResolver(style, HtmlFocus.HasFocus(document) ? DefaultSelection : InactiveSelection);
         var text = new Dictionary<TextBox, IReadOnlyList<TextMark>>(ReferenceEqualityComparer.Instance);
@@ -52,11 +53,14 @@ internal sealed class EditingPaintResolver
         var host = range is { Collapsed: true } && caretVisible && composition is null ? EditingHost.ForInput(document) : null;
         if ((range is { Collapsed: false } || host is not null || composition is not null))
         {
-            var geometry = new CaretGeometry(root);
+            var geometry = boxes is null ? new CaretGeometry(root) : new CaretGeometry(root, boxes);
             if (range is { Collapsed: false })
             {
-                resolver.MarkSelection(geometry, range, text);
-                resolver.MarkReplaced(root, range, replaced);
+                resolver.MarkSelectedNodes(geometry, boxes, range, text, replaced);
+                if (boxes is null)
+                {
+                    resolver.MarkReplaced(root, range, replaced);
+                }
             }
 
             if (composition is not null)
@@ -145,36 +149,16 @@ internal sealed class EditingPaintResolver
     private static CssColor CaretColor(ComputedStyle? style)
         => style?.Get(PropertyId.CaretColor) as CssColor ?? style?.GetColor(PropertyId.Color) ?? CssColor.Black;
 
-    private void MarkSelection(CaretGeometry geometry, DomRange range, Dictionary<TextBox, IReadOnlyList<TextMark>> marks)
-    {
-        // A text node the range reaches lies under its common ancestor, and that test costs no
-        // walk over siblings, which IntersectsNode makes for each node.
-        var common = range.CommonAncestorContainer;
-        foreach (var placed in geometry.Fragments)
-        {
-            if (!common.Contains(placed.Text) || !range.IntersectsNode(placed.Text))
-            {
-                continue;
-            }
-
-            var start = ReferenceEquals(range.StartContainer, placed.Text) ? range.StartOffset : 0;
-            var end = ReferenceEquals(range.EndContainer, placed.Text) ? range.EndOffset : placed.Text.Length;
-            if (Extent(placed, start, end) is { } extent && placed.Text.ParentElement is { } parent)
-            {
-                Add(marks, placed.Run, new TextMark.Selected(placed.Run.Index, extent.Left, extent.Right, StyleFor(parent)));
-            }
-        }
-    }
-
     private static void MarkComposition(CaretGeometry geometry, StaticRange composition, Dictionary<TextBox, IReadOnlyList<TextMark>> marks)
     {
-        foreach (var placed in geometry.Fragments)
+        // An editing host composes inside one text node.
+        if (composition.StartContainer is not Text composed)
         {
-            // An editing host composes inside one text node.
-            if (!ReferenceEquals(composition.StartContainer, placed.Text))
-            {
-                continue;
-            }
+            return;
+        }
+
+        foreach (var placed in geometry.FragmentsOf(composed))
+        {
 
             var end = ReferenceEquals(composition.EndContainer, placed.Text) ? composition.EndOffset : placed.Text.Length;
             if (Extent(placed, composition.StartOffset, end) is { } extent)
@@ -182,6 +166,65 @@ internal sealed class EditingPaintResolver
                 Add(marks, placed.Run, new TextMark.Composing(placed.Run.Index, extent.Left, extent.Right));
             }
         }
+    }
+
+    /// <summary>Marks the text that <paramref name="range"/> holds, visiting only the nodes inside it,
+    /// and with <paramref name="boxes"/> the whole replaced elements it holds.</summary>
+    private void MarkSelectedNodes(CaretGeometry geometry, CaretGeometry.BoxLookup? boxes, DomRange range,
+        Dictionary<TextBox, IReadOnlyList<TextMark>> marks, Dictionary<Box, SelectionStyle> replaced)
+    {
+        var stop = range.EndContainer is CharacterData ? NextInTree(range.EndContainer) : ChildOrNext(range.EndContainer, range.EndOffset);
+        var node = range.StartContainer is CharacterData ? range.StartContainer : ChildOrNext(range.StartContainer, range.StartOffset);
+        for (; node is not null && !ReferenceEquals(node, stop); node = NextInTree(node))
+        {
+            if (node is Text text)
+            {
+                var start = ReferenceEquals(range.StartContainer, text) ? range.StartOffset : 0;
+                var end = ReferenceEquals(range.EndContainer, text) ? range.EndOffset : text.Length;
+                foreach (var placed in geometry.FragmentsOf(text))
+                {
+                    if (Extent(placed, start, end) is { } extent && text.ParentElement is { } parent)
+                    {
+                        Add(marks, placed.Run, new TextMark.Selected(placed.Run.Index, extent.Left, extent.Right, StyleFor(parent)));
+                    }
+                }
+            }
+            else if (node is Element { ParentNode: { } parent } element && boxes?.ElementBox(element) is { Kind: BoxKind.Replaced } box)
+            {
+                var index = DomRange.IndexOf(element);
+                if (range.IsPointInRange(parent, index) && range.IsPointInRange(parent, index + 1))
+                {
+                    replaced[box] = StyleFor(element);
+                }
+            }
+        }
+    }
+
+    // The child at offset, or the node after the subtree of node in tree order when it has no such child.
+    private static Node? ChildOrNext(Node node, int offset)
+    {
+        var child = node.FirstChild;
+        for (var i = 0; child is not null && i < offset; i++)
+        {
+            child = child.NextSibling;
+        }
+
+        return child ?? NextAfterSubtree(node);
+    }
+
+    private static Node? NextInTree(Node node) => node.FirstChild ?? NextAfterSubtree(node);
+
+    private static Node? NextAfterSubtree(Node node)
+    {
+        for (Node? current = node; current is not null; current = current.ParentNode)
+        {
+            if (current.NextSibling is { } next)
+            {
+                return next;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The pen extent within a fragment of the DOM offsets [<paramref name="start"/>,
