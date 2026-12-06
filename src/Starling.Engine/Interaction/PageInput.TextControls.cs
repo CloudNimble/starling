@@ -5,7 +5,7 @@ using Starling.Dom.Editing;
 namespace Starling.Engine;
 
 // Pointer and caret scrolling for text controls, from the lines layout gave the control.
-public sealed partial class PageSession
+public sealed partial class PageInput
 {
     private const double TextControlCaretWidth = 1d;
 
@@ -13,8 +13,7 @@ public sealed partial class PageSession
     // for a control without lines.
     private (int Offset, CaretAffinity Affinity)? TextareaPositionAt(Element control, double x, double y)
     {
-        RelayoutIfNeeded();
-        var page = RequirePage();
+        var page = _laidOut();
         return TextControlGeometry.Find(page.Root, control, page.ScrollState) is { } geometry
             ? geometry.PositionAtViewportPoint(x, y)
             : null;
@@ -29,18 +28,17 @@ public sealed partial class PageSession
     // Browsers scroll a text control to keep its caret in view when typing or a caret key moves it.
     private void RevealTextControlCaretAfter((Element Control, int Start, int End, string Value)? before)
     {
-        if (TextControlCaretState(RequirePage().Document) is { } after && before is { } previous
+        if (TextControlCaretState(_page().Document) is { } after && before is { } previous
             && ReferenceEquals(previous.Control, after.Control)
             && (previous.Start != after.Start || previous.End != after.End || !ReferenceEquals(previous.Value, after.Value)))
         {
-            RelayoutIfNeeded();
             RevealTextControlCaret(after.Control);
         }
     }
 
     private void RevealTextControlCaret(Element control)
     {
-        var page = RequirePage();
+        var page = _laidOut();
         if (TextControlGeometry.Find(page.Root, control, page.ScrollState) is not { } geometry)
         {
             return;
