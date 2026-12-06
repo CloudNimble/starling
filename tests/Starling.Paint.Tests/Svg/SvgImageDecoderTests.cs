@@ -230,6 +230,48 @@ public sealed class SvgImageDecoderTests
         PixelAt(img, 2, 2).A.Should().Be(0);                // empty at origin
     }
 
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-attribute-specificity")]
+    [SpecFact]
+    public void Css_transform_property_overrides_the_transform_attribute()
+    {
+        using var img = SvgImageDecoder.DecodeText(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            "<rect width='4' height='4' fill='red' transform='translate(2,2)' style='transform: translate(10px, 10px)'/></svg>");
+
+        PixelAt(img, 12, 12).R.Should().BeGreaterThan(200, "the style declaration wins");
+        PixelAt(img, 3, 3).A.Should().Be(0, "the attribute is overridden");
+    }
+
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-box")]
+    [SpecFact]
+    [DataRow("", 10)]
+    [DataRow("transform-box: view-box;", 10)]
+    [DataRow("transform-box: fill-box;", 2)]
+    public void Css_transform_percentages_resolve_against_the_svg_transform_box(string box, int shift)
+    {
+        // view-box is the 20px viewport, fill-box the 4px bounding box.
+        using var img = SvgImageDecoder.DecodeText(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            $"<rect width='4' height='4' fill='red' style='{box} transform: translateX(50%)'/></svg>");
+
+        PixelAt(img, shift + 1, 2).R.Should().BeGreaterThan(200, $"the rect moves {shift}px");
+        PixelAt(img, shift - 1, 2).A.Should().Be(0, $"the rect moves {shift}px");
+    }
+
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-origin-property")]
+    [SpecFact]
+    public void Fill_box_origin_rotates_an_svg_shape_about_its_centre()
+    {
+        // A 10x4 bar centred on (15, 2) turns upright about its centre.
+        using var img = SvgImageDecoder.DecodeText(
+            "<svg width='30' height='30' viewBox='0 0 30 30'>" +
+            "<rect x='10' y='0' width='10' height='4' fill='red' " +
+            "style='transform-box: fill-box; transform-origin: center; transform: rotate(90deg)'/></svg>");
+
+        PixelAt(img, 15, 5).R.Should().BeGreaterThan(200, "the upright bar reaches y 7");
+        PixelAt(img, 11, 2).A.Should().Be(0, "the bar's left end turned away");
+    }
+
     [Spec("svg11", SvgUrl, section: "painting.html#FillOpacityProperty")]
     [SpecFact]
     public void Fill_opacity_reduces_alpha()
