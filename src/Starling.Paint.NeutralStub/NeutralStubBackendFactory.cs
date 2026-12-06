@@ -14,7 +14,7 @@ internal sealed class NeutralStubBackendFactory : IPaintBackendFactory
 {
     public PaintBackendKind Kind => PaintBackendKind.NeutralStub;
 
-    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, BackgroundTileCache backgroundTiles)
+    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, PaintCaches caches)
         => new NeutralStubPaintBackend();
 
     public ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)

@@ -34,6 +34,10 @@ internal sealed class FrameOrigins : IDisposable
     /// an empty string when the request had none.</summary>
     public ConcurrentDictionary<string, string> OriginHeaders { get; } = new();
 
+    /// <summary>The value of the <c>Referer</c> header of each request by path, or
+    /// an empty string when the request had none.</summary>
+    public ConcurrentDictionary<string, string> RefererHeaders { get; } = new();
+
     public static async Task<FrameOrigins> StartAsync()
     {
         var pages = new FrameOrigins[1];
@@ -60,6 +64,7 @@ internal sealed class FrameOrigins : IDisposable
         var path = request.Split("\r\n")[0].Split(' ')[1];
         Requests.Enqueue(path);
         OriginHeaders[path] = HeaderValue(request, "Origin");
+        RefererHeaders[path] = HeaderValue(request, "Referer");
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var key = query < 0 ? path : path[..query];
         if (!pages.TryGetValue(key, out var page))

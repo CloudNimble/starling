@@ -31,6 +31,10 @@ public interface IHtmlParserBackend
     /// (HTML §8.5.2), which passes <paramref name="scriptingEnabled"/> false.</summary>
     Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled);
 
+    /// <summary>Parses an iframe srcdoc document: one that allows declarative shadow
+    /// roots and is never in quirks mode.</summary>
+    Document ParseIframeSrcdoc(string html, bool scriptingEnabled);
+
     /// <summary>The fragment parsing algorithm with "allow declarative shadow
     /// roots" set (HTML §8.5.2 <c>setHTMLUnsafe</c>).</summary>
     DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument);

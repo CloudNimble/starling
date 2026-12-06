@@ -50,6 +50,15 @@ public static class EnvironmentPolicies
         InlineCsp.Enforce(document);
     }
 
+    /// <summary>Gives an about:srcdoc <paramref name="document"/> a copy of its
+    /// container's policy container, then the policies of its parsed meta elements.</summary>
+    internal static void OpenInherited(Document document, string url)
+    {
+        Create(document, url, Origin.NewOpaque);
+        DocumentCsp.ApplyParsedMetaPolicies(document);
+        InlineCsp.Enforce(document);
+    }
+
     private static CspList Create(Document document, string url, Func<Origin> origin)
     {
         lock (CreateLock)
