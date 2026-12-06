@@ -86,7 +86,7 @@ public static class StackingContextResolver
         // CSS Transforms 1 §5 and CSS Transforms 2 §5 and §6: transform,
         // translate, rotate, scale and perspective other than none, and
         // transform-style: preserve-3d, each create a stacking context.
-        if (HasTransform(style))
+        if (HasTransform(style) && BoxTransform.IsTransformable(box, style))
         {
             hints |= LayerHint.Transform3D;
         }
