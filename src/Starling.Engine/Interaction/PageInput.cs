@@ -77,6 +77,9 @@ public sealed partial class PageInput
     /// <summary>The element under the pointer, or null.</summary>
     public Element? Hovered { get; private set; }
 
+    // The flat-tree ancestors of Hovered when it was hovered, nearest first, to find where a removed one sat.
+    private List<Element> _hoveredAncestors = [];
+
     /// <summary>[HTML] The element being actively pointed at: the target of a primary press until its release, or
     /// null.</summary>
     public Element? ActiveElement { get; private set; }
@@ -109,6 +112,7 @@ public sealed partial class PageInput
         _clickRun = null;
         ActiveElement = null;
         Hovered = null;
+        _hoveredAncestors = [];
         _drag = null;
     }
 
@@ -150,7 +154,7 @@ public sealed partial class PageInput
         ExtendDrag(pointer.X, pointer.Y);
     }
 
-    /// <summary>Hit tests a still pointer again, as after the page scrolled under it, and fires the boundary events
+    /// <summary>Hit tests a still pointer again, as after content moved under it, and fires the boundary events
     /// when the element under it changed. Returns true when it changed.</summary>
     public bool Rehover(double x, double y)
     {
@@ -161,43 +165,56 @@ public sealed partial class PageInput
             return false;
         }
 
+        // [Pointer Events] a hovered element removed from the document gets no out or leave events and is no
+        // relatedTarget. Its nearest ancestor still in the document stands in for it when working out which
+        // elements the pointer left and entered, as in Chrome and Firefox.
+        var removed = previous is { IsConnected: false };
+        var origin = removed ? _hoveredAncestors.Find(static element => element.IsConnected) : previous;
+        var related = removed ? null : previous;
+
         // [Pointer Events] boundary events: each pointer event comes before the matching compatibility mouse
         // event. enter and leave go to every element the pointer entered or left, outermost first for enter.
         var pointer = new PointerInput(x, y, MouseButton.Primary, EventModifiers.None);
-        var left = previous is null ? [] : ExclusiveAncestors(previous, target);
-        var entered = target is null ? [] : ExclusiveAncestors(target, previous);
+        var left = origin is null ? [] : ExclusiveAncestors(origin, target);
+        var entered = target is null ? [] : ExclusiveAncestors(target, origin);
         entered.Reverse();
-        if (previous is not null)
+        if (!removed && previous is not null)
         {
             Dispatch(previous, PointerOf(pointer, "pointerout", -1, _heldButtons, BoundaryInit, target, 0, NoMovement));
-            foreach (var element in left)
-            {
-                Dispatch(element, PointerOf(pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
-            }
+        }
 
+        foreach (var element in left)
+        {
+            Dispatch(element, PointerOf(pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
+        }
+
+        if (!removed && previous is not null)
+        {
             Dispatch(previous, MouseOf(pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
-            foreach (var element in left)
-            {
-                Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
-            }
+        }
+
+        foreach (var element in left)
+        {
+            Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
         }
 
         if (target is not null)
         {
-            Dispatch(target, PointerOf(pointer, "pointerover", -1, _heldButtons, BoundaryInit, previous, 0, NoMovement));
+            Dispatch(target, PointerOf(pointer, "pointerover", -1, _heldButtons, BoundaryInit, related, 0, NoMovement));
             foreach (var element in entered)
             {
-                Dispatch(element, PointerOf(pointer, "pointerenter", -1, _heldButtons, default, previous, 0, NoMovement));
+                Dispatch(element, PointerOf(pointer, "pointerenter", -1, _heldButtons, default, related, 0, NoMovement));
             }
 
-            Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, previous, 0, NoMovement));
+            Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, related, 0, NoMovement));
             foreach (var element in entered)
             {
-                Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, previous, 0, NoMovement));
+                Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, related, 0, NoMovement));
             }
         }
 
         Hovered = target;
+        _hoveredAncestors = target is null ? [] : ExclusiveAncestors(target, null);
         _hoverChanged(target);
         return true;
     }

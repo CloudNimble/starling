@@ -48,6 +48,72 @@ public sealed class VectorImageBudgetTests
         budget.UsedBytes.Should().Be(0);
     }
 
+    [TestMethod]
+    public void A_change_reaches_the_next_draw_and_leaves_a_kept_raster_as_it_was()
+    {
+        var image = new Shade(new PixelBudget(1024 * 1024));
+        byte drawn;
+        using (var first = image.Borrow(10, 10, 1))
+        {
+            drawn = first.Image.Pixels.Span[0];
+        }
+
+        var kept = image.Rasterize(20, 20, 1);
+
+        image.Change(7);
+
+        drawn.Should().Be(1);
+        kept.Pixels.Span[0].Should().Be(1, "a caller that keeps a raster sees the pixels it was given");
+        using var after = image.Borrow(10, 10, 1);
+        after.Image.Pixels.Span[0].Should().Be(7);
+        using var copied = image.Borrow(20, 20, 1);
+        copied.Image.Pixels.Span[0].Should().Be(7);
+    }
+
+    [TestMethod]
+    public void A_raster_read_during_a_change_keeps_its_pixels_until_the_read_ends()
+    {
+        var image = new Shade(new PixelBudget(1024 * 1024));
+        using (image.Borrow(10, 10, 1))
+        {
+        }
+
+        byte during;
+        using (var reading = image.Borrow(10, 10, 1))
+        {
+            image.Change(7);
+            during = reading.Image.Pixels.Span[0];
+        }
+
+        during.Should().Be(1);
+        using var after = image.Borrow(10, 10, 1);
+        after.Image.Pixels.Span[0].Should().Be(7);
+    }
+
+    // Fills every byte with its shade; a change fills the first row with the new one.
+    private sealed class Shade(PixelBudget budget) : VectorImage(budget)
+    {
+        private byte _shade = 1;
+
+        public override NaturalSize Natural => NaturalSize.Of(10, 10);
+
+        public override long ByteSize => 400;
+
+        public void Change(byte shade)
+        {
+            _shade = shade;
+            RepaintRasters();
+        }
+
+        protected override void Render(Span<byte> rgba, int width, int height, float scale) => rgba.Fill(_shade);
+
+        protected override bool RenderChange(Span<byte> rgba, int width, int height, float scale)
+        {
+            rgba[..(width * 4)].Fill(_shade);
+            return true;
+        }
+    }
+
     private sealed class Square(PixelBudget budget) : VectorImage(budget)
     {
         public override NaturalSize Natural => NaturalSize.Of(10, 10);

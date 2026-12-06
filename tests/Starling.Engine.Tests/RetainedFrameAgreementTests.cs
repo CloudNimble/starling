@@ -44,6 +44,10 @@ public sealed class RetainedFrameAgreementTests
         li.on + li { text-decoration-line: underline }
         .count { counter-increment: n }
         .count::after { content: ' #' counter(n) }
+        #x { color: rgb(0, 0, 200) }
+        #x + li { margin-left: 6px }
+        li:has(+ #y) { border-bottom: 3px solid rgb(0, 0, 0) }
+        [id=y] span { font-size: 20px }
         """;
 
     [TestMethod]
@@ -100,7 +104,7 @@ public sealed class RetainedFrameAgreementTests
         var items = list.ChildNodes.OfType<Element>().ToList();
         var item = items[random.Next(items.Count)];
         var index = items.IndexOf(item);
-        switch (random.Next(9))
+        switch (random.Next(10))
         {
             case 0:
             case 1:
@@ -157,6 +161,17 @@ public sealed class RetainedFrameAgreementTests
                 var input = document.GetElementsByTagName("input")[0]!;
                 input.SetAttribute("size", input.GetAttribute("size") == "4" ? "12" : "4");
                 return "size of the input";
+            case 8:
+                if (random.Next(3) == 0)
+                {
+                    item.RemoveAttribute("id");
+                    return $"id of item {index} removed";
+                }
+
+                var id = random.Next(2) == 0 ? "x" : "y";
+                document.GetElementById(id)?.RemoveAttribute("id");
+                item.SetAttribute("id", id);
+                return $"id of item {index} to {id}";
             default:
                 var text = (Starling.Dom.Text)item.FirstChild!;
                 text.Data = text.Data.Length > 12 ? "item" : text.Data + " longer";

@@ -1559,10 +1559,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var deviceScale = scale * DeviceScaleOf(current);
-        var raster = item.Image.Rasterize(
+        // The draw copies the pixels it shows into the images it composites,
+        // so the borrow ends with this method.
+        using var borrowed = item.Image.Borrow(
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
             (float)deviceScale);
+        var raster = borrowed.Image;
         var unitX = raster.Width / item.ImageRect.Width;
         var unitY = raster.Height / item.ImageRect.Height;
         var x = Math.Clamp((int)Math.Round((item.Bounds.X - item.ImageRect.X) * unitX), 0, raster.Width);
