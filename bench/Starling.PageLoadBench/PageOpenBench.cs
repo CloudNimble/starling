@@ -35,12 +35,15 @@ internal static class PageOpenBench
     {
         var url = new Uri(Path.Combine(dir, name + ".html")).AbsoluteUri;
         var sessions = new List<double>();
+        var allocated = new List<long>();
         var measuring = false;
         using var listener = new ActivityListener
         {
             ShouldListenTo = static source => source.Name == StarlingTelemetry.SourceName,
             Sample = static (ref ActivityCreationOptions<ActivityContext> options) =>
                 options.Name == SessionSpan ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            // Session creation runs on one thread, so the thread's allocation counter brackets it.
+            ActivityStarted = activity => activity.SetCustomProperty(SessionSpan, GC.GetAllocatedBytesForCurrentThread()),
             ActivityStopped = activity =>
             {
                 if (measuring && activity.OperationName == SessionSpan)
@@ -48,6 +51,7 @@ internal static class PageOpenBench
                     lock (sessions)
                     {
                         sessions.Add(activity.Duration.TotalMilliseconds);
+                        allocated.Add(GC.GetAllocatedBytesForCurrentThread() - (long)activity.GetCustomProperty(SessionSpan)!);
                     }
                 }
             },
@@ -76,8 +80,9 @@ internal static class PageOpenBench
 
         times.Sort();
         sessions.Sort();
+        allocated.Sort();
         var created = sessions.Count == 0 ? "no script session" : string.Create(CultureInfo.InvariantCulture,
-            $"script session median {sessions[sessions.Count / 2]:F2} ms, p10 {sessions[sessions.Count / 10]:F2} ms in {sessions.Count} opens");
+            $"script session median {sessions[sessions.Count / 2]:F2} ms, p10 {sessions[sessions.Count / 10]:F2} ms, {allocated[allocated.Count / 2] / 1024} KB allocated, in {sessions.Count} opens");
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"{name}: median {times[times.Count / 2]:F2} ms, p10 {times[times.Count / 10]:F2} ms, p90 {times[times.Count * 9 / 10]:F2} ms over {opens} opens; {created}"));
     }
