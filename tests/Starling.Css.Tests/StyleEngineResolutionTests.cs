@@ -89,11 +89,16 @@ public sealed class StyleEngineResolutionTests
     [DataRow("html { font-size: 10px; line-height: 3; } div { line-height: 1lh; padding-top: 1lh; }", 30)]
     [DataRow("html { line-height: 25px; } div { font-size: 1lh; padding-top: 1em; }", 25)]
     [DataRow("html { line-height: 40px; } div { line-height: 10px; padding-top: 1rlh; }", 40)]
-    [DataRow("html { line-height: 40px; padding-top: 1rlh; }", 19.2)]
+    [DataRow("html { line-height: 40px; padding-top: 1rlh; }", 40)]
+    [DataRow("html { line-height: 2rlh; padding-top: 1lh; }", 38.4)]
+    [DataRow("html { font-size: 1rlh; padding-top: 1em; }", 19.2)]
+    [DataRow("html { font-size: 20px; line-height: 2rem; padding-top: 1lh; }", 40)]
+    [DataRow("html { font-size: 2rem; padding-top: 1rem; }", 32)]
     public void Lh_and_rlh_resolve_against_the_computed_line_height(string css, double expected)
     {
-        // lh in font-size and line-height names the parent's line height;
-        // rlh on the root element names the initial line height.
+        // lh in font-size and line-height names the parent's line height.
+        // On the root, rlh in font-size and line-height and rem in font-size
+        // name the initial values; elsewhere they name the root's own.
         var doc = new Document();
         var root = doc.CreateElement("html");
         var child = doc.CreateElement("div");

@@ -1994,7 +1994,7 @@ public sealed class StyleEngine
         var inheritedRootFontPx = parentStyle?.RootFontSizePx ?? 16d;
 
         // lh in font-size and line-height refers to the parent's line height,
-        // and rlh in the root element to the initial one.
+        // and rlh in the root's font-size and line-height to the initial one.
         var parentLineHeightPx = parentStyle?.LengthContext.LineHeightPx ?? CssResolutionContext.Default.LineHeightPx;
         var inheritedRootLineHeightPx = parentStyle?.RootLineHeightPx ?? CssResolutionContext.Default.RootLineHeightPx;
 
@@ -2013,6 +2013,11 @@ public sealed class StyleEngine
 
         var rootFontPx = parentStyle is null ? fontPx : inheritedRootFontPx;
         var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, values, container);
+        if (parentStyle is null)
+        {
+            // The root's other properties take rlh from its own line height.
+            ctx = ctx with { RootLineHeightPx = ctx.LineHeightPx };
+        }
 
         foreach (var property in PropertyRegistry.All)
         {
@@ -2031,7 +2036,7 @@ public sealed class StyleEngine
         }
 
         ComputeTransforms(values);
-        return (rootFontPx, parentStyle is null ? ctx.LineHeightPx : inheritedRootLineHeightPx, ctx, fontSizeContext);
+        return (rootFontPx, ctx.RootLineHeightPx, ctx, fontSizeContext);
     }
 
     private static readonly PropertyId[] TransformListProperties =
