@@ -537,7 +537,7 @@ public sealed class InlineSvgScene
             }
 
             var pad = PadFor(strokeWidth);
-            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node)
+            if (!s_shapes.Contains(node.Name.LocalName) || InResource(node) || SvgImageDecoder.IsNonScalingStroke(node)
                 || SvgImageDecoder.RootBounds(image!, node, pad) is not { } before)
             {
                 _full = true;

@@ -102,6 +102,50 @@ public sealed class InlineSvgComputedStyleTests
     }
 
     [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/coords.html#VectorEffects", "8.11")]
+    [DataRow("""vector-effect="non-scaling-stroke" """)]
+    [DataRow("""style="vector-effect:non-scaling-stroke" """)]
+    public async Task A_non_scaling_stroke_keeps_its_width_under_a_transform(string effect)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $"""
+            <svg width="100" height="100"><g transform="scale(4)">
+              <rect x="5" y="5" width="15" height="15" fill="none" stroke="#ff0000" stroke-width="2" {effect}/>
+            </g></svg>
+            """);
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(20, 50).Should().Be(Red);
+        frame.GetPixel(17, 50).Should().Be(White, "a scaled stroke would reach 4 px out");
+    }
+
+    [SpecFact]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#ClipPathElement", "14.3.5")]
+    public async Task Text_in_a_clip_path_clips_to_its_glyphs()
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, """
+            <svg width="100" height="100">
+              <clipPath id="t"><text x="0" y="80" font-size="90">I</text></clipPath>
+              <rect width="100" height="100" fill="#ff0000" clip-path="url(#t)"/>
+            </svg>
+            """);
+
+        using var frame = await session.RenderAsync();
+        var red = 0;
+        for (var y = 0; y < 100; y++)
+        {
+            for (var x = 0; x < 100; x++)
+            {
+                red += frame.GetPixel(x, y) == Red ? 1 : 0;
+            }
+        }
+
+        red.Should().BeGreaterThan(300, "the glyph lets the rect through");
+        frame.GetPixel(95, 50).Should().Be(White, "past the glyph's advance nothing is let through");
+    }
+
+    [SpecFact]
     [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-property", "6")]
     [DataRow("""style="transform:translateX(30px)" """)]
     [DataRow("""transform="translate(30 0)" """)]

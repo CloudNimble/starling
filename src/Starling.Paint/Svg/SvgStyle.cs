@@ -85,6 +85,10 @@ internal sealed class SvgStyle
     /// fill (i.e. <c>paint-order:stroke</c>). Inherited.</summary>
     public bool PaintOrderStrokeFirst { get; set; }
 
+    /// <summary>[Spec] SVG 2 §13.6 <c>vector-effect: non-scaling-stroke</c>:
+    /// the stroke width is in the host's units, not the user space. Not inherited.</summary>
+    public bool NonScalingStroke { get; set; }
+
     /// <summary><c>mix-blend-mode</c> of this element and its subtree. Not inherited.</summary>
     public BlendMode BlendMode { get; set; } = BlendMode.Normal;
 

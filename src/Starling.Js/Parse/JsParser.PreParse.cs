@@ -195,7 +195,7 @@ public ref partial struct JsParser
         DiscardedBytes = entry.DiscardedBefore + GC.GetAllocatedBytesForCurrentThread() - entry.AllocatedBefore;
 
         var outcome = new BodyOutcome(parsed.Strict, parsed.ContainsUseStrict, facts, freePrivateNames, arrow);
-        var record = new PreParsedFunctionBody(body.Start, body.End, _lex.SourceMemory, entry.Context, outcome, inner);
+        var record = new PreParsedFunctionBody(body.Start, body.End, _lex.SourceMemory, entry.Context, outcome, inner, BodyBudget);
         _preParsed.Add(record);
         return record;
     }
@@ -208,6 +208,40 @@ public ref partial struct JsParser
         }
 
         log.RemoveRange(mark, log.Count - mark);
+    }
+
+    /// <summary>The statements of a pre-parsed body: those a first call kept in
+    /// the tree, or a new parse of the body. A new parse is kept in the tree
+    /// when the cache entry that holds the tree has room for it.</summary>
+    /// <exception cref="JsParseException">Too little native stack is left; a
+    /// later call may succeed.</exception>
+    internal static BlockStatement BodyOf(PreParsedFunctionBody body)
+    {
+        if (body.Published is { } published)
+        {
+            return published;
+        }
+
+        if (body.Budget is not { } budget)
+        {
+            return ParseBody(body);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var block = ParseBody(body);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        if (!budget.TryCharge(bytes))
+        {
+            return block;
+        }
+
+        var kept = body.Publish(block);
+        if (!ReferenceEquals(kept, block))
+        {
+            budget.Refund(bytes);
+        }
+
+        return kept;
     }
 
     /// <summary>Parse a pre-parsed body again. The parse starts at the body's
@@ -225,7 +259,7 @@ public ref partial struct JsParser
         }
 
         lexer.Seek(body.Start);
-        var parser = new JsParser(lexer) { PreParseFunctions = true };
+        var parser = new JsParser(lexer) { PreParseFunctions = true, BodyBudget = body.Budget };
         parser._knownInner = body.Inner;
         parser._strict = context.Strict;
         parser._inAsync = context.InAsync;

@@ -172,6 +172,66 @@ public sealed class Painter
         return backend.Render(list, viewport, scale);
     }
 
+    /// <summary>
+    /// Paints again, into <paramref name="pixels"/>, the device pixels of a CPU viewport frame that
+    /// <paramref name="region"/> touches, and leaves the others. <paramref name="pixels"/> holds the RGBA of
+    /// the frame <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>
+    /// painted at the same viewport and scale; the caller guarantees nothing outside the region changed
+    /// since. <paramref name="region"/> is in page coordinates. Returns false, leaving the pixels as they
+    /// were, when the region paints an effect that reads pixels outside it, so only a full paint is exact.
+    /// </summary>
+    public bool RepaintCpuViewportRegion(
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, byte[] pixels, LayoutRect region)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(pixels);
+        var (width, height) = CpuViewportPixelSize(viewport.Width, viewport.Height, scale);
+        if (pixels.Length != width * height * 4)
+        {
+            return false;
+        }
+
+        var left = Math.Clamp((int)Math.Floor((region.X - viewport.X) * scale), 0, width);
+        var top = Math.Clamp((int)Math.Floor((region.Y - viewport.Y) * scale), 0, height);
+        var right = Math.Clamp((int)Math.Ceiling((region.X + region.Width - viewport.X) * scale), left, width);
+        var bottom = Math.Clamp((int)Math.Ceiling((region.Y + region.Height - viewport.Y) * scale), top, height);
+        if (right == left || bottom == top)
+        {
+            return true;
+        }
+
+        // The rasterizer's antialiasing shifts by a level when the canvas origin moves, even by whole
+        // device pixels, so the canvas keeps the frame's origin and ends at the region instead.
+        var canvas = new LayoutRect(viewport.X, viewport.Y, right / (double)scale, bottom / (double)scale);
+        var cull = new LayoutRect(viewport.X + (left / (double)scale), viewport.Y + (top / (double)scale),
+            (right - left) / (double)scale, (bottom - top) / (double)scale);
+        var list = new DisplayListBuilder { Editing = editing }.Build(
+            root, cull, styleOverride, images,
+            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+            canvasRect: viewport,
+            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        foreach (var item in list.Items)
+        {
+            if (item is PushFilter or DrawBackdropFilter or PushBlendGroup or PushMask or PushPlane)
+            {
+                return false;
+            }
+        }
+
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
+        var part = backend.Render(list, canvas, scale);
+        var columns = Math.Min(part.Width, right) - left;
+        var rows = Math.Min(part.Height, bottom);
+        for (var row = top; row < rows; row++)
+        {
+            Buffer.BlockCopy(part.Rgba, ((row * part.Width) + left) * 4, pixels, ((row * width) + left) * 4, columns * 4);
+        }
+
+        return true;
+    }
+
     /// <summary>Width and height in device pixels of a CPU viewport bitmap, without painting.</summary>
     public static (int Width, int Height) CpuViewportPixelSize(double width, double height, float scale)
         => (ImageSharpBackend.DeviceExtent(width, scale), ImageSharpBackend.DeviceExtent(height, scale));
