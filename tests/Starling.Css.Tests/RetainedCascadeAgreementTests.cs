@@ -33,6 +33,17 @@ public sealed class RetainedCascadeAgreementTests
 
     private static readonly string[] Combinators = [" ", " > ", " + ", " ~ "];
 
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+
+    private static readonly (string Name, string[] Values)[] PresentationAttributes =
+    [
+        ("fill", ["rgb(255, 0, 0)", "rgb(0, 0, 255)"]),
+        ("stop-color", ["rgb(0, 128, 0)", "rgb(1, 2, 3)"]),
+        ("stroke-width", ["2", "5px"]),
+        ("opacity", ["0.5", "1"]),
+        ("display", ["none", "inline"]),
+    ];
+
     private static readonly string[] Declarations =
     [
         "color: rgb(200, 10, 10)", "background-color: rgb(10, 200, 10)", "margin-left: 7px", "font-size: 1.25em",
@@ -166,6 +177,16 @@ public sealed class RetainedCascadeAgreementTests
             _shadowRoot.AppendChild(inner);
             _shadowRoot.AppendChild(Document.CreateElement("p"));
 
+            var svg = Document.CreateElementNS(SvgNamespace, "svg");
+            _body.AppendChild(svg);
+            for (var i = 0; i < 3; i++)
+            {
+                var group = Document.CreateElementNS(SvgNamespace, "g");
+                svg.AppendChild(group);
+                group.AppendChild(Document.CreateElementNS(SvgNamespace, "rect"));
+                group.AppendChild(Document.CreateElementNS(SvgNamespace, "stop"));
+            }
+
             Engine = new StyleEngine(new CustomPropertyRegistry());
             Engine.AddStyleSheet(_main);
             Engine.AddStyleSheet(_shadow, _shadowRoot);
@@ -208,7 +229,7 @@ public sealed class RetainedCascadeAgreementTests
         {
             _moved.Clear();
             var element = RandomElement();
-            switch (_random.Next(15))
+            switch (_random.Next(16))
             {
                 case 0:
                 case 1:
@@ -313,6 +334,25 @@ public sealed class RetainedCascadeAgreementTests
                     }
 
                     return $"extra sheet attached: {_extraAttached}";
+                case 14:
+                    var painted = Elements().Where(e => e.Namespace == SvgNamespace).ToList();
+                    if (painted.Count == 0)
+                    {
+                        return "nothing";
+                    }
+
+                    var target = painted[_random.Next(painted.Count)];
+                    var attribute = PresentationAttributes[_random.Next(PresentationAttributes.Length)];
+                    if (_random.Next(4) == 0)
+                    {
+                        target.RemoveAttribute(attribute.Name);
+                    }
+                    else
+                    {
+                        target.SetAttribute(attribute.Name, attribute.Values[_random.Next(attribute.Values.Length)]);
+                    }
+
+                    return $"{attribute.Name} of {Name(target)}";
                 default:
                     Engine.MediaContext = new MediaContext(ViewportWidthPx: Engine.MediaContext.ViewportWidthPx > 600 ? 500 : 800);
                     return $"viewport width {Engine.MediaContext.ViewportWidthPx}";

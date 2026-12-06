@@ -28,7 +28,7 @@ public abstract class Box
     }
 
     public BoxKind Kind { get; }
-    public ComputedStyle? Style { get; }
+    public ComputedStyle? Style { get; internal set; }
     public Element? Element { get; }
     public Box? Parent { get; internal set; }
     public List<Box> Children { get; } = [];
