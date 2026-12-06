@@ -149,8 +149,14 @@ public sealed partial class StarlingHttpClient
                 buffer.Write(chunk, 0, read);
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
         {
+            // The caller's token, not the linked deadline's, so the caller can tell its own cancellation apart.
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
             RecordError(NetworkError.RequestTimeout);
             return Result<byte[], FetchFailure>.Err(
                 new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
