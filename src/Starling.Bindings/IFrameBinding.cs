@@ -1010,7 +1010,7 @@ public static partial class IFrameBinding
 
         // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
         var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
-        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, () => RetryLoad(parentRealm, frame, src));
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame), () => RetryLoad(parentRealm, frame, src));
     }
 
     /// <summary>A change to a frame's <c>name</c> attribute sets its navigable's target name.</summary>
