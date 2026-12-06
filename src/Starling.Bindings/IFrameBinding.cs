@@ -929,17 +929,28 @@ public static partial class IFrameBinding
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(srcdoc), "text/html; charset=utf-8", [], AboutSrcdoc, []);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        using var deadline = BlockingDeadline(session?.Lifetime ?? default);
-        try
+        var settled = false;
+        // The frame's module scripts can finish its load from a later task.
+        void Loaded()
         {
-            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame), deadline.Token);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
+            if (!settled)
+            {
+                settled = true;
+                FireLoad(parentRealm, frame);
+            }
         }
 
-        FireLoad(parentRealm, frame);
+        try
+        {
+            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame),
+                session?.Lifetime ?? default, Loaded);
+        }
+        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
+        {
+            IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
+            Loaded();
+        }
+
         return true;
     }
 
