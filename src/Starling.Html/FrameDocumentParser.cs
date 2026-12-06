@@ -21,6 +21,16 @@ public static class FrameDocumentParser
         return document;
     }
 
+    /// <summary>Parses the value of an iframe's <c>srcdoc</c> attribute as its document,
+    /// restricted by <paramref name="sandboxingFlags"/>.</summary>
+    public static Document ParseIframeSrcdoc(string srcdoc, SandboxingFlagSet sandboxingFlags)
+    {
+        var document = HtmlParsing.Backend.ParseIframeSrcdoc(srcdoc, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        document.ApplySandboxingFlags(sandboxingFlags);
+        document.CharacterSet = "UTF-8";
+        return document;
+    }
+
     /// <summary>Parses <paramref name="body"/> as a namespace-aware XML
     /// document. A well-formedness error gives a document whose only child is a
     /// <c>parsererror</c> element.</summary>

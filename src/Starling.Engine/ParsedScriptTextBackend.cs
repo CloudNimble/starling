@@ -22,6 +22,9 @@ internal sealed class ParsedScriptTextBackend(IHtmlParserBackend inner) : IHtmlP
     public Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled) =>
         Marked(inner.ParseWithDeclarativeShadowRoots(html, scriptingEnabled));
 
+    public Document ParseIframeSrcdoc(string html, bool scriptingEnabled) =>
+        Marked(inner.ParseIframeSrcdoc(html, scriptingEnabled));
+
     public DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument) =>
         Marked(inner.ParseFragmentWithDeclarativeShadowRoots(markup, context, ownerDocument));
 
