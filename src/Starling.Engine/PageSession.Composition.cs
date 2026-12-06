@@ -34,7 +34,7 @@ public sealed partial class PageSession
             ProcessKey("keydown", isComposing: false);
             BeginComposition(document);
             ProcessKey("keyup", isComposing: true);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -56,7 +56,7 @@ public sealed partial class PageSession
             var composition = active ?? BeginComposition(document);
             Compose(composition, text);
             ProcessKey("keyup", isComposing: _composition is not null);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -75,7 +75,7 @@ public sealed partial class PageSession
             Compose(composition, text);
             EndComposition(composition, text);
             ProcessKey("keyup", isComposing: false);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -90,7 +90,7 @@ public sealed partial class PageSession
             var composition = ActiveComposition() ?? throw new InvalidOperationException("No composition is in progress.");
             Compose(composition, string.Empty);
             EndComposition(composition, string.Empty);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
