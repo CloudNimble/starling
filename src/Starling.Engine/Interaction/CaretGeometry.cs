@@ -189,83 +189,6 @@ internal sealed class CaretGeometry : ICaretLayout
         }
     }
 
-    /// <summary>The box of a text control and its value run, or null when the control has no
-    /// box. Offsets into the value index the run's single fragment.</summary>
-    internal static ControlText? FindControl(BlockBox root, Element control)
-    {
-        ArgumentNullException.ThrowIfNull(root);
-        return Find(root, 0, 0);
-
-        ControlText? Find(Box box, double originX, double originY)
-        {
-            var frameX = originX + box.Frame.X;
-            var frameY = originY + box.Frame.Y;
-            var contentX = frameX + box.Border.Left + box.Padding.Left;
-            var contentY = frameY + box.Border.Top + box.Padding.Top;
-            if (ReferenceEquals(box.Element, control))
-            {
-                return new ControlText(box, frameX, frameY, ValueRun(box, contentX, contentY));
-            }
-
-            foreach (var child in box.Children)
-            {
-                if (Find(child, contentX, contentY) is { } found)
-                {
-                    return found;
-                }
-            }
-
-            return null;
-        }
-    }
-
-    // The control's value run, which a blockified control wraps in an anonymous block.
-    private static RunFragment? ValueRun(Box box, double contentX, double contentY)
-    {
-        foreach (var child in box.Children)
-        {
-            if (child is TextBox { IsPlaceholder: false, Fragments.Count: > 0 } text)
-            {
-                return new RunFragment(text, 0, contentX + text.Frame.X, contentY + text.Frame.Y);
-            }
-
-            if (child is not TextBox && child.Element is null
-                && ValueRun(child, contentX + child.Frame.X + child.Border.Left + child.Padding.Left,
-                    contentY + child.Frame.Y + child.Border.Top + child.Padding.Top) is { } nested)
-            {
-                return nested;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>A text control's box with its border-box origin in document coordinates, and
-    /// its value run, which is null for an empty value.</summary>
-    internal sealed record ControlText(Box Control, double OriginX, double OriginY, RunFragment? Value)
-    {
-        public double ContentLeft => OriginX + Control.Border.Left + Control.Padding.Left;
-
-        public double ContentTop => OriginY + Control.Border.Top + Control.Padding.Top;
-
-        public double ContentWidth => Math.Max(0, Control.Frame.Width - Control.Border.Horizontal - Control.Padding.Horizontal);
-
-        public double ContentHeight => Math.Max(0, Control.Frame.Height - Control.Border.Vertical - Control.Padding.Vertical);
-
-        /// <summary>The value's fragment placed in document coordinates, shifted left by <paramref name="scrollX"/>.</summary>
-        public BoxHitTester.PlacedFragment? PlacedValue(double scrollX)
-        {
-            if (Value is not { } run)
-            {
-                return null;
-            }
-
-            var fragment = run.Box.Fragments[0];
-            return new BoxHitTester.PlacedFragment(run.OriginX + fragment.X - scrollX, run.OriginY + fragment.Y, fragment.Width,
-                fragment.Height, fragment.Text, fragment.Shaped);
-        }
-    }
-
     private static bool HasBlockChild(Box box)
     {
         foreach (var child in box.Children)
@@ -279,10 +202,11 @@ internal sealed class CaretGeometry : ICaretLayout
         return false;
     }
 
-    // Matches fragment text to the node's data from the cursor on. A collapsed space
-    // fragment stands for the whole white-space run it replaced, and collapsed white space
-    // before a word was dropped by layout.
-    private static (int Start, int End) Align(string data, string fragment, ref int cursor)
+    /// <summary>The DOM offsets of <paramref name="data"/> that the next fragment of its run shows, matching
+    /// the fragment's text from <paramref name="cursor"/> on, which it advances past them. A collapsed space
+    /// fragment stands for the whole white-space run it replaced, and collapsed white space before a word was
+    /// dropped by layout.</summary>
+    internal static (int Start, int End) Align(string data, string fragment, ref int cursor)
     {
         cursor = Math.Min(cursor, data.Length);
         if (fragment.Length > 0 && string.IsNullOrWhiteSpace(fragment))
@@ -343,21 +267,25 @@ internal sealed class CaretGeometry : ICaretLayout
             return DomStart + (int)Math.Round(charOffset * (DomEnd - DomStart) / (double)length);
         }
 
-        public int CharOffset(int domOffset)
+        public int CharOffset(int domOffset) => FragmentOffset(DomStart, DomEnd, Fragment.Text.Length, domOffset);
+    }
+
+    /// <summary>The offset in a fragment of <paramref name="length"/> characters that shows DOM offsets
+    /// [<paramref name="domStart"/>, <paramref name="domEnd"/>) for <paramref name="domOffset"/>. Text
+    /// transforms can change the length; offsets then scale across the fragment.</summary>
+    internal static int FragmentOffset(int domStart, int domEnd, int length, int domOffset)
+    {
+        var span = domEnd - domStart;
+        if (span == 0)
         {
-            var length = Fragment.Text.Length;
-            var span = DomEnd - DomStart;
-            if (span == 0)
-            {
-                return 0;
-            }
-
-            if (length == span)
-            {
-                return Math.Clamp(domOffset - DomStart, 0, length);
-            }
-
-            return (int)Math.Round((domOffset - DomStart) * length / (double)span);
+            return 0;
         }
+
+        if (length == span)
+        {
+            return Math.Clamp(domOffset - domStart, 0, length);
+        }
+
+        return Math.Clamp((int)Math.Round((domOffset - domStart) * length / (double)span), 0, length);
     }
 }

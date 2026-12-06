@@ -347,6 +347,10 @@ public sealed class TextBox : Box
     /// muted placeholder gray instead of the element's <c>color</c>.</summary>
     public bool IsPlaceholder { get; init; }
 
+    /// <summary>True when this run is a text control's value. The painter clips it to the content box of
+    /// the box that holds it, as browsers clip a control's inner editor.</summary>
+    public bool IsControlValue { get; init; }
+
     /// <summary>The DOM text node this run renders, or null for generated text
     /// such as markers, pseudo-element content and form-control labels.</summary>
     public Starling.Dom.Text? TextNode { get; init; }

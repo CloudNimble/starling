@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Css.FontLoading;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout;
@@ -102,23 +103,23 @@ public sealed class DisplayListBuilderTests
     }
 
     [TestMethod]
-    public void Bold_weight_marks_draw_text_bold()
+    public void Font_weight_is_the_draw_text_weight()
     {
         var dl = BuildList(
             "<body><p style=\"font-weight: 700\">heavy</p></body>",
             new Size(400, 300));
 
-        dl.Items.OfType<DrawText>().Should().OnlyContain(t => t.Font.Bold);
+        dl.Items.OfType<DrawText>().Should().OnlyContain(t => t.Font.Selection.Weight == 700);
     }
 
     [TestMethod]
-    public void Italic_style_marks_draw_text_italic()
+    public void Italic_style_is_the_draw_text_style()
     {
         var dl = BuildList(
             "<body><em>slanted</em></body>",
             new Size(400, 300));
 
-        dl.Items.OfType<DrawText>().Should().Contain(t => t.Font.Italic);
+        dl.Items.OfType<DrawText>().Should().Contain(t => t.Font.Selection.Style.Kind == FontStyleKind.Italic);
     }
 
     [TestMethod]
