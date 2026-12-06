@@ -1,220 +1,209 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
-using System.Text;
-
 namespace Starling.Common.Text;
 
-/// <summary>UAX #29 §5 sentence boundaries. The Sentence_Break property is derived from the
-/// general category and the code point lists of UAX #29 Table 4, without the Unicode
-/// Character Database files.</summary>
+/// <summary>[UAX #29] §5 default sentence boundaries, without locale tailoring. Offsets are UTF-16 indexes and
+/// never split a surrogate pair. The text start and end are always boundaries.</summary>
 public static class SentenceBreaks
 {
-    /// <summary>Appends every sentence boundary of <paramref name="text"/> to
-    /// <paramref name="boundaries"/> in order, from 0 to the text length. Offsets are UTF-16
-    /// indexes and never split a surrogate pair. Empty text has the one boundary 0.</summary>
+    /// <inheritdoc cref="GraphemeBreaks.Next"/>
+    public static int Next(ReadOnlySpan<char> text, int boundary) => UnicodeSegmentation.Next<Rules>(text, boundary);
+
+    /// <inheritdoc cref="GraphemeBreaks.Following"/>
+    public static int Following(ReadOnlySpan<char> text, int offset) => UnicodeSegmentation.Following<Rules>(text, offset);
+
+    /// <inheritdoc cref="GraphemeBreaks.Preceding"/>
+    public static int Preceding(ReadOnlySpan<char> text, int offset) => UnicodeSegmentation.Preceding<Rules>(text, offset);
+
+    /// <inheritdoc cref="GraphemeBreaks.IsBoundary"/>
+    public static bool IsBoundary(ReadOnlySpan<char> text, int index) => UnicodeSegmentation.IsBoundary<Rules>(text, index);
+
+    /// <summary>Appends every sentence boundary of <paramref name="text"/> to <paramref name="boundaries"/> in
+    /// order, from 0 to the text length. Empty text has the one boundary 0.</summary>
     public static void Find(string text, List<int> boundaries)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(boundaries);
         boundaries.Add(0);
-        if (text.Length == 0)
+        for (var boundary = 0; boundary < text.Length;)
         {
-            return;
+            boundary = Rules.Next(text, boundary);
+            boundaries.Add(boundary);
         }
-
-        // SB5: Extend and Format characters take the property of the character before them,
-        // except after a paragraph separator, so only the other characters are compared.
-        var units = new List<(int Index, Property Kind)>();
-        for (var i = 0; i < text.Length;)
-        {
-            // A lone surrogate decodes as U+FFFD and counts as one code unit.
-            Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var length);
-            var kind = Classify(rune);
-            if (kind is not (Property.Extend or Property.Format) || units.Count == 0 || IsParaSep(units[^1].Kind))
-            {
-                units.Add((i, kind));
-            }
-
-            i += length;
-        }
-
-        for (var i = 1; i < units.Count; i++)
-        {
-            if (Breaks(units, i))
-            {
-                boundaries.Add(units[i].Index);
-            }
-        }
-
-        boundaries.Add(text.Length);
     }
 
-    // Whether a boundary lies before units[i], after units[i - 1] and its Extend and Format.
-    private static bool Breaks(List<(int Index, Property Kind)> units, int i)
+    internal readonly struct Rules : ISegmentRules
     {
-        var before = units[i - 1].Kind;
-        var after = units[i].Kind;
-        if (before == Property.CR && after == Property.LF)
+        // The scan keeps the SB5 view of the text: Extend and Format characters join the unit before them,
+        // except at the start and after a paragraph separator, and the rules compare unit properties.
+        public static int Next(ReadOnlySpan<char> text, int boundary)
         {
-            return false; // SB3
-        }
-
-        if (IsParaSep(before))
-        {
-            return true; // SB4
-        }
-
-        if (before == Property.ATerm && after == Property.Numeric)
-        {
-            return false; // SB6
-        }
-
-        if (before == Property.ATerm && after == Property.Upper && i >= 2 && units[i - 2].Kind is Property.Upper or Property.Lower)
-        {
-            return false; // SB7
-        }
-
-        // The SATerm Close* Sp* run that ends at units[i - 1], if any.
-        var j = i - 1;
-        var spaces = false;
-        while (j >= 0 && units[j].Kind == Property.Sp)
-        {
-            spaces = true;
-            j--;
-        }
-
-        while (j >= 0 && units[j].Kind == Property.Close)
-        {
-            j--;
-        }
-
-        if (j < 0 || units[j].Kind is not (Property.ATerm or Property.STerm))
-        {
-            return false; // SB998
-        }
-
-        if (units[j].Kind == Property.ATerm && LowerFollows(units, i))
-        {
-            return false; // SB8
-        }
-
-        if (after is Property.SContinue or Property.ATerm or Property.STerm)
-        {
-            return false; // SB8a
-        }
-
-        if (!spaces && (after is Property.Close or Property.Sp || IsParaSep(after)))
-        {
-            return false; // SB9
-        }
-
-        return !(after == Property.Sp || IsParaSep(after)); // SB10, SB11
-    }
-
-    // SB8: (¬(OLetter | Upper | Lower | ParaSep | SATerm))* Lower from units[i] on.
-    private static bool LowerFollows(List<(int Index, Property Kind)> units, int i)
-    {
-        for (var k = i; k < units.Count; k++)
-        {
-            var kind = units[k].Kind;
-            if (kind == Property.Lower)
+            var left = UnicodeSegmentation.PropertiesAt(text, boundary, out var length).Sentence;
+            var run = TerminatorRun.None.Advance(null, left);
+            for (var i = boundary + length; i < text.Length; i += length)
             {
-                return true;
+                var right = UnicodeSegmentation.PropertiesAt(text, i, out length).Sentence;
+                if (left == SentenceProperty.CR && right == SentenceProperty.LF)
+                {
+                    left = right; // SB3
+                    continue;
+                }
+
+                if (IsParaSep(left))
+                {
+                    return i; // SB4
+                }
+
+                if (right is SentenceProperty.Extend or SentenceProperty.Format)
+                {
+                    continue; // SB5
+                }
+
+                if (!UnitsJoin(text, i, run, right))
+                {
+                    return i;
+                }
+
+                run = run.Advance(left, right);
+                left = right;
             }
 
-            if (kind is Property.OLetter or Property.Upper or Property.ATerm or Property.STerm || IsParaSep(kind))
+            return text.Length;
+        }
+
+        public static bool IsSafeBreak(ReadOnlySpan<char> text, int index)
+        {
+            var left = UnicodeSegmentation.PropertiesBefore(text, index, out _).Sentence;
+            var right = UnicodeSegmentation.PropertiesAt(text, index, out _).Sentence;
+            if (IsParaSep(left))
+            {
+                return !(left == SentenceProperty.CR && right == SentenceProperty.LF); // SB4
+            }
+
+            if (right is not (SentenceProperty.Upper or SentenceProperty.OLetter))
             {
                 return false;
             }
+
+            // SB11: SATerm Close* Sp* with at least one Close or Sp, then an Upper or OLetter that ends the
+            // SB8 lookahead at once.
+            var position = index;
+            var sawSpace = false;
+            var sawClose = false;
+            while (position > 0)
+            {
+                var p = UnicodeSegmentation.PropertiesBefore(text, position, out var length).Sentence;
+                position -= length;
+                if (p is SentenceProperty.Extend or SentenceProperty.Format)
+                {
+                    continue;
+                }
+
+                if (p == SentenceProperty.Sp && !sawClose)
+                {
+                    sawSpace = true;
+                }
+                else if (p == SentenceProperty.Close)
+                {
+                    sawClose = true;
+                }
+                else
+                {
+                    return (sawSpace || sawClose) && p is SentenceProperty.ATerm or SentenceProperty.STerm;
+                }
+            }
+
+            return false;
         }
 
-        return false;
+        // SB6 to SB998 between the unit that ends the terminator run and the right unit at index.
+        private static bool UnitsJoin(ReadOnlySpan<char> text, int index, TerminatorRun run, SentenceProperty right)
+        {
+            if (run.Kind == RunKind.Terminator && run.IsATerm)
+            {
+                if (right == SentenceProperty.Numeric)
+                {
+                    return true; // SB6
+                }
+
+                if (run.AfterLetter && right == SentenceProperty.Upper)
+                {
+                    return true; // SB7
+                }
+            }
+
+            if (run.Kind == RunKind.None)
+            {
+                return true; // SB998
+            }
+
+            if (right is SentenceProperty.SContinue or SentenceProperty.ATerm or SentenceProperty.STerm)
+            {
+                return true; // SB8a
+            }
+
+            if (run.Kind != RunKind.Space && (right == SentenceProperty.Close || right == SentenceProperty.Sp || IsParaSep(right)))
+            {
+                return true; // SB9
+            }
+
+            if (right == SentenceProperty.Sp || IsParaSep(right))
+            {
+                return true; // SB10
+            }
+
+            // SB8 is checked last so that its lookahead runs once per terminator run, which keeps a scan linear.
+            return run.IsATerm && LowerFollows(text, index); // SB8, else SB11
+        }
+
+        // SB8: ( ¬(OLetter | Upper | Lower | ParaSep | SATerm) )* Lower from index on.
+        private static bool LowerFollows(ReadOnlySpan<char> text, int index)
+        {
+            while (index < text.Length)
+            {
+                var p = UnicodeSegmentation.PropertiesAt(text, index, out var length).Sentence;
+                index += length;
+                switch (p)
+                {
+                    case SentenceProperty.Lower:
+                        return true;
+                    case SentenceProperty.OLetter or SentenceProperty.Upper or SentenceProperty.ATerm or SentenceProperty.STerm:
+                        return false;
+                }
+
+                if (IsParaSep(p))
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
     }
 
-    private static bool IsParaSep(Property kind) => kind is Property.Sep or Property.CR or Property.LF;
+    private static bool IsParaSep(SentenceProperty p) => p is SentenceProperty.Sep or SentenceProperty.CR or SentenceProperty.LF;
 
-    private static Property Classify(Rune rune)
+    private enum RunKind : byte
     {
-        var value = rune.Value;
-        switch (value)
-        {
-            case 0x0D:
-                return Property.CR;
-            case 0x0A:
-                return Property.LF;
-            case 0x85 or 0x2028 or 0x2029:
-                return Property.Sep;
-            case 0x200C or 0x200D or 0xFF9E or 0xFF9F or (>= 0x1F3FB and <= 0x1F3FF):
-                return Property.Extend;
-            case 0x2E or 0x2024 or 0xFE52 or 0xFF0E:
-                return Property.ATerm;
-            case 0x22 or 0x27:
-                return Property.Close;
-            case 0x2C or 0x2D or 0x3A or 0x055D or 0x060C or 0x060D or 0x07F8 or 0x1802 or 0x1808 or 0x2013 or 0x2014
-                or 0x3001 or 0xFE10 or 0xFE11 or 0xFE13 or 0xFE31 or 0xFE32 or 0xFE50 or 0xFE51 or 0xFE55 or 0xFE58
-                or 0xFE63 or 0xFF0C or 0xFF0D or 0xFF1A or 0xFF64:
-                return Property.SContinue;
-            case 0x00AA or 0x00BA or (>= 0x02B0 and <= 0x02B8) or 0x02C0 or 0x02C1 or (>= 0x02E0 and <= 0x02E4):
-                return Property.Lower;
-            case 0x066B or 0x066C:
-                return Property.Numeric;
-        }
-
-        if (IsSentenceTerminal(value))
-        {
-            return Property.STerm;
-        }
-
-        if (Rune.IsWhiteSpace(rune))
-        {
-            return Property.Sp;
-        }
-
-        return Rune.GetUnicodeCategory(rune) switch
-        {
-            UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark => Property.Extend,
-            UnicodeCategory.Format => value == 0x200B ? Property.Other : Property.Format,
-            UnicodeCategory.LowercaseLetter => Property.Lower,
-            UnicodeCategory.UppercaseLetter or UnicodeCategory.TitlecaseLetter => Property.Upper,
-            UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.LetterNumber => Property.OLetter,
-            UnicodeCategory.DecimalDigitNumber => Property.Numeric,
-            UnicodeCategory.OpenPunctuation or UnicodeCategory.ClosePunctuation
-                or UnicodeCategory.InitialQuotePunctuation or UnicodeCategory.FinalQuotePunctuation => Property.Close,
-            _ => Property.Other,
-        };
-    }
-
-    // Sentence_Terminal characters other than the ATerm full stops.
-    private static bool IsSentenceTerminal(int value) => value switch
-    {
-        0x21 or 0x3F or 0x0589 or 0x061D or 0x061E or 0x061F or 0x06D4 or 0x0700 or 0x0701 or 0x0702 or 0x07F9
-            or 0x0837 or 0x0839 or 0x083D or 0x083E or 0x0964 or 0x0965 or 0x104A or 0x104B or 0x1362 or 0x1367
-            or 0x1368 or 0x166E or 0x1735 or 0x1736 or 0x1803 or 0x1809 or 0x1944 or 0x1945 or 0x1B5A or 0x1B5B
-            or 0x1B5E or 0x1B5F or 0x1C3B or 0x1C3C or 0x1C7E or 0x1C7F or 0x203C or 0x203D or 0x2047 or 0x2048
-            or 0x2049 or 0x2E2E or 0x2E3C or 0x3002 or 0xA4FF or 0xA60E or 0xA60F or 0xA6F3 or 0xA6F7 or 0xA876
-            or 0xA877 or 0xA8CE or 0xA8CF or 0xA92F or 0xA9C8 or 0xA9C9 or 0xAAF0 or 0xAAF1 or 0xABEB or 0xFE56
-            or 0xFE57 or 0xFF01 or 0xFF1F or 0xFF61 => true,
-        >= 0x1AA8 and <= 0x1AAB => true,
-        >= 0xAA5D and <= 0xAA5F => true,
-        _ => false,
-    };
-
-    private enum Property
-    {
-        Other = 0,
-        CR,
-        LF,
-        Extend,
-        Sep,
-        Format,
-        Sp,
-        Lower,
-        Upper,
-        OLetter,
-        Numeric,
-        ATerm,
-        SContinue,
-        STerm,
+        None = 0,
+        Terminator,
         Close,
+        Space,
+    }
+
+    // How the units scanned so far end: SATerm, SATerm Close+, SATerm Close* Sp+, or none of these.
+    // IsATerm and AfterLetter describe the terminator; AfterLetter is true when an Upper or Lower unit
+    // comes right before it, for SB7.
+    private readonly record struct TerminatorRun(RunKind Kind, bool IsATerm, bool AfterLetter)
+    {
+        public static TerminatorRun None => default;
+
+        public TerminatorRun Advance(SentenceProperty? left, SentenceProperty right) => right switch
+        {
+            SentenceProperty.ATerm or SentenceProperty.STerm
+                => new TerminatorRun(RunKind.Terminator, right == SentenceProperty.ATerm, left is SentenceProperty.Upper or SentenceProperty.Lower),
+            SentenceProperty.Close when Kind is RunKind.Terminator or RunKind.Close => this with { Kind = RunKind.Close },
+            SentenceProperty.Sp when Kind != RunKind.None => this with { Kind = RunKind.Space },
+            _ => None,
+        };
     }
 }
