@@ -28,8 +28,7 @@ public sealed class AtRuleTests
             """);
         var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
-        rule.Bold.Should().BeFalse();
-        rule.Italic.Should().BeFalse();
+        rule.Traits.Should().Be(Starling.Css.FontLoading.FontFaceTraits.Default);
         rule.Sources.Should().ContainSingle()
             .Which.Should().BeOfType<UrlFontSource>()
             .Which.Url.Should().Be("OpenSans.ttf");

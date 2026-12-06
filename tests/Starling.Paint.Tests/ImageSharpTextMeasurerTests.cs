@@ -57,9 +57,9 @@ public sealed class ImageSharpTextMeasurerTests
 
         using var measurer = new ImageSharpTextMeasurer();
         var regular = measurer.MeasureWidth(Probe, FontSize,
-            new FontSpec(["sans-serif"], bold: false, italic: false));
+            ImageSharpFontLookupTests.Spec(["sans-serif"]));
         var bold = measurer.MeasureWidth(Probe, FontSize,
-            new FontSpec(["sans-serif"], bold: true, italic: false));
+            ImageSharpFontLookupTests.Spec(["sans-serif"], weight: 700));
 
         regular.Should().BeGreaterThan(0);
         bold.Should().NotBeApproximately(regular, 0.5,
@@ -83,8 +83,8 @@ public sealed class ImageSharpTextMeasurerTests
 
         // "Open Sans" is the embedded family name; "sans-serif" is the CSS
         // generic that should expand to a system family on real hosts.
-        var openSansSpec = new FontSpec(["Open Sans"], bold: false, italic: false);
-        var sansSerifSpec = new FontSpec(["sans-serif"], bold: false, italic: false);
+        var openSansSpec = ImageSharpFontLookupTests.Spec(["Open Sans"]);
+        var sansSerifSpec = ImageSharpFontLookupTests.Spec(["sans-serif"]);
 
         var openSans = measurer.MeasureWidth(Probe, FontSize, openSansSpec);
         var sansSerif = measurer.MeasureWidth(Probe, FontSize, sansSerifSpec);
@@ -115,7 +115,7 @@ public sealed class ImageSharpTextMeasurerTests
         // Chrome with the bundled Open Sans (ascent 2189, descent 600 per
         // 2048): at 18px 19.24 + 5.27 gives a 24px line, not 24.51 or 25.
         using var measurer = new ImageSharpTextMeasurer();
-        var spec = new FontSpec(["Open Sans"], false, false, []);
+        var spec = ImageSharpFontLookupTests.Spec(["Open Sans"]);
 
         (measurer.NormalLineHeight(fontSize, spec), measurer.Baseline(fontSize, spec)).Should().Be((lineHeight, baseline));
     }

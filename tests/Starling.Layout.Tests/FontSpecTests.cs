@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Css;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Layout.Text;
@@ -11,28 +12,34 @@ namespace Starling.Layout.Tests;
 public sealed class FontSpecTests
 {
     [TestMethod]
-    public void Numeric_font_weight_drives_wght_variation()
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-weight-prop", section: "2.2")]
+    public void Computed_font_weight_is_the_requested_weight()
     {
-        var spec = SpecFromCss("body { font-family: Test; font-weight: 350; }");
-        spec.Variations.Should().Contain(v => v.Tag == "wght" && v.Value == 350f);
+        SpecFromCss("body { font-family: Test; font-weight: 350; }").Selection.Weight.Should().Be(350f);
+        SpecFromCss("body { font-family: Test; font-weight: bold; }").Selection.Weight.Should().Be(700f);
+        SpecFromCss("body { font-family: Test; }").Selection.Weight.Should().Be(400f);
     }
 
     [TestMethod]
-    public void Font_stretch_percentage_drives_wdth_variation()
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-stretch-prop", section: "2.3")]
+    public void Font_stretch_is_the_requested_width_percentage()
     {
-        var spec = SpecFromCss("body { font-family: Test; font-stretch: 80%; }");
-        spec.Variations.Should().Contain(v => v.Tag == "wdth" && v.Value == 80f);
+        SpecFromCss("body { font-family: Test; font-stretch: 80%; }").Selection.Width.Should().Be(80f);
+        SpecFromCss("body { font-family: Test; font-stretch: condensed; }").Selection.Width.Should().Be(75f);
     }
 
     [TestMethod]
-    public void Font_stretch_keyword_maps_to_wdth()
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-style-prop", section: "2.4")]
+    public void Font_style_is_the_requested_slope()
     {
-        var spec = SpecFromCss("body { font-family: Test; font-stretch: condensed; }");
-        spec.Variations.Should().Contain(v => v.Tag == "wdth" && v.Value == 75f);
+        SpecFromCss("body { font-family: Test; font-style: italic; }").Selection.Style.Should().Be(FontStyleRequest.Italic);
+        SpecFromCss("body { font-family: Test; font-style: oblique; }").Selection.Style.Should().Be(FontStyleRequest.Oblique(14));
+        SpecFromCss("body { font-family: Test; font-style: oblique 20deg; }").Selection.Style.Should().Be(FontStyleRequest.Oblique(20));
+        SpecFromCss("body { font-family: Test; }").Selection.Style.Should().Be(FontStyleRequest.Normal);
     }
 
     [TestMethod]
-    public void Explicit_variation_settings_override_derived_axes()
+    public void Explicit_variation_settings_are_kept()
     {
         var spec = SpecFromCss(
             "body { font-family: Test; font-weight: 400; font-variation-settings: 'wght' 600, 'GRAD' 88; }");
@@ -57,8 +64,8 @@ public sealed class FontSpecTests
     [TestMethod]
     public void Specs_with_same_variations_are_equal()
     {
-        var a = new FontSpec(["Foo"], false, false, new[] { new FontVariation("wght", 400) });
-        var b = new FontSpec(["Foo"], false, false, new[] { new FontVariation("wght", 400) });
+        var a = new FontSpec(["Foo"], FontSelection.Default, new[] { new FontVariation("wght", 400) });
+        var b = new FontSpec(["Foo"], FontSelection.Default, new[] { new FontVariation("wght", 400) });
         a.Equals(b).Should().BeTrue();
         a.GetHashCode().Should().Be(b.GetHashCode());
     }
@@ -66,8 +73,8 @@ public sealed class FontSpecTests
     [TestMethod]
     public void Specs_with_different_variations_are_distinct()
     {
-        var a = new FontSpec(["Foo"], false, false, new[] { new FontVariation("wght", 400) });
-        var b = new FontSpec(["Foo"], false, false, new[] { new FontVariation("wght", 700) });
+        var a = new FontSpec(["Foo"], FontSelection.Default, new[] { new FontVariation("wght", 400) });
+        var b = new FontSpec(["Foo"], FontSelection.Default, new[] { new FontVariation("wght", 700) });
         a.Equals(b).Should().BeFalse();
     }
 

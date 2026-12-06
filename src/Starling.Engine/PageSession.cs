@@ -114,6 +114,32 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
     }
 
+    /// <summary>Tells the page whether the host's view holds system focus, as a browser window gains or loses
+    /// it. <c>document.hasFocus()</c> follows, a change fires <c>focus</c> or <c>blur</c> at the window and the
+    /// focused element, and an unfocused page paints its selection in inactive colours without a caret. Pages
+    /// start focused. Before the first navigation it sets the state the first page loads with.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="focus"/> is not a defined state.</exception>
+    public Task<PageState> SetFocusAsync(PageFocus focus, CancellationToken ct = default)
+    {
+        var focused = focus switch
+        {
+            PageFocus.Focused => true,
+            PageFocus.Unfocused => false,
+            _ => throw new ArgumentOutOfRangeException(nameof(focus)),
+        };
+        return StateAsync(() =>
+        {
+            _options = _options with { Unfocused = !focused };
+            if (_page is { } page)
+            {
+                HtmlFocus.SetSystemFocus(page.Document, focused);
+                RelayoutIfNeeded();
+            }
+
+            return State();
+        }, ct);
+    }
+
     /// <summary>
     /// Sets the viewport in CSS pixels and lays out the loaded page again. Before the first navigation it sets
     /// the viewport the first page loads with.
@@ -625,4 +651,12 @@ public enum PageVisibility
     Unset = 0,
     Visible,
     Hidden,
+}
+
+/// <summary>Whether the host's view holds system focus.</summary>
+public enum PageFocus
+{
+    Unset = 0,
+    Focused = 1,
+    Unfocused = 2,
 }
