@@ -90,6 +90,35 @@ public sealed class AnimationDependencyTests
     }
 
     [SpecFact]
+    [Spec("cssom-1", "https://www.w3.org/TR/cssom-1/#resolved-values", "6.7.2")]
+    [DataRow("percentage width", "#a { width: 50% }", "#a", "width", "50px")]
+    [DataRow("percentage height", "#c { height: 80px } #a { height: 25% }", "#a", "height", "20px")]
+    [DataRow("border-box width", "#a { width: 50%; padding: 0 5px; border: 2px solid; box-sizing: border-box }", "#a", "width", "50px")]
+    [DataRow("content-box width", "#a { width: 50%; padding: 0 5px; border: 2px solid }", "#a", "width", "50px")]
+    [DataRow("auto width", "#a { padding: 0 5px }", "#a", "width", "90px")]
+    [DataRow("inline width", "", "#a i", "width", "auto")]
+    [DataRow("no box", "#a { display: none; width: 50% }", "#a", "width", "50%")]
+    [DataRow("currentColor border", "#a { border: 1px solid currentColor }", "#a", "border-top-color", "rgb(192, 32, 32)")]
+    [DataRow("auto outline", "#a { outline: 1px solid }", "#a", "outline-color", "rgb(192, 32, 32)")]
+    [DataRow("auto caret", "", "#a", "caret-color", "rgb(192, 32, 32)")]
+    [DataRow("currentColor accent", "#a { accent-color: currentColor }", "#a", "accent-color", "rgb(192, 32, 32)")]
+    [DataRow("currentColor decoration", "", "#a", "text-decoration-color", "rgb(192, 32, 32)")]
+    [DataRow("svg currentColor fill", "", "#a rect", "fill", "rgb(192, 32, 32)")]
+    public async Task Get_computed_style_resolves_layout_and_color_dependent_values(
+        string name, string css, string target, string read, string expected)
+    {
+        _ = name;
+        using var files = new Pages();
+        var url = files.Write("page.html", "<style>body { margin: 0 } #c { width: 100px } #a { color: #c02020 } " + css + "</style>"
+            + "<div id=c><div id=a><i>x</i><svg><rect width=5 height=5 fill=currentColor /></svg></div></div>"
+            + "<script>document.title = getComputedStyle(document.querySelector('" + target + "')).getPropertyValue('" + read + "');</script>");
+
+        await using var page = await Open(url);
+
+        (await page.GetStateAsync()).Title.Should().Be(expected);
+    }
+
+    [SpecFact]
     [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths", "6.1.1")]
     public async Task A_font_relative_keyframe_of_a_custom_property_computes_against_the_animated_font()
     {

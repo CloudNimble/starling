@@ -88,6 +88,10 @@ public sealed class AnimationFrameTests
         "document.title = String(document.querySelector('div').offsetWidth)")]
     [DataRow("animation ends between frames", "@keyframes w { from { width: 80px } to { width: 100px } } div.go { animation: w 50ms linear }",
         "for (const d of document.querySelectorAll('div')) d.className = 'go'")]
+    [DataRow("animation cancelled beside a transform", "@keyframes a { to { transform: rotate(360deg) } } @keyframes w { from { width: 80px } to { width: 100px } } div { animation: a 1s linear infinite } span { animation: w 1s linear infinite }",
+        "document.querySelector('span').getAnimations()[0].cancel()")]
+    [DataRow("transition read by script ends beside a transform", "@keyframes a { to { transform: rotate(360deg) } } span { animation: a 1s linear infinite } div { transition: width 100ms linear } div.go { width: 80px }",
+        "for (const d of document.querySelectorAll('div')) d.className = 'go'; (function f() { document.querySelector('div').offsetWidth; requestAnimationFrame(f); })()")]
     public async Task A_change_between_frames_paints_as_a_render_from_scratch(string name, string css, string onClick)
     {
         _ = name;
@@ -124,6 +128,35 @@ public sealed class AnimationFrameTests
         await fresh.AdvanceAsync(250);
         using var reference = await fresh.RenderAsync();
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the change paints as a render from scratch");
+    }
+
+    [SpecFact]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animation-fill-mode", "3.9")]
+    [DataRow("none", "width: 30px")]
+    [DataRow("forwards", "width: 100px; background-color: #c02020")]
+    public async Task An_animation_that_ends_between_frames_paints_its_fill_and_fires_its_end_event(string fill, string held)
+    {
+        using var files = new Pages();
+        const string Base = "body { margin: 0 } div { width: 30px; height: 20px; margin: 10px; background-color: #208040 }";
+        var url = files.Write("end.html", "<style>" + Base
+            + " @keyframes w { from { width: 60px } to { width: 100px; background-color: #c02020 } } #a { animation: w 200ms linear " + fill + " }"
+            + "</style><div id=a></div><div></div>"
+            + "<script>document.getElementById('a').addEventListener('animationend', function (e) { document.title = e.type + ':' + e.animationName; });</script>");
+        var still = files.Write("still.html", "<style>" + Base + " #a { " + held + " }</style><div id=a></div><div></div>");
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.AdvanceAsync(250);
+        await live.AdvanceAsync(400);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(still);
+        using var reference = await fresh.RenderAsync();
+        (await live.GetStateAsync()).Title.Should().Be("animationend:w");
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the end paints the fill");
     }
 
     [SpecFact]

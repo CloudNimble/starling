@@ -24,7 +24,7 @@ public sealed partial class StarlingEngine
     /// page paints at. Frames paint at it so they are not upscaled.
     /// </summary>
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
-        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth, pixels);
+        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options.WithoutLoadHooks(), rasterScale, http, depth, pixels);
 
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 

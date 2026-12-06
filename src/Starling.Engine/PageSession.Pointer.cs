@@ -14,7 +14,7 @@ namespace Starling.Engine;
 public sealed partial class PageSession
 {
     private Element? _hoverStyleTarget;
-    private (double X, double Y, int ScrollVersion)? _lastPointerHit;
+    private (double X, double Y, object? Geometry)? _lastPointerHit;
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
@@ -68,16 +68,33 @@ public sealed partial class PageSession
             return State();
         }, ct);
 
-    // A move, press, release or wheel turn leaves the pointer here, which a later scroll hit tests again.
-    private void NoteMove(double x, double y) => _lastPointerHit = (x, y, RequirePage().ScrollState.OffsetVersion);
+    // A move, press, release or wheel turn leaves the pointer here, which a later frame hit tests again.
+    private void NoteMove(double x, double y) => _lastPointerHit = (x, y, null);
 
-    // Hit tests a still pointer again after a scroll moved the page under it. Returns true when the hovered
-    // element changed.
-    private bool UpdateHoverTarget(double x, double y)
+    // Once a frame, hit tests a still pointer again when layout, an animation, the DOM or a scroll may have moved
+    // content under it, firing the boundary events a move would. Returns true when the hovered element changed.
+    private bool RehoverIfMoved()
     {
-        NoteMove(x, y);
-        return _input.Rehover(x, y);
+        if (_lastPointerHit is not { } hit)
+        {
+            return false;
+        }
+
+        var geometry = PointerGeometry();
+        if (Equals(geometry, hit.Geometry))
+        {
+            return false;
+        }
+
+        _lastPointerHit = hit with { Geometry = geometry };
+        return _input.Rehover(hit.X, hit.Y);
     }
+
+    // What decides which box lies under a still pointer: the laid-out inputs, without the hover, focus and active
+    // state that only restyle, and the scroll offsets.
+    private (LayoutInputs?, int) PointerGeometry()
+        => (_styledInputs is { } inputs ? inputs with { Hovered = null, Focused = null, Active = null } : null,
+            RequirePage().ScrollState.OffsetVersion);
 
     private void SetHoverTarget(Element? target)
     {

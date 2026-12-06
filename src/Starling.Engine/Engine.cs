@@ -1359,11 +1359,11 @@ public sealed partial class StarlingEngine
     /// painter with the timestamp threaded through the cascade so any in-flight
     /// CSS animations and transitions sample their current value into the
     /// returned bitmap. A frame paints the page's existing box tree when
-    /// <see cref="CanPaintExistingTree"/> holds. Otherwise the box tree is
-    /// rebuilt from scratch — a fresh box-tree builder with a new per-build
-    /// cascade cache — at the cost of a full relayout for that frame.
-    /// (Incremental fragment reuse is the planned replacement.) Callers
-    /// typically loop calling this once per rAF tick.
+    /// <see cref="CanPaintExistingTree"/> holds. Otherwise the page's layout
+    /// session lays the frame out as a <see cref="PageSession"/> frame does:
+    /// only what the frame's animations move is built and laid out again, and
+    /// the boxes paint with the frame's styles. Callers typically loop calling
+    /// this once per rAF tick.
     /// </summary>
     public Starling.Common.Image.RenderedBitmap RenderFrame(LaidOutPage page, long nowMs)
     {
@@ -1377,14 +1377,8 @@ public sealed partial class StarlingEngine
             return _painter.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
         }
 
-        return _painter.RenderWithStyle(
-            page.Document,
-            page.Style,
-            viewport,
-            page.Images,
-            page.WebFonts,
-            nowMs: (double)nowMs,
-            scrollState: page.ScrollState);
+        var root = LayoutWithPageStyle(page, viewport, nowMs);
+        return _painter.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts, styleOverride: page.FrameStyleLookup);
     }
 
     /// <summary>
@@ -2551,6 +2545,11 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
     /// </summary>
     public double DeviceScaleFactor { get; init; } = 1;
+
+    /// <summary>These options without the hooks that belong to one top-level document load, for state that
+    /// outlives the load, such as the document's frames. A hook captures the load, and through it the outgoing
+    /// page.</summary>
+    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null };
 
     /// <summary>The media features these options set, over <paramref name="media"/>'s other features.
     /// The <c>resolution</c> feature is <see cref="DeviceScaleFactor"/>, the value scripts read as

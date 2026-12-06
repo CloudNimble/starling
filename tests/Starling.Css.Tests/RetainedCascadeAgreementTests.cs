@@ -25,7 +25,7 @@ public sealed class RetainedCascadeAgreementTests
 
     private static readonly string[] Simples =
     [
-        ".a", ".b", ".c", ".d", "#i3", "#i7", "[data-x]", "[data-x='1']", ":hover", ":focus", ":focus-visible",
+        ".a", ".b", ".c", ".d", "#i3", "#i7", "[id]", "[id='i7']", "[data-x]", "[data-x='1']", ":hover", ":focus", ":focus-visible",
         ":active", ":focus-within", ":target", ":empty", ":first-child", ":last-child", ":only-child",
         ":nth-child(2n+1)", ":nth-of-type(2)", ":nth-last-child(2)", ":not(.b)", ":is(.c, .d)", ":is(.c .d)",
         ":has(> .a)", ":has(.b)", ":has(+ .c)", ":has(~ [data-x])", ":has(:hover)", ":defined", ":nth-child(odd of .a)",
@@ -128,6 +128,98 @@ public sealed class RetainedCascadeAgreementTests
         engine.PrecomputeTree(list, cache);
 
         engine.Compute(first, context: null, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+    }
+
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#id-selectors", section: "6.7")]
+    [TestMethod]
+    [DataRow("#x span { color: rgb(255, 0, 0) }", null, "x", true)]
+    [DataRow("#x span { color: rgb(255, 0, 0) }", "x", null, false)]
+    [DataRow("#x span { color: rgb(255, 0, 0) }", "x", "y", false)]
+    [DataRow("#x ~ p span { color: rgb(255, 0, 0) }", null, "x", true)]
+    [DataRow("#x ~ p span { color: rgb(255, 0, 0) }", "x", null, false)]
+    [DataRow("[id=x] span { color: rgb(255, 0, 0) }", "y", "x", true)]
+    [DataRow("[id] span { color: rgb(255, 0, 0) }", null, "z", true)]
+    [DataRow("p:has(~ #x) span { color: rgb(255, 0, 0) }", null, "x", true)]
+    [DataRow("p:has(~ #x) span { color: rgb(255, 0, 0) }", "x", "y", false)]
+    public void An_id_write_restyles_a_retained_cascade(string rule, string? before, string? after, bool red)
+    {
+        // <section><p><span/></p><div><span/></div><p><span/></p></section>
+        var document = new Document();
+        var parent = document.CreateElement("section");
+        document.AppendChild(parent);
+        var target = document.CreateElement("div");
+        foreach (var child in (Element[])[document.CreateElement("p"), target, document.CreateElement("p")])
+        {
+            parent.AppendChild(child);
+            child.AppendChild(document.CreateElement("span"));
+        }
+
+        if (before is not null)
+        {
+            target.SetAttribute("id", before);
+        }
+
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(rule));
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        engine.PrecomputeTree(parent, cache);
+        var inputs = engine.CaptureRuleInputs();
+
+        if (after is null)
+        {
+            target.RemoveAttribute("id");
+        }
+        else
+        {
+            target.SetAttribute("id", after);
+        }
+
+        var complete = document.TryDrainStyleChanges(out var changes);
+        engine.InvalidateSince(cache, document, inputs, complete, changes);
+        engine.PrecomputeTree(parent, cache);
+
+        var fresh = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        fresh.AddStyleSheet(CssParser.ParseStyleSheet(rule));
+        var reds = 0;
+        foreach (var span in parent.DescendantElements().Where(e => e.LocalName == "span"))
+        {
+            var retained = engine.Compute(span, context: null, cache).GetPropertyValue("color");
+            retained.Should().Be(fresh.Compute(span, context: null).GetPropertyValue("color"));
+            reds += retained == "rgb(255, 0, 0)" ? 1 : 0;
+        }
+
+        (reds > 0).Should().Be(red);
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-invalid", section: "4.16.3")]
+    [TestMethod]
+    public void A_form_id_write_restyles_the_form_a_control_names()
+    {
+        var document = new Document();
+        var body = document.CreateElement("body");
+        document.AppendChild(body);
+        var form = document.CreateElement("form");
+        form.SetAttribute("id", "f");
+        var input = document.CreateElement("input");
+        input.SetAttribute("form", "g");
+        input.SetAttribute("required", "");
+        body.AppendChild(form);
+        body.AppendChild(input);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("form:invalid { color: rgb(255, 0, 0) }"));
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        engine.PrecomputeTree(body, cache);
+        var inputs = engine.CaptureRuleInputs();
+        engine.Compute(form, context: null, cache).GetPropertyValue("color").Should().NotBe("rgb(255, 0, 0)");
+
+        form.SetAttribute("id", "g");
+        var complete = document.TryDrainStyleChanges(out var changes);
+        engine.InvalidateSince(cache, document, inputs, complete, changes);
+        engine.PrecomputeTree(body, cache);
+
+        engine.Compute(form, context: null, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
     }
 
     private sealed class World
@@ -254,6 +346,12 @@ public sealed class RetainedCascadeAgreementTests
 
                     return $"data-x of {Name(element)}";
                 case 3:
+                    if (_random.Next(4) == 0)
+                    {
+                        element.RemoveAttribute("id");
+                        return $"id of {Name(element)} removed";
+                    }
+
                     var id = $"i{_random.Next(10)}";
                     element.SetAttribute("id", id);
                     return $"id of an element to {id}";

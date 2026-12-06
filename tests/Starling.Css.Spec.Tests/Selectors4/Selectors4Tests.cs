@@ -908,6 +908,44 @@ public sealed class Selectors4Tests
         Matches(":active", other, ctx).Should().BeFalse();
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-focus", "4.16.3")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-within-pseudo", section: "9.4")]
+    [SpecFact]
+    public void Focus_matches_the_hosts_around_the_focused_element_and_focus_within_follows_the_flat_tree()
+    {
+        var doc = new Document();
+        var body = doc.CreateElement("body");
+        doc.AppendChild(body);
+        var host = doc.CreateElement("div");
+        body.AppendChild(host);
+        var root = host.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Closed, DelegatesFocus = false, SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false, Serializable = false,
+        });
+        var wrapper = doc.CreateElement("p");
+        root.AppendChild(wrapper);
+        var slot = doc.CreateElement("slot");
+        wrapper.AppendChild(slot);
+        var inner = doc.CreateElement("button");
+        root.AppendChild(inner);
+        var light = doc.CreateElement("input");
+        host.AppendChild(light);
+
+        var innerFocus = new SelectorMatchContext { FocusedElement = inner };
+        Matches(":focus", inner, innerFocus).Should().BeTrue();
+        Matches(":focus", host, innerFocus).Should().BeTrue();
+        Matches(":focus", body, innerFocus).Should().BeFalse();
+        Matches(":focus-within", body, innerFocus).Should().BeTrue();
+        Matches(":focus-within", wrapper, innerFocus).Should().BeFalse();
+
+        var slottedFocus = new SelectorMatchContext { FocusedElement = light };
+        Matches(":focus", host, slottedFocus).Should().BeFalse();
+        Matches(":focus-within", slot, slottedFocus).Should().BeTrue();
+        Matches(":focus-within", wrapper, slottedFocus).Should().BeTrue();
+        Matches(":focus-within", host, slottedFocus).Should().BeTrue();
+    }
+
     // :target
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-target-pseudo", section: "6.5")]
     [SpecFact]
