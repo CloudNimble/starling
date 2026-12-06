@@ -1166,16 +1166,31 @@ public sealed class StyleEngine
     /// <paramref name="nowMs"/>. Equivalent to
     /// <c>Compositor.Compose(element, Compute(element, context, cache), nowMs)</c>.
     /// Returns the static <see cref="ComputedStyle"/> unchanged when no
-    /// animation or transition affects the element.
+    /// animation or transition affects the element. <paramref name="parentFrame"/>,
+    /// when given, is the parent's style for this frame, whose font the
+    /// element's font-relative values follow.
     /// </summary>
     public ComputedStyle ComputeWithAnimations(
         Element element,
         double nowMs,
         SelectorMatchContext? context = null,
-        CascadeCache? cache = null)
+        CascadeCache? cache = null,
+        ComputedStyle? parentFrame = null)
     {
         var staticStyle = Compute(element, context, cache);
-        return Compositor.Compose(element, staticStyle, nowMs);
+        return Compositor.Compose(element, staticStyle, nowMs, parentFrame);
+    }
+
+    /// <summary>
+    /// True when <paramref name="frame"/>, a style for one frame, has a font
+    /// other than <paramref name="staticStyle"/>'s, so its descendants'
+    /// font-relative values change with it.
+    /// </summary>
+    public static bool FontDiffers(ComputedStyle frame, ComputedStyle staticStyle)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(staticStyle);
+        return !ReferenceEquals(frame, staticStyle) && !frame.LengthContext.Equals(staticStyle.LengthContext);
     }
 
     /// <summary>
@@ -1931,6 +1946,7 @@ public sealed class StyleEngine
         }
 
         var values = new CssValue[PropertyRegistry.All.Count];
+        List<PropertyId>? inheritedDependents = null;
         foreach (var property in PropertyRegistry.All)
         {
             CssValue value;
@@ -1947,6 +1963,12 @@ public sealed class StyleEngine
                 value = PropertyRegistry.InitialValue(property);
             }
 
+            if (parentStyle?.FontDependents is { } parentDependents && ReferenceEquals(value, parentStyle.Get(property))
+                && property != PropertyId.FontSize && parentDependents.Covers(property))
+            {
+                (inheritedDependents ??= []).Add(property);
+            }
+
             values[(int)property] = value;
         }
 
@@ -1958,6 +1980,9 @@ public sealed class StyleEngine
             values[(int)PropertyId.FontWeight] = new CssNumber(weight);
         }
 
+        var fontSizeInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.FontSize], parentStyle.Get(PropertyId.FontSize));
+        var lineHeightInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.LineHeight], parentStyle.Get(PropertyId.LineHeight));
+        var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
         var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
 
         var style = new ComputedStyle(values, customProperties)
@@ -1966,6 +1991,7 @@ public sealed class StyleEngine
             RootLineHeightPx = rootLineHeightPx,
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
+            FontDependents = fontDependents,
         };
         if (t_containerRead is { } read)
         {
@@ -2002,7 +2028,7 @@ public sealed class StyleEngine
         var inheritedRootFontPx = parentStyle?.RootFontSizePx ?? 16d;
 
         // lh in font-size and line-height refers to the parent's line height,
-        // and rlh in the root element to the initial one.
+        // and rlh in the root's font-size and line-height to the initial one.
         var parentLineHeightPx = parentStyle?.LengthContext.LineHeightPx ?? CssResolutionContext.Default.LineHeightPx;
         var inheritedRootLineHeightPx = parentStyle?.RootLineHeightPx ?? CssResolutionContext.Default.RootLineHeightPx;
 
@@ -2021,6 +2047,11 @@ public sealed class StyleEngine
 
         var rootFontPx = parentStyle is null ? fontPx : inheritedRootFontPx;
         var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, values, container);
+        if (parentStyle is null)
+        {
+            // The root's other properties take rlh from its own line height.
+            ctx = ctx with { RootLineHeightPx = ctx.LineHeightPx };
+        }
 
         foreach (var property in PropertyRegistry.All)
         {
@@ -2039,7 +2070,50 @@ public sealed class StyleEngine
         }
 
         ComputeTransforms(values);
-        return (rootFontPx, parentStyle is null ? ctx.LineHeightPx : inheritedRootLineHeightPx, ctx, fontSizeContext);
+        return (rootFontPx, ctx.RootLineHeightPx, ctx, fontSizeContext);
+    }
+
+    /// <summary>
+    /// The specified values, before length resolution, that a frame's font
+    /// resolves again; null when nothing in the element depends on the font.
+    /// </summary>
+    private static FontDependents? CollectFontDependents(
+        CssValue[] values, bool isRoot, bool fontSizeInherited, bool lineHeightInherited, List<PropertyId>? inherited)
+    {
+        var fontSize = values[(int)PropertyId.FontSize];
+        CssValue? fontSizeDependent = isRoot ? null
+            : fontSizeInherited ? FontDependents.InheritedFontSize.FontSize
+            : fontSize is CssPercentage or CssKeyword { Name: "larger" or "smaller" } || CssCalcResolver.UsesFontRelativeUnits(fontSize) ? fontSize
+            : null;
+
+        var lineHeight = values[(int)PropertyId.LineHeight];
+        var lineHeightDependent = !lineHeightInherited && (lineHeight is CssPercentage || CssCalcResolver.UsesFontRelativeUnits(lineHeight))
+            ? lineHeight
+            : null;
+
+        List<KeyValuePair<PropertyId, CssValue>>? lengths = null;
+        foreach (var property in PropertyRegistry.All)
+        {
+            if (property is PropertyId.FontSize or PropertyId.LineHeight)
+            {
+                continue;
+            }
+
+            var value = values[(int)property];
+            if (CssCalcResolver.UsesFontRelativeUnits(value))
+            {
+                (lengths ??= []).Add(new(property, value));
+            }
+        }
+
+        if (lineHeightDependent is null && lengths is null && inherited is null)
+        {
+            return fontSizeDependent is null ? null
+                : ReferenceEquals(fontSizeDependent, FontDependents.InheritedFontSize.FontSize) ? FontDependents.InheritedFontSize
+                : new FontDependents(fontSizeDependent, null, [], []);
+        }
+
+        return new FontDependents(fontSizeDependent, lineHeightDependent, (IReadOnlyList<KeyValuePair<PropertyId, CssValue>>?)lengths ?? [], (IReadOnlyList<PropertyId>?)inherited ?? []);
     }
 
     private static readonly PropertyId[] TransformListProperties =
@@ -2103,7 +2177,7 @@ public sealed class StyleEngine
     /// number or percentage scales the font size, and <c>normal</c> uses the
     /// font's metrics as layout does.
     /// </summary>
-    private static double LineHeightPx(CssValue? lineHeight, double fontPx, double normalPx, CssResolutionContext ctx)
+    internal static double LineHeightPx(CssValue? lineHeight, double fontPx, double normalPx, CssResolutionContext ctx)
     {
         var resolved = lineHeight is null or CssKeyword ? lineHeight : CssCalcResolver.Resolve(lineHeight, ctx with { PercentageBasisPx = fontPx });
         return resolved switch
@@ -2266,7 +2340,7 @@ public sealed class StyleEngine
             PercentageBasisPx = parentFontPx,
         };
 
-    private static double ResolveFontSizeValue(CssValue value, double parentFontPx, CssResolutionContext ctx)
+    internal static double ResolveFontSizeValue(CssValue value, double parentFontPx, CssResolutionContext ctx)
     {
         var resolved = CssCalcResolver.Resolve(value, ctx);
         return resolved switch

@@ -577,7 +577,7 @@ public sealed class SizingKeywordsTests
 
         public bool TryResolve(Element element, out ResolvedImage image)
         {
-            image = new ResolvedImage(_w, _h, _image);
+            image = new ResolvedImage(NaturalSize.Of(_w, _h), _image);
             return true;
         }
     }

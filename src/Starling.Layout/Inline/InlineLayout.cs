@@ -1747,13 +1747,11 @@ internal sealed partial class InlineLayout
         }
         else if (image.Natural == NaturalDimensions.RatioOnly)
         {
-            // Ratio-only replaced box (e.g. a viewBox-only <svg>) with both axes
-            // auto: use the viewBox size but never overflow the available inline
-            // size — a `viewBox="0 0 24 24"` icon keeps its 24px size, while a
-            // `viewBox="0 -960 960 960"` Material Symbols icon shrinks to fit its
-            // (e.g. 24px) box instead of rendering at 960px. Height follows the
-            // ratio so the aspect is preserved when clamped.
-            w = Math.Min(iw, availableWidth);
+            // CSS 2.1 §10.3.2: a ratio without a natural size and both axes
+            // auto takes the containing block's width. Under a probe that
+            // width is indefinite, so the box keeps its contain fit in the
+            // 300 x 150 default object size (CSS Images 3 §5.2).
+            w = Block.IntrinsicSizes.IsProbe(availableWidth) ? iw : Math.Max(0, availableWidth);
             h = w / ratio;
         }
         else

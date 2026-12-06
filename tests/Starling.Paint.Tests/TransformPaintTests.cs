@@ -376,7 +376,7 @@ public sealed class TransformPaintTests
     [SpecFact]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
     [DataRow("overflow:hidden")]
-    [DataRow("overflow:clip")]
+    [DataRow("overflow-x:clip;overflow-y:hidden")]
     [DataRow("overflow:auto")]
     [DataRow("opacity:0.999")]
     [DataRow("mask-image:linear-gradient(#000, #000)")]
@@ -396,18 +396,58 @@ public sealed class TransformPaintTests
 
     [SpecFact]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
-    [DataRow("overflow:clip")]
-    [DataRow("overflow:hidden")]
-    public void Clipping_overflow_on_a_preserve_3d_box_clips_its_children(string overflow)
+    public void Hidden_overflow_flattens_a_preserve_3d_box_and_clips_its_children()
     {
-        // The child is turned in depth and moved to x 130..230; the box clips at x 150.
+        // The child is turned in depth and moved to x 133..227; the box clips at x 150.
         using var bmp = Render(
-            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;" + overflow + "\">" +
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;overflow:hidden\">" +
             Face("#f00", "translateX(80px) rotateY(20deg)") +
             "</div>");
 
         Colour(bmp.GetPixel(140, 100)).Should().Be("red");
         Colour(bmp.GetPixel(170, 100)).Should().Be("white", "the flattened box clips its overflow");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
+    public void Overflow_clip_keeps_a_preserve_3d_box_in_its_3d_context()
+    {
+        using var bmp = Render(CrossingPlanes("overflow:clip"));
+
+        Colour(bmp.GetPixel(80, 100)).Should().Be("red", "the planes still sort by depth");
+        Colour(bmp.GetPixel(120, 100)).Should().Be("blue", "the planes still sort by depth");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-clip")]
+    [DataRow("overflow:clip", 140, 160)]
+    [DataRow("overflow:clip;overflow-clip-margin:20px", 160, 180)]
+    [DataRow("overflow:clip;border-right:10px solid #000;overflow-clip-margin:border-box", 155, 165)]
+    public void Overflow_clip_clips_the_planes_of_a_3d_context_at_its_clip_edge(string overflow, int inside, int outside)
+    {
+        // The child is turned in depth and moved to x 133..227; the clip edge
+        // is the padding box, outset by the margin, at x 150 unless moved.
+        using var bmp = Render(
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;" + overflow + "\">" +
+            Face("#f00", "translateX(80px) rotateY(20deg)") +
+            "<div style=\"position:absolute;left:0;top:0;width:10px;height:10px;transform:rotateX(30deg)\"></div>" +
+            "</div>");
+
+        Colour(bmp.GetPixel(inside, 100)).Should().Be("red");
+        Colour(bmp.GetPixel(outside, 100)).Should().Be("white", "the clip cuts the plane at its clip edge");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-clip")]
+    public void Overflow_clip_on_one_axis_leaves_the_other_unclipped_in_a_3d_context()
+    {
+        using var bmp = Render(
+            "<div style=\"position:absolute;left:50px;top:20px;width:100px;height:100px;transform-style:preserve-3d;overflow-x:clip\">" +
+            Face("#f00", "translate(80px, 60px) rotateY(20deg)") +
+            "</div>");
+
+        Colour(bmp.GetPixel(140, 150)).Should().Be("red", "the y axis does not clip");
+        Colour(bmp.GetPixel(170, 150)).Should().Be("white", "the x axis clips");
     }
 
     [SpecFact]

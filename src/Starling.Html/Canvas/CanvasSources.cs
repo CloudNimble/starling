@@ -119,7 +119,7 @@ public static class CanvasSources
 
         return host.ResolveImage(image) switch
         {
-            CanvasImageState.Available { Image: var available } when available.Image.IntrinsicWidth > 0 && available.Image.IntrinsicHeight > 0 => available,
+            CanvasImageState.Available { Image: var available } when available.Image is not DecodedImage { IntrinsicWidth: <= 0 } and not DecodedImage { IntrinsicHeight: <= 0 } => available,
             CanvasImageState.Broken => throw DomException.Create("InvalidStateError", "The image is in the broken state."),
             _ => null,
         };
