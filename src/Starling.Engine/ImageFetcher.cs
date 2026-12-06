@@ -633,7 +633,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         _sharedHttp ??= _httpFactory();
         var headers = new HttpHeaders();
-        headers.Set("Accept", "image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8");
+        headers.Set("Accept", ImageTypes.Accept);
         var request = new NetworkRequest
         {
             Method = "GET",

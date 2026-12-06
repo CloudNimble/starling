@@ -14,6 +14,10 @@
     <InternalsVisibleTo Include="Starling.Codecs.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- One tiny sample per platform-decoded format; ImageDecodeSupport decodes each once to learn what this host supports. -->
+    <EmbeddedResource Include="Probes\*" LogicalName="Starling.Codecs.Probes.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
   </ItemGroup>
 </Project>
