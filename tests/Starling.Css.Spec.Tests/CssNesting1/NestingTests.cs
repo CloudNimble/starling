@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 using Color = global::Starling.Css.Values.CssColor;
 
 namespace Starling.Css.Spec.Tests.CssNesting1;
@@ -37,7 +38,7 @@ public sealed class NestingTests
 
     private static StyleEngine NoUa(string css)
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine;
     }

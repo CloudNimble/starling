@@ -92,6 +92,8 @@ public ref struct JsLexer
 
     internal ReadOnlySpan<char> Source => _src;
 
+    internal ReadOnlyMemory<char> SourceMemory => _srcMemory;
+
     /// <summary>Rescan from the first character under the Module goal, which
     /// has no HTML-like comments (§B.1.1). The parser calls this before it
     /// consumes any token.</summary>

@@ -7,6 +7,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Incremental;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -43,7 +44,7 @@ public class IncrementalLayoutBench
     {
         _doc = HtmlParser.Parse(Fixtures.ListHtml(Rows));
         _doc.RecordLayoutMutations = true;
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(Fixtures.SmallCss));
         _session = new LayoutSession(_style);
         _session.Layout(_doc, Viewport, _measurer, nowMs: null); // warm: full build + stamp
@@ -217,7 +218,7 @@ public class IncrementalFlexRootBench
     {
         _doc = HtmlParser.Parse(Fixtures.FlexRootedHtml(Rows));
         _doc.RecordLayoutMutations = true;
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(Fixtures.FlexRootCss));
         _session = new LayoutSession(_style);
         _session.Layout(_doc, Viewport, _measurer, nowMs: null); // warm full build
@@ -290,7 +291,7 @@ public class IncrementalLayoutNginxBench
     {
         _doc = HtmlParser.Parse(File.ReadAllText(Fixtures.NginxHtmlPath));
         _doc.RecordLayoutMutations = true;
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(File.ReadAllText(Fixtures.NginxCssPath)));
         _session = new LayoutSession(_style);
         _session.Layout(_doc, Viewport, _measurer, nowMs: null);

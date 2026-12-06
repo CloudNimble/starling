@@ -70,7 +70,7 @@ public sealed partial class JsCompiler
             var outerDepth = _depth;
             _targets = [];
             _depth = 0;
-            foreach (var parameter in parameters)
+            foreach (var parameter in NodeLists.Each(parameters))
             {
                 Expr(parameter);
             }
@@ -82,7 +82,7 @@ public sealed partial class JsCompiler
 
         private void Statements(IReadOnlyList<Statement> statements)
         {
-            foreach (var statement in statements)
+            foreach (var statement in NodeLists.Each(statements))
             {
                 Stmt(statement);
             }
@@ -168,7 +168,7 @@ public sealed partial class JsCompiler
                 case SwitchStatement switchStatement:
                     Expr(switchStatement.Discriminant);
                     _targets.Add(new JumpTarget(TargetKind.Switch, own));
-                    foreach (var clause in switchStatement.Cases)
+                    foreach (var clause in NodeLists.Each(switchStatement.Cases))
                     {
                         Expr(clause.Test);
                         Statements(clause.Consequent);
@@ -227,7 +227,7 @@ public sealed partial class JsCompiler
                     Stmt(with.Body);
                     return;
                 case VariableDeclaration declaration:
-                    foreach (var declarator in declaration.Declarations)
+                    foreach (var declarator in NodeLists.Each(declaration.Declarations))
                     {
                         Expr(declarator.Id);
                         Expr(declarator.Init);
@@ -330,14 +330,14 @@ public sealed partial class JsCompiler
                     AssignmentTarget(rest.Argument);
                     return;
                 case ArrayExpression array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         AssignmentTarget(element);
                     }
 
                     return;
                 case ObjectExpression obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Kind != MethodKind.Method || property.IsMethod)
                         {
@@ -355,7 +355,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ArrayPattern array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         switch (element)
                         {
@@ -376,7 +376,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ObjectPattern obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -413,7 +413,7 @@ public sealed partial class JsCompiler
 
         private void Expressions(IReadOnlyList<Expression?> expressions)
         {
-            foreach (var expression in expressions)
+            foreach (var expression in NodeLists.Each(expressions))
             {
                 Expr(expression);
             }
@@ -451,7 +451,7 @@ public sealed partial class JsCompiler
                     Expressions(array.Elements);
                     return;
                 case ObjectExpression obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -579,7 +579,7 @@ public sealed partial class JsCompiler
                     Expr(defaulted.Default);
                     return;
                 case ArrayPattern array:
-                    foreach (var element in array.Elements)
+                    foreach (var element in NodeLists.Each(array.Elements))
                     {
                         switch (element)
                         {
@@ -600,7 +600,7 @@ public sealed partial class JsCompiler
 
                     return;
                 case ObjectPattern obj:
-                    foreach (var property in obj.Properties)
+                    foreach (var property in NodeLists.Each(obj.Properties))
                     {
                         if (property.Computed)
                         {
@@ -645,12 +645,12 @@ public sealed partial class JsCompiler
 
             var names = new HashSet<string>(StringComparer.Ordinal);
             AddPrivateName(body.Constructor?.Key);
-            foreach (var method in body.Methods)
+            foreach (var method in NodeLists.Each(body.Methods))
             {
                 AddPrivateName(method.Key);
             }
 
-            foreach (var field in body.Fields)
+            foreach (var field in NodeLists.Each(body.Fields))
             {
                 AddPrivateName(field.Key);
             }
@@ -661,7 +661,7 @@ public sealed partial class JsCompiler
                 Function(constructor.Params, constructor.Body.Body);
             }
 
-            foreach (var method in body.Methods)
+            foreach (var method in NodeLists.Each(body.Methods))
             {
                 Expressions(method.Decorators);
                 if (method.Computed)
@@ -672,7 +672,7 @@ public sealed partial class JsCompiler
                 Function(method.Params, method.Body.Body);
             }
 
-            foreach (var field in body.Fields)
+            foreach (var field in NodeLists.Each(body.Fields))
             {
                 Expressions(field.Decorators);
                 if (field.Computed)
@@ -692,7 +692,7 @@ public sealed partial class JsCompiler
                 }
             }
 
-            foreach (var block in body.StaticBlocks)
+            foreach (var block in NodeLists.Each(body.StaticBlocks))
             {
                 Function([], block.Body);
             }

@@ -35,12 +35,12 @@ public ref partial struct JsParser
         HashSet<string>? sloppyFunctionNames = null;
         var strict = _strict;
 
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             switch (stmt)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var name in BoundNamesOf(vd))
+                    foreach (var name in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         AddLexical(lexical, name.Name, name.Pos);
                     }
@@ -62,7 +62,7 @@ public ref partial struct JsParser
 
         // VarDeclaredNames across the whole scope (transitively, not crossing
         // function/class boundaries).
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             CollectVarNames(stmt, varNames);
         }
@@ -121,7 +121,7 @@ public ref partial struct JsParser
                 CheckLexicalBindingNotLet(ap.Target);
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is ArrayPatternBindingElement be)
                     {
@@ -134,7 +134,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var p in obj.Properties)
+                foreach (var p in NodeLists.Each(obj.Properties))
                 {
                     CheckLexicalBindingNotLet(p.Target);
                 }
@@ -180,7 +180,7 @@ public ref partial struct JsParser
             return;
         }
 
-        foreach (var n in BoundNamesOf(vd))
+        foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
         {
             if (bodyVars.Contains(n.Name))
             {
@@ -206,7 +206,7 @@ public ref partial struct JsParser
             switch (stmt)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var n in BoundNamesOf(vd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         (lexical ??= new(StringComparer.Ordinal)).Add(n.Name);
                     }
@@ -223,12 +223,12 @@ public ref partial struct JsParser
         }
 
         var paramNames = new List<(string Name, JsPosition Pos)>();
-        foreach (var p in @params)
+        foreach (var p in NodeLists.Each(@params))
         {
             CollectPatternNames(p, paramNames);
         }
 
-        foreach (var (name, pos) in paramNames)
+        foreach (var (name, pos) in NodeLists.Each(paramNames))
         {
             if (lexical.Contains(name))
             {
@@ -365,14 +365,14 @@ public ref partial struct JsParser
         switch (stmt)
         {
             case VariableDeclaration vd when vd.Kind == "var":
-                foreach (var n in BoundNamesOf(vd))
+                foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                 {
                     into.Add(n.Name);
                 }
 
                 break;
             case BlockStatement block:
-                foreach (var s in block.Body)
+                foreach (var s in NodeLists.Each(block.Body))
                 {
                     CollectVarNames(s, into);
                 }
@@ -395,7 +395,7 @@ public ref partial struct JsParser
             case ForStatement f:
                 if (f.Init is VariableDeclaration fvd && fvd.Kind == "var")
                 {
-                    foreach (var n in BoundNamesOf(fvd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(fvd)))
                     {
                         into.Add(n.Name);
                     }
@@ -406,7 +406,7 @@ public ref partial struct JsParser
             case ForInStatement fin:
                 if (fin.Left is VariableDeclaration finvd && finvd.Kind == "var")
                 {
-                    foreach (var n in BoundNamesOf(finvd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(finvd)))
                     {
                         into.Add(n.Name);
                     }
@@ -417,7 +417,7 @@ public ref partial struct JsParser
             case ForOfStatement fof:
                 if (fof.Left is VariableDeclaration fofvd && fofvd.Kind == "var")
                 {
-                    foreach (var n in BoundNamesOf(fofvd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(fofvd)))
                     {
                         into.Add(n.Name);
                     }
@@ -426,9 +426,9 @@ public ref partial struct JsParser
                 CollectVarNames(fof.Body, into);
                 break;
             case SwitchStatement sw:
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
-                    foreach (var s in c.Consequent)
+                    foreach (var s in NodeLists.Each(c.Consequent))
                     {
                         CollectVarNames(s, into);
                     }
@@ -436,14 +436,14 @@ public ref partial struct JsParser
 
                 break;
             case TryStatement t:
-                foreach (var s in t.Block.Body)
+                foreach (var s in NodeLists.Each(t.Block.Body))
                 {
                     CollectVarNames(s, into);
                 }
 
                 if (t.Handler is not null)
                 {
-                    foreach (var s in t.Handler.Body.Body)
+                    foreach (var s in NodeLists.Each(t.Handler.Body.Body))
                     {
                         CollectVarNames(s, into);
                     }
@@ -451,7 +451,7 @@ public ref partial struct JsParser
 
                 if (t.Finalizer is not null)
                 {
-                    foreach (var s in t.Finalizer.Body)
+                    foreach (var s in NodeLists.Each(t.Finalizer.Body))
                     {
                         CollectVarNames(s, into);
                     }
@@ -477,7 +477,7 @@ public ref partial struct JsParser
     internal static IReadOnlyCollection<string> EvalVarDeclaredNames(Program program)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stmt in program.Body)
+        foreach (var stmt in NodeLists.Each(program.Body))
         {
             switch (stmt)
             {
@@ -489,7 +489,7 @@ public ref partial struct JsParser
                     break;
             }
         }
-        foreach (var stmt in program.Body)
+        foreach (var stmt in NodeLists.Each(program.Body))
         {
             CollectVarNames(stmt, names);
         }
@@ -505,12 +505,12 @@ public ref partial struct JsParser
     internal static IReadOnlyCollection<string> EvalLexicallyDeclaredNames(Program program)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stmt in program.Body)
+        foreach (var stmt in NodeLists.Each(program.Body))
         {
             switch (stmt)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var n in BoundNamesOf(vd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         names.Add(n.Name);
                     }
@@ -529,7 +529,7 @@ public ref partial struct JsParser
     private static List<(string Name, JsPosition Pos)> BoundNamesOf(VariableDeclaration vd)
     {
         var result = new List<(string Name, JsPosition Pos)>();
-        foreach (var d in vd.Declarations)
+        foreach (var d in NodeLists.Each(vd.Declarations))
         {
             CollectPatternNames(d.Id, result);
         }
@@ -546,7 +546,7 @@ public ref partial struct JsParser
                 into.Add((id.Name, id.Start));
                 break;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -560,7 +560,7 @@ public ref partial struct JsParser
                 }
                 break;
             case ObjectPattern obj:
-                foreach (var p in obj.Properties)
+                foreach (var p in NodeLists.Each(obj.Properties))
                 {
                     CollectPatternNames(p.Target, into);
                 }

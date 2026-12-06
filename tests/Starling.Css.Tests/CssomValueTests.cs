@@ -13,6 +13,10 @@ namespace Starling.Css.Tests;
 [TestClass]
 public sealed class CssomValueTests
 {
+    // unicode-range is a descriptor of @font-face, not a property.
+    private static CssomFontFaceRule FontFaceRule()
+        => new CssomStyleSheet(CssParser.ParseStyleSheet("@font-face { font-family: A }")).CssRules.Rules.OfType<CssomFontFaceRule>().First();
+
     private static CssomStyleRule FirstRule(string css)
     {
         var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet(css));
@@ -24,7 +28,7 @@ public sealed class CssomValueTests
     [DataRow(".1", "0.1")]
     [DataRow("1.50", "1.5")]
     [DataRow("10", "10")]
-    [DataRow("-0.5", "-0.5")]
+    [DataRow("0.50", "0.5")]
     public void Canonicalizes_number_line_height(string input, string expected)
     {
         var rule = FirstRule(".foo {}");
@@ -113,7 +117,7 @@ public sealed class CssomValueTests
     [Spec("css-syntax-3", "https://drafts.csswg.org/css-syntax/#urange-syntax", "4.3.10")]
     public void UrangeParser_canonicalizes_valid(string input, string expected)
     {
-        var rule = FirstRule(".foo {}");
+        var rule = FontFaceRule();
         rule.Style.SetProperty("unicode-range", "U+1357", null); // valid fallback
         rule.Style.SetProperty("unicode-range", input, null);
         // Compare case-insensitively (WPT uses .toUpperCase() on both sides).
@@ -135,7 +139,7 @@ public sealed class CssomValueTests
     [Spec("css-syntax-3", "https://drafts.csswg.org/css-syntax/#urange-syntax", "4.3.10")]
     public void UrangeParser_rejects_invalid(string input)
     {
-        var rule = FirstRule(".foo {}");
+        var rule = FontFaceRule();
         rule.Style.SetProperty("unicode-range", "U+1357", null); // valid fallback
         rule.Style.SetProperty("unicode-range", input, null);
         // Invalid value must be ignored; the fallback should remain.

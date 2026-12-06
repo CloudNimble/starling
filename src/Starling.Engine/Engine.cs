@@ -46,6 +46,8 @@ public sealed partial class StarlingEngine
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly SessionClipboard _clipboard = new();
 
+    internal SessionClipboard Clipboard => _clipboard;
+
     // Every script session and prepared script of this engine parses through its one cache.
     private readonly StarlingScriptEngineFactory _scripting;
 

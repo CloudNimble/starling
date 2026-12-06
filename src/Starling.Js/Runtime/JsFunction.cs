@@ -91,8 +91,16 @@ public sealed class JsFunction : JsObject
 
     /// <summary>Original source text for functions parsed from source. Used by
     /// Function.prototype.toString so feature probes that inspect function text
-    /// can see the same markers that were present in the bundle.</summary>
-    public string? SourceText { get; set; }
+    /// can see the same markers that were present in the bundle. Null when the
+    /// function has no source text. Each read builds a new string.</summary>
+    public string? SourceText
+    {
+        get => Source.IsEmpty ? null : Source.ToString();
+        set => Source = value.AsMemory();
+    }
+
+    /// <summary>The source text as a slice of the script, so a function does not copy it. Empty when there is none.</summary>
+    internal ReadOnlyMemory<char> Source { get; set; }
 
     /// <summary>B1b-2a: the prototype object on which this function lives
     /// when it is a class method (or the constructor for static methods).
@@ -240,7 +248,7 @@ public sealed class JsFunction : JsObject
             HomeObject = template.HomeObject,
             Kind = template.Kind,
             IsMethodDefinition = template.IsMethodDefinition,
-            SourceText = template.SourceText,
+            Source = template.Source,
             // wp:M3-83 — record the creating realm so the VM can run this
             // function's body with its own realm active (cross-realm execution).
             Realm = realm,

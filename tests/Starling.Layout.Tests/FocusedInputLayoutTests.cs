@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -16,7 +17,7 @@ namespace Starling.Layout.Tests;
 public sealed class FocusedInputLayoutTests
 {
     private static BlockBox Layout(Starling.Dom.Document doc, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(doc, viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, viewport);
 
     [TestMethod]
     public void Live_input_value_renders_over_the_value_attribute()

@@ -132,7 +132,7 @@ public sealed partial class JsCompiler
         _b.CallerOwnNames = scope.CallerOwnNames;
         _b.CallerOuterWithCount = scope.CallerOuterWithCount;
         _earlyErrorsChecked = earlyErrorsChecked;
-        foreach (var capture in scope.Captures)
+        foreach (var capture in NodeLists.Each(scope.Captures))
         {
             _upvalueByName[capture.Name] = _upvalues.Count;
             _upvalues.Add(capture.Source);
@@ -240,7 +240,7 @@ public sealed partial class JsCompiler
                     }
                 }
 
-                foreach (var name in compiler._upvalueByName.Keys.ToArray())
+                foreach (var name in NodeLists.Each(compiler._upvalueByName.Keys.ToArray()))
                 {
                     if (seen.Add(name))
                     {

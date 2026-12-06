@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -21,7 +22,7 @@ public class LayoutBench
     public void Setup()
     {
         _doc = HtmlParser.Parse(File.ReadAllText(Fixtures.NginxHtmlPath));
-        _style = new StyleEngine();
+        _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(File.ReadAllText(Fixtures.NginxCssPath)));
     }
 

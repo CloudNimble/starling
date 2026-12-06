@@ -9,6 +9,7 @@ using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -38,7 +39,7 @@ public sealed class ViewportClipTests
         sb.Append("</body>");
 
         var document = HtmlParser.Parse(sb.ToString());
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         return engine.LayoutDocument(document, new LayoutSize(viewportWidth, 600));
     }
@@ -97,7 +98,7 @@ public sealed class ViewportClipTests
             "<div style=\"margin:0;height:100px;background-color:#ff0000;transform:translateY(-5000px)\"></div>" +
             "</body>";
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(800, 600));
 
@@ -122,7 +123,7 @@ public sealed class ViewportClipTests
             "<div style=\"margin:0;height:100px;background-color:#ff0000;transform:translateY(6000px)\"></div>" +
             "</body>";
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(800, 600));
 
@@ -176,7 +177,7 @@ public sealed class ViewportClipTests
             </body>
             """;
         var document = HtmlParser.Parse(html);
-        var styleEngine = new StyleEngine();
+        var styleEngine = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(styleEngine, DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(800, 600));
 
@@ -206,7 +207,7 @@ public sealed class ViewportClipTests
               <div style="height:3000px"></div>
             </body>
             """;
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(HtmlParser.Parse(html), new LayoutSize(800, 600));
 
         var dl = new DisplayListBuilder().Build(root, new LayoutRect(0, 1000, 800, 600));

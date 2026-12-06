@@ -59,8 +59,8 @@ public sealed class PointerSelectionSessionTests
         await session.MouseDownAsync(8 * 12, 33, MouseButton.Primary, shift: true);
         await session.MouseUpAsync(8 * 12, 33, MouseButton.Primary, shift: true);
 
-        dragged.Should().Be("[cdefghijklm] selectstart");
-        (await Out(session)).Should().Be("[cdefghijklmnopqr] selectstart");
+        dragged.Should().Be("[cdefghij\n\nklm] selectstart");
+        (await Out(session)).Should().Be("[cdefghij\n\nklmnopqr] selectstart");
     }
 
     [SpecFact]

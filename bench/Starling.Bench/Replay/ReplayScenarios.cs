@@ -3,6 +3,7 @@ using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench.Replay;
 
@@ -138,7 +139,7 @@ public static class ReplayScenarios
 
     private static StyleEngine NewStyle()
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         // Mirror Painter.CreateStyleEngine: expose the real viewport to @media
         // and viewport-length units so the cascade matches a live frame.
         style.MediaContext = style.MediaContext with { ViewportWidthPx = 1024, ViewportHeightPx = 768 };

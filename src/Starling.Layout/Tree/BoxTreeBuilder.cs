@@ -1476,9 +1476,9 @@ internal sealed class BoxTreeBuilder
         var value = textControl ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
-            // A password field shows one mask character per value character, so selection offsets index
-            // the shown text. The bullet is the mask Chrome and Safari draw.
-            var shown = type == "password" ? new string('\u2022', value.Length) : value;
+            // A password field shows one mask character per code point: one per UTF-16 unit, and one for a
+            // surrogate pair, as Chrome and Firefox do. The bullet is the mask Chrome and Safari draw.
+            var shown = type == "password" ? new string('\u2022', PasswordMask.Length(value)) : value;
             box.AppendChild(new TextBox(shown, style) { IsControlValue = textControl });
             return;
         }
