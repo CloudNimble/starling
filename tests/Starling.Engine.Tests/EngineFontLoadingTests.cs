@@ -76,6 +76,36 @@ public sealed class EngineFontLoadingTests
         deleted.Should().Be(before);
     }
 
+    /// <summary>
+    /// A family declares weights 300, 400 and 700, and the page's text uses
+    /// 400 and 700. Font matching never picks the 300 face, so the engine
+    /// never requests it, before or after page script runs, and its
+    /// <c>FontFace</c> stays unloaded.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-face-loading", "4.8")]
+    public async Task Only_faces_that_text_matches_are_loaded()
+    {
+        var html = """
+            <!doctype html><html><head><style>
+            @font-face { font-family: Probe; font-weight: 300; src: url(mono.ttf?w=300); }
+            @font-face { font-family: Probe; font-weight: 400; src: url(mono.ttf?w=400); }
+            @font-face { font-family: Probe; font-weight: 700; src: url(mono.ttf?w=700); }
+            </style></head><body style='font-family: Probe'>
+            <p id='out'>?</p>
+            <p>regular</p><p><b>bold</b></p>
+            <script>
+                document.getElementById('out').textContent = 'status ' + [...document.fonts].map(f => f.weight + ':' + f.status).join(' ');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, requested) = await RenderHtmlWithRequestsAsync(html);
+
+        outcome.DisplayText.Should().Contain("status 300:unloaded 400:loaded 700:loaded");
+        requested.Should().Contain("/mono.ttf?w=400").And.Contain("/mono.ttf?w=700").And.NotContain("/mono.ttf?w=300");
+    }
+
     [SpecFact]
     [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
     public async Task Engine_loads_of_font_face_rules_settle_the_connected_faces()
@@ -210,7 +240,9 @@ public sealed class EngineFontLoadingTests
         return copy;
     }
 
-    private async Task<RenderOutcome> RenderHtmlAsync(string html)
+    private async Task<RenderOutcome> RenderHtmlAsync(string html) => (await RenderHtmlWithRequestsAsync(html)).Outcome;
+
+    private async Task<(RenderOutcome Outcome, IReadOnlyCollection<string> Requested)> RenderHtmlWithRequestsAsync(string html)
     {
         var page = Path.Combine(_directory, "page.html");
         var png = Path.Combine(_directory, "page.png");
@@ -219,7 +251,7 @@ public sealed class EngineFontLoadingTests
         using var server = await SnapshotHttpServer.StartAsync(_directory);
         var result = await new StarlingEngine().RenderAsync($"http://127.0.0.1:{server.Port}/page.html", DefaultOptions, png, CancellationToken.None);
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
-        return result.Value;
+        return (result.Value, [.. server.RequestedPaths]);
     }
 
     private static byte[] BundledFontBytes(string suffix)

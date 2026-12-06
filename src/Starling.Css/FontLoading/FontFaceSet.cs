@@ -216,7 +216,8 @@ public sealed class FontFaceSet
                 }
             }
 
-            matched.AddRange(FontMatching.Select(faces, query));
+            FontMatcher.Narrow(faces, query.Selection);
+            matched.AddRange(faces);
         }
 
         matched.RemoveAll(face => !CoversAny(face.UnicodeRanges, text));

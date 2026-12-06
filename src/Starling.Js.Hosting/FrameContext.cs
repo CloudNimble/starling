@@ -7,6 +7,7 @@ namespace Starling.Js.Hosting;
 public sealed class FrameContext
 {
     private static readonly ConditionalWeakTable<Document, FrameContext> Containers = [];
+    private static readonly Url.Url AboutBlank = Url.UrlParser.Parse("about:blank").Value;
 
     /// <summary>A frame showing its initial about:blank document, restricted by
     /// <paramref name="sandboxingFlags"/>.</summary>
@@ -16,6 +17,7 @@ public sealed class FrameContext
         Document = BuildBlankDocument();
         Document.ApplySandboxingFlags(sandboxingFlags);
         DocumentUrl = "about:blank";
+        Document.SetUrl(AboutBlank, frame.OwnerDocument?.BaseUrl);
         Containers.AddOrUpdate(Document, this);
         HtmlFocus.SetContainer(Document, frame);
     }
@@ -43,6 +45,8 @@ public sealed class FrameContext
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         document.ApplySandboxingFlags(sandboxingFlags);
+        // An about:blank or about:srcdoc document takes the container's base URL as its about base URL.
+        document.SetUrl(Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlank, Frame.OwnerDocument?.BaseUrl);
         Document = document;
         DocumentUrl = url;
         Containers.AddOrUpdate(document, this);

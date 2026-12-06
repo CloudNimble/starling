@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Immutable;
 using Starling.Js.Hosting.IndexedDb;
+using Starling.Net;
 using Starling.Net.Fetch;
 
 namespace Starling.Js.Hosting;
@@ -58,8 +59,24 @@ public abstract record DocumentRequest
     {
         /// <summary>The POST resource that a reload sends again, or null for a GET.</summary>
         public PostResource? Post { get; init; }
+
+        /// <summary>The document that started the request. An <c>about:blank</c> document takes its origin and
+        /// base URL.</summary>
+        public required CreatorEnvironment Creator { get; init; }
+
+        /// <summary>[URL] The blob URL entry that parsing a <c>blob:</c> URL resolved when the navigation started,
+        /// so a revocation after that still loads the blob. Null for another scheme, or when the URL named no
+        /// blob then.</summary>
+        public BlobUrlEntry? Blob { get; init; }
     }
 }
+
+/// <summary>The document that creates another document without a fetch: an <c>about:blank</c> navigation, or a
+/// <c>javascript:</c> URL whose result is a string.</summary>
+/// <param name="Origin">The creator's origin, which the new document takes.</param>
+/// <param name="Url">The creator's URL, which keys the storage of an opaque <c>file:</c> origin.</param>
+/// <param name="BaseUrl">The creator's base URL, the fallback base URL of an <c>about:blank</c> document.</param>
+public sealed record CreatorEnvironment(Url.Origin Origin, Url.Url Url, Url.Url BaseUrl);
 
 /// <summary>HTML POST resource: a request body and its <c>Content-Type</c>, including any multipart boundary.</summary>
 public sealed record PostResource(ReadOnlyMemory<byte> Body, string ContentType);
@@ -132,14 +149,6 @@ public sealed class SessionHistory
             Key = _entries[Index].Key,
             Id = _entries[Index].Id,
         });
-    }
-
-    /// <summary>Resolve a reference against the active entry. An empty reference keeps its URL.</summary>
-    public string ResolveUrl(string? reference)
-    {
-        var current = Reload();
-        return !string.IsNullOrEmpty(reference) && Uri.TryCreate(current, UriKind.Absolute, out var baseUri)
-            && Uri.TryCreate(baseUri, reference, out var target) ? target.AbsoluteUri : current;
     }
 
     /// <summary>HTML "can have its URL rewritten" for the active entry's document.</summary>
@@ -304,6 +313,21 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
     /// browsing session hosts the window, so keepalive requests end with the document.</summary>
     public KeepaliveGroup? Keepalive { get; init; }
+
+    /// <summary>The document that created this window's document without a fetch, whose origin it has. Null for a
+    /// document whose origin comes from its URL.</summary>
+    public CreatorEnvironment? Creator
+    {
+        get;
+        init
+        {
+            field = value;
+            if (value is not null)
+            {
+                Identity = new DocumentIdentity(value.Origin, Js.Hosting.StorageKey.For(value.Origin, value.Url));
+            }
+        }
+    }
 
     /// <summary>The timing of the navigation that created the document.</summary>
     public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));

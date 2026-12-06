@@ -188,7 +188,8 @@ public sealed partial class DisplayListBuilder
             _hasViewport = false;
         }
         _scrollOffsets = scrollOffsets;
-        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, openClips: null, styleOverride, images);
+        ClipFrame? open = null;
+        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, clips: null, ref open, styleOverride, images);
         return list;
     }
 
@@ -244,17 +245,24 @@ public sealed partial class DisplayListBuilder
            || style.Get(PropertyId.Visibility) is not CssKeyword k
            || k.Name.Equals("visible", StringComparison.OrdinalIgnoreCase);
 
+    // A column's background shows only under its cells (CSS 2.2 §17.5.1),
+    // never across its whole grid area, so the column box paints nothing.
+    private static bool IsTableColumn(Box box, Func<Box, ComputedStyle?>? styleOverride)
+        => EffectiveStyle(box, styleOverride)?.Get(PropertyId.Display) is CssKeyword { Name: "table-column" or "table-column-group" };
+
     private static bool IsStickyPositioned(Box box, Func<Box, ComputedStyle?>? styleOverride)
         => EffectiveStyle(box, styleOverride) is { } style
            && style.Get(PropertyId.Position) is CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Paints the stacking context <paramref name="box"/>. <paramref name="openClips"/>
-    /// is the chain of ancestor clip brackets open in <paramref name="list"/>
-    /// around it; descendants that escape those ancestors close and reopen them.
+    /// Paints the stacking context <paramref name="box"/> inside the ancestor
+    /// clips <paramref name="clips"/>. <paramref name="open"/> is the chain of
+    /// clip brackets open in <paramref name="list"/>, before and after.
+    /// Descendants that escape an ancestor close its bracket and reopen it.
+    /// Returns false when the box painted nothing.
     /// </summary>
-    private void Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private bool Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, ClipFrame? clips, ref ClipFrame? open, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // Host abort (Stop button, navigation supersede). One check per visited
         // box keeps the cancellation latency bounded across a deep DOM without
@@ -303,20 +311,20 @@ public sealed partial class DisplayListBuilder
         var transformInputs = _transformInputs;
         if (BoxTransform.IsBackFaceHidden(box, transformInputs))
         {
-            return;
+            return false;
         }
 
         if (_threeD is { } context && BoxTransform.ThreeDContextParent(box, transformInputs) is { } contextParent
             && context.Members.TryGetValue(contextParent, out var parentMatrix))
         {
             context.Pending.Add(new PendingPlane(box, frameX, frameY, parentMatrix));
-            return;
+            return true;
         }
 
         if (BoxTransform.EstablishesThreeDContext(box, transformInputs))
         {
             PaintThreeDContext(box, list, frameX, frameY, styleOverride, images);
-            return;
+            return true;
         }
 
         Matrix2D? transformMatrix = null;
@@ -349,7 +357,7 @@ public sealed partial class DisplayListBuilder
         var opacity = EffectiveOpacity(box, styleOverride);
         if (opacity <= 0)
         {
-            return;
+            return false;
         }
 
         if (opacity < 1)
@@ -374,6 +382,7 @@ public sealed partial class DisplayListBuilder
             // perspective map does not have, so the plane's subtree paints in
             // its own untransformed coordinates without a viewport cull. The
             // warped layer is an isolated surface for blended descendants.
+            open = SwitchClips(list, open, clips);
             var plane = new DisplayList();
             if (filterFns is not null)
             {
@@ -408,7 +417,7 @@ public sealed partial class DisplayListBuilder
                 }
             }
 
-            return;
+            return plane.Items.Count > 0;
         }
 
         if (transformed || filterFns is not null || blendMode != BlendMode.Normal)
@@ -420,7 +429,33 @@ public sealed partial class DisplayListBuilder
             // transformed subtree contributes nothing and stays O(on-screen).
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
-            PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: null, styleOverride, images);
+
+            // A transform or filter is a containing block for every
+            // positioned descendant, so none escapes the clips around it. An
+            // opacity or blend group is not: its clips move inside the group,
+            // where an escaping descendant can close them.
+            if (transformed || clips is null || HasNonOpacityFilter(filterFns))
+            {
+                open = SwitchClips(list, open, clips);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: null, styleOverride, images);
+            }
+            else
+            {
+                var (outside, inside) = Isolate(clips);
+                open = SwitchClips(list, open, outside);
+                SwitchClips(scratch, outside, inside);
+                var opened = scratch.Items.Count;
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, openClips: inside, styleOverride, images);
+                if (scratch.Items.Count == opened)
+                {
+                    scratch.TruncateTo(0);
+                }
+                else
+                {
+                    SwitchClips(scratch, inside, outside);
+                }
+            }
+
             var group = blendMode != BlendMode.Normal
                 || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
             _unisolatedBlendGroups = blendsBefore;
@@ -466,30 +501,85 @@ public sealed partial class DisplayListBuilder
                     _unisolatedBlendGroups++;
                 }
             }
-            return;
+
+            return scratch.Items.Count > 0;
         }
 
+        var mark = list.Items.Count;
+        var openBefore = open;
+        open = SwitchClips(list, open, clips);
         var start = list.Items.Count;
         var escapedBefore = _escapedOpenClips;
         _escapedOpenClips = false;
-        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, openClips, styleOverride, images);
+        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, clips, styleOverride, images);
         if (_unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root))
         {
             // A group cannot hold a descendant that closed brackets opened
-            // outside it, so such a descendant paints inside the group instead.
-            if (_escapedOpenClips)
+            // outside it, so the clips move inside the group, as for opacity.
+            if (_escapedOpenClips && clips is not null)
             {
-                list.TruncateTo(start);
+                list.TruncateTo(mark);
                 _unisolatedBlendGroups = blendsBefore;
-                PaintBoxAndChildren(box, list, frameX, frameY, current, cull, openClips: null, styleOverride, images);
+                var (outside, inside) = Isolate(clips);
+                open = SwitchClips(list, openBefore, outside);
+                start = list.Items.Count;
+                SwitchClips(list, outside, inside);
+                PaintBoxAndChildren(box, list, frameX, frameY, current, cull, inside, styleOverride, images);
+                SwitchClips(list, inside, outside);
             }
 
             WrapInBlendGroup(list, start, borderBox, BlendMode.Normal);
         }
 
         _escapedOpenClips |= escapedBefore;
-
         _unisolatedBlendGroups = blendsBefore;
+        return list.Items.Count > start;
+    }
+
+    private static bool HasNonOpacityFilter(FilterFunction[]? functions)
+    {
+        if (functions is null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < functions.Length; i++)
+        {
+            if (functions[i].Kind != FilterFunctionKind.Opacity)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Splits <paramref name="chain"/> for a group that is not a containing
+    /// block: <c>Outside</c> holds only the chain's net scroll translation,
+    /// which places the group, and <c>Inside</c>, opened on top of it, undoes
+    /// that translation and reopens the chain's clips and scroll offsets, which
+    /// the group's escaping descendants can close. The split stops at an
+    /// earlier split's base, which no descendant escapes.
+    /// </summary>
+    private static (ClipFrame Outside, ClipFrame Inside) Isolate(ClipFrame chain)
+    {
+        var boundary = chain;
+        double scrollX = 0, scrollY = 0;
+        while (boundary is { Box: not null })
+        {
+            scrollX += boundary.ScrollX;
+            scrollY += boundary.ScrollY;
+            boundary = boundary.Parent;
+        }
+
+        var outside = new ClipFrame(null, boundary, null, CornerRadii.None, scrollX, scrollY, null);
+        var root = new ClipFrame(null, outside, null, CornerRadii.None, -scrollX, -scrollY, null);
+        return (outside, Clone(chain));
+
+        ClipFrame Clone(ClipFrame? frame) => ReferenceEquals(frame, boundary)
+            ? root
+            : new ClipFrame(frame!.Box, Clone(frame.Parent), frame.Bounds, frame.Radii, frame.ScrollX, frame.ScrollY, frame.CullBefore);
     }
 
     /// <summary>
@@ -649,19 +739,21 @@ public sealed partial class DisplayListBuilder
                 _escapedOpenClips = true;
             }
 
-            open = SwitchClips(list, open, state.Clips);
-            var painted = list.Items.Count;
+            bool painted;
             if (step.Kind is PaintStepKind.StackingContext)
             {
-                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, styleOverride, images);
+                painted = Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, state.Clips, ref open, styleOverride, images);
             }
             else
             {
+                open = SwitchClips(list, open, state.Clips);
+                var start = list.Items.Count;
                 PaintOwnContent(step.Box, list, state, styleOverride, images);
+                painted = list.Items.Count > start;
             }
 
             // A culled step leaves no empty clip bracket behind.
-            if (list.Items.Count == painted && painted != mark)
+            if (!painted)
             {
                 list.TruncateTo(mark);
                 open = openBefore;
@@ -678,7 +770,7 @@ public sealed partial class DisplayListBuilder
         var frameY = state.OriginY + box.Frame.Y;
         var selfVisible = IsSelfVisible(box, styleOverride);
         var paintsBox = selfVisible
-            && (box.Kind is BoxKind.BlockContainer
+            && ((box.Kind is BoxKind.BlockContainer && !IsTableColumn(box, styleOverride))
                 || (box.Kind is BoxKind.Inline or BoxKind.Replaced && box.Frame.Width > 0 && box.Frame.Height > 0));
         EmitOwnDecorations(box, list, list, frameX, frameY, state.Current, state.Cull, styleOverride, images, paintsBox, selfVisible);
         if (!selfVisible)
@@ -716,14 +808,14 @@ public sealed partial class DisplayListBuilder
     private static PaintState Escape(Box box, PaintState state)
     {
         var frame = state.Clips;
-        if (frame is null || !(box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        if (!EscapesFrame(box, frame))
         {
             return state;
         }
 
         double scrollX = 0, scrollY = 0;
         var cull = state.Cull;
-        while (frame is not null && (box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        while (EscapesFrame(box, frame))
         {
             scrollX += frame.ScrollX;
             scrollY += frame.ScrollY;
@@ -734,6 +826,10 @@ public sealed partial class DisplayListBuilder
         var current = scrollX == 0 && scrollY == 0 ? state.Current : state.Current.Multiply(Matrix2D.Translate(scrollX, scrollY));
         return state with { Current = current, Cull = cull, Clips = frame };
     }
+
+    // A frame without a box is an isolation boundary, which nothing escapes.
+    private static bool EscapesFrame(Box box, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ClipFrame? frame)
+        => frame is { Box: { } ancestor } && (box.FixedToViewport || BoxCoordinates.Escapes(box, ancestor));
 
     private static bool IsWithin(ClipFrame? frame, ClipFrame ancestor)
     {
@@ -854,10 +950,11 @@ public sealed partial class DisplayListBuilder
     /// <summary>The overflow clip and scroll offset of <see cref="Box"/>, which
     /// its descendants paint inside unless they escape it. <see cref="Parent"/>
     /// is the chain that applies to <see cref="Box"/>, and <see cref="CullBefore"/>
-    /// the cull rect before this clip tightened it.</summary>
-    private sealed class ClipFrame(Box box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
+    /// the cull rect before this clip tightened it. A frame without a box only
+    /// translates, at the boundary of an <see cref="Isolate"/> split.</summary>
+    private sealed class ClipFrame(Box? box, ClipFrame? parent, Rect? bounds, CornerRadii radii, double scrollX, double scrollY, Rect? cullBefore)
     {
-        public Box Box { get; } = box;
+        public Box? Box { get; } = box;
 
         public ClipFrame? Parent { get; } = parent;
 
@@ -1047,7 +1144,7 @@ public sealed partial class DisplayListBuilder
 
         var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
         var paintsBox = selfVisible
-            && (box.Kind is BoxKind.BlockContainer
+            && ((box.Kind is BoxKind.BlockContainer && !IsTableColumn(box, styleOverride))
                 || (box.Kind is BoxKind.Inline or BoxKind.Replaced && hasFrame));
 
         // CSS Masking 1 §5 — when the box carries a paintable mask-image the
@@ -1097,6 +1194,16 @@ public sealed partial class DisplayListBuilder
         // otherwise it is innerList (which may itself be a mask scratch or == list).
         var activeList = clipList ?? innerList;
 
+        // A mask or clip-path is not a containing block, so its clips move
+        // inside its bracket, where escaping descendants can close them.
+        ClipFrame? outside = null;
+        ClipFrame? inside = null;
+        if (!ReferenceEquals(activeList, list) && openClips is not null)
+        {
+            (outside, inside) = Isolate(openClips);
+            SwitchClips(activeList, outside, inside);
+        }
+
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
         if (Editing is not null && selfVisible && box is not TextBox and not ImageBox)
         {
@@ -1112,11 +1219,7 @@ public sealed partial class DisplayListBuilder
                 EmitTextFragments(textBox, frameX, frameY, activeList, current, cull, styleOverride);
             }
 
-            FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
-            if (maskGeometry is not null)
-            {
-                FlushMaskBracket(list, innerList, maskGeometry);
-            }
+            FlushBrackets();
 
             return; // Text boxes have no children.
         }
@@ -1136,11 +1239,7 @@ public sealed partial class DisplayListBuilder
                 }
             }
 
-            FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
-            if (maskGeometry is not null)
-            {
-                FlushMaskBracket(list, innerList, maskGeometry);
-            }
+            FlushBrackets();
 
             return; // ImageBox has no children.
         }
@@ -1149,14 +1248,32 @@ public sealed partial class DisplayListBuilder
         // (CSS Overflow 3 §2.4, rounded by its border radii) and scroll offset
         // when it has them. A mask or clip-path collects them in a scratch
         // list, which no bracket opened outside it can be closed from.
-        var entry = ReferenceEquals(activeList, list) ? openClips : null;
+        var entry = ReferenceEquals(activeList, list) ? openClips : inside;
         var content = ContentState(box, frameX, frameY, new PaintState(frameX, frameY, current, cull, entry), styleOverride);
         PaintStackingContextChildren(box, activeList, content, entry, styleOverride, images);
+        FlushBrackets();
 
-        FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
-        if (maskGeometry is not null)
+        // The bracket that lands in the list sits between the split chains.
+        void FlushBrackets()
         {
+            var refBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+            if (inside is not null)
+            {
+                SwitchClips(activeList, inside, outside);
+            }
+
+            if (maskGeometry is null)
+            {
+                SwitchClips(list, openClips, outside ?? openClips);
+                FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+                SwitchClips(list, outside ?? openClips, openClips);
+                return;
+            }
+
+            FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
+            SwitchClips(list, openClips, outside ?? openClips);
             FlushMaskBracket(list, innerList, maskGeometry);
+            SwitchClips(list, outside ?? openClips, openClips);
         }
     }
 
@@ -1293,10 +1410,7 @@ public sealed partial class DisplayListBuilder
                     frameX + frag.X,
                     frameY + frag.Y + frag.Baseline,
                     fontSize,
-                    spec.Families,
-                    spec.Bold,
-                    spec.Italic,
-                    spec.Variations,
+                    spec,
                     frag.Shaped));
             }
             return; // Text boxes have no children.
@@ -2409,11 +2523,16 @@ public sealed partial class DisplayListBuilder
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
-        var scrolled = Editing?.ControlScroll is { } controlScroll && ReferenceEquals(controlScroll.Value, text) ? controlScroll : null;
-        if (scrolled is not null)
+        var holder = text.IsControlValue ? text.Parent : null;
+        if (holder is not null)
         {
-            list.Add(new PushClip(new Rect(x + scrolled.Clip.X, y + scrolled.Clip.Y, scrolled.Clip.Width, scrolled.Clip.Height)));
-            x -= scrolled.ScrollX;
+            list.Add(new PushClip(new Rect(x - text.Frame.X, y - text.Frame.Y,
+                Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
+                Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
+            if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))
+            {
+                x -= scrolled.ScrollX;
+            }
         }
 
         for (var index = 0; index < text.Fragments.Count; index++)
@@ -2488,7 +2607,7 @@ public sealed partial class DisplayListBuilder
             EmitCaret(caret, x, y, list, current, cull);
         }
 
-        if (scrolled is not null)
+        if (holder is not null)
         {
             list.Add(PopClip.Instance);
         }

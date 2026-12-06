@@ -68,6 +68,7 @@ public sealed partial class StarlingEngine
         {
             RequestNavigation = options.NavigationRequested,
             Keepalive = options.Keepalive?.NewGroup(),
+            Creator = fetched.Creator,
         };
     }
 
@@ -83,6 +84,8 @@ public sealed partial class StarlingEngine
         var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
         DocumentLocalFiles.Set(doc, guard);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
+        doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
+        doc.SetUrl(url, aboutBaseUrl: fetched.Creator?.BaseUrl);
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc));
     }
 
@@ -177,10 +180,6 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("font_size", options.FontSize);
         Activity.Current?.SetTag("output.path", outputPath);
         var roz = new RozRuntime(options.Roz, _loggerFactory);
-        if (roz.Checkpoint("start") is { } startErr)
-        {
-            return Fail(startErr);
-        }
 
         var parsed = UrlParser.Parse(url);
         if (parsed.IsErr)
@@ -239,14 +238,14 @@ public sealed partial class StarlingEngine
         }
 
         var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
-        if (roz.Checkpoint("post_parse_html") is { } parseErr)
+        if (roz.Checkpoint(RenderStage.ParsedHtml) is { } parseErr)
         {
-            return Fail(parseErr);
+            return FailLimit(parseErr);
         }
 
-        if (roz.CheckDomBudget(doc, "post_parse_html") is { } parseDomErr)
+        if (roz.CheckDomBudget(doc, RenderStage.ParsedHtml) is { } parseDomErr)
         {
-            return Fail(parseDomErr);
+            return FailLimit(parseDomErr);
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
@@ -268,7 +267,7 @@ public sealed partial class StarlingEngine
         // the <script> elements synchronously before its first await, so this
         // reads the DOM before any concurrent fetch can touch it. The task is
         // awaited just before scripts execute.
-        var scriptsFetch = scripts.FetchAllAsync(doc, baseUrl: u, ct);
+        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
 
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
@@ -283,11 +282,11 @@ public sealed partial class StarlingEngine
         // moment the sheets land instead of waiting out the whole image wave.
         async Task FetchSheetsThenFontsAsync()
         {
-            await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
+            await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
@@ -296,13 +295,13 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_resources"))
         {
             await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                 FetchSheetsThenFontsAsync()
             ).ConfigureAwait(false);
         }
-        if (roz.Checkpoint("post_fetch_resources") is { } fetchErr)
+        if (roz.Checkpoint(RenderStage.FetchedResources) is { } fetchErr)
         {
-            return Fail(fetchErr);
+            return FailLimit(fetchErr);
         }
 
         // Run page JavaScript. Mutations to the DOM (text content, new
@@ -394,7 +393,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -431,8 +430,8 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "fetch_resources_post_js"))
                 {
                     await Task.WhenAll(
-                        images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                        stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
+                        images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                        stylesheets.FetchAllAsync(doc, ct)
                     ).ConfigureAwait(false);
                 }
 
@@ -444,14 +443,14 @@ public sealed partial class StarlingEngine
                 }
             }
         }
-        if (roz.Checkpoint("post_scripts") is { } scriptsErr)
+        if (roz.Checkpoint(RenderStage.RanScripts) is { } scriptsErr)
         {
-            return Fail(scriptsErr);
+            return FailLimit(scriptsErr);
         }
 
-        if (roz.CheckDomBudget(doc, "post_scripts") is { } scriptsDomErr)
+        if (roz.CheckDomBudget(doc, RenderStage.RanScripts) is { } scriptsDomErr)
         {
-            return Fail(scriptsDomErr);
+            return FailLimit(scriptsDomErr);
         }
 
         // Prefetch CSS-referenced background-image url()s now so the paint
@@ -459,12 +458,12 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_backgrounds"))
         {
             await images
-                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
+                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                 .ConfigureAwait(false);
         }
-        if (roz.Checkpoint("post_fetch_backgrounds") is { } bgErr)
+        if (roz.Checkpoint(RenderStage.FetchedBackgrounds) is { } bgErr)
         {
-            return Fail(bgErr);
+            return FailLimit(bgErr);
         }
 
         // Extract display text from the post-script DOM so JS-driven
@@ -518,9 +517,9 @@ public sealed partial class StarlingEngine
             Activity.Current?.SetTag("image.w", bitmap.Width);
             Activity.Current?.SetTag("image.h", bitmap.Height);
         }
-        if (roz.Checkpoint("post_render_document") is { } renderErr)
+        if (roz.Checkpoint(RenderStage.RenderedDocument) is { } renderErr)
         {
-            return Fail(renderErr);
+            return FailLimit(renderErr);
         }
 
         try
@@ -542,9 +541,9 @@ public sealed partial class StarlingEngine
             {
                 return Fail($"Save failed: {ex.Message}");
             }
-            if (roz.Checkpoint("post_save_png") is { } saveErr)
+            if (roz.Checkpoint(RenderStage.SavedPng) is { } saveErr)
             {
-                return Fail(saveErr);
+                return FailLimit(saveErr);
             }
 
             StarlingEngineLog.RenderComplete(_log, outputPath, bitmap.Width, bitmap.Height, displayText.Length);
@@ -557,11 +556,16 @@ public sealed partial class StarlingEngine
             bitmap.Dispose();
         }
 
-        Result<RenderOutcome, RenderError> Fail(string message)
+        Result<RenderOutcome, RenderError> Fail(string message) => Failed(new RenderError(message));
+
+        Result<RenderOutcome, RenderError> FailLimit(RenderLimitExceeded exceeded)
+            => Failed(new RenderError(exceeded.Message) { LimitExceeded = exceeded });
+
+        Result<RenderOutcome, RenderError> Failed(RenderError error)
         {
             StarlingTelemetry.Counter("engine.page_load.failed", 1);
-            StarlingEngineLog.RenderFailed(_log, message);
-            return Result<RenderOutcome, RenderError>.Err(new RenderError(message));
+            StarlingEngineLog.RenderFailed(_log, error.Message);
+            return Result<RenderOutcome, RenderError>.Err(error);
         }
     }
 
@@ -591,7 +595,7 @@ public sealed partial class StarlingEngine
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => PageOnlyAsync(url, LoadDocumentAsync(url, new DocumentRequest.Host(), userActivation: true, options, ct, sharedHttp, onFirstPaint));
+        => PageOnlyAsync(url, LoadDocumentAsync(url, new DocumentRequest.Host(), DocumentContent.Fetched.Instance, userActivation: true, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
@@ -613,11 +617,11 @@ public sealed partial class StarlingEngine
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
         var request = RequestOf(initiator) with { Post = new PostResource(post.Body, post.ContentType) };
-        return PageOnlyAsync(url, LoadDocumentAsync(url, request, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, DocumentContent.Fetched.Instance, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
     }
 
     private static DocumentRequest.Page RequestOf(NavigationInitiator initiator) =>
-        new(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy);
+        new(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy) { Creator = initiator.Creator };
 
     /// <summary>Same as <see cref="LayoutPageAsync"/>, for a GET navigation that a page started, so the
     /// request carries the page's referrer.</summary>
@@ -627,7 +631,7 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(initiator);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, RequestOf(initiator), initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, RequestOf(initiator), DocumentContent.Fetched.Instance, initiator.UserActivation, options, ct, sharedHttp, onFirstPaint));
     }
 
     /// <summary>Loads <paramref name="url"/> again with the request its history entry keeps, as the host's back,
@@ -638,7 +642,7 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return PageOnlyAsync(url, LoadDocumentAsync(url, request, userActivation: true, options, ct, sharedHttp, onFirstPaint));
+        return PageOnlyAsync(url, LoadDocumentAsync(url, request, DocumentContent.Fetched.Instance, userActivation: true, options, ct, sharedHttp, onFirstPaint));
     }
 
     /// <summary>Loads a top-level navigation for <see cref="PageSession"/>. A 204 or 205 response
@@ -646,12 +650,12 @@ public sealed partial class StarlingEngine
     /// requests the document, with the referrer, policy and POST resource to send. userActivation is true when
     /// the user started the navigation, through the host or a page.</summary>
     internal Task<Result<DocumentLoad, RenderError>> NavigateDocumentAsync(
-        string url, DocumentRequest request, bool userActivation, RenderOptions options, StarlingHttpClient sharedHttp,
+        string url, DocumentRequest request, DocumentContent content, bool userActivation, RenderOptions options, StarlingHttpClient sharedHttp,
         Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return LoadDocumentAsync(url, request, userActivation, options, ct, sharedHttp, onFirstPaint);
+        return LoadDocumentAsync(url, request, content, userActivation, options, ct, sharedHttp, onFirstPaint);
     }
 
     // The page APIs have no result for a navigation that keeps the current document.
@@ -703,7 +707,7 @@ public sealed partial class StarlingEngine
     }
 
     private async Task<Result<DocumentLoad, RenderError>> LoadDocumentAsync(
-        string url, DocumentRequest request, bool userActivation, RenderOptions options, CancellationToken ct,
+        string url, DocumentRequest request, DocumentContent content, bool userActivation, RenderOptions options, CancellationToken ct,
         StarlingHttpClient? sharedHttp,
         Action<LaidOutPage>? onFirstPaint)
     {
@@ -741,7 +745,9 @@ public sealed partial class StarlingEngine
         Result<NavigationResponse, RenderError> fetched;
         try
         {
-            fetched = await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
+            fetched = content is DocumentContent.JavaScriptResult javaScriptResult
+                ? Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(JavaScriptResultDocument(parsed.Value, javaScriptResult, request)))
+                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -800,6 +806,7 @@ public sealed partial class StarlingEngine
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
             var doc = CreateDocument(fetched.Source, u);
             doc.InitializeVisibilityState(options.Visibility);
+            HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -855,8 +862,8 @@ public sealed partial class StarlingEngine
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
-                    ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)
-                    : scripts.FetchAllAsync(doc, baseUrl: u, ct);
+                    ? scripts.FetchBlockingAsync(doc, ct)
+                    : scripts.FetchAllAsync(doc, ct);
 
                 // Fonts depend on the @font-face rules in the stylesheets, not on
                 // the images — chain the font fetch onto the stylesheet fetch and
@@ -866,9 +873,9 @@ public sealed partial class StarlingEngine
                 {
                     async Task FetchSheetsThenFontsAsync()
                     {
-                        await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
+                        await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
@@ -885,7 +892,7 @@ public sealed partial class StarlingEngine
                     {
                         await Task.WhenAll(
                             scriptsFetch,
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                             FetchSheetsThenFontsAsync()
                         ).ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "subresources", pageSw.ElapsedMilliseconds);
@@ -942,11 +949,11 @@ public sealed partial class StarlingEngine
                     async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets)
                     {
                         await Task.WhenAll(
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                            fetchSheets ? stylesheets.FetchAllAsync(doc, baseUrl: u, ct) : Task.CompletedTask
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                            fetchSheets ? stylesheets.FetchAllAsync(doc, ct) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -993,7 +1000,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: true), ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -1044,15 +1051,15 @@ public sealed partial class StarlingEngine
                             }
 
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
-                            await images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
+                            await images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
                             await images
-                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
+                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
                             using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
                             {
-                                await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
+                                await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -1111,7 +1118,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync(fetchSheets: true).ConfigureAwait(false);
                     }
@@ -1119,7 +1126,7 @@ public sealed partial class StarlingEngine
                     {
                         DisposeScripts();
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -1492,10 +1499,10 @@ public sealed partial class StarlingEngine
     private const int MaxFontLoadRounds = 4;
 
     private ImageFetcher.LiveImages AttachImages(
-        ImageFetcher images, StylesheetFetcher stylesheets, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
-        images.AttachLive(document, documentUrl,
+        ImageFetcher images, StylesheetFetcher stylesheets, Document document, RenderOptions options, bool honorLazy) =>
+        images.AttachLive(document,
             new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
-            () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
+            () => EnumerateAuthorSheets(document, stylesheets),
             honorLazy);
 
     private static Func<Element, bool>? NearInitialViewport(ScriptSession s)
@@ -1576,7 +1583,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1946,13 +1953,12 @@ public sealed partial class StarlingEngine
         }
 
         var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
-        // Inline modules have no URL of their own; pass the document base so
-        // the backend registers a synthetic inline entry (its imports resolve
-        // against the document URL). External modules carry their src URL.
-        var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
+        ModuleScriptBody body = script.IsInline
+            ? new ModuleScriptBody.Inline(script.BaseUrl!, script.Source)
+            : new ModuleScriptBody.External(script.BaseUrl!, script.Source);
         try
         {
-            await s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).ConfigureAwait(false);
+            await s.Session.RunModuleScriptAsync(body, script.Element, ct).ConfigureAwait(false);
             StarlingTelemetry.Counter("engine.module.ok", 1);
         }
         catch (ScriptThrow ex)
@@ -2099,14 +2105,26 @@ public sealed partial class StarlingEngine
 
     /// <summary>
     /// Yields every author stylesheet visible on the document — inline
-    /// <c>&lt;style&gt;</c> blocks (whose base URL is the document URL) and
+    /// <c>&lt;style&gt;</c> blocks (whose base URL is the document base URL) and
     /// every fetched <c>&lt;link rel="stylesheet"&gt;</c> (whose base URL is
     /// the absolute URL it was fetched from). The font-face fetcher needs the
     /// per-sheet base URL so a <c>url("foo.woff2")</c> declared in a remote
     /// CSS resolves against that CSS's origin, not the document's.
     /// </summary>
+    /// <summary>The font requests of the text in <paramref name="doc"/>,
+    /// from a cascade over its loaded stylesheets.</summary>
+    internal Func<IReadOnlyList<FontUse>> FontUsesOf(Document doc, StylesheetFetcher stylesheets, RenderOptions options) =>
+        () =>
+        {
+            using var _ = StarlingTelemetry.Span("engine", "font_uses");
+            var style = _painter.BuildStyleEngine(
+                doc, new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.FontSize, stylesheets.Resolve,
+                options.PreferredColorScheme, options.DeviceScaleFactor);
+            return DocumentFontUses.Collect(doc, style);
+        };
+
     private IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> EnumerateAuthorSheets(
-        Document doc, StarlingUrl? docUrl, StylesheetFetcher stylesheets)
+        Document doc, StylesheetFetcher stylesheets)
     {
         foreach (var styleElement in doc.GetElementsByTagName("style"))
         {
@@ -2124,7 +2142,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            yield return (CssParser.ParseStyleSheet(source, StyleOrigin.Author), docUrl);
+            yield return (CssParser.ParseStyleSheet(source, StyleOrigin.Author), doc.BaseUrl);
         }
         foreach (var entry in stylesheets.EnumerateLoaded())
         {
@@ -2164,90 +2182,6 @@ public sealed partial class StarlingEngine
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
         {
             Directory.CreateDirectory(dir);
-        }
-    }
-
-    private sealed class RozRuntime(RenderRozOptions options, ILoggerFactory loggerFactory)
-    {
-        private readonly ILogger _log = loggerFactory.CreateLogger("Starling.engine.roz");
-        private readonly Stopwatch _wall = Stopwatch.StartNew();
-
-        public string? Checkpoint(string stage)
-        {
-            if (options.MaxRenderWallTimeMs is int maxWallMs && maxWallMs > 0 &&
-                _wall.ElapsedMilliseconds > maxWallMs)
-            {
-                var msg = $"Roz limit exceeded ({stage}): render time {_wall.ElapsedMilliseconds}ms > {maxWallMs}ms.";
-                StarlingTelemetry.Counter("engine.roz.time_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            var managed = GC.GetTotalMemory(forceFullCollection: false);
-            Activity.Current?.SetTag("roz.managed_bytes", managed);
-            if (options.MaxManagedHeapBytes is long maxManagedBytes && maxManagedBytes > 0 &&
-                managed > maxManagedBytes)
-            {
-                var msg = $"Roz limit exceeded ({stage}): managed heap {managed} bytes > {maxManagedBytes} bytes.";
-                StarlingTelemetry.Counter("engine.roz.managed_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            var workingSet = Process.GetCurrentProcess().WorkingSet64;
-            Activity.Current?.SetTag("roz.working_set_bytes", workingSet);
-            if (options.MaxWorkingSetBytes is long maxWorkingBytes && maxWorkingBytes > 0 &&
-                workingSet > maxWorkingBytes)
-            {
-                var msg = $"Roz limit exceeded ({stage}): working set {workingSet} bytes > {maxWorkingBytes} bytes.";
-                StarlingTelemetry.Counter("engine.roz.working_set_limit", 1);
-                RozRuntimeLog.LimitExceeded(_log, msg);
-                return msg;
-            }
-
-            return null;
-        }
-
-        public string? CheckDomBudget(Document document, string stage)
-        {
-            var maxDepth = options.MaxDomDepth;
-            var maxNodes = options.MaxDomNodes;
-            if ((maxDepth is null || maxDepth <= 0) && (maxNodes is null || maxNodes <= 0))
-            {
-                return null;
-            }
-
-            var visited = 0;
-            var stack = new Stack<(Node Node, int Depth)>();
-            stack.Push((document, 0));
-            while (stack.Count > 0)
-            {
-                var (node, depth) = stack.Pop();
-                visited++;
-                if (maxDepth is int depthLimit && depthLimit > 0 && depth > depthLimit)
-                {
-                    var msg = $"Roz limit exceeded ({stage}): DOM depth {depth} > {depthLimit}.";
-                    StarlingTelemetry.Counter("engine.roz.dom_depth_limit", 1);
-                    RozRuntimeLog.LimitExceeded(_log, msg);
-                    return msg;
-                }
-
-                if (maxNodes is int nodeLimit && nodeLimit > 0 && visited > nodeLimit)
-                {
-                    var msg = $"Roz limit exceeded ({stage}): DOM nodes {visited} > {nodeLimit}.";
-                    StarlingTelemetry.Counter("engine.roz.dom_nodes_limit", 1);
-                    RozRuntimeLog.LimitExceeded(_log, msg);
-                    return msg;
-                }
-
-                for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
-                {
-                    stack.Push((child, depth + 1));
-                }
-            }
-
-            Activity.Current?.SetTag("roz.dom_nodes", visited);
-            return null;
         }
     }
 
@@ -2358,6 +2292,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
 
+    /// <summary>True when the host's view does not hold system focus, which a new document starts with.</summary>
+    internal bool Unfocused { get; init; }
+
     /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
     internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }
 
@@ -2408,28 +2345,18 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     };
 }
 
-/// <summary>
-/// Configurable safety budgets enforced by the Roz runtime checks.
-/// Null means "no limit" for that dimension.
-/// </summary>
-public sealed record RenderRozOptions
-{
-    public static RenderRozOptions Default { get; } = new();
-
-    public int? MaxRenderWallTimeMs { get; init; } = 30_000;
-    public long? MaxManagedHeapBytes { get; init; } = 1024L * 1024L * 1024L;
-    public long? MaxWorkingSetBytes { get; init; } = 2L * 1024L * 1024L * 1024L;
-    public int? MaxDomDepth { get; init; } = 4096;
-    public int? MaxDomNodes { get; init; } = 2_000_000;
-}
-
 public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText)
 {
     /// <summary>The HTTP status of the document's response, or null when the document did not come over HTTP.</summary>
     public required int? HttpStatus { get; init; }
 }
 
-public sealed record RenderError(string Message);
+public sealed record RenderError(string Message)
+{
+    /// <summary>The <see cref="RenderRozOptions"/> budget the render went over, or null when it failed for another
+    /// reason.</summary>
+    public RenderLimitExceeded? LimitExceeded { get; init; }
+}
 
 internal static partial class StarlingEngineLog
 {

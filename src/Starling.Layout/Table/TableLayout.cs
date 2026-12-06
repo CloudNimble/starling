@@ -116,6 +116,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             y += vs;
         }
 
+        var gridTop = y;
         foreach (var group in structure.Groups)
         {
             var top = y;
@@ -136,8 +137,81 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             }
         }
 
+        PlaceColumns(table, x, hs, gridTop, Math.Max(0, y - vs - gridTop), count);
         return y;
     }
+
+    /// <summary>
+    /// CSS Tables 3 §3.8: a column box spans its grid columns from the top
+    /// of the first row to the bottom of the last, without border spacing,
+    /// and a column group box spans its columns. <paramref name="x"/> holds
+    /// each column's left edge from the first column's.
+    /// </summary>
+    private static void PlaceColumns(Box.Box table, double[] x, double hs, double top, double height, int count)
+    {
+        var next = 0;
+        foreach (var child in table.Children)
+        {
+            var display = TableBoxes.Display(child);
+            if (display == "table-column")
+            {
+                ClearEdges(child);
+                child.Frame = Area(next, next += Span(child));
+                continue;
+            }
+
+            if (display != "table-column-group")
+            {
+                continue;
+            }
+
+            var first = next;
+            var hasColumns = false;
+            foreach (var column in child.Children)
+            {
+                if (TableBoxes.Display(column) == "table-column")
+                {
+                    hasColumns = true;
+                    next += Span(column);
+                }
+            }
+
+            if (!hasColumns)
+            {
+                next += Span(child);
+            }
+
+            ClearEdges(child);
+            child.Frame = Area(first, next);
+
+            // A column in a group is placed relative to the group.
+            var start = first;
+            foreach (var column in child.Children)
+            {
+                if (TableBoxes.Display(column) == "table-column")
+                {
+                    ClearEdges(column);
+                    var area = Area(start, start += Span(column));
+                    column.Frame = area with { X = area.X - child.Frame.X, Y = 0 };
+                }
+            }
+        }
+
+        Rect Area(int first, int end)
+        {
+            first = Math.Min(first, count);
+            end = Math.Min(end, count);
+            return end > first
+                ? new Rect(hs + x[first], top, x[end] - x[first] - hs, height)
+                : new Rect(hs + x[first], top, 0, 0);
+        }
+    }
+
+    /// <summary>The HTML <c>span</c> attribute of a column or column group.</summary>
+    private static int Span(Box.Box box)
+        => int.TryParse(box.Element?.GetAttribute("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) && span > 0
+            ? Math.Min(span, 1000)
+            : 1;
 
     /// <summary>
     /// Lays out the cells of <paramref name="row"/> in their columns and

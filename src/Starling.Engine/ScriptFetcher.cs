@@ -85,17 +85,17 @@ internal sealed class ScriptFetcher : IDisposable
     public FetchClient Client => _client;
 
     /// <summary>Prepares the document's scripts and waits for every fetch.</summary>
-    public Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    public Task FetchAllAsync(Document document, CancellationToken ct)
     {
-        Prepare(document, baseUrl, ct);
+        Prepare(document, ct);
         return WhenLoadedAsync(static _ => true);
     }
 
     /// <summary>Prepares the document's scripts and waits only for the parser-blocking ones. The other fetches
     /// keep running; the engine awaits each entry's <see cref="ParserScript.Loaded"/> when its turn comes.</summary>
-    public Task FetchBlockingAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    public Task FetchBlockingAsync(Document document, CancellationToken ct)
     {
-        Prepare(document, baseUrl, ct);
+        Prepare(document, ct);
         return WhenLoadedAsync(static script => script.Disposition == ScriptDisposition.None);
     }
 
@@ -131,12 +131,15 @@ internal sealed class ScriptFetcher : IDisposable
     // The walk is synchronous, so the DOM is read before any fetch continuation
     // runs. Fetch order is free (browsers fetch speculatively in parallel); the
     // list keeps document order for execution.
-    private void Prepare(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    private void Prepare(Document document, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         foreach (var script in document.GetElementsByTagName("script"))
         {
             ct.ThrowIfCancellationRequested();
+            // HTML "prepare the script element": a script's URL and its base URL
+            // come from the document base URL when it is prepared.
+            StarlingUrl baseUrl = document.BaseUrl;
             // A started script belongs to whoever started it, such as the
             // session's runner for a script that script inserted.
             if (script.ScriptAlreadyStarted || !_preparedElements.Add(script))
