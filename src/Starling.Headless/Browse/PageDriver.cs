@@ -225,7 +225,7 @@ internal sealed class PageDriver : IDisposable
 
         _open?.Page.Dispose();
         _open = null;
-        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, null, false, SettleFrames, ct).ConfigureAwait(false));
+        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, false, SettleFrames, ct).ConfigureAwait(false));
     }
 
     private async Task<DriveResult> ActivateCoreAsync(int row, CancellationToken ct)
@@ -303,7 +303,7 @@ internal sealed class PageDriver : IDisposable
         open.Page.Dispose();
         _open = null;
         successor.Scripting?.Resize(frame.Viewport.Width, frame.Viewport.Height);
-        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, open.Hovered, false, SettleFrames, ct)
+        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, false, SettleFrames, ct)
             .ConfigureAwait(false);
         return Loaded(settled);
     }
@@ -316,15 +316,16 @@ internal sealed class PageDriver : IDisposable
         }
 
         var page = open.Page;
-        if (HitElement(page, point) is not { } target || target.HasAttribute("disabled"))
-        {
-            return new ClickResult.Done(Loaded(open));
-        }
-
+        var target = HitElement(page, point);
         var document = WatchClick(page.Document);
         var before = document.MutationVersion;
-        var click = Input(open).Click(target, Pointer(point));
+        var click = Input(open).Click(Pointer(point));
         var domChanged = document.MutationVersion != before;
+        if (target is null)
+        {
+            return new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)));
+        }
+
         if (_pendingNavigation is not null || click is { DefaultPrevented: true } || ActionRow(open.Outline, target) is not { } row
             || row.Row.Kind is not RowKind.Field)
         {
@@ -347,7 +348,7 @@ internal sealed class PageDriver : IDisposable
 
         var document = open.Page.Document;
         var before = document.MutationVersion;
-        Input(open).Move(open.Hovered, HitElement(open.Page, point), Pointer(point));
+        Input(open).Move(Pointer(point));
         var domChanged = document.MutationVersion != before;
         open = _open ?? open;
 
@@ -401,7 +402,7 @@ internal sealed class PageDriver : IDisposable
         {
             _inputDocument = open.Page.Document;
             _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
-                hovered => _open = _open is { } current ? current with { Hovered = hovered } : null, static _ => 0);
+                () => _scriptClock.ElapsedMilliseconds, static _ => { }, static _ => 0);
         }
 
         return _input;
@@ -534,7 +535,7 @@ internal sealed class PageDriver : IDisposable
     }
 
     private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
-        => SettleAsync(open.Page, open.LaidOutVersion, open.Hovered, domChanged, settleFrames, ct);
+        => SettleAsync(open.Page, open.LaidOutVersion, domChanged, settleFrames, ct);
 
     /// <summary>
     /// Pumps the page's event loop, lays it out again if the DOM changed, and
@@ -543,7 +544,6 @@ internal sealed class PageDriver : IDisposable
     private async Task<OpenPage> SettleAsync(
         LaidOutPage page,
         long laidOutVersion,
-        Element? hovered,
         bool domChanged,
         int settleFrames,
         CancellationToken ct)
@@ -585,7 +585,7 @@ internal sealed class PageDriver : IDisposable
             laidOutVersion = page.Document.LayoutInvalidationVersion;
         }
 
-        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page), hovered);
+        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
         _open = open;
         return open;
     }
@@ -656,6 +656,6 @@ internal sealed class PageDriver : IDisposable
         public sealed record Submit(Element Form, Element Submitter) : Navigation;
     }
 
-    /// <summary>The page on screen, the version of its document it was laid out at, its outline, and the element under the pointer.</summary>
-    private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline, Element? Hovered);
+    /// <summary>The page on screen, the version of its document it was laid out at, and its outline.</summary>
+    private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline);
 }

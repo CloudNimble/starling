@@ -1168,8 +1168,11 @@ public sealed partial class DisplayListBuilder
         // clips only descendants. Detect a non-none, non-url clip-path here and,
         // when present, wrap all interior paint in PushClipPath/PopClipPath.
         // box-shadows are NOT clipped by clip-path (they are outside the element).
+        // CSS Masking 1 §5: clip-path clips the box and its descendants
+        // whatever the box's own visibility.
         CssClipPath? clipPathValue = null;
-        if (paintsBox && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
+        if ((paintsBox || (!selfVisible && box.Kind is BoxKind.BlockContainer))
+            && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
         {
             clipPathValue = TryResolveClipPath(clipCheckStyle);
         }
@@ -1256,7 +1259,9 @@ public sealed partial class DisplayListBuilder
         // The bracket that lands in the list sits between the split chains.
         void FlushBrackets()
         {
-            var refBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+            var refBox = clipPathValue is null
+                ? default
+                : ClipShape.ReferenceBox(clipPathValue.GeometryBox, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding);
             if (inside is not null)
             {
                 SwitchClips(activeList, inside, outside);
@@ -1794,70 +1799,8 @@ public sealed partial class DisplayListBuilder
             _ => MaskModeKind.MatchSource,
         };
 
-    /// <summary>
-    /// Reads the four <c>border-*-radius</c> longhands off the style, resolves
-    /// each to CSS px against the box dimensions, and clamps them so adjacent
-    /// radii never overlap (CSS Backgrounds 3 §5.1: if the sum of two radii on a
-    /// side exceeds that side's length, all radii are scaled down by the same
-    /// factor). Returns <see cref="CornerRadii.None"/> when every corner is
-    /// square.
-    /// </summary>
     private static CornerRadii ReadCornerRadii(ComputedStyle style, double width, double height)
-    {
-        var tl = ResolveRadius(style.Get(PropertyId.BorderTopLeftRadius), width, height);
-        var tr = ResolveRadius(style.Get(PropertyId.BorderTopRightRadius), width, height);
-        var br = ResolveRadius(style.Get(PropertyId.BorderBottomRightRadius), width, height);
-        var bl = ResolveRadius(style.Get(PropertyId.BorderBottomLeftRadius), width, height);
-        if (tl <= 0 && tr <= 0 && br <= 0 && bl <= 0)
-        {
-            return CornerRadii.None;
-        }
-
-        // §5.1 overlap clamp — scale every corner by the smallest side ratio.
-        var scale = 1d;
-        if (tl + tr > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(width, tl + tr));
-        }
-
-        if (bl + br > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(width, bl + br));
-        }
-
-        if (tl + bl > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(height, tl + bl));
-        }
-
-        if (tr + br > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(height, tr + br));
-        }
-
-        if (scale < 1d)
-        {
-            tl *= scale; tr *= scale; br *= scale; bl *= scale;
-        }
-
-        return CornerRadii.Uniform(tl, tr, br, bl);
-    }
-
-    private static double SafeRatio(double available, double requested)
-        => requested <= 0 ? 1d : Math.Min(1d, available / requested);
-
-    private static double ResolveRadius(CssValue? value, double width, double height)
-        => value switch
-        {
-            CssLength len => Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len)),
-            // §5: a percentage radius is relative to the box's width for the
-            // horizontal component; we use the smaller dimension as a single
-            // circular approximation (rx == ry) which matches the common case.
-            CssPercentage pct => Math.Max(0, Math.Min(width, height) * pct.Value / 100d),
-            CssNumber n => Math.Max(0, n.Value),
-            CssValueList list when list.Values.Count > 0 => ResolveRadius(list.Values[0], width, height),
-            _ => 0,
-        };
+        => CornerRadii.FromStyle(style, width, height);
 
     private static CornerRadii ShrinkRadii(CornerRadii r, double by)
     {

@@ -8,15 +8,23 @@ namespace Starling.Engine;
 /// <summary>
 /// The mouse and keyboard of one page. Every event these fire is trusted, and it and every event its default
 /// actions fire go through the page's script session, which grants user activation and runs the microtask
-/// checkpoint after each listener. The mouse is pointer 1 of type <c>mouse</c>.
+/// checkpoint after each listener. The mouse is pointer 1 of type <c>mouse</c>. Coordinates are viewport-relative,
+/// and screen coordinates equal client coordinates because there is no window chrome.
 /// </summary>
 public sealed class PageInput
 {
+    // Like the default double-click settings of Windows and GNOME: a press within this many milliseconds of page
+    // time and this many CSS pixels on each axis of the last press of the same button extends its click run.
+    private const long MultiClickIntervalMs = 500;
+    private const double MultiClickSlop = 4;
+
     private static readonly EventInit BoundaryInit = new(Bubbles: true, Cancelable: true, Composed: true);
+    private static readonly (double X, double Y) NoMovement = (0, 0);
 
     private readonly Func<LaidOutPage> _page;
     private readonly Func<double, double, Element?> _hitTest;
     private readonly Func<LaidOutPage> _laidOut;
+    private readonly Func<long> _pageTimeMs;
     private readonly Action<Element?> _hoverChanged;
     private readonly Func<Element, double> _controlScrollX;
     private readonly Dictionary<MouseButton, Element> _pressTargets = [];
@@ -26,28 +34,48 @@ public sealed class PageInput
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
 
+    // The viewport point the pointer last moved to, or null before the first move of a page.
+    private (double X, double Y)? _pointerPosition;
+    private ClickRun? _clickRun;
+
+    private readonly record struct ClickRun(MouseButton Button, double X, double Y, long TimeMs, int Count);
+
     /// <summary>Creates the input of the page that <paramref name="page"/> returns.</summary>
     /// <param name="page">The page as it is laid out now.</param>
     /// <param name="hitTest">The element under a viewport point, or null.</param>
-    /// <param name="laidOut">The page laid out to match its document now, for caret geometry.</param>
+    /// <param name="laidOut">The page laid out again to match its document, for hit tests after listeners ran and
+    /// for caret geometry.</param>
+    /// <param name="pageTimeMs">The page's time in milliseconds, which times click runs.</param>
     /// <param name="hoverChanged">Called with the element the pointer entered, after its boundary events and
     /// before the move that entered it.</param>
     /// <param name="controlScrollX">How far the last frame scrolled a text control's value to the left, in CSS
     /// pixels.</param>
     public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<LaidOutPage> laidOut,
-        Action<Element?> hoverChanged, Func<Element, double> controlScrollX)
+        Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
         ArgumentNullException.ThrowIfNull(laidOut);
+        ArgumentNullException.ThrowIfNull(pageTimeMs);
         ArgumentNullException.ThrowIfNull(hoverChanged);
         ArgumentNullException.ThrowIfNull(controlScrollX);
         _page = page;
         _hitTest = hitTest;
         _laidOut = laidOut;
+        _pageTimeMs = pageTimeMs;
         _hoverChanged = hoverChanged;
         _controlScrollX = controlScrollX;
     }
+
+    /// <summary>The element under the pointer, or null.</summary>
+    public Element? Hovered { get; private set; }
+
+    /// <summary>[HTML] The element being actively pointed at: the target of a primary press until its release, or
+    /// null.</summary>
+    public Element? ActiveElement { get; private set; }
+
+    /// <summary>The buttons held now, as the DOM <c>MouseEvent.buttons</c> value.</summary>
+    public ushort HeldButtons => _heldButtons;
 
     /// <summary>Dispatches <paramref name="evt"/> as trusted user input through the page's script session, or
     /// straight to the target on a page without scripting.</summary>
@@ -66,8 +94,15 @@ public sealed class PageInput
         }
     }
 
-    /// <summary>Forgets the buttons' press targets, for a new document.</summary>
-    public void Reset() => _pressTargets.Clear();
+    /// <summary>Forgets the pointer state of the outgoing page.</summary>
+    public void Reset()
+    {
+        _pressTargets.Clear();
+        _pointerPosition = null;
+        _clickRun = null;
+        ActiveElement = null;
+        Hovered = null;
+    }
 
     /// <summary>Moves focus to <paramref name="target"/> as the user's keyboard or pointer would.</summary>
     public void Focus(Element target, FocusTrigger trigger)
@@ -89,93 +124,133 @@ public sealed class PageInput
         return HtmlActivation.ClickFromUser(target, Dispatch);
     }
 
-    /// <summary>Moves the pointer from over <paramref name="previous"/> to over <paramref name="hit"/>: pending
-    /// pointer capture is processed, the boundary events fire when the element changed, then <c>pointermove</c>
-    /// and <c>mousemove</c> fire at the capture target or <paramref name="hit"/>.</summary>
-    public void Move(Element? previous, Element? hit, PointerInput pointer)
+    /// <summary>Moves the pointer. Boundary events (<c>over</c>, <c>out</c>, <c>enter</c>, <c>leave</c>) fire when
+    /// the element under it changes, then <c>pointermove</c> and <c>mousemove</c>, whose <c>movementX</c> and
+    /// <c>movementY</c> hold the distance from the previous move.</summary>
+    public void Move(PointerInput pointer)
     {
+        var previous = _pointerPosition;
+        _pointerPosition = (pointer.X, pointer.Y);
         ProcessPendingPointerCapture();
-        if (!ReferenceEquals(previous, hit))
+        Rehover(pointer.X, pointer.Y);
+        if ((_page().Document.PointerCapture.CaptureTarget ?? Hovered) is { } target)
         {
-            Hover(previous, hit, pointer);
-        }
-
-        if ((_page().Document.PointerCapture.CaptureTarget ?? hit) is { } target)
-        {
-            DispatchPointerMove(target, pointer, button: -1);
+            var movement = previous is { } from ? (pointer.X - from.X, pointer.Y - from.Y) : (0d, 0d);
+            DispatchPointerMove(target, pointer, button: -1, movement, mouse: true);
         }
     }
 
-    /// <summary>The boundary events of the pointer leaving <paramref name="previous"/> and entering
-    /// <paramref name="target"/>, as when the page scrolls under a still pointer.</summary>
-    // [Pointer Events] boundary events: each pointer event comes before the matching compatibility mouse event.
-    // enter and leave go to every element the pointer entered or left, outermost first for enter.
-    public void Hover(Element? previous, Element? target, PointerInput pointer)
+    /// <summary>Hit tests a still pointer again, as after the page scrolled under it, and fires the boundary events
+    /// when the element under it changed. Returns true when it changed.</summary>
+    public bool Rehover(double x, double y)
     {
+        var target = _hitTest(x, y);
+        var previous = Hovered;
+        if (target == previous)
+        {
+            return false;
+        }
+
+        // [Pointer Events] boundary events: each pointer event comes before the matching compatibility mouse
+        // event. enter and leave go to every element the pointer entered or left, outermost first for enter.
+        var pointer = new PointerInput(x, y, MouseButton.Primary, EventModifiers.None);
         var left = previous is null ? [] : ExclusiveAncestors(previous, target);
         var entered = target is null ? [] : ExclusiveAncestors(target, previous);
         entered.Reverse();
         if (previous is not null)
         {
-            Dispatch(previous, pointer.Pointer("pointerout", -1, _heldButtons, BoundaryInit, target));
+            Dispatch(previous, PointerOf(pointer, "pointerout", -1, _heldButtons, BoundaryInit, target, 0, NoMovement));
             foreach (var element in left)
             {
-                Dispatch(element, pointer.Pointer("pointerleave", -1, _heldButtons, default, target));
+                Dispatch(element, PointerOf(pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
             }
 
-            Dispatch(previous, pointer.Mouse("mouseout", 0, _heldButtons, BoundaryInit, target));
+            Dispatch(previous, MouseOf(pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
             foreach (var element in left)
             {
-                Dispatch(element, pointer.Mouse("mouseleave", 0, _heldButtons, default, target));
+                Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
             }
         }
 
         if (target is not null)
         {
-            Dispatch(target, pointer.Pointer("pointerover", -1, _heldButtons, BoundaryInit, previous));
+            Dispatch(target, PointerOf(pointer, "pointerover", -1, _heldButtons, BoundaryInit, previous, 0, NoMovement));
             foreach (var element in entered)
             {
-                Dispatch(element, pointer.Pointer("pointerenter", -1, _heldButtons, default, previous));
+                Dispatch(element, PointerOf(pointer, "pointerenter", -1, _heldButtons, default, previous, 0, NoMovement));
             }
 
-            Dispatch(target, pointer.Mouse("mouseover", 0, _heldButtons, BoundaryInit, previous));
+            Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, previous, 0, NoMovement));
             foreach (var element in entered)
             {
-                Dispatch(element, pointer.Mouse("mouseenter", 0, _heldButtons, default, previous));
+                Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, previous, 0, NoMovement));
             }
         }
 
+        Hovered = target;
         _hoverChanged(target);
+        return true;
     }
 
-    /// <summary>Presses and releases the primary button over <paramref name="target"/>. Returns the
-    /// <c>click</c>, or null when none fired. A disabled target gets no events.</summary>
-    public PointerEvent? Click(Element target, PointerInput pointer)
+    /// <summary>Turns the wheel: the pointer moves to the point if it is elsewhere, then a cancelable
+    /// <c>wheel</c> fires at the element under it. Returns true when the page cancelled it, so that nothing
+    /// scrolls.</summary>
+    public bool Wheel(PointerInput pointer, double deltaX, double deltaY)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        if (target.HasAttribute("disabled"))
+        MoveIfElsewhere(pointer);
+        if (OutsideInert(_page().Document, _hitTest(pointer.X, pointer.Y)) is not { } target)
         {
-            return null;
+            return false;
         }
 
-        var primary = pointer with { Button = MouseButton.Primary };
-        Press(target, primary);
-        return Release(target, primary);
+        var wheel = new WheelEvent("wheel", BoundaryInit)
+        {
+            ClientX = pointer.X,
+            ClientY = pointer.Y,
+            ScreenX = pointer.X,
+            ScreenY = pointer.Y,
+            Buttons = _heldButtons,
+            Modifiers = pointer.Modifiers,
+            View = _page().Document.WindowTarget,
+            DeltaX = deltaX,
+            DeltaY = deltaY,
+        };
+        Dispatch(target, wheel);
+        return wheel.DefaultPrevented;
     }
 
-    /// <summary>Presses a button over <paramref name="hit"/>: <c>pointerdown</c> and <c>mousedown</c>, or
-    /// <c>pointermove</c> and <c>mousedown</c> when another button is already held. An uncancelled primary press
-    /// moves focus and places the caret in an editing host, and a secondary press fires <c>contextmenu</c>.</summary>
-    public void Press(Element? hit, PointerInput pointer)
+    /// <summary>Presses and releases the primary button at the pointer's point, moving the pointer there first
+    /// when it is elsewhere. Returns the <c>click</c>, or null when none fired.</summary>
+    public PointerEvent? Click(PointerInput pointer)
     {
+        var primary = pointer with { Button = MouseButton.Primary };
+        Press(primary);
+
+        // A mousedown listener can change what is under the pointer.
+        _laidOut();
+        return Release(primary);
+    }
+
+    /// <summary>Presses a button, moving the pointer there first when it is elsewhere: <c>pointerdown</c> and
+    /// <c>mousedown</c>, or <c>pointermove</c> and <c>mousedown</c> when another button is already held.
+    /// <c>detail</c> counts the presses of a click run. An uncancelled primary press moves focus and places the
+    /// caret, and a secondary press fires <c>contextmenu</c>.</summary>
+    public void Press(PointerInput pointer)
+    {
+        MoveIfElsewhere(pointer);
         var document = _page().Document;
-        hit = Enabled(hit);
-        var rawHit = hit;
-        hit = OutsideInert(document, hit);
+        var rawHit = PressTarget(pointer.X, pointer.Y);
+        var hit = OutsideInert(document, rawHit);
         var first = _heldButtons == 0;
         _heldButtons |= ButtonMask(pointer.Button);
         document.PointerCapture.SetButtonsActive(true);
         ProcessPendingPointerCapture();
+        var now = _pageTimeMs();
+        var count = _clickRun is { } run && run.Button == pointer.Button && now - run.TimeMs <= MultiClickIntervalMs
+            && Math.Abs(pointer.X - run.X) <= MultiClickSlop && Math.Abs(pointer.Y - run.Y) <= MultiClickSlop
+            ? run.Count + 1
+            : 1;
+        _clickRun = new ClickRun(pointer.Button, pointer.X, pointer.Y, now, count);
         if ((document.PointerCapture.CaptureTarget ?? hit) is not { } target)
         {
             return;
@@ -183,9 +258,14 @@ public sealed class PageInput
 
         _pressTargets[pointer.Button] = target;
         HtmlFocus.NotePointerInput(document);
+        if (pointer.Button == MouseButton.Primary)
+        {
+            ActiveElement = target;
+        }
+
         if (first)
         {
-            var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
+            var down = PointerOf(pointer, "pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement);
             Dispatch(target, down);
             _preventMouseEvents = down.DefaultPrevented;
             HtmlPopover.LightDismiss(document, target, pointerDown: true);
@@ -193,10 +273,10 @@ public sealed class PageInput
         }
         else
         {
-            DispatchPointerMove(target, pointer, (short)pointer.Button, mouse: false);
+            DispatchPointerMove(target, pointer, (short)pointer.Button, NoMovement, mouse: false);
         }
 
-        var mouseDown = pointer.Mouse("mousedown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
+        var mouseDown = MouseOf(pointer, "mousedown", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
         if (!_preventMouseEvents)
         {
             Dispatch(target, mouseDown);
@@ -211,23 +291,30 @@ public sealed class PageInput
         // The macOS and Linux order: contextmenu after the press.
         if (pointer.Button == MouseButton.Secondary)
         {
-            Dispatch(target, pointer.Pointer("contextmenu", (short)pointer.Button, _heldButtons, BoundaryInit, null));
+            Dispatch(target, PointerOf(pointer, "contextmenu", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement));
         }
     }
 
-    /// <summary>Releases a button over <paramref name="hit"/>: <c>pointerup</c> and <c>mouseup</c>, or
-    /// <c>pointermove</c> and <c>mouseup</c> while another button stays held. A release over the element that
-    /// received the press fires <c>click</c> for the primary button or <c>auxclick</c> for another, and returns
-    /// it; otherwise returns null.</summary>
-    public PointerEvent? Release(Element? hit, PointerInput pointer)
+    /// <summary>Releases a button, moving the pointer there first when it is elsewhere: <c>pointerup</c> and
+    /// <c>mouseup</c>, or <c>pointermove</c> and <c>mouseup</c> while another button stays held. The release then
+    /// fires <c>click</c> for the primary button or <c>auxclick</c> for another at the nearest common ancestor of
+    /// the pressed and released elements, and returns it. The second click of a primary run also fires
+    /// <c>dblclick</c>. Returns null when no click fired.</summary>
+    public PointerEvent? Release(PointerInput pointer)
     {
+        MoveIfElsewhere(pointer);
         var document = _page().Document;
-        hit = Enabled(hit);
-        var rawHit = hit;
-        hit = OutsideInert(document, hit);
+        var rawHit = PressTarget(pointer.X, pointer.Y);
+        var hit = OutsideInert(document, rawHit);
         _heldButtons &= (ushort)~ButtonMask(pointer.Button);
         var last = _heldButtons == 0;
         _pressTargets.Remove(pointer.Button, out var pressed);
+        if (pointer.Button == MouseButton.Primary)
+        {
+            ActiveElement = null;
+        }
+
+        var count = _clickRun is { } run && run.Button == pointer.Button ? run.Count : 1;
         ProcessPendingPointerCapture();
         var captured = document.PointerCapture.CaptureTarget;
         Element? clickTarget = null;
@@ -235,21 +322,21 @@ public sealed class PageInput
         {
             if (last)
             {
-                Dispatch(target, pointer.Pointer("pointerup", (short)pointer.Button, 0, BoundaryInit, null));
+                Dispatch(target, PointerOf(pointer, "pointerup", (short)pointer.Button, 0, BoundaryInit, null, 0, NoMovement));
                 HtmlPopover.LightDismiss(document, target, pointerDown: false);
                 HtmlDialog.LightDismiss(document, rawHit, pointerDown: false);
             }
             else
             {
-                DispatchPointerMove(target, pointer, (short)pointer.Button, mouse: false);
+                DispatchPointerMove(target, pointer, (short)pointer.Button, NoMovement, mouse: false);
             }
 
             if (!_preventMouseEvents)
             {
-                Dispatch(target, pointer.Mouse("mouseup", (short)pointer.Button, _heldButtons, BoundaryInit, null));
+                Dispatch(target, MouseOf(pointer, "mouseup", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
             }
 
-            clickTarget = captured ?? (target == pressed ? target : null);
+            clickTarget = captured ?? (pressed is { IsConnectedToDocument: true } ? CommonAncestor(pressed, target) : null);
         }
 
         if (last)
@@ -266,9 +353,16 @@ public sealed class PageInput
             return null;
         }
 
-        var click = pointer.Pointer(pointer.Button == MouseButton.Primary ? "click" : "auxclick", (short)pointer.Button,
-            _heldButtons, BoundaryInit, null);
+        var type = pointer.Button == MouseButton.Primary ? "click" : "auxclick";
+        var click = PointerOf(pointer, type, (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
         Dispatch(clickTarget, click);
+
+        // [UI Events] dblclick follows the second click of a primary-button run.
+        if (pointer.Button == MouseButton.Primary && count == 2 && clickTarget.IsConnectedToDocument)
+        {
+            Dispatch(clickTarget, MouseOf(pointer, "dblclick", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
+        }
+
         return click;
     }
 
@@ -292,14 +386,55 @@ public sealed class PageInput
         return receiver;
     }
 
+    // A real pointer reaches a point before it presses there, so a press, release or wheel turn at a new point
+    // first moves the pointer, with its hover changes and move events.
+    private void MoveIfElsewhere(PointerInput pointer)
+    {
+        if (_pointerPosition != (pointer.X, pointer.Y))
+        {
+            Move(pointer);
+            _laidOut();
+        }
+    }
+
     private CaretGeometry CaretLayout() => new(_laidOut().Root);
 
-    private static Element? Enabled(Element? hit) => hit is not null && hit.HasAttribute("disabled") ? null : hit;
+    private Element? PressTarget(double x, double y)
+        => _hitTest(x, y) is { } target && !target.HasAttribute("disabled") ? target : null;
 
     // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The
     // dialog's backdrop covers them, and its events target the dialog.
     private static Element? OutsideInert(Document document, Element? hit) =>
         hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
+
+    private static bool IsInclusiveAncestor(Element ancestor, Node node)
+    {
+        for (Node? current = node; current is not null; current = ComposedParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Node? ComposedParent(Node node) => node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode;
+
+    // [UI Events] A click whose press and release targets differ goes to their nearest common inclusive ancestor.
+    private static Element? CommonAncestor(Element pressed, Element released)
+    {
+        for (Node? node = pressed; node is not null; node = ComposedParent(node))
+        {
+            if (node is Element candidate && IsInclusiveAncestor(candidate, released))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 
     // A primary press in editable content focuses its editing host. When the pointer is over the host, the caret
     // goes to the text position under it; a press aimed at an element has no such point and keeps the caret that
@@ -353,15 +488,15 @@ public sealed class PageInput
     }
 
     // A trusted pointermove carries itself as its one coalesced event.
-    private void DispatchPointerMove(Element target, PointerInput pointer, short button, bool mouse = true)
+    private void DispatchPointerMove(Element target, PointerInput pointer, short button, (double X, double Y) movement, bool mouse)
     {
-        var coalesced = pointer.Pointer("pointermove", button, _heldButtons, BoundaryInit, null);
+        var coalesced = PointerOf(pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement);
         coalesced.IsTrusted = true;
         coalesced.Target = target;
-        Dispatch(target, pointer.Pointer("pointermove", button, _heldButtons, BoundaryInit, null, [coalesced]));
+        Dispatch(target, PointerOf(pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement, [coalesced]));
         if (mouse && !_preventMouseEvents)
         {
-            Dispatch(target, pointer.Mouse("mousemove", 0, _heldButtons, BoundaryInit, null));
+            Dispatch(target, MouseOf(pointer, "mousemove", 0, _heldButtons, BoundaryInit, null, 0, movement));
         }
     }
 
@@ -381,6 +516,48 @@ public sealed class PageInput
             });
         }
     }
+
+    private MouseEvent MouseOf(PointerInput pointer, string type, short button, int buttons, EventInit init,
+        EventTarget? related, int detail, (double X, double Y) movement) => new(type, init)
+        {
+            ClientX = pointer.X,
+            ClientY = pointer.Y,
+            ScreenX = pointer.X,
+            ScreenY = pointer.Y,
+            MovementX = movement.X,
+            MovementY = movement.Y,
+            Button = button,
+            Buttons = (ushort)buttons,
+            Modifiers = pointer.Modifiers,
+            RelatedTarget = related,
+            Detail = detail,
+            View = _page().Document.WindowTarget,
+        };
+
+    // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
+    // is 0.5 while a button is held.
+    private PointerEvent PointerOf(PointerInput pointer, string type, short button, int buttons, EventInit init,
+        EventTarget? related, int detail, (double X, double Y) movement, IReadOnlyList<PointerEvent>? coalesced = null)
+        => new(type, init)
+        {
+            ClientX = pointer.X,
+            ClientY = pointer.Y,
+            ScreenX = pointer.X,
+            ScreenY = pointer.Y,
+            MovementX = movement.X,
+            MovementY = movement.Y,
+            Button = button,
+            Buttons = (ushort)buttons,
+            Modifiers = pointer.Modifiers,
+            RelatedTarget = related,
+            Detail = detail,
+            View = _page().Document.WindowTarget,
+            PointerId = PointerEvent.MousePointerId,
+            PointerType = "mouse",
+            IsPrimary = true,
+            Pressure = buttons == 0 ? 0 : 0.5f,
+            CoalescedEvents = coalesced ?? [],
+        };
 
     // The element and its ancestors up to, not including, the first one that contains other.
     private static List<Element> ExclusiveAncestors(Element element, Element? other)
@@ -410,33 +587,4 @@ public sealed class PageInput
 }
 
 /// <summary>A mouse position in viewport coordinates, the button it concerns and the modifier keys held.</summary>
-public readonly record struct PointerInput(double X, double Y, MouseButton Button, EventModifiers Modifiers)
-{
-    internal MouseEvent Mouse(string type, short button, int buttons, EventInit init, EventTarget? related) => new(type, init)
-    {
-        ClientX = X,
-        ClientY = Y,
-        Button = button,
-        Buttons = (ushort)buttons,
-        Modifiers = Modifiers,
-        RelatedTarget = related,
-    };
-
-    // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
-    // is 0.5 while a button is held.
-    internal PointerEvent Pointer(string type, short button, int buttons, EventInit init, EventTarget? related,
-        IReadOnlyList<PointerEvent>? coalesced = null) => new(type, init)
-        {
-            ClientX = X,
-            ClientY = Y,
-            Button = button,
-            Buttons = (ushort)buttons,
-            Modifiers = Modifiers,
-            RelatedTarget = related,
-            PointerId = PointerEvent.MousePointerId,
-            PointerType = "mouse",
-            IsPrimary = true,
-            Pressure = buttons == 0 ? 0 : 0.5f,
-            CoalescedEvents = coalesced ?? [],
-        };
-}
+public readonly record struct PointerInput(double X, double Y, MouseButton Button, EventModifiers Modifiers);

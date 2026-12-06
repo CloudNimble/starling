@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+using Starling.Common;
+using Starling.Css.Cascade;
+using Starling.Css.Selectors;
+using Starling.Dom;
+using Starling.Dom.Events;
+using Starling.Layout.Box;
+
+namespace Starling.Engine;
+
+public sealed partial class PageSession
+{
+    private Element? _hoverStyleTarget;
+    private readonly Dictionary<Box, ComputedStyle> _hoverPaintStyles = [];
+    private (double X, double Y, int ScrollVersion)? _lastPointerHit;
+    public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            ValidatePoint(x, y);
+            RequirePage().ScrollState.WriteRoot(x, y);
+            return State();
+        }, ct);
+
+    /// <summary>
+    /// Turns the wheel at a viewport point. A cancelable <c>wheel</c> event fires at the element under the point
+    /// first. Unless the page cancels it, the delta in CSS pixels scrolls the innermost scroll container under the
+    /// point that can move that way on each axis, then the page. The <c>scroll</c> events fire on the next
+    /// <see cref="AdvanceAsync"/>.
+    /// </summary>
+    public Task<PageState> ScrollAsync(double x, double y, double deltaX, double deltaY, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            ValidatePoint(x, y);
+            ValidatePoint(deltaX, deltaY);
+            NoteMove(x, y);
+            if (_input.Wheel(NewPointer(x, y, MouseButton.Primary, EventModifiers.None), deltaX, deltaY))
+            {
+                RelayoutIfNeeded();
+                return State();
+            }
+
+            var page = RequirePage();
+            var hit = Hit(x, y).Box;
+            if (!ScrollController.TryScroll(page.ScrollState, hit, deltaX, deltaY, precise: true))
+            {
+                var root = page.ScrollState.Root;
+                page.ScrollState.WriteRoot(root.OffsetX + deltaX, root.OffsetY + deltaY);
+            }
+
+            RelayoutIfNeeded();
+            return State();
+        }, ct);
+
+    /// <summary>
+    /// Moves the pointer to a viewport point. Boundary events (<c>over</c>, <c>out</c>, <c>enter</c>, <c>leave</c>)
+    /// fire when the element under the pointer changes, then <c>pointermove</c> and <c>mousemove</c>, whose
+    /// <c>movementX</c> and <c>movementY</c> hold the distance from the previous move.
+    /// </summary>
+    public Task<PageState> MoveAsync(double x, double y, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            ValidatePoint(x, y);
+            NoteMove(x, y);
+            _input.Move(NewPointer(x, y, MouseButton.Primary, EventModifiers.None));
+            RelayoutIfNeeded();
+            return State();
+        }, ct);
+
+    // A move, press, release or wheel turn leaves the pointer here, which a later scroll hit tests again.
+    private void NoteMove(double x, double y) => _lastPointerHit = (x, y, RequirePage().ScrollState.OffsetVersion);
+
+    // Hit tests a still pointer again after a scroll moved the page under it. Returns true when the hovered
+    // element changed.
+    private bool UpdateHoverTarget(double x, double y)
+    {
+        NoteMove(x, y);
+        return _input.Rehover(x, y);
+    }
+
+    private void SetHoverTarget(Element? target)
+    {
+        var page = RequirePage();
+        page.Style.InteractionContext = InteractionContext(page.Document, target);
+        _hoverStyleTarget = page.Style.HoverStyleTarget(target);
+    }
+
+    private SelectorMatchContext InteractionContext(Document document, Element? hovered) => new()
+    {
+        HoveredElement = hovered,
+        ActiveElement = _input.ActiveElement,
+    };
+
+    private bool TryRepaintHover(LaidOutPage page, Element? target)
+    {
+        if (target is null)
+        {
+            return true;
+        }
+
+        // A generated block can split the inline, leaving the generated content outside its children.
+        if (FindBox(page.Root) is not InlineBox { IsInlineSplitPiece: false, Style: { } original, Children.Count: > 0 } box)
+        {
+            return false;
+        }
+        foreach (var child in box.Children)
+        {
+            if (child is not TextBox { TextNode: { } text } || text.ParentElement != target || child.Style != original)
+            {
+                return false;
+            }
+        }
+        if (page.Style.ComputeHoverDecoration(target, original, _frameTimeMs) is not { } decoration)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(decoration, original))
+        {
+            _hoverPaintStyles.Remove(box);
+        }
+        else
+        {
+            _hoverPaintStyles[box] = decoration;
+        }
+        return true;
+
+        Box? FindBox(Box current)
+        {
+            if (current.Element == target)
+            {
+                return current;
+            }
+            foreach (var child in current.Children)
+            {
+                if (FindBox(child) is { } found)
+                {
+                    return found;
+                }
+            }
+            return null;
+        }
+    }
+
+    private ComputedStyle? HoverPaintStyle(Box box)
+        => _hoverPaintStyles.GetValueOrDefault(box is TextBox { Parent: { } parent } ? parent : box);
+
+    // The style PaintFrame paints a box with: a relayout bakes animations
+    // into the tree, and a hover repaint overrides it.
+    private ComputedStyle? PaintStyle(Box box) => HoverPaintStyle(box) ?? box.Style;
+
+    /// <summary>
+    /// Clicks the primary button at a viewport point: the pointer moves there if it is elsewhere, then the button
+    /// is pressed and released as <see cref="MouseDownAsync"/> and <see cref="MouseUpAsync"/> do.
+    /// </summary>
+    public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
+        => NavigatingAsync(() =>
+        {
+            ValidatePoint(x, y);
+            return ClickAtAsync(NewPointer(x, y, MouseButton.Primary, EventModifiers.None));
+        }, ct);
+
+    /// <summary>
+    /// Clicks the first element that matches <paramref name="selector"/> as a user would. Its scroll containers and
+    /// the page scroll it into view when it is not fully visible, and the click lands at the centre of its visible
+    /// part. When another element covers that point, the click goes to that element, as in a browser, and the
+    /// result is an error that names it. An element with no visible box gets no events and an error.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No element matches.</exception>
+    public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
+        => NavigatingAsync(() => ClickElementAsync(selector, First(selector), ct), ct);
+
+    /// <summary>
+    /// Presses <paramref name="button"/> at a viewport point, moving the pointer there first when it is elsewhere.
+    /// Dispatches <c>pointerdown</c> and <c>mousedown</c>, or <c>pointermove</c> and <c>mousedown</c> when another
+    /// button is already held. The button stays held, so <see cref="MoveAsync"/> reports it in <c>buttons</c>, until
+    /// <see cref="MouseUpAsync"/> releases it. <c>detail</c> counts the presses of a click run.
+    /// </summary>
+    public Task<PageState> MouseDownAsync(double x, double y, MouseButton button, bool shift = false, bool ctrl = false,
+        bool alt = false, bool meta = false, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            ValidatePoint(x, y);
+            NoteMove(x, y);
+            _input.Press(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
+            Relayout();
+            return State();
+        }, ct);
+
+    /// <summary>
+    /// Releases <paramref name="button"/> at a viewport point, moving the pointer there first when it is elsewhere.
+    /// Dispatches <c>pointerup</c> and <c>mouseup</c>, or <c>pointermove</c> and <c>mouseup</c> while another button
+    /// stays held. The release then fires <c>click</c> for the primary button, which can follow a link, or
+    /// <c>auxclick</c> for another, at the nearest common ancestor of the pressed and released elements. The second
+    /// click of a run also fires <c>dblclick</c>.
+    /// </summary>
+    public Task<Result<PageState, RenderError>> MouseUpAsync(double x, double y, MouseButton button, bool shift = false,
+        bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)
+        => NavigatingAsync(() =>
+        {
+            ValidatePoint(x, y);
+            NoteMove(x, y);
+            _input.Release(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
+            Relayout();
+            return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
+        }, ct);
+
+    private Task<Result<PageState, RenderError>> ClickAtAsync(PointerInput pointer)
+    {
+        NoteMove(pointer.X, pointer.Y);
+        _input.Click(pointer);
+        Relayout();
+        return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
+    }
+
+    private async Task<Result<PageState, RenderError>> ClickElementAsync(string selector, Element element, CancellationToken ct)
+    {
+        if (ScrollIntoView(element) is not { } point)
+        {
+            return Result<PageState, RenderError>.Err(new RenderError($"The element matching '{selector}' has no visible box to click."));
+        }
+
+        var hit = Target(Hit(point.X, point.Y).Box);
+        var result = await ClickAtAsync(NewPointer(point.X, point.Y, MouseButton.Primary, EventModifiers.None))
+            .ConfigureAwait(false);
+        if (result.IsErr || (hit is not null && IsInclusiveAncestor(element, hit)))
+        {
+            return result;
+        }
+
+        var where = string.Create(CultureInfo.InvariantCulture, $"({point.X:0.##}, {point.Y:0.##})");
+        var covering = hit is null ? "nothing" : Describe(hit);
+        return Result<PageState, RenderError>.Err(new RenderError(
+            $"The click at {where} for the element matching '{selector}' reached {covering}, which covers it."));
+
+        static string Describe(Element element)
+            => "<" + element.LocalName + (element.Id.Length > 0 ? "#" + element.Id : "") + ">";
+    }
+
+    // Scrolls each scroll container of the element's first box, then the page, to centre the box on an axis where
+    // it is not fully visible. Returns the viewport centre of the box's visible part, or null when no part shows.
+    private (double X, double Y)? ScrollIntoView(Element element)
+    {
+        var page = RequirePage();
+        var store = page.ScrollState;
+        if (Locate(page, element) is not { } placement)
+        {
+            return null;
+        }
+
+        foreach (var container in placement.ScrollContainers)
+        {
+            if (!store.TryGet(container, out var state) || Locate(page, container) is not { } port
+                || Locate(page, element) is not { } current)
+            {
+                continue;
+            }
+
+            var portX = port.BorderBox.X + port.Border.Left;
+            var portY = port.BorderBox.Y + port.Border.Top;
+            var dx = CentreOffset(current.BorderBox.X, current.BorderBox.Width, portX, state.ScrollportWidth);
+            var dy = CentreOffset(current.BorderBox.Y, current.BorderBox.Height, portY, state.ScrollportHeight);
+            if (dx != 0 || dy != 0)
+            {
+                store.Write(container, state.OffsetX + dx, state.OffsetY + dy);
+            }
+        }
+
+        if (Locate(page, element) is not { } inner)
+        {
+            return null;
+        }
+
+        placement = inner;
+        if (!placement.FixedToViewport)
+        {
+            var root = store.Root;
+            var dx = CentreOffset(placement.BorderBox.X, placement.BorderBox.Width, root.OffsetX, _options.Viewport.Width);
+            var dy = CentreOffset(placement.BorderBox.Y, placement.BorderBox.Height, root.OffsetY, _options.Viewport.Height);
+            if (dx != 0 || dy != 0)
+            {
+                store.WriteRoot(root.OffsetX + dx, root.OffsetY + dy);
+                placement = Locate(page, element) ?? placement;
+            }
+        }
+
+        var scroll = store.Root;
+        var visible = placement.Visible;
+        var left = Math.Max(visible.X - scroll.OffsetX, 0);
+        var top = Math.Max(visible.Y - scroll.OffsetY, 0);
+        var right = Math.Min(visible.Right - scroll.OffsetX, _options.Viewport.Width);
+        var bottom = Math.Min(visible.Bottom - scroll.OffsetY, _options.Viewport.Height);
+        return right > left && bottom > top ? ((left + right) / 2, (top + bottom) / 2) : null;
+
+        // The scroll that centres [start, start + size) in [portStart, portStart + port), or 0 when it already fits.
+        static double CentreOffset(double start, double size, double portStart, double port)
+            => start >= portStart && start + size <= portStart + port ? 0 : start + (size / 2) - (portStart + (port / 2));
+    }
+
+    private BoxHitTester.Placement? Locate(LaidOutPage page, Element element)
+    {
+        var scroll = page.ScrollState.Root;
+        return BoxHitTester.Locate(page.Root, element, scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup,
+            page.StickyShiftLookup, PaintStyle);
+    }
+
+    private static bool IsInclusiveAncestor(Element ancestor, Node node)
+    {
+        for (Node? current = node; current is not null; current = ComposedParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Node? ComposedParent(Node node) => node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode;
+
+    // Forgets the pointer state that belongs to the outgoing page.
+    private void ResetPointer()
+    {
+        _hoverStyleTarget = null;
+        _lastPointerHit = null;
+        _input.Reset();
+    }
+
+    private static EventModifiers Modifiers(bool shift, bool ctrl, bool alt, bool meta)
+        => (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
+            | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
+
+    private static PointerInput NewPointer(double x, double y, MouseButton button, EventModifiers modifiers)
+        => new(x, y, button, modifiers);
+
+    private BoxHitTester.HitResult Hit(double x, double y)
+    {
+        ValidatePoint(x, y);
+        var page = RequirePage();
+        var scroll = page.ScrollState.Root;
+        return BoxHitTester.HitTest(page.Root, x + scroll.OffsetX, y + scroll.OffsetY,
+            scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup, PaintStyle);
+    }
+
+    private static Element? Target(Box? box)
+    {
+        for (; box is not null; box = box.Parent)
+        {
+            if (box.Element is { } element)
+            {
+                return element;
+            }
+        }
+        return null;
+    }
+}
+
+/// <summary>A mouse button, numbered as the DOM <c>MouseEvent.button</c> value.</summary>
+public enum MouseButton
+{
+    Primary = 0,
+    Auxiliary = 1,
+    Secondary = 2,
+}

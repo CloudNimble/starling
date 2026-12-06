@@ -134,6 +134,7 @@ public sealed partial class PageSession
             Document = page.Document,
             DomVersion = page.Document.LayoutInvalidationVersion,
             Focused = page.Document.FocusedElement,
+            Active = _input.ActiveElement,
             Hovered = _hoverStyleTarget,
             Viewport = _options.Viewport,
             FontVersion = page.WebFonts.Version,
@@ -205,6 +206,8 @@ public sealed partial class PageSession
         public required int DomVersion { get; init; }
 
         public required Element? Focused { get; init; }
+
+        public required Element? Active { get; init; }
 
         public required Element? Hovered { get; init; }
 

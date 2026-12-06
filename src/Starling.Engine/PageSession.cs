@@ -72,7 +72,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             RelayoutIfNeeded();
             return RequirePage();
-        }, SetHoverTarget, ControlScrollX);
+        }, () => _frameTimeMs, SetHoverTarget, ControlScrollX);
     }
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
@@ -415,9 +415,7 @@ public sealed partial class PageSession : IAsyncDisposable
             outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
-            _hoverStyleTarget = null;
-            _lastPointerHit = null;
-            _input.Reset();
+            ResetPointer();
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
@@ -494,10 +492,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
-        old.Style.InteractionContext = new SelectorMatchContext
-        {
-            HoveredElement = old.Style.InteractionContext?.HoveredElement,
-        };
+        old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
