@@ -92,7 +92,7 @@ public sealed class Test262Runner
             catch { return null; }
         }
 
-        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
+        public Task<string?> FetchSourceAsync(string resolvedUrl, Starling.Js.Modules.ModuleType type, CancellationToken cancellationToken)
         {
             try { return Task.FromResult<string?>(File.Exists(resolvedUrl) ? File.ReadAllText(resolvedUrl) : null); }
             catch { return Task.FromResult<string?>(null); }

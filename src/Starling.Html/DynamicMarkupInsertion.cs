@@ -18,9 +18,18 @@ public sealed class DynamicMarkupScriptHost
     /// ignores scripts that are not classic JavaScript.</summary>
     public required Action<Element> RunInlineScript { get; init; }
 
-    /// <summary>Fetches and runs a parser-blocking external script before the
-    /// parser continues, then fires <c>load</c> or <c>error</c> at it.</summary>
+    /// <summary>Runs a parser-blocking external script, then fires
+    /// <c>load</c> or <c>error</c> at it. For a script-created parser,
+    /// <see cref="ParsingBlockingScriptReady"/> has reported its fetch
+    /// finished. For the page parser, the host waits for the fetch.</summary>
     public required Action<Element> RunBlockingExternalScript { get; init; }
+
+    /// <summary>HTML §13.2.6.4.8: true when a script-created parser's pending
+    /// parsing-blocking script is ready to be parser-executed, fetching it
+    /// first if needed. Otherwise false: the host calls the second argument
+    /// from a task of the event loop once the script is ready, and the parser
+    /// stays paused until then.</summary>
+    public required Func<Element, Action, bool> ParsingBlockingScriptReady { get; init; }
 
     /// <summary>Adds a parser-inserted script to the set of scripts that will
     /// execute as soon as possible: an external classic script with
@@ -366,6 +375,15 @@ public sealed class DynamicMarkupInsertion
             if (_pendingParsingBlockingScript is { } pending)
             {
                 if (_scriptNestingLevel > 0)
+                {
+                    return;
+                }
+
+                // A script-created parser leaves the event loop running while the
+                // script is on the network. The page parser runs the written
+                // script before its own next script, so it waits in the host.
+                if (parser.IsScriptCreated && ScriptHost is { } blockingHost
+                    && !blockingHost.ParsingBlockingScriptReady(pending, () => Pump(parser)))
                 {
                     return;
                 }
