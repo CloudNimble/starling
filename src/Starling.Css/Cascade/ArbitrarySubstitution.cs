@@ -48,6 +48,22 @@ internal static class ArbitrarySubstitution
         Element element)
         => Substitute(pending.Property, pending.Values, new MapLookup(customProperties), element).ValueFor(pending.Longhand);
 
+    /// <summary>
+    /// Resolves one value for an animation frame. Animated values change
+    /// every frame and would only evict the declarations the cascade reuses,
+    /// so the result is not cached.
+    /// </summary>
+    internal static CssValue? ResolveForFrame(
+        CssPendingSubstitution pending,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        Element element)
+    {
+        var substituted = new List<CssComponentValue>(pending.Values.Count);
+        return TrySubstitute(pending.Values, new MapLookup(customProperties), element, substituted)
+            ? Parse(pending.Property, substituted).ValueFor(pending.Longhand)
+            : null;
+    }
+
     private static Outcome Substitute(
         string property,
         IReadOnlyList<CssComponentValue> values,

@@ -292,6 +292,26 @@ public sealed class DocumentAnimations
         }
     }
 
+    /// <summary>True when an animation or transition in effect on
+    /// <paramref name="element"/> itself sets a custom property.</summary>
+    public bool AnimatesCustomProperty(Element element)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return false;
+        }
+
+        foreach (var animation in list)
+        {
+            if (animation.Effect is KeyframeEffect { PseudoElement: null, SetsCustomProperty: true, IsInEffect: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when an animation in effect targets a pseudo-element of
     /// <paramref name="element"/>.</summary>
     public bool AnimatesPseudoElement(Element element)
