@@ -191,35 +191,49 @@ internal static partial class SvgRenderer
     /// space <paramref name="rootTransform"/> maps the root's user space into.
     /// A hit inside a <c>&lt;use&gt;</c> instance returns the <c>use</c>.
     /// With <paramref name="all"/>, every hit is added to it, topmost first.
+    /// Each container keeps an index of its children's hit extents, so only
+    /// the children whose extent holds the point are tested.
     /// </summary>
     internal static SvgNode? HitTest(SvgNode root, SvgStyle rootStyle, ISvgReferences refs, Matrix3x2 rootTransform, Vector2 viewport, Vector2 point,
         List<SvgNode>? all)
-        => HitNode(root, rootStyle, refs, rootTransform, viewport, point, depth: 0, all);
+        => HitNode(new HitQuery(rootStyle, refs, viewport, point, all), root, rootStyle, rootTransform, depth: 0);
 
-    private static SvgNode? HitNode(SvgNode node, SvgStyle rootStyle, ISvgReferences refs, Matrix3x2 parentTransform, Vector2 viewport, Vector2 point,
-        int depth, List<SvgNode>? all)
+    private readonly record struct HitQuery(SvgStyle RootStyle, ISvgReferences Refs, Vector2 Viewport, Vector2 Point, List<SvgNode>? All);
+
+    // Nodes whose own area is never hit: resources, and elements this renderer does not draw.
+    private static bool NeverHit(SvgNode node)
+        => node is SvgNode.Group { Kind: SvgGroupKind.Defs or SvgGroupKind.Symbol or SvgGroupKind.Unknown } or SvgNode.PaintServer
+            or SvgNode.ClipPath or SvgNode.Mask or SvgNode.Marker or SvgNode.Filter or SvgNode.Stop or SvgNode.FilterPrimitive
+            or SvgNode.TextChunk or SvgNode.TextSpan;
+
+    private static bool IsContainer(SvgNode node)
+        => node is SvgNode.Group { Kind: SvgGroupKind.G or SvgGroupKind.Anchor or SvgGroupKind.Switch } or SvgNode.OuterSvg or SvgNode.Viewport;
+
+    [ThreadStatic]
+    private static Stack<List<int>>? t_candidateLists;
+
+    private static SvgNode? HitNode(in HitQuery query, SvgNode node, SvgStyle parentStyle, Matrix3x2 parentTransform, int depth)
     {
-        if (depth > MaxClipDepth * 4
-            || node is SvgNode.Group { Kind: SvgGroupKind.Defs or SvgGroupKind.Symbol } or SvgNode.PaintServer or SvgNode.ClipPath
-                or SvgNode.Mask or SvgNode.Marker or SvgNode.Filter or SvgNode.Stop or SvgNode.FilterPrimitive or SvgNode.TextChunk
-                or SvgNode.TextSpan)
+        if (depth > MaxClipDepth * 4 || NeverHit(node))
         {
             return null;
         }
 
-        var style = node.InPlaceStyle(rootStyle);
+        var style = node.StyleUnder(parentStyle);
         if (style.DisplayNone)
         {
             return null;
         }
 
+        var viewport = query.Viewport;
+        var point = query.Point;
         var transform = LocalTransform(node, viewport) * parentTransform;
 
         // CSS Masking 1 §5.1: outside its clip path nothing in the element is hit.
-        if (node.ClipPathRef is { } clipId && refs.ElementById(clipId) is SvgNode.ClipPath clip)
+        if (node.ClipPathRef is { } clipId && query.Refs.ElementById(clipId) is SvgNode.ClipPath clip)
         {
             var objectBox = ObjectBoundingBox(node, viewport, depth: 0) ?? RectangleF.Empty;
-            if (!ClipPathRegion(clip, refs, viewport, objectBox, transform).Contains(point.X, point.Y))
+            if (!ClipPathRegion(clip, query.Refs, viewport, objectBox, transform).Contains(point.X, point.Y))
             {
                 return null;
             }
@@ -227,42 +241,62 @@ internal static partial class SvgRenderer
 
         switch (node)
         {
-            case SvgNode.Group { Kind: SvgGroupKind.G or SvgGroupKind.Anchor or SvgGroupKind.Switch } or SvgNode.OuterSvg or SvgNode.Viewport:
+            case var _ when IsContainer(node):
                 var inner = node is SvgNode.Viewport nested ? NestedViewport(nested, viewport) * transform : transform;
-                SvgNode? topmost = null;
-                for (var i = node.Children.Count - 1; i >= 0; i--)
+                if (!Matrix3x2.Invert(inner, out var toLocal))
                 {
-                    if (HitNode(node.Children[i], rootStyle, refs, inner, viewport, point, depth + 1, all) is { } hit)
-                    {
-                        if (all is null)
-                        {
-                            return hit;
-                        }
-
-                        topmost ??= hit;
-                    }
+                    return null;
                 }
 
-                return topmost;
+                var lists = t_candidateLists ??= new Stack<List<int>>();
+                var candidates = lists.Count > 0 ? lists.Pop() : [];
+                try
+                {
+                    IndexOf(node, style, viewport).Candidates(Vector2.Transform(point, toLocal), candidates);
+                    SvgNode? topmost = null;
+                    foreach (var index in candidates)
+                    {
+                        if (HitNode(query, node.Children[index], style, inner, depth + 1) is { } hit)
+                        {
+                            if (query.All is null)
+                            {
+                                return hit;
+                            }
+
+                            topmost ??= hit;
+                        }
+                    }
+
+                    return topmost;
+                }
+                finally
+                {
+                    candidates.Clear();
+                    lists.Push(candidates);
+                }
 
             case SvgNode.Use use:
-                if (use.Href is { } id && refs.ElementById(id) is { } target)
+                if (use.Href is { } id && query.Refs.ElementById(id) is { } target)
                 {
                     var placed = Matrix3x2.CreateTranslation(use.X?.Resolve(viewport.X) ?? 0, use.Y?.Resolve(viewport.Y) ?? 0) * transform;
+
+                    // The instance is hit by the referenced element's own style, and reports only the use.
+                    var single = query with { All = null };
                     SvgNode? hit = null;
                     if (target is SvgNode.Group { Kind: SvgGroupKind.Symbol })
                     {
+                        var symbolStyle = target.InPlaceStyle(query.RootStyle);
                         for (var i = target.Children.Count - 1; i >= 0 && hit is null; i--)
                         {
-                            hit = HitNode(target.Children[i], rootStyle, refs, placed, viewport, point, depth + 1, all: null);
+                            hit = HitNode(single, target.Children[i], symbolStyle, placed, depth + 1);
                         }
                     }
                     else
                     {
-                        hit = HitNode(target, rootStyle, refs, placed, viewport, point, depth + 1, all: null);
+                        hit = HitNode(single, target, target.Parent?.InPlaceStyle(query.RootStyle) ?? query.RootStyle, placed, depth + 1);
                     }
 
-                    return hit is null ? null : Found(use);
+                    return hit is null ? null : Found(query, use);
                 }
 
                 return null;
@@ -271,10 +305,10 @@ internal static partial class SvgRenderer
             case SvgNode.Text text:
                 foreach (var (owner, cell) in TextCells(text, viewport).Reverse())
                 {
-                    if (HitsShape(new RectanglePolygon(cell), transform, point, style, node.PointerEvents, hasFill: HasFill(style), hasStroke: false,
+                    if (HitsArea(null, new RectanglePolygon(cell), transform, point, style, node.PointerEvents, hasFill: HasFill(style), hasStroke: false,
                         nonScalingStroke: false))
                     {
-                        return Found(owner);
+                        return Found(query, owner);
                     }
                 }
 
@@ -282,38 +316,128 @@ internal static partial class SvgRenderer
 
             // An image is hit in its viewport, as if filled.
             case SvgNode.Image image:
-                var area = new RectanglePolygon(
-                    image.X?.Resolve(viewport.X) ?? 0,
-                    image.Y?.Resolve(viewport.Y) ?? 0,
-                    image.Width?.Resolve(viewport.X) ?? 0,
-                    image.Height?.Resolve(viewport.Y) ?? 0);
-                return HitsShape(area, transform, point, style, node.PointerEvents, hasFill: true, hasStroke: false, nonScalingStroke: false)
-                    ? Found(image)
+                return HitsArea(null, ImageArea(image, viewport), transform, point, style, node.PointerEvents, hasFill: true, hasStroke: false,
+                    nonScalingStroke: false)
+                    ? Found(query, image)
                     : null;
 
             case SvgNode.Shape shape:
                 return shape.PathFor(viewport) is { } path
-                    && HitsShape(path, transform, point, style, node.PointerEvents, HasFill(style), HasStroke(style), node.NonScalingStroke)
-                    ? Found(shape)
+                    && HitsArea(shape, path, transform, point, style, node.PointerEvents, HasFill(style), HasStroke(style), node.NonScalingStroke)
+                    ? Found(query, shape)
                     : null;
 
             default:
                 return null;
         }
 
-        SvgNode Found(SvgNode hit)
+        static SvgNode Found(in HitQuery query, SvgNode hit)
         {
-            all?.Add(hit);
+            query.All?.Add(hit);
             return hit;
         }
+    }
+
+    private static RectanglePolygon ImageArea(SvgNode.Image image, Vector2 viewport) => new(
+        image.X?.Resolve(viewport.X) ?? 0,
+        image.Y?.Resolve(viewport.Y) ?? 0,
+        image.Width?.Resolve(viewport.X) ?? 0,
+        image.Height?.Resolve(viewport.Y) ?? 0);
+
+    // The container's index over its children, built again when its style or the viewport changed.
+    private static SvgHitIndex IndexOf(SvgNode container, SvgStyle style, Vector2 viewport)
+    {
+        if (container.HitIndex is { } index && ReferenceEquals(index.Style, style) && index.Viewport == viewport)
+        {
+            return index;
+        }
+
+        var extents = new SvgHitExtent[container.Children.Count];
+        for (var i = 0; i < extents.Length; i++)
+        {
+            extents[i] = ExtentOf(container.Children[i], style, viewport, depth: 0);
+        }
+
+        container.HitIndex = SvgHitIndex.Build(style, viewport, extents);
+        return container.HitIndex;
+    }
+
+    /// <summary>
+    /// Where <paramref name="node"/> can be hit, in its parent's user space:
+    /// a bound on its fill, its stroke at the widest a miter join reaches,
+    /// and its children. A clip path only takes area away, so it is ignored.
+    /// </summary>
+    private static SvgHitExtent ExtentOf(SvgNode node, SvgStyle parentStyle, Vector2 viewport, int depth)
+    {
+        if (NeverHit(node) || depth > MaxBoundingBoxDepth)
+        {
+            return SvgHitExtent.Nowhere.Instance;
+        }
+
+        var style = node.StyleUnder(parentStyle);
+        if (node.HitExtent is { } cached && ReferenceEquals(cached.Style, style) && cached.Viewport == viewport)
+        {
+            return cached.Extent;
+        }
+
+        SvgHitExtent local;
+        if (style.DisplayNone)
+        {
+            local = SvgHitExtent.Nowhere.Instance;
+        }
+        else
+        {
+            switch (node)
+            {
+                case SvgNode.Shape shape:
+                    local = shape.PathFor(viewport) is not { } path ? SvgHitExtent.Nowhere.Instance
+                        : node.NonScalingStroke ? SvgHitExtent.Anywhere.Instance
+                        : new SvgHitExtent.Within(Pad(path.Bounds, style.StrokeReach + 1f));
+                    break;
+                case SvgNode.Image image:
+                    local = new SvgHitExtent.Within(ImageArea(image, viewport).Bounds);
+                    break;
+                case var _ when IsContainer(node):
+                    local = SvgHitExtent.Nowhere.Instance;
+                    foreach (var child in node.Children)
+                    {
+                        local = local.Union(ExtentOf(child, style, viewport, depth + 1));
+                    }
+
+                    if (node is SvgNode.Viewport nested)
+                    {
+                        local = Mapped(local, NestedViewport(nested, viewport));
+                    }
+
+                    break;
+
+                // Glyph cells and use instances are costly to bound, and few.
+                case SvgNode.Text or SvgNode.Use:
+                    local = SvgHitExtent.Anywhere.Instance;
+                    break;
+                default:
+                    local = SvgHitExtent.Nowhere.Instance;
+                    break;
+            }
+        }
+
+        var extent = Mapped(local, LocalTransform(node, viewport));
+        node.HitExtent = (style, viewport, extent);
+        return extent;
+
+        static SvgHitExtent Mapped(SvgHitExtent extent, Matrix3x2 transform)
+            => extent is SvgHitExtent.Within { Bounds: var bounds } && !transform.IsIdentity
+                ? new SvgHitExtent.Within(TransformBounds(bounds, transform))
+                : extent;
     }
 
     private static bool HasFill(SvgStyle style) => style.Fill is not null || style.FillRef is not null;
 
     private static bool HasStroke(SvgStyle style) => style.Stroke is not null || style.StrokeRef is not null;
 
-    private static bool HitsShape(IPath path, Matrix3x2 transform, Vector2 point, SvgStyle style, SvgPointerEvents pointerEvents, bool hasFill,
-        bool hasStroke, bool nonScalingStroke)
+    // The shape's cached fill and stroke areas serve when it has one.
+    private static bool HitsArea(SvgNode.Shape? shape, IPath path, Matrix3x2 transform, Vector2 point, SvgStyle style, SvgPointerEvents pointerEvents,
+        bool hasFill, bool hasStroke, bool nonScalingStroke)
     {
         if (!Matrix3x2.Invert(transform, out var inverse))
         {
@@ -343,16 +467,23 @@ internal static partial class SvgRenderer
             return path.Bounds.Contains(local.X, local.Y);
         }
 
-        if (fill && Region(path, style.FillEvenOdd, transform).Contains(point.X, point.Y))
+        if (fill && (shape?.FillRegion(path, style.FillEvenOdd) ?? Region(path, style.FillEvenOdd, Matrix3x2.Identity)).Contains(local.X, local.Y))
         {
             return true;
         }
 
+        if (!stroke || !(style.StrokeWidth > 0))
+        {
+            return false;
+        }
+
         // A non-scaling stroke's width is in the viewport's units, where the point is.
-        return stroke && style.StrokeWidth > 0
-            && (nonScalingStroke
-                ? Region(StrokeOutline(path.Transform(new Matrix4x4(transform)), style), evenOdd: false, Matrix3x2.Identity)
-                : Region(StrokeOutline(path, style), evenOdd: false, transform)).Contains(point.X, point.Y);
+        if (nonScalingStroke)
+        {
+            return Region(StrokeOutline(path.Transform(new Matrix4x4(transform)), style), evenOdd: false, Matrix3x2.Identity).Contains(point.X, point.Y);
+        }
+
+        return (shape?.StrokeRegion(path, style) ?? Region(StrokeOutline(path, style), evenOdd: false, Matrix3x2.Identity)).Contains(local.X, local.Y);
     }
 
     /// <summary>The outline of the area the style strokes along <paramref name="path"/>,

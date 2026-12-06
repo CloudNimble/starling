@@ -313,7 +313,7 @@ public static class WindowBinding
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
         DomParsingBindings.InstallParseHtmlUnsafe(realm);
-        CssomBindings.InstallWithStyleAttributes(realm);
+        CssomBindings.InstallDeferringStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
