@@ -42,10 +42,46 @@ internal sealed class BoxTreeBuilder
         _textMap = textMap;
     }
 
+    // The frame styles whose font differs from the cascade's; their
+    // descendants' font-relative values follow the frame's font.
+    private Dictionary<Element, ComputedStyle>? _fontFrames;
+
     private ComputedStyle Compute(Element el, CascadeCache cache)
-        => _nowMs is { } t
-            ? _style.ComputeWithAnimations(el, t, context: null, cache)
-            : _style.Compute(el, context: null, cache);
+    {
+        if (_nowMs is not { } t)
+        {
+            return _style.Compute(el, context: null, cache);
+        }
+
+        ComputedStyle? parentFrame = null;
+        if (_fontFrames is not null && FlatTree.InheritanceParent(el) is { } parent)
+        {
+            _fontFrames.TryGetValue(parent, out parentFrame);
+        }
+
+        var frame = _style.ComputeWithAnimations(el, t, context: null, cache, parentFrame);
+        if (StyleEngine.FontDiffers(frame, _style.Compute(el, context: null, cache)))
+        {
+            (_fontFrames ??= [])[el] = frame;
+        }
+
+        return frame;
+    }
+
+    // A subtree rebuilt alone under an ancestor whose font animates follows
+    // that ancestor's frame, which its parent box already holds.
+    private void SeedParentFontFrame(Element element, ComputedStyle? parentStyle, CascadeCache cache)
+    {
+        if (_nowMs is null || parentStyle is null || FlatTree.InheritanceParent(element) is not { } parent)
+        {
+            return;
+        }
+
+        if (StyleEngine.FontDiffers(parentStyle, _style.Compute(parent, context: null, cache)))
+        {
+            (_fontFrames ??= [])[parent] = parentStyle;
+        }
+    }
 
     // cache holds styles to reuse, such as those a query container pass kept.
     public BlockBox Build(Document document, CascadeCache cache)
@@ -344,6 +380,7 @@ internal sealed class BoxTreeBuilder
         }
 
         _style.PrecomputeTree(element, cache);
+        SeedParentFontFrame(element, parentStyle, cache);
         // A scratch parent collects the build output; we only keep the single
         // child box (if exactly one was produced).
         var scratch = new BlockBox(parentStyle, element: null);

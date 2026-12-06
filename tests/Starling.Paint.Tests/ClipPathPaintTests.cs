@@ -467,6 +467,50 @@ public sealed class ClipPathPaintTests
             "extreme top-left corner must be white (outside the 40px circle)");
     }
 
+    [TestMethod]
+    [DataRow("padding-box", 5, false)]
+    [DataRow("padding-box", 25, true)]
+    [DataRow("content-box", 25, false)]
+    [DataRow("content-box", 35, true)]
+    [DataRow("margin-box", 5, true)]
+    public void Geometry_box_keyword_selects_the_clip_reference_box(string keyword, int x, bool painted)
+    {
+        // A 100px box with a 20px blue border and 10px padding, filled red.
+        var html =
+            "<body style='margin:0'>" +
+            "<div style='margin:0;width:40px;height:40px;border:20px solid #0000ff;padding:10px;background:#ff0000;" +
+            $"clip-path:{keyword}'></div>" +
+            "</body>";
+        using var bmp = RenderHtml(html);
+
+        var (r, g, b, _) = bmp.GetPixel(x, 50);
+        (r == 255 && g == 255 && b == 255).Should().Be(!painted);
+    }
+
+    [TestMethod]
+    public void Clip_path_on_a_hidden_box_clips_its_visible_children()
+    {
+        var html =
+            "<body style='margin:0'>" +
+            "<div style='width:100px;height:100px;visibility:hidden;clip-path:inset(0 50px 0 0)'>" +
+            "<div style='visibility:visible;width:100px;height:100px;background:#ff0000'></div></div>" +
+            "</body>";
+        using var bmp = RenderHtml(html);
+
+        bmp.GetPixel(25, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        var (r, g, b, _) = bmp.GetPixel(75, 50);
+        (r == 255 && g == 255 && b == 255).Should().BeTrue();
+    }
+
+    private static RenderedBitmap RenderHtml(string html)
+    {
+        var document = HtmlParser.Parse(html);
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(new DisplayListBuilder().Build(root), new LayoutSize(400, 300));
+    }
+
     /// <summary>
     /// End-to-end: render an HTML element with clip-path:inset(20px) and verify
     /// the 20px margins are transparent (white canvas) and the center is painted.
