@@ -256,10 +256,13 @@ public sealed class NavigationFetchTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
-    public async Task An_error_status_renders_its_body()
+    [DataRow("404 Not Found", 404)]
+    [DataRow("500 Internal Server Error", 500)]
+    [DataRow("503 Service Unavailable", 503)]
+    public async Task An_error_status_renders_its_body(string status, int code)
     {
         using var site = await RecordingSite.StartAsync();
-        site.Respond("/missing", "404 Not Found", "text/html", "<title>Not here</title><p id=why>gone</p>");
+        site.Respond("/missing", status, "text/html", "<title>Not here</title><p id=why>gone</p>");
         await using var session = new PageSession();
 
         var result = await session.NavigateAsync(site.Url("/missing"));
@@ -267,18 +270,44 @@ public sealed class NavigationFetchTests
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("Not here");
         result.Value.Url.Should().Be(site.Url("/missing"));
-        result.Value.HttpStatus.Should().Be(404);
+        result.Value.HttpStatus.Should().Be(code);
         result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
         (await session.QueryAsync("#why")).Single().Text.Should().Be("gone");
     }
 
     [SpecFact]
-    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
-    public async Task A_no_content_response_keeps_the_current_document()
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#navigate-html", "7.5.1")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#rules-for-identifying-an-unknown-mime-type", "7.1")]
+    [DataRow("text/html")]
+    [DataRow(null)]
+    public async Task An_empty_error_response_shows_an_empty_document_and_reports_its_status(string? contentType)
     {
         using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
-        site.Respond("/empty", "204 No Content", null, "");
+        site.Respond("/broken", "500 Internal Server Error", contentType, "");
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+
+        var result = await session.NavigateAsync(site.Url("/broken"));
+
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        result.Value.Url.Should().Be(site.Url("/broken"));
+        result.Value.Title.Should().BeNullOrEmpty();
+        result.Value.HttpStatus.Should().Be(500);
+        result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
+        result.Value.History.Should().Equal(site.Url("/a"), site.Url("/broken"));
+        (await session.QueryAsync("body")).Single().Text.Should().BeEmpty();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
+    [DataRow("204 No Content", 204)]
+    [DataRow("205 Reset Content", 205)]
+    public async Task A_no_content_response_keeps_the_current_document(string status, int code)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/a", "<title>A</title>");
+        site.Respond("/empty", status, null, "");
         await using var session = new PageSession();
         await session.NavigateAsync(site.Url("/a"));
 
@@ -289,7 +318,7 @@ public sealed class NavigationFetchTests
         result.Value.Url.Should().Be(site.Url("/a"));
         result.Value.History.Should().Equal(site.Url("/a"));
         result.Value.HttpStatus.Should().Be(200);
-        result.Value.Navigation.Should().Be(new NavigationResult.NoContent(204));
+        result.Value.Navigation.Should().Be(new NavigationResult.NoContent(code));
     }
 
     [SpecFact]
@@ -418,6 +447,43 @@ public sealed class NavigationFetchTests
         await using var session = new PageSession();
 
         (await session.NavigateAsync(site.Url("/page"))).Value.Title.Should().Be("Sniffed");
+    }
+
+    [SpecFact]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#rules-for-identifying-an-unknown-mime-type", "7.1")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#x-content-type-options-header", "3.5")]
+    [DataRow(null)]
+    [DataRow("text/plain")]
+    public async Task A_nosniff_response_that_looks_like_html_shows_as_text(string? contentType)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/page", "200 OK", contentType, "<html><title>Sniffed</title><b>x</b></html>", "X-Content-Type-Options: nosniff\r\n");
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/page"));
+
+        result.Value.Title.Should().BeNullOrEmpty();
+        (await session.QueryAsync("b")).Should().BeEmpty();
+        (await session.QueryAsync("body > pre")).Single().Text.Should().Be("<html><title>Sniffed</title><b>x</b></html>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-useragent", "8.10.1.1")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#concept-fetch", "4.1")]
+    public async Task Navigator_user_agent_matches_the_user_agent_header_in_pages_and_frames()
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/frame", "<title>frame</title><script>parent.document.title += '|' + navigator.userAgent</script>");
+        site.Html("/", "<title></title><script>document.title = navigator.userAgent + '|' + ('Mozilla/' + navigator.appVersion === navigator.userAgent)</script>"
+            + "<iframe src=/frame></iframe>");
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/"));
+
+        var header = site.Request("/").Header("User-Agent");
+        header.Should().NotBeNullOrEmpty();
+        site.Request("/frame").Header("User-Agent").Should().Be(header);
+        result.Value.Title.Should().Be(header + "|true|" + header);
     }
 
     [SpecFact]

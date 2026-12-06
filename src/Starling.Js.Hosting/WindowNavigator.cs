@@ -10,17 +10,20 @@ public enum NavigatorCompatibility
     WebKit,
 }
 
-public sealed class WindowNavigator(string? userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
+public sealed class WindowNavigator(string userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
     LockManager locks, StorageManager storage)
 {
-    public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
+    public string UserAgent { get; } = userAgent;
 
     public NavigatorCompatibility Compatibility => UserAgent.Contains("Chrome/", StringComparison.Ordinal) ? NavigatorCompatibility.Chrome
         : UserAgent.Contains("AppleWebKit/", StringComparison.Ordinal) ? NavigatorCompatibility.WebKit : NavigatorCompatibility.Gecko;
 
     public string AppCodeName => "Mozilla";
     public string AppName => "Netscape";
-    public string AppVersion => "5.0 (Starling)";
+    /// <summary>HTML appVersion: in Chrome and WebKit modes, the user agent string after <c>Mozilla/</c>.</summary>
+    public string AppVersion => Compatibility != NavigatorCompatibility.Gecko && UserAgent.StartsWith("Mozilla/", StringComparison.Ordinal)
+        ? UserAgent["Mozilla/".Length..]
+        : "5.0 (Starling)";
     public string Platform => Environment.OSVersion.Platform.ToString();
     public string Product => "Gecko";
 
