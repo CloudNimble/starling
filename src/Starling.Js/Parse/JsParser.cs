@@ -1023,40 +1023,15 @@ public ref partial struct JsParser
                 }
             case JsTokenKind.Identifier when _current.TextEquals("await") && !_current.ContainsEscape:
                 {
-                    // B1b-2c — await expression. Treat as a unary prefix in any
-                    // context; the runtime errors if used outside an async fn.
-                    // (Spec restricts to async contexts; we accept liberally.)
-                    // Guard against "await" used as a plain identifier (e.g. as
-                    // a property name or assignment target) — those flow through
-                    // ParsePrimary which advances the token first.
-                    // §13.3.10.1 / §16.2.1.6.2 — but in an await context (async
-                    // function OR Module top level) `await` is always the keyword and
-                    // may never be used as an identifier reference / assignment target,
-                    // so the fall-through is only permitted outside an await context.
-                    // An escaped `await` is never the keyword (handled by the
-                    // ContainsEscape guard above → falls through to ParsePrimary,
-                    // which yields a SyntaxError in await contexts).
-                    // A following token that cannot start a UnaryExpression
-                    // (`await instanceof F`, `await in o`, `await ? a : b`) also
-                    // marks `await` as an identifier.
-                    var next = _lex.Peek().Kind;
-                    if (!AwaitIsKeyword && next is JsTokenKind.Eq or JsTokenKind.Comma
-                        or JsTokenKind.Semicolon or JsTokenKind.RParen
-                        or JsTokenKind.RBrace or JsTokenKind.RBracket
-                        or JsTokenKind.Dot or JsTokenKind.Arrow
-                        or JsTokenKind.LParen or JsTokenKind.EndOfFile
-                        or JsTokenKind.In or JsTokenKind.Instanceof
-                        or JsTokenKind.Question or JsTokenKind.QuestionDot or JsTokenKind.Colon
-                        or JsTokenKind.Lt or JsTokenKind.Gt or JsTokenKind.LtEq or JsTokenKind.GtEq
-                        or JsTokenKind.EqEq or JsTokenKind.BangEq or JsTokenKind.EqEqEq or JsTokenKind.BangEqEq
-                        or JsTokenKind.Star or JsTokenKind.Percent or JsTokenKind.StarStar
-                        or JsTokenKind.LtLt or JsTokenKind.GtGt or JsTokenKind.GtGtGt
-                        or JsTokenKind.Amp or JsTokenKind.Pipe or JsTokenKind.Caret
-                        or JsTokenKind.AmpAmp or JsTokenKind.PipePipe or JsTokenKind.QuestionQuestion
-                        || (!AwaitIsKeyword && IsAssignmentOp(next))
-                        || (_inFieldInitializer && !AwaitIsKeyword))
+                    // An escaped `await` is never the keyword; it reaches
+                    // ParsePrimary, which rejects it in await contexts.
+                    // [Spec] §13.1.1 / §15.8 — outside an await context of a
+                    // script, `await` is an IdentifierReference, so `await x`
+                    // fails to parse like any other identifier followed by an
+                    // expression. A class static block and module code report
+                    // their own errors below.
+                    if (!AwaitIsKeyword && !_inStaticBlock && !_module)
                     {
-                        // `await` used as identifier (legacy). Fall through.
                         return ParseUpdate();
                     }
                     // §15.8.1 — an async function's FormalParameters may not contain
@@ -1075,9 +1050,7 @@ public ref partial struct JsParser
                     }
                     // §16.2.1.6.2 — in module code, `await` is always reserved: an
                     // `await UnaryExpression` outside an await context (i.e. in a
-                    // non-async function nested in the module) is an early SyntaxError,
-                    // not the liberal "accept and defer to runtime" form classic
-                    // scripts use.
+                    // non-async function nested in the module) is an early SyntaxError.
                     if (_module && !AwaitIsKeyword)
                     {
                         throw new JsParseException(
