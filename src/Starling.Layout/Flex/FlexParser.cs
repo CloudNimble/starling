@@ -53,8 +53,10 @@ internal static class FlexParser
         // start/end fallback (CSS Box Alignment §9.3).
         var contentAlign = Keyword(style, PropertyId.AlignContent, "normal") switch
         {
-            "flex-start" or "start" or "baseline" or "first baseline" => AlignContent.FlexStart,
-            "flex-end" or "end" or "last baseline" => AlignContent.FlexEnd,
+            "flex-start" => AlignContent.FlexStart,
+            "flex-end" => AlignContent.FlexEnd,
+            "start" or "baseline" or "first baseline" => AlignContent.Start,
+            "end" or "last baseline" => AlignContent.End,
             "center" => AlignContent.Center,
             "space-between" => AlignContent.SpaceBetween,
             "space-around" => AlignContent.SpaceAround,
@@ -94,8 +96,10 @@ internal static class FlexParser
     /// stretch (CSS Box Alignment §5.3).</summary>
     private static AlignItems MapAlignItems(string keyword) => keyword switch
     {
-        "flex-start" or "start" or "self-start" => AlignItems.FlexStart,
-        "flex-end" or "end" or "self-end" => AlignItems.FlexEnd,
+        "flex-start" => AlignItems.FlexStart,
+        "flex-end" => AlignItems.FlexEnd,
+        "start" or "self-start" => AlignItems.Start,
+        "end" or "self-end" => AlignItems.End,
         "center" => AlignItems.Center,
         "baseline" or "first baseline" or "last baseline" => AlignItems.Baseline,
         _ => AlignItems.Stretch,
