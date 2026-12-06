@@ -7,11 +7,9 @@ using Starling.Dom.Events;
 
 namespace Starling.Engine;
 
-// Pointer selection and caret geometry. A primary press selects by its click count: a caret, then a word,
-// then a paragraph. A drag with the button held extends that selection by the same unit, and Shift extends
-// the existing selection. Key input reaches editing hosts through HtmlKeyboard; the editing itself lives in
-// Starling.Dom.
-public sealed partial class PageSession
+// Pointer selection. A primary press selects by its click count: a caret, then a word, then a paragraph. A drag
+// with the button held extends that selection by the same unit, and Shift extends the existing selection.
+public sealed partial class PageInput
 {
     // The selection a primary-button drag extends, or null when no drag runs.
     private DragSelection? _drag;
@@ -48,11 +46,11 @@ public sealed partial class PageSession
             return;
         }
 
-        var document = RequirePage().Document;
+        var document = _page().Document;
         var host = EditingHost.Of(target);
         if (host is not null && host.ParentNode is not Document && (document.FocusedElement is not { } focused || !host.Contains(focused)))
         {
-            HtmlFocus.FocusFromUser(host, FocusTrigger.Pointer);
+            HtmlFocus.FocusFromUser(host, FocusTrigger.Pointer, Dispatch);
         }
 
         if (host is null && HtmlFormControls.IsFormControl(target))
@@ -78,14 +76,14 @@ public sealed partial class PageSession
         }
 
         var root = host ?? document.Body ?? document.DocumentElement;
-        if (root is null || Target(Hit(x, y).Box) is not { } under || !root.Contains(under)
+        if (root is null || _hitTest(x, y) is not { } under || !root.Contains(under)
             || (host is not null && !ReferenceEquals(EditingHost.Of(under), host)))
         {
             return;
         }
 
-        var scroll = RequirePage().ScrollState.Root;
-        if (CurrentCaretLayout().GetPositionFromPoint(root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
+        var scroll = _page().ScrollState.Root;
+        if (CaretLayout().GetPositionFromPoint(root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
         {
             return;
         }
@@ -128,7 +126,7 @@ public sealed partial class PageSession
     // on the value as the last frame scrolled it.
     private void SelectInControl(Element control, double x, double y, SelectUnit unit, bool extend)
     {
-        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control) || ControlOffsetAt(control, x, y) is not { } offset)
+        if (!ReferenceEquals(_page().Document.FocusedElement, control) || ControlOffsetAt(control, x, y) is not { } offset)
         {
             return;
         }
@@ -181,8 +179,8 @@ public sealed partial class PageSession
                     break;
                 }
 
-                var scroll = RequirePage().ScrollState.Root;
-                if (CurrentCaretLayout().GetPositionFromPoint(drag.Root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
+                var scroll = _page().ScrollState.Root;
+                if (CaretLayout().GetPositionFromPoint(drag.Root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
                 {
                     break;
                 }
@@ -194,7 +192,7 @@ public sealed partial class PageSession
                 var (baseStop, focusStop) = Before(from, anchorStart) ? (anchorEnd, from) : (anchorStart, Before(anchorEnd, to) ? to : anchorEnd);
                 var basePoint = map.Point(baseStop);
                 var focusPoint = map.Point(focusStop);
-                RequirePage().Document.Selection.SetBaseAndExtent(basePoint.Node, basePoint.Offset, focusPoint.Node, focusPoint.Offset);
+                _page().Document.Selection.SetBaseAndExtent(basePoint.Node, basePoint.Offset, focusPoint.Node, focusPoint.Offset);
                 break;
         }
     }
@@ -254,7 +252,7 @@ public sealed partial class PageSession
     // takes none or all from the parent's used value, else text.
     private string UsedUserSelect(Element element)
     {
-        var value = RequirePage().Style.Compute(element).Get(PropertyId.UserSelect) is CssKeyword { Name: var name } ? name : "auto";
+        var value = _page().Style.Compute(element).Get(PropertyId.UserSelect) is CssKeyword { Name: var name } ? name : "auto";
         if (value != "auto")
         {
             return value;
@@ -279,11 +277,5 @@ public sealed partial class PageSession
         }
 
         return whole;
-    }
-
-    private ICaretLayout CurrentCaretLayout()
-    {
-        RelayoutIfNeeded();
-        return new CaretGeometry(RequirePage().Root);
     }
 }

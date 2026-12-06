@@ -38,6 +38,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private object? _loadingDocument;
     private object? _activeDocument;
     private bool _disposed;
+    private readonly PageInput _input;
     private long _frameTimeMs;
     // What the current call's last navigation did with its response; null until a call loads one.
     private NavigationResult? _lastNavigation;
@@ -64,6 +65,11 @@ public sealed partial class PageSession : IAsyncDisposable
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
         _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
+        _input = new PageInput(RequirePage, (x, y) => Target(Hit(x, y).Box), () =>
+        {
+            RelayoutIfNeeded();
+            return RequirePage();
+        }, () => _frameTimeMs, SetHoverTarget, ControlScrollX, _engine.Clipboard);
     }
 
     /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
@@ -129,7 +135,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _options = _options with { Unfocused = !focused };
             if (_page is { } page)
             {
-                HtmlFocus.SetSystemFocus(page.Document, focused);
+                HtmlFocus.SetSystemFocus(page.Document, focused, _input.Dispatch);
                 RelayoutIfNeeded();
             }
 
@@ -316,6 +322,7 @@ public sealed partial class PageSession : IAsyncDisposable
                         _scriptNavigation = request;
                     }
                 },
+                ScriptSessionOnEveryDocument = true,
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.

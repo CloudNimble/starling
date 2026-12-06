@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Bindings;
 using Starling.Dom;
-using Starling.Dom.Editing;
-using Starling.Js.Hosting;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Layout.Box;
 
 namespace Starling.Engine;
@@ -15,7 +13,7 @@ public sealed partial class PageSession
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            HtmlFocus.FocusFromUser(First(selector), FocusTrigger.Keyboard);
+            _input.Focus(First(selector), FocusTrigger.Keyboard);
             RelayoutIfNeeded();
             return State();
         }, ct);
@@ -40,7 +38,7 @@ public sealed partial class PageSession
                 var character = text.Substring(index, length);
                 index += length;
                 var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
-                var receiver = PressKey(document, character, shift);
+                var receiver = _input.PressKey(character, shift);
                 missing ??= NoTextControl(document, receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
@@ -63,58 +61,14 @@ public sealed partial class PageSession
             ArgumentException.ThrowIfNullOrEmpty(key);
             var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
                 | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
-            _ = PressKey(RequirePage().Document, key, modifiers);
+            _ = _input.PressKey(key, modifiers);
             RelayoutIfNeeded();
             return State();
         }, ct);
 
-    // keydown and keyup go through the page's scripting so keydown grants user activation. Each targets the
-    // element focused when it fires, since keydown listeners and defaults can move focus. Returns the element
-    // focused after keydown's listeners, which receives a typed character.
-    private Element? PressKey(Document document, string key, EventModifiers modifiers)
-    {
-        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
-        var downTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(downTarget, down);
-        var receiver = document.FocusedElement;
-        var caret = TextControlCaretState(document);
-        if (!down.DefaultPrevented && ClipboardShortcut(down) is { } clipboard)
-        {
-            EditingClipboard.Run(document, clipboard, _engine.Clipboard, EditOrigin.User, Dispatch);
-        }
-        else
-        {
-            HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
-        }
-
-        RevealTextControlCaretAfter(caret);
-        var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
-        var upTarget = HtmlKeyboard.KeyTarget(document);
-        Dispatch(upTarget, up);
-        HtmlKeyboard.KeyUp(document, upTarget, up);
-        return receiver;
-    }
-
     /// <summary>The session's clipboard, which copy, cut, paste and <c>navigator.clipboard</c> use. It lives in
     /// memory and is never the operating system clipboard. A host may seed or read it.</summary>
     public SessionClipboard Clipboard => _engine.Clipboard;
-
-    // Control or Meta with C, X or V copies, cuts or pastes.
-    private static ClipboardAction? ClipboardShortcut(KeyboardEvent keydown)
-    {
-        if (!(keydown.CtrlKey || keydown.MetaKey) || keydown.AltKey || keydown.ShiftKey)
-        {
-            return null;
-        }
-
-        return keydown.Key switch
-        {
-            "c" or "C" => ClipboardAction.Copy,
-            "x" or "X" => ClipboardAction.Cut,
-            "v" or "V" => ClipboardAction.Paste,
-            _ => null,
-        };
-    }
 
     private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch
     {
@@ -139,7 +93,7 @@ public sealed partial class PageSession
             _focusRendered = known = (page, focused, HasBox(page.Root, focused));
         }
 
-        HtmlFocus.FixUp(page.Document, known.Rendered);
+        _input.FixUpFocus(known.Rendered);
 
         static bool HasBox(Box box, Element element)
         {
@@ -160,18 +114,7 @@ public sealed partial class PageSession
         }
     }
 
-    private void Dispatch(EventTarget target, Event evt)
-    {
-        evt.IsTrusted = true;
-        if (RequirePage().Scripting is { } scripting)
-        {
-            scripting.DispatchEvent(target, evt);
-        }
-        else
-        {
-            target.DispatchEvent(evt);
-        }
-    }
+    private void Dispatch(EventTarget target, Event evt) => _input.Dispatch(target, evt);
 
     private static void ValidatePoint(double x, double y)
     {

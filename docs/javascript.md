@@ -35,13 +35,22 @@ The compiler emits a script or module without compiling most nested function bod
 - **A first call needs native stack.** A first call that arrives with too little native stack left throws a `RangeError`, as a call that is nested too deeply does.
 - **One body compiles once.** When two threads make the first call of the same code together, one compiles and the other waits.
 
+### Pre-parsing
+
+Script and module loads through the [parsed-source cache](#parsed-source-cache) pre-parse function bodies. A parser created with `PreParseFunctions` does the same. A pre-parsed body is parsed in full, then its statements are dropped. The tree keeps a record of the body's source span, its strictness and the facts the compiler needs: its free names, whether it calls `eval`, and the private names it uses. The body is parsed again from the source at the function's first call, then compiled.
+
+- **Early errors stay early.** The pre-parse is the ordinary parse, so it reports every early error the eager parse reports, at the same position. A body that fails the compiler's early-error scan keeps its statements.
+- **The second parse gives the same tree.** It starts at the body's `{` with the parser state of the first parse. Bodies nested in it that the first parse pre-parsed are skipped. A second parse that fails or ends at a different place is an engine bug and throws `InvalidOperationException`.
+- **Some bodies keep their statements.** These are the bodies of functions expected to run during the load: functions in top-level code that are called where they are defined, such as `(function () {…})()`, `!function () {…}()` and `(() => {…})()`, functions passed as arguments of a call in code that runs during the load, functions of 16,384 characters or longer, and class constructors.
+- **Semantics do not change.** `Function.prototype.toString`, `name`, `length`, error positions, captures, `eval` and `new Function` behave as with an eager parse.
+
 ## Parsed-source cache
 
 Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
 
 - **Key:** the source text, found by its hash and confirmed by comparing the text, and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
 - **Scope:** one cache per process, `ParsedSourceCache.Shared`. Every engine, window, frame and worker parses through it. A host sets its size with `ParsedSourceCache.Shared.BudgetBytes`. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
-- **Budget:** a number of bytes, 256 MiB by default. An entry counts the bytes its parse allocated plus the source text, about 55 bytes per source character for a bundle. When the entries pass the budget, the trees unused for longest leave first. A source shorter than 1,024 characters, or whose entry alone passes the budget, is parsed on every load.
+- **Budget:** a number of bytes, 256 MiB by default. An entry counts the bytes its parse allocated, less those of the [pre-parsed](#pre-parsing) bodies it dropped, plus the source text. That is about 3 bytes per source character for the generated bundle of `BundleStartupBench`. When the entries pass the budget, the trees unused for longest leave first. A source shorter than 1,024 characters, or whose entry alone passes the budget, is parsed on every load.
 - **One parse at a time:** a thread that asks for a source another thread is parsing waits for that parse.
 - **Not cached:** bytecode, direct and indirect `eval` code, `Function` constructor bodies, and sources that fail to parse.
 - **Memory:** a cached tree stays alive until it is evicted, including the nodes of functions that have already compiled.
