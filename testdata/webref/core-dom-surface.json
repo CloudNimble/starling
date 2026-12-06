@@ -1250,6 +1250,23 @@
     },
     {
       "interface": "Document",
+      "name": "exitPointerLock",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "fgColor",
       "kind": "attribute",
       "static": false,
@@ -2717,6 +2734,36 @@
     },
     {
       "interface": "Document",
+      "name": "onpointerlockchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerlockerror",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "onpointermove",
       "kind": "attribute",
       "static": false,
@@ -3403,6 +3450,21 @@
       "static": false,
       "type": "HTMLCollection",
       "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "pointerLockElement",
+      "kind": "attribute",
+      "static": false,
+      "type": "Element?",
+      "nullable": true,
       "readonly": true,
       "required": false,
       "descriptor": {
@@ -6065,6 +6127,23 @@
     {
       "interface": "Element",
       "name": "requestFullscreen",
+      "kind": "operation",
+      "static": false,
+      "type": "Promise\u003Cundefined\u003E",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "requestPointerLock",
       "kind": "operation",
       "static": false,
       "type": "Promise\u003Cundefined\u003E",
