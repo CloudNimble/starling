@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssWritingModes4;
 
@@ -192,7 +193,7 @@ public sealed class WritingModeTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "div { writing-mode: vertical-rl; direction: rtl; }"));
 
@@ -212,7 +213,7 @@ public sealed class WritingModeTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "div { unicode-bidi: bidi-override; }"));
 

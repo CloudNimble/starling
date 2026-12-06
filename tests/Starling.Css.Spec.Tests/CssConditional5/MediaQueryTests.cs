@@ -4,6 +4,7 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 using CssColorValue = Starling.Css.Values.CssColor;
 
 namespace Starling.Css.Spec.Tests.CssConditional5;
@@ -700,7 +701,7 @@ public sealed class MediaQueryTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(ViewportWidthPx: 400);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("@media (min-width: 600px) { p { color: red; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(CssColorValue.Black);
@@ -716,7 +717,7 @@ public sealed class MediaQueryTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(ViewportWidthPx: 800);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("@media (min-width: 600px) { p { color: red; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(new CssColorValue(255, 0, 0));
@@ -732,7 +733,7 @@ public sealed class MediaQueryTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.MediaContext = new MediaContext(MediaType: "screen");
         engine.AddStyleSheet(CssParser.ParseStyleSheet("@media print { p { color: blue; } }"));
         engine.Compute(p).GetColor(PropertyId.Color).Should().Be(CssColorValue.Black);

@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests.Flex;
 
 /// <summary>
@@ -19,7 +20,7 @@ namespace Starling.Layout.Tests.Flex;
 [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#resolve-flexible-lengths", section: "9.7")]
 public sealed class FlexMaxMainSizeTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static LayoutEngine NewEngine() => new(new StyleEngine(new CustomPropertyRegistry()));
 
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);

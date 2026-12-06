@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Css.PropertiesValues;
 namespace Starling.Engine.Tests;
 
 /// <summary>
@@ -15,7 +16,7 @@ namespace Starling.Engine.Tests;
 public sealed class SelectionModelTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     private static List<BoxHitTester.PlacedFragment> Place(string html, Size viewport)
         => BoxHitTester.CollectFragments(Layout(html, viewport));

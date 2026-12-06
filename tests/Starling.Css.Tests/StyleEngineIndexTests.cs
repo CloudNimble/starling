@@ -11,6 +11,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -32,7 +33,7 @@ public sealed class StyleEngineIndexTests
         var article = doc.CreateElement("article");
         doc.AppendChild(article);
         using var metrics = new MetricRecorder();
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false, loggerFactory: NullLoggerFactory.Instance);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false, loggerFactory: NullLoggerFactory.Instance);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css.ToString()));
 
         var style = engine.Compute(article);
@@ -55,7 +56,7 @@ public sealed class StyleEngineIndexTests
         var second = doc.CreateElement("span");
         root.AppendChild(second);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             li:nth-child(odd) { color: red; }
             span { color: blue; }
@@ -83,7 +84,7 @@ public sealed class StyleEngineIndexTests
         var second = doc.CreateElement("span");
         root.AppendChild(second);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(".marker + span { color: red; }"));
 
         var cache = new CascadeCache();
@@ -106,7 +107,7 @@ public sealed class StyleEngineIndexTests
         var second = doc.CreateElement("span");
         root.AppendChild(second);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("span:nth-child(2) { color: red; }"));
 
         var cache = new CascadeCache();
@@ -130,7 +131,7 @@ public sealed class StyleEngineIndexTests
         nonEmpty.AppendChild(doc.CreateElement("b"));
         root.AppendChild(nonEmpty);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("span:empty { color: red; }"));
 
         var cache = new CascadeCache();
@@ -157,7 +158,7 @@ public sealed class StyleEngineIndexTests
         narrow.AppendChild(narrowChild);
         root.AppendChild(narrow);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false)
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false)
         {
             ContainerSizeLookup = el => el == wide
                 ? new QueryContainer(500, 200)

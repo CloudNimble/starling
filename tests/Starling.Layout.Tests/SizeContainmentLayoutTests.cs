@@ -6,6 +6,7 @@ using Starling.Css.Parser;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -22,7 +23,7 @@ public sealed class SizeContainmentLayoutTests
 
     private static BlockBox Layout(string css, string body)
     {
-        var style = new StyleEngine
+        var style = new StyleEngine(new CustomPropertyRegistry())
         {
             MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
         };

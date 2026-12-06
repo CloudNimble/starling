@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssDisplay3;
 
@@ -335,7 +336,7 @@ public sealed class DisplayTests
     public void Computed_block_is_block()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: block; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
@@ -346,7 +347,7 @@ public sealed class DisplayTests
     public void Computed_inline_is_inline()
     {
         var el = InDocument("span");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("span { display: inline; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
@@ -357,7 +358,7 @@ public sealed class DisplayTests
     public void Computed_none_is_none()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: none; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
@@ -368,7 +369,7 @@ public sealed class DisplayTests
     public void Computed_flex_is_flex()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: flex; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("flex"));
@@ -379,7 +380,7 @@ public sealed class DisplayTests
     public void Computed_inline_flex_is_inline_flex()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: inline-flex; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("inline-flex"));
@@ -390,7 +391,7 @@ public sealed class DisplayTests
     public void Computed_grid_is_grid()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: grid; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("grid"));
@@ -401,7 +402,7 @@ public sealed class DisplayTests
     public void Computed_inline_grid_is_inline_grid()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: inline-grid; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("inline-grid"));
@@ -412,7 +413,7 @@ public sealed class DisplayTests
     public void Computed_inline_block_is_inline_block()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: inline-block; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("inline-block"));
@@ -423,7 +424,7 @@ public sealed class DisplayTests
     public void Computed_list_item_is_list_item()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: list-item; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("list-item"));
@@ -434,7 +435,7 @@ public sealed class DisplayTests
     public void Computed_table_is_table()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: table; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table"));
@@ -448,7 +449,7 @@ public sealed class DisplayTests
         // The matrix notes that layout effects are not implemented; the parsed
         // and computed keyword value is nevertheless correct.
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: contents; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("contents"));
@@ -462,7 +463,7 @@ public sealed class DisplayTests
         // context. The matrix notes layout effects are not implemented; the
         // computed keyword value is nevertheless correct.
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: flow-root; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("flow-root"));
@@ -473,7 +474,7 @@ public sealed class DisplayTests
     public void Computed_table_row_is_table_row()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: table-row; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table-row"));
@@ -484,7 +485,7 @@ public sealed class DisplayTests
     public void Computed_table_cell_is_table_cell()
     {
         var el = InDocument("div");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: table-cell; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table-cell"));
@@ -499,7 +500,7 @@ public sealed class DisplayTests
     public void Element_with_no_rules_computes_initial_inline()
     {
         var el = InDocument("span");
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
     }
 
@@ -519,7 +520,7 @@ public sealed class DisplayTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = CssParser.ParseStyleSheet("div { display: flex; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(child).Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
@@ -534,7 +535,7 @@ public sealed class DisplayTests
     public void Ua_div_is_block()
     {
         var el = InDocumentChain("html", "body", "div");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
     }
 
@@ -545,7 +546,7 @@ public sealed class DisplayTests
         var doc = new Document();
         var span = doc.CreateElement("span");
         doc.AppendChild(span);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         // <span> has no UA rule, so it gets the initial value: inline.
         engine.Compute(span).Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
     }
@@ -555,7 +556,7 @@ public sealed class DisplayTests
     public void Ua_li_is_list_item()
     {
         var el = InDocumentChain("html", "body", "ul", "li");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("list-item"));
     }
 
@@ -564,7 +565,7 @@ public sealed class DisplayTests
     public void Ua_p_is_block()
     {
         var el = InDocumentChain("html", "body", "p");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
     }
 
@@ -572,7 +573,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_h1_through_h6_are_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "h1", "h2", "h3", "h4", "h5", "h6" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -585,7 +586,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_section_article_header_footer_nav_are_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "section", "article", "header", "footer", "nav", "main", "aside" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -598,7 +599,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_blockquote_pre_address_figure_are_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "blockquote", "pre", "address", "figure", "figcaption" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -611,7 +612,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_script_style_head_are_none()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "script", "style", "head", "meta", "link", "title" })
         {
             var el = InDocumentChain("html", tag);
@@ -625,7 +626,7 @@ public sealed class DisplayTests
     public void Ua_noscript_is_none()
     {
         var el = InDocumentChain("html", "noscript");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
     }
 
@@ -633,7 +634,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_hidden_attribute_is_none_but_until_found_and_author_display_keep_a_box()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         Element Hidden(string tag, string value)
         {
             var el = InDocumentChain("html", "body", tag);
@@ -656,7 +657,7 @@ public sealed class DisplayTests
         embed.Get(PropertyId.Width).Should().Be(CssLength.Zero);
 
         // The rule is a plain UA declaration, so author CSS can show the element.
-        var authored = new StyleEngine();
+        var authored = new StyleEngine(new CustomPropertyRegistry());
         authored.AddStyleSheet(CssParser.ParseStyleSheet("[hidden] { display: flex; }"));
         authored.Compute(Hidden("div", "")).Get(PropertyId.Display).Should().Be(new CssKeyword("flex"));
     }
@@ -667,7 +668,7 @@ public sealed class DisplayTests
     {
         // WHATWG HTML §15.3.8 — <table> is display:table.
         var el = InDocumentChain("html", "body", "table");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table"));
     }
 
@@ -677,7 +678,7 @@ public sealed class DisplayTests
     {
         // CSS Display 3 §appendix-B / WHATWG HTML §15.3.10 — <tr> should be table-row.
         var el = InDocumentChain("html", "body", "table", "tr");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table-row"));
     }
 
@@ -686,7 +687,7 @@ public sealed class DisplayTests
     public void Ua_td_th_are_table_cell()
     {
         // CSS Display 3 §appendix-B / WHATWG HTML §15.3.10 — <td>/<th> should be table-cell.
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "td", "th" })
         {
             var el = InDocumentChain("html", "body", "table", "tr", tag);
@@ -701,7 +702,7 @@ public sealed class DisplayTests
     {
         // CSS Display 3 §appendix-B — tbody→table-row-group, thead→table-header-group,
         // tfoot→table-footer-group.
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var expected = new Dictionary<string, string>
         {
             ["tbody"] = "table-row-group",
@@ -725,7 +726,7 @@ public sealed class DisplayTests
     public void Computed_none_via_author_sheet()
     {
         var el = InDocumentChain("html", "body", "div");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var sheet = CssParser.ParseStyleSheet("div { display: none; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
@@ -742,7 +743,7 @@ public sealed class DisplayTests
         // display:contents parses and computes correctly at the value level.
         // Layout treatment (skipping the principal box) is tracked separately.
         var el = InDocumentChain("html", "body", "div");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var sheet = CssParser.ParseStyleSheet("div { display: contents; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("contents"));
@@ -756,7 +757,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_input_button_select_textarea_are_inline_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "input", "button", "select", "textarea" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -776,7 +777,7 @@ public sealed class DisplayTests
         // display:flow-root parses and computes correctly at the value level.
         // Full BFC establishment is tracked separately.
         var el = InDocumentChain("html", "body", "div");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var sheet = CssParser.ParseStyleSheet("div { display: flow-root; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("flow-root"));
@@ -791,7 +792,7 @@ public sealed class DisplayTests
     public void Author_display_overrides_ua_default()
     {
         var el = InDocumentChain("html", "body", "div");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var sheet = CssParser.ParseStyleSheet("div { display: flex; }");
         engine.AddStyleSheet(sheet);
         // UA sets div→block; author sets div→flex; author wins.
@@ -803,7 +804,7 @@ public sealed class DisplayTests
     public void Author_none_overrides_ua_block()
     {
         var el = InDocumentChain("html", "body", "p");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var sheet = CssParser.ParseStyleSheet("p { display: none; }");
         engine.AddStyleSheet(sheet);
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
@@ -817,7 +818,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_details_summary_are_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "details", "summary" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -834,7 +835,7 @@ public sealed class DisplayTests
     [SpecFact]
     public void Ua_list_containers_are_block()
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         foreach (var tag in new[] { "ul", "ol", "dl", "dt", "dd", "menu" })
         {
             var el = InDocumentChain("html", "body", tag);
@@ -852,7 +853,7 @@ public sealed class DisplayTests
     public void Ua_hr_is_block()
     {
         var el = InDocumentChain("html", "body", "hr");
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
     }
 }

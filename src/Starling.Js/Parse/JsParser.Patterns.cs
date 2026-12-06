@@ -31,7 +31,7 @@ public ref partial struct JsParser
         if (!_strict && Check(JsTokenKind.Yield))
         {
             var y = Advance();
-            return new Identifier(y.Lexeme, y.Start, y.End);
+            return new Identifier(Name(y), y.Start, y.End);
         }
         // §13.3.10.1 / §16.2.1.6.2 — in an await context (async function OR
         // Module top level), `await` is the AwaitExpression keyword and may NOT
@@ -43,7 +43,7 @@ public ref partial struct JsParser
         }
 
         var id = Expect(JsTokenKind.Identifier, "expected binding name or pattern");
-        return new Identifier(id.Lexeme, id.Start, id.End);
+        return new Identifier(Name(id), id.Start, id.End);
     }
 
     private Expression ParseParameter()
@@ -207,7 +207,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.StringLiteral)
         {
             var t = Advance();
-            return (new StringLiteral((string)t.Value!, t.Start, t.End), false);
+            return (new StringLiteral(StringValue(t), t.Start, t.End), false);
         }
         if (_current.Kind == JsTokenKind.NumericLiteral)
         {
@@ -222,7 +222,7 @@ public ref partial struct JsParser
         if (_current.Kind == JsTokenKind.Identifier || IsReservedNameAllowedAsPropertyName(_current.Kind))
         {
             var t = Advance();
-            return (new Identifier(t.Lexeme, t.Start, t.End), false);
+            return (new Identifier(Name(t), t.Start, t.End), false);
         }
         throw new JsParseException($"expected property name, got {_current.Kind}", _current.Start);
     }

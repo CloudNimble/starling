@@ -151,7 +151,7 @@ public sealed record FunctionDeclaration(
     // ES strict mode: true when this function's body parses as strict (own
     // "use strict" directive prologue, or lexically nested in strict code).
     bool Strict = false,
-    string? SourceText = null)
+    ReadOnlyMemory<char> SourceText = default)
     : Statement(Start, End);
 
 /// <summary>

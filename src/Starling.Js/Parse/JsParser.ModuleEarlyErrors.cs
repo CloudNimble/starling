@@ -48,12 +48,12 @@ public ref partial struct JsParser
         var varNames = new HashSet<string>(StringComparer.Ordinal);
         var sawDefault = false;
 
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             switch (stmt)
             {
                 case ImportDeclaration imp:
-                    foreach (var spec in imp.Specifiers)
+                    foreach (var spec in NodeLists.Each(imp.Specifiers))
                     {
                         var local = spec switch
                         {
@@ -70,7 +70,7 @@ public ref partial struct JsParser
                     break;
 
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var n in BoundNamesOf(vd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         AddLexical(lexical, n.Name, n.Pos);
                     }
@@ -92,7 +92,7 @@ public ref partial struct JsParser
                     switch (decl)
                     {
                         case VariableDeclaration evd when evd.Kind is "let" or "const":
-                            foreach (var n in BoundNamesOf(evd))
+                            foreach (var n in NodeLists.Each(BoundNamesOf(evd)))
                             {
                                 AddLexical(lexical, n.Name, n.Pos);
                             }
@@ -138,7 +138,7 @@ public ref partial struct JsParser
         }
 
         // VarDeclaredNames over the whole module (exported `var` included).
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             switch (stmt)
             {
@@ -179,7 +179,7 @@ public ref partial struct JsParser
             }
         }
 
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             switch (stmt)
             {
@@ -188,7 +188,7 @@ public ref partial struct JsParser
                     break;
 
                 case ExportLocalDeclaration { Declaration: var decl } eld:
-                    foreach (var n in ExportedDeclarationNames(decl))
+                    foreach (var n in NodeLists.Each(ExportedDeclarationNames(decl)))
                     {
                         Add(n, eld.Start);
                     }
@@ -196,7 +196,7 @@ public ref partial struct JsParser
                     break;
 
                 case ExportNamedDeclaration named:
-                    foreach (var spec in named.Specifiers)
+                    foreach (var spec in NodeLists.Each(named.Specifiers))
                     {
                         Add(ModuleNameOf(spec.Exported), spec.Exported.Start);
                     }
@@ -219,7 +219,7 @@ public ref partial struct JsParser
         switch (decl)
         {
             case VariableDeclaration vd:
-                foreach (var n in BoundNamesOf(vd))
+                foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                 {
                     names.Add(n.Name);
                 }
@@ -249,7 +249,7 @@ public ref partial struct JsParser
             switch (decl)
             {
                 case VariableDeclaration vd:
-                    foreach (var n in BoundNamesOf(vd))
+                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
                     {
                         declared.Add(n.Name);
                     }
@@ -260,12 +260,12 @@ public ref partial struct JsParser
             }
         }
 
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             switch (stmt)
             {
                 case ImportDeclaration imp:
-                    foreach (var spec in imp.Specifiers)
+                    foreach (var spec in NodeLists.Each(imp.Specifiers))
                     {
                         var local = spec switch
                         {
@@ -292,7 +292,7 @@ public ref partial struct JsParser
                     // up via CollectVarNames below.
             }
         }
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             if (stmt is ExportLocalDeclaration { Declaration: Statement d })
             {
@@ -305,14 +305,14 @@ public ref partial struct JsParser
         }
 
         // Now validate each local (non-`from`) export specifier.
-        foreach (var stmt in body)
+        foreach (var stmt in NodeLists.Each(body))
         {
             if (stmt is not ExportNamedDeclaration { Source: null } named)
             {
                 continue;
             }
 
-            foreach (var spec in named.Specifiers)
+            foreach (var spec in NodeLists.Each(named.Specifiers))
             {
                 // §16.2.3.1 — without a `from` clause the local is an
                 // IdentifierReference: a string-literal local (`export { "foo" }`)

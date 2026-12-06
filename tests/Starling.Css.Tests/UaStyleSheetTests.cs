@@ -4,6 +4,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -26,7 +27,7 @@ public sealed class UaStyleSheetTests
         doc.AppendChild(center);
         center.AppendChild(p);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         var style = engine.Compute(center);
 
         style.Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
@@ -44,7 +45,7 @@ public sealed class UaStyleSheetTests
         doc.AppendChild(center);
         center.AppendChild(p);
 
-        var style = new StyleEngine().Compute(p);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(p);
 
         style.Get(PropertyId.TextAlign).Should().Be(new CssKeyword("center"));
     }
@@ -56,7 +57,7 @@ public sealed class UaStyleSheetTests
         var nobr = doc.CreateElement("nobr");
         doc.AppendChild(nobr);
 
-        var style = new StyleEngine().Compute(nobr);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(nobr);
 
         style.Get(PropertyId.WhiteSpace).Should().Be(new CssKeyword("nowrap"));
     }
@@ -68,7 +69,7 @@ public sealed class UaStyleSheetTests
         var font = doc.CreateElement("font");
         doc.AppendChild(font);
 
-        var style = new StyleEngine().Compute(font);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(font);
 
         style.Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
     }
@@ -86,7 +87,7 @@ public sealed class UaStyleSheetTests
         var body = doc.CreateElement("body");
         doc.AppendChild(body);
 
-        var style = new StyleEngine().Compute(body);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(body);
 
         style.GetColor(PropertyId.BackgroundColor).A.Should().Be(0);
     }
@@ -102,7 +103,7 @@ public sealed class UaStyleSheetTests
         var body = doc.CreateElement("body");
         doc.AppendChild(html);
         html.AppendChild(body);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(Parser.CssParser.ParseStyleSheet(
             "html { font-family: sans-serif; font-size: 20px; color: green; }"));
 
@@ -186,7 +187,7 @@ public sealed class UaStyleSheetTests
             parent = last;
         }
 
-        var style = new StyleEngine().Compute(last!);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(last!);
         PropertyRegistry.TryGetPropertyId(property, out var id).Should().BeTrue();
 
         style.Get(id).ToString().Should().Be(expected);
@@ -203,7 +204,7 @@ public sealed class UaStyleSheetTests
         var el = doc.CreateElement(tag);
         doc.AppendChild(el);
 
-        var style = new StyleEngine().Compute(el);
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(el);
 
         style.Get(PropertyId.FontFamily).Should().Be(new CssKeyword("monospace"));
     }

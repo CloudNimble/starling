@@ -6,6 +6,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Css.Tests;
 
 [TestClass]
@@ -16,7 +17,7 @@ public sealed class StyleEngineResolutionTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return (doc, el, engine);
     }
@@ -40,7 +41,7 @@ public sealed class StyleEngineResolutionTests
         var child = doc.CreateElement("div");
         doc.AppendChild(root);
         root.AppendChild(child);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "html { font-size: 1.25rem; padding: 1rem; } div { font-size: 32px; padding: 2rem; width: calc(50% + 1rem); }"));
 
@@ -104,7 +105,7 @@ public sealed class StyleEngineResolutionTests
         var child = doc.CreateElement("div");
         doc.AppendChild(root);
         root.AppendChild(child);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
 
         var target = css.StartsWith("html", StringComparison.Ordinal) && !css.Contains("div", StringComparison.Ordinal) ? root : child;
@@ -182,7 +183,7 @@ public sealed class StyleEngineResolutionTests
         parent.AppendChild(child);
         doc.AppendChild(parent);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div { font-size: 20px; }
             p { font-size: 2em; }
@@ -201,7 +202,7 @@ public sealed class StyleEngineResolutionTests
         parent.AppendChild(child);
         doc.AppendChild(parent);
 
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div { font-size: 20px; }
             p { font-size: 30px; margin: 1em; }

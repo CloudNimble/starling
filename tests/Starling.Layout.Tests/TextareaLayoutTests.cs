@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -101,7 +102,7 @@ public sealed class TextareaLayoutTests
     public void Single_line_inputs_keep_the_white_space_of_their_value(string display)
     {
         var document = HtmlParser.Parse($"<body style=\"margin:0\"><input style=\"{display}{Font}\" value=\" a   b \"></body>");
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(document, new Size(800, 600));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(document, new Size(800, 600));
         var input = Find(root, "input") ?? throw new InvalidOperationException("No input box.");
 
         LineTexts(input).Should().Equal(" a   b ");
@@ -110,7 +111,7 @@ public sealed class TextareaLayoutTests
     private static (Box.Box Textarea, IReadOnlyList<string> Lines) LayOut(string body)
     {
         var document = HtmlParser.Parse($"<body style=\"margin:0\">{body}</body>");
-        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(document, new Size(800, 600));
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(document, new Size(800, 600));
         var textarea = Find(root, "textarea") ?? throw new InvalidOperationException("No textarea box.");
         return (textarea, LineTexts(textarea));
     }

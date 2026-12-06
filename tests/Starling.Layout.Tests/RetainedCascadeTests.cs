@@ -7,6 +7,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -22,7 +23,7 @@ public sealed class RetainedCascadeTests
 
     private static BlockBox Relayout(Document document, StyleSheet sheet, ITextMeasurer? measurer = null)
     {
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(sheet);
         return new LayoutEngine(style, measurer).LayoutDocument(document, Viewport);
     }
@@ -174,7 +175,7 @@ public sealed class RetainedCascadeTests
         var sheet = CssParser.ParseStyleSheet(
             "#s { width: 10px; height: 1px; } @media (min-width: 900px) { #s { width: 50px; } }");
         var document = Parse("<div id=s></div>");
-        var wide = new StyleEngine();
+        var wide = new StyleEngine(new CustomPropertyRegistry());
         wide.AddStyleSheet(sheet);
         wide.MediaContext = wide.MediaContext with { ViewportWidthPx = 1000 };
         Width(new LayoutEngine(wide).LayoutDocument(document, Viewport), "s").Should().Be(50);
@@ -182,7 +183,7 @@ public sealed class RetainedCascadeTests
         // A host that keeps the engine of the last layout moves it to the new
         // viewport before the next layout builds its own engine.
         wide.MediaContext = wide.MediaContext with { ViewportWidthPx = 800 };
-        var narrow = new StyleEngine();
+        var narrow = new StyleEngine(new CustomPropertyRegistry());
         narrow.AddStyleSheet(sheet);
         narrow.MediaContext = narrow.MediaContext with { ViewportWidthPx = 800 };
         Width(new LayoutEngine(narrow).LayoutDocument(document, Viewport), "s").Should().Be(10);

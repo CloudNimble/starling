@@ -11,6 +11,7 @@ using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Svg;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -256,8 +257,8 @@ public sealed class BorderImagePaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         IImageResolver? images = grid is null ? null : new Resolver(grid);
         var engine = images is null
-            ? new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
-            : new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, images);
+            ? new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
+            : new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
