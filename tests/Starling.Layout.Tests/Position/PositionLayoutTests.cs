@@ -362,6 +362,44 @@ public sealed class PositionLayoutTests
         a.Frame.Y.Should().BeApproximately(40, 0.5);
     }
 
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-margins", section: "4.1")]
+    public void Auto_margins_centre_a_sized_box_between_its_insets()
+    {
+        var root = Layout("""
+            <body><div id="a" style="position:fixed; inset:0; margin:auto; width:100px; height:50px"></div></body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "a")!).Should().Be(new Rect(350, 275, 100, 50));
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-margins", section: "4.1")]
+    public void One_auto_margin_takes_the_slack_and_negative_slack_keeps_the_start_margin_at_zero()
+    {
+        var root = Layout("""
+            <body>
+              <div id="one" style="position:fixed; left:0; right:0; top:0; margin-left:auto; margin-right:10px; width:100px; height:10px"></div>
+              <div id="wide" style="position:fixed; left:0; right:0; top:20px; margin:0 auto; width:900px; height:10px"></div>
+            </body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "one")!).X.Should().Be(690);
+        DocumentRectOf(ById(root, "wide")!).X.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#valdef-width-fit-content", section: "3.2")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3", "15.3.3")]
+    public void A_fit_content_box_between_insets_shrinks_to_its_contents_and_centres()
+    {
+        var root = Layout("""
+            <body><div id="a" style="position:fixed; inset:0; margin:auto; width:fit-content; height:fit-content"><div style="width:120px; height:40px"></div></div></body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "a")!).Should().Be(new Rect(340, 280, 120, 40));
+    }
+
     [TestMethod]
     public void Position_absolute_explicit_height_ignores_bottom_inset()
     {
