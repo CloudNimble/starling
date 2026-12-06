@@ -1263,6 +1263,7 @@ public sealed class StyleEngine
         var levels = new List<List<Element>> { new() { root } };
         FillLevels(root, depth: 1, levels);
 
+        var pass = (context ?? SelectorMatchContext.Default).ForPass();
         foreach (var level in levels)
         {
             // For tiny levels parallelism is a net loss — Parallel.ForEach
@@ -1273,12 +1274,12 @@ public sealed class StyleEngine
             {
                 foreach (var el in level)
                 {
-                    Compute(el, context, cache);
+                    ComputeInPass(el, pass, cache);
                 }
             }
             else
             {
-                Parallel.ForEach(level, el => Compute(el, context, cache));
+                Parallel.ForEach(level, el => ComputeInPass(el, pass, cache));
             }
         }
     }
@@ -1339,7 +1340,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(cache);
         var elementsStyled = 0;
-        return ComputeWithAncestors(element, context, cache.IsFor(context) ? cache : null, ref elementsStyled);
+        return ComputeWithAncestors(element, context.ForPass(), cache.IsFor(context) ? cache : null, ref elementsStyled);
     }
 
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
@@ -1348,10 +1349,20 @@ public sealed class StyleEngine
         context ??= InteractionContext;
         var effectiveCache = cache is not null && cache.IsFor(context) ? cache : null;
 
+        if (effectiveCache is not null && effectiveCache.TryGet(element, out var cached))
+        {
+            return cached;
+        }
+
+        return ComputeInPass(element, context?.ForPass(), effectiveCache);
+    }
+
+    private ComputedStyle ComputeInPass(Element element, SelectorMatchContext? pass, CascadeCache? cache)
+    {
         try
         {
             var elementsStyled = 0;
-            return ComputeWithAncestors(element, context, effectiveCache, ref elementsStyled);
+            return ComputeWithAncestors(element, pass, cache, ref elementsStyled);
         }
         catch (Exception ex)
         {

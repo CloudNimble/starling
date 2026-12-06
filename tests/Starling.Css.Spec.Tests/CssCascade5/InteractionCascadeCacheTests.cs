@@ -59,6 +59,24 @@ public sealed class InteractionCascadeCacheTests
             .Should().Be(engine.Compute(span, other, cache: null).GetPropertyValue("color"));
     }
 
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#relational", section: "14.1")]
+    [SpecFact]
+    public void A_has_match_follows_a_tree_change_under_the_same_interaction_state()
+    {
+        var doc = List(40);
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("li { color: rgb(1, 2, 3) } li:has(> span.hot) { color: red }"));
+        var item = doc.GetElementById("i30")!;
+        engine.InteractionContext = new SelectorMatchContext { HoveredElement = doc.GetElementById("i0") };
+        engine.PrecomputeTree(doc.DocumentElement!, new CascadeCache());
+
+        item.FirstElementChild!.SetAttribute("class", "hot");
+        var cache = new CascadeCache();
+        engine.PrecomputeTree(doc.DocumentElement!, cache);
+
+        engine.Compute(item, context: null, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+    }
+
     private static Document List(int count)
     {
         var doc = new Document();
