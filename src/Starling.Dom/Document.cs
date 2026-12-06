@@ -25,7 +25,7 @@ public sealed class Document : Node
 
     /// <summary>The opaque origin that the sandboxed origin flag gives this
     /// document, or null when that flag is not set.</summary>
-    public Url.Origin? SandboxedOrigin { get; private set; }
+    public global::Starling.Url.Origin? SandboxedOrigin { get; private set; }
 
     /// <summary>Adds <paramref name="flags"/> to the document's active sandboxing
     /// flag set while the document is being created. Flags are never removed. The
@@ -36,7 +36,7 @@ public sealed class Document : Node
         ActiveSandboxingFlags = ActiveSandboxingFlags.Union(flags);
         if (SandboxedOrigin is null && ActiveSandboxingFlags.Has(SandboxingFlag.Origin))
         {
-            SandboxedOrigin = Url.Origin.NewOpaque();
+            SandboxedOrigin = global::Starling.Url.Origin.NewOpaque();
         }
     }
 
@@ -190,6 +190,7 @@ public sealed class Document : Node
     internal void NoteChildInserted(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+        NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
         if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
@@ -201,6 +202,7 @@ public sealed class Document : Node
     internal void NoteChildRemoved(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
+        NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
         if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
@@ -607,6 +609,192 @@ public sealed class Document : Node
     /// and fragment parsing.</summary>
     public bool AllowDeclarativeShadowRoots { get; init; }
 
+    private static readonly Url.Url AboutBlankUrl = new("about", null, null, "blank", null, null);
+
+    private Func<Url.Url>? _urlSource;
+    private Url.Url? _aboutBaseUrl;
+    private FrozenBaseUrl? _frozenBaseUrl;
+
+    // Set once an HTML base element belongs to this document, so documents
+    // without one skip the base element checks on every insertion and removal.
+    private bool _mayHoldBaseElement;
+
+    // HTML §4.2.3: the first base element with an href in tree order, and the
+    // URL its href parsed to when it froze. Url is null when the href did not
+    // parse or named a data: or javascript: URL.
+    private sealed record FrozenBaseUrl(Element Element, Url.Url? Url);
+
+    /// <summary>HTML "the document's URL": about:blank until the host gives the
+    /// document one through <see cref="SetUrl"/> or <see cref="SetUrlSource"/>.</summary>
+    public Url.Url Url => _urlSource?.Invoke() ?? AboutBlankUrl;
+
+    /// <summary>Whether the host has given the document its URL.</summary>
+    public bool HasUrl => _urlSource is not null;
+
+    /// <summary>The host's Content Security Policy <c>base-uri</c> check, or null
+    /// for a document without a policy. It returns whether a <c>base</c> element
+    /// may set the document base URL to the URL, and reports any violation itself.
+    /// The host sets it before it gives the document its URL.</summary>
+    public Func<Element, Url.Url, bool>? BaseUrlCheck { get; set; }
+
+    /// <summary>Gives a new document its URL before its script runs.
+    /// <paramref name="aboutBaseUrl"/> is HTML's "about base URL": the creator's
+    /// document base URL for an about:blank or about:srcdoc document, or null.
+    /// A <c>base</c> element the parser already inserted freezes its URL again,
+    /// against the new fallback base URL.</summary>
+    public void SetUrl(Url.Url url, Url.Url? aboutBaseUrl)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        _urlSource = () => url;
+        _aboutBaseUrl = aboutBaseUrl;
+        RefreezeBaseUrl();
+    }
+
+    /// <summary>Has the document's URL follow <paramref name="source"/>, such as a
+    /// session history entry that <c>pushState</c> changes. A <c>base</c> element
+    /// freezes its URL against the source's current URL now, and later URL changes
+    /// leave that frozen URL as it is.</summary>
+    public void SetUrlSource(Func<Url.Url> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        _urlSource = source;
+        RefreezeBaseUrl();
+    }
+
+    /// <summary>HTML "fallback base URL": the about base URL for an about:blank or
+    /// about:srcdoc document that has one, otherwise the document's URL.</summary>
+    public Url.Url FallbackBaseUrl
+    {
+        get
+        {
+            var url = Url;
+            return _aboutBaseUrl is { } aboutBase && url is { Scheme: "about", Host: null, Path: "blank" or "srcdoc" }
+                ? aboutBase
+                : url;
+        }
+    }
+
+    /// <summary>HTML "document base URL": the frozen base URL of the first
+    /// <c>base</c> element with an <c>href</c> in tree order, or the fallback base
+    /// URL. Every relative URL the document resolves goes through it.</summary>
+    public Url.Url BaseUrl
+    {
+        get
+        {
+            // The base-uri check runs on read, as a policy can arrive after the
+            // base element froze. A blocked or failed href gives the current
+            // fallback base URL.
+            if (_frozenBaseUrl is { Url: { } frozen } entry && (BaseUrlCheck?.Invoke(entry.Element, frozen) ?? true))
+            {
+                return frozen;
+            }
+
+            return FallbackBaseUrl;
+        }
+    }
+
+    /// <summary>Parses <paramref name="url"/> against the document base URL.
+    /// Returns null when it does not parse.</summary>
+    public Url.Url? ResolveUrl(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        return Starling.Url.UrlParser.Parse(url, BaseUrl) is { IsOk: true } parsed ? parsed.Value : null;
+    }
+
+    internal void NoteElementOwned(Element element)
+    {
+        if (!_mayHoldBaseElement && IsHtmlBase(element))
+        {
+            _mayHoldBaseElement = true;
+        }
+    }
+
+    internal void NoteBaseHrefChanged(Element baseElement)
+    {
+        if (IsInDocumentTree(baseElement))
+        {
+            UpdateFrozenBaseUrl(hrefChanged: baseElement);
+        }
+    }
+
+    private void NoteBaseElementsMoved(Node parent, Node child)
+    {
+        if (_mayHoldBaseElement && HoldsBaseElement(child) && IsInDocumentTree(parent))
+        {
+            UpdateFrozenBaseUrl(hrefChanged: null);
+        }
+    }
+
+    private void RefreezeBaseUrl()
+    {
+        _frozenBaseUrl = null;
+        if (_mayHoldBaseElement)
+        {
+            UpdateFrozenBaseUrl(hrefChanged: null);
+        }
+    }
+
+    // HTML §4.2.3: a base element freezes its URL when it becomes the first base
+    // element with an href in tree order, and again when the href of that first
+    // element changes. Otherwise the frozen URL stays, even when the fallback
+    // base URL moves.
+    private void UpdateFrozenBaseUrl(Element? hrefChanged)
+    {
+        var first = FirstBaseElementWithHref();
+        if (first is null)
+        {
+            _frozenBaseUrl = null;
+            return;
+        }
+
+        if (_frozenBaseUrl is { } current && ReferenceEquals(current.Element, first) && !ReferenceEquals(first, hrefChanged))
+        {
+            return;
+        }
+
+        var parsed = Starling.Url.UrlParser.Parse(first.GetAttribute("href") ?? "", FallbackBaseUrl);
+        var url = parsed is { IsOk: true } && parsed.Value.Scheme is not ("data" or "javascript") ? parsed.Value : null;
+        _frozenBaseUrl = new FrozenBaseUrl(first, url);
+    }
+
+    private Element? FirstBaseElementWithHref()
+    {
+        foreach (var node in Descendants())
+        {
+            if (node is Element element && IsHtmlBase(element) && element.HasAttribute("href"))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HoldsBaseElement(Node root)
+    {
+        if (root is Element element && IsHtmlBase(element))
+        {
+            return true;
+        }
+
+        if (root.FirstChild is null)
+        {
+            return false;
+        }
+
+        foreach (var node in root.Descendants())
+        {
+            if (node is Element descendant && IsHtmlBase(descendant))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsHtmlBase(Element element) => element is { LocalName: "base", Namespace: Element.HtmlNamespace };
+
     /// <summary>HTML §3.1.4 current document readiness. A document that no loader
     /// drives is complete.</summary>
     public DocumentReadyState ReadyState { get; private set; } = DocumentReadyState.Complete;
@@ -671,6 +859,7 @@ public sealed class Document : Node
             ? Element.CreateNamespaced(@namespace, tagName)
             : new Element(tagName, @namespace);
         e.OwnerDocument = this;
+        NoteElementOwned(e);
         return e;
     }
 
@@ -685,6 +874,7 @@ public sealed class Document : Node
             ? new HtmlTemplateElement(local, @namespace)
             : Element.CreateNamespaced(@namespace, qualifiedName);
         e.OwnerDocument = this;
+        NoteElementOwned(e);
         return e;
     }
 
