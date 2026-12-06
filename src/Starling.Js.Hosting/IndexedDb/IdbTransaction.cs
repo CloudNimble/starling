@@ -74,9 +74,12 @@ public sealed class IdbTransaction : EventTarget
 
     private void Register()
     {
-        Db.Transactions.Add(this);
-        Db.Database.LiveTransactions.Add(this);
-        Db.Database.StartTransactions();
+        lock (Db.Gate)
+        {
+            Db.Transactions.Add(this);
+            Db.Database.LiveTransactions.Add(this);
+            Db.Database.StartTransactions();
+        }
     }
 
     public IDBTransactionMode Mode { get; }
@@ -91,7 +94,10 @@ public sealed class IdbTransaction : EventTarget
 
     internal IdbTransactionState State { get; set; } = IdbTransactionState.Active;
 
-    internal bool Started { get; private set; }
+    // Set under the gate by whichever global's thread ended the blocking transaction.
+    private volatile bool _started;
+
+    internal bool Started => _started;
 
     internal bool IsUpgrade => _upgrade is not null;
 
@@ -216,11 +222,17 @@ public sealed class IdbTransaction : EventTarget
         return request;
     }
 
+    /// <summary>IndexedDB §2.7.2: the transaction may start. Called under the
+    /// gate, possibly on another global's thread, so a task on this
+    /// transaction's own event loop takes up its waiting requests.</summary>
     internal void Start()
     {
-        Started = true;
-        QueueProcessing();
-        QueueCommitIfReady();
+        _started = true;
+        Db.Loop.QueueTask(() =>
+        {
+            QueueProcessing();
+            QueueCommitIfReady();
+        });
     }
 
     private void QueueProcessing()
@@ -513,10 +525,13 @@ public sealed class IdbTransaction : EventTarget
     private void Finish()
     {
         State = IdbTransactionState.Finished;
-        Db.Database.LiveTransactions.Remove(this);
-        Db.Transactions.Remove(this);
-        Db.Database.StartTransactions();
-        Db.CloseIfIdle();
+        lock (Db.Gate)
+        {
+            Db.Database.LiveTransactions.Remove(this);
+            Db.Transactions.Remove(this);
+            Db.Database.StartTransactions();
+            Db.CloseIfIdle();
+        }
     }
 
     private sealed class PendingRequest(IdbRequest? request, Func<IdbResult> operation)

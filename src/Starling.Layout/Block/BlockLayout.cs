@@ -823,6 +823,29 @@ internal sealed class BlockLayout
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
     }
 
+    /// <summary>The anonymous block holding the first line of
+    /// <paramref name="box"/>'s block flow, or null when its first in-flow
+    /// child is not a block in the same flow.</summary>
+    private static Box.Box? FirstLineHolder(Box.Box box)
+    {
+        foreach (var child in box.Children)
+        {
+            if (IsOutOfFlow(child.Style) || (child.Kind != BoxKind.AnonymousBlock && GetFloatSide(child.Style) is not null))
+            {
+                continue;
+            }
+
+            return child.Kind switch
+            {
+                BoxKind.AnonymousBlock => child,
+                BoxKind.BlockContainer when !EstablishesFormattingContext(child) => FirstLineHolder(child),
+                _ => null,
+            };
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Lays out a non-replaced block's contents at content width
     /// <paramref name="width"/>, sets the margins it passes to its parent's
@@ -833,7 +856,17 @@ internal sealed class BlockLayout
         // Flex container: hand off to the flex formatting context. Flex sizes
         // its items inside the container's content box; the result replaces
         // what block stacking would have produced.
+        if (child.Marker is { Position: MarkerPosition.Inside } inside && FirstLineHolder(child) is { } holder)
+        {
+            holder.MarkerInset = _inline.InsideMarkerInset(inside);
+        }
+
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight, floats);
+        if (child.Marker is { } marker)
+        {
+            childContentHeight = Math.Max(childContentHeight, _inline.PlaceMarker(child, marker));
+        }
+
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);
         if (!measure)
         {

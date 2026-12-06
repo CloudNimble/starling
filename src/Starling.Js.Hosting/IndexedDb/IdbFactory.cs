@@ -12,6 +12,7 @@ public sealed class IdbFactory
     private readonly IndexedDbStorage _storage;
     private readonly string? _storageKey;
     private readonly IIndexedDbEventLoop _loop;
+    // Under the gate: another global's thread adds the connection when the queue reaches this global's request.
     private readonly List<IdbConnection> _connections = [];
 
     /// <summary><paramref name="storageKey"/> is null for a global with an opaque
@@ -49,22 +50,31 @@ public sealed class IdbFactory
     }
 
     /// <summary>IDBFactory.databases(): the databases of this storage key that have a version.</summary>
-    public IReadOnlyList<IdbDatabaseInfo> Databases() =>
-        _storage.Store.List(StorageKey).Where(d => d.Version != 0).Select(d => new IdbDatabaseInfo(d.Name, d.Version)).ToArray();
+    public IReadOnlyList<IdbDatabaseInfo> Databases()
+    {
+        var storageKey = StorageKey;
+        lock (_storage.Gate)
+        {
+            return _storage.Store.List(storageKey).Where(d => d.Version != 0).Select(d => new IdbDatabaseInfo(d.Name, d.Version)).ToArray();
+        }
+    }
 
     /// <summary>True once the global has gone away. Its requests still in a
-    /// connection queue are dropped.</summary>
+    /// connection queue are dropped. Read and written under the storage's gate.</summary>
     internal bool Discarded { get; private set; }
 
     /// <summary>Closes every connection of this global, as when its document goes away.</summary>
     public void Discard()
     {
-        Discarded = true;
-        foreach (var connection in _connections)
+        lock (_storage.Gate)
         {
-            connection.Discard();
-        }
+            Discarded = true;
+            foreach (var connection in _connections)
+            {
+                connection.Discard();
+            }
 
-        _connections.Clear();
+            _connections.Clear();
+        }
     }
 }

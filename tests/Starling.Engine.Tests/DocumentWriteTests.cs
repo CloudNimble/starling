@@ -84,6 +84,76 @@ public sealed class DocumentWriteTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-when-the-document-has-finished-parsing", "4.12.1.1")]
+    public async Task Written_defer_and_module_scripts_join_the_parser_list_at_the_writer()
+    {
+        var dir = Directory.CreateTempSubdirectory("starling-write-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "d1.js"), "order.push('d1');");
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "w.js"), "order.push('w');");
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "d2.js"), "order.push('d2');");
+            using var page = await LoadAsync("""
+                <!doctype html><body><script>var order = [];
+                document.addEventListener('DOMContentLoaded', function () { order.push('dcl'); });
+                addEventListener('load', function () { document.body.setAttribute('data-order', order.join()); });</script>
+                <script defer src="d1.js"></script>
+                <script>document.write('<script defer src="w.js"><\/script><script type=module>order.push("m")<\/script>'); order.push('writer');</script>
+                <script>order.push('parsed:' + order.indexOf('w'));</script>
+                <script defer src="d2.js"></script></body>
+                """, dir.FullName);
+
+            page.Document.Body!.GetAttribute("data-order").Should().Be("writer,parsed:-1,d1,w,m,d2,dcl");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#set-of-scripts-that-will-execute-as-soon-as-possible", "4.12.1.1")]
+    public async Task Written_async_script_runs_after_the_writer_and_before_load()
+    {
+        var dir = Directory.CreateTempSubdirectory("starling-write-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "a.js"), "order.push('async');");
+            using var page = await LoadAsync("""
+                <!doctype html><body><script>var order = [];
+                addEventListener('load', function () { order.push('load'); document.body.setAttribute('data-order', order.join()); });
+                document.write('<script async src="a.js"><\/script>'); order.push('writer');</script></body>
+                """, dir.FullName);
+
+            page.Document.Body!.GetAttribute("data-order").Should().Be("writer,async,load");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
+    public async Task Written_scripts_follow_the_type_nomodule_and_event_rules()
+    {
+        var page = await LoadAsync("""
+            <!doctype html><body><script>var order = [];
+            document.write('<script nomodule>order.push("nomodule")<\/script>');
+            document.write('<script event="onclick" for="window">order.push("event")<\/script>');
+            document.write('<script type="text/plain">order.push("data")<\/script>');
+            document.write('<script language="vbscript">order.push("language")<\/script>');
+            document.write('<script type="text/javascript">order.push("classic")<\/script>');</script>
+            <script>document.body.setAttribute('data-order', order.join());</script></body>
+            """);
+
+        using (page)
+        {
+            page.Document.Body!.GetAttribute("data-order").Should().Be("classic");
+        }
+    }
+
+    [SpecFact]
     public async Task Write_from_an_external_script_also_inserts_after_it()
     {
         var dir = Directory.CreateTempSubdirectory("starling-write-");

@@ -71,6 +71,8 @@ public sealed class TrustedTypesSinkTests
     [DataRow("Element onclick", "var a = document.createAttributeNS(null, 'onclick'); a.value = 'document.body.dataset.ran = 1'; host.setAttributeNodeNS(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("Element onclick", "var a = document.createAttributeNS(null, 'onclick'); a.value = 'document.body.dataset.ran = 1'; host.attributes.setNamedItemNS(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("Worker constructor", "window.made = new Worker('data:text/javascript,1')", "!!window.made", "data:text/javascript,1")]
+    [DataRow("Document execCommand", "host.contentEditable = 'true'; host.focus(); document.execCommand('insertHTML', false, '<b id=x></b>')", "document.getElementById('x') !== null", "<b id=x></b>")]
+    [DataRow("Document execCommand", "host.contentEditable = 'plaintext-only'; host.focus(); document.execCommand('InsertHTML', false, '<b id=x>y</b>')", "host.textContent.indexOf('y') >= 0", "<b id=x>y</b>")]
     public async Task A_hand_bound_sink_refuses_a_plain_string(string sink, string assign, string inserted, string value)
     {
         var body = await RunAsync(Require, Probe(assign, inserted));
@@ -167,6 +169,18 @@ public sealed class TrustedTypesSinkTests
         var body = await RunAsync(Require, Probe(
             "host.innerHTML = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } }).createHTML('<b id=x></b>')",
             "document.getElementById('x') !== null"));
+
+        body.Should().Equal(("out", "ok|true"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#execCommand", "6.10.1")]
+    public async Task ExecCommand_insertHTML_takes_a_TrustedHTML_value_and_other_commands_take_strings()
+    {
+        var body = await RunAsync(Require, Probe(
+            "var html = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } }).createHTML('<b id=x></b>'); html.toString = function () { return 'x'; }; host.contentEditable = 'true'; host.focus(); document.execCommand('insertHTML', false, html); document.execCommand('insertText', false, '<i>')",
+            "document.getElementById('x') !== null && host.textContent === '<i>'"));
 
         body.Should().Equal(("out", "ok|true"));
     }
