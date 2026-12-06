@@ -3,6 +3,8 @@ using System.Text;
 using Starling.Css.Geometry;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
+using Starling.Css.Values;
 
 namespace Starling.Css.TypedOm;
 
@@ -379,97 +381,60 @@ internal static class CssStyleValueParser
         _ => null,
     };
 
-    /// <summary>"Reify a &lt;transform-list&gt;", or null when a function is not a transform function.</summary>
+    /// <summary>"Reify a &lt;transform-list&gt;", or null when the list is not a valid transform list.</summary>
     private static CssTransformValue? Transform(List<CssComponentValue> functions)
     {
-        var components = new List<CssTransformComponent>(functions.Count);
-        foreach (var item in functions)
+        if (!TransformParser.TryParseList(CssValueParser.Parse(functions), out var list))
         {
-            var function = (CssFunction)item;
-            var args = new List<CssNumericValue?>();
-            foreach (var arg in Arguments(function.Values))
-            {
-                var parts = arg.Where(v => !CssValueSource.IsWhitespace(v)).ToList();
-                args.Add(parts.Count == 1 ? Numeric(parts[0]) : null);
-            }
+            return null;
+        }
 
-            if (args.Any(a => a is null))
-            {
-                return null;
-            }
-
-            try
-            {
-                if (TransformComponent(function.Name.ToLowerInvariant(), [.. args.Select(a => a!)]) is not { } component)
-                {
-                    return null;
-                }
-
-                components.Add(component);
-            }
-            catch (CssTypeError)
-            {
-                return null;
-            }
+        var components = new List<CssTransformComponent>(list.Functions.Count);
+        foreach (var function in list.Functions)
+        {
+            components.Add(Component(function));
         }
 
         return new CssTransformValue(components);
     }
 
-    private static CssTransformComponent? TransformComponent(string name, List<CssNumericValue> a)
+    private static CssTransformComponent Component(TransformFunction function)
     {
-        static CssNumericValue Px(CssNumericValue v) => ZeroAs(v, "px");
-        static CssNumericValue Deg(CssNumericValue v) => ZeroAs(v, "deg");
         static CssUnitValue N(double value) => new(value, CssUnits.Number);
-        CssUnitValue zero = new(0, "px");
-        return (name, a.Count) switch
+        static CssUnitValue Angle(CssAngle angle) => new(angle.Value, angle.Unit switch
         {
-            ("translate", 1) => new CssTranslate(Px(a[0]), zero, null),
-            ("translate", 2) => new CssTranslate(Px(a[0]), Px(a[1]), null),
-            ("translatex", 1) => new CssTranslate(Px(a[0]), zero, null),
-            ("translatey", 1) => new CssTranslate(zero, Px(a[0]), null),
-            ("translatez", 1) => new CssTranslate(zero, zero, Px(a[0])),
-            ("translate3d", 3) => new CssTranslate(Px(a[0]), Px(a[1]), Px(a[2])),
-            ("scale", 1) => new CssScale(a[0], a[0], null),
-            ("scale", 2) => new CssScale(a[0], a[1], null),
-            ("scalex", 1) => new CssScale(a[0], N(1), null),
-            ("scaley", 1) => new CssScale(N(1), a[0], null),
-            ("scalez", 1) => new CssScale(N(1), N(1), a[0]),
-            ("scale3d", 3) => new CssScale(a[0], a[1], a[2]),
-            ("rotate", 1) => new CssRotate(Deg(a[0])),
-            ("rotatez", 1) => new CssRotate(N(0), N(0), N(1), Deg(a[0])),
-            ("rotatex", 1) => new CssRotate(N(1), N(0), N(0), Deg(a[0])),
-            ("rotatey", 1) => new CssRotate(N(0), N(1), N(0), Deg(a[0])),
-            ("rotate3d", 4) => new CssRotate(a[0], a[1], a[2], Deg(a[3])),
-            ("skew", 1) => new CssSkew(Deg(a[0]), new CssUnitValue(0, "deg")),
-            ("skew", 2) => new CssSkew(Deg(a[0]), Deg(a[1])),
-            ("skewx", 1) => new CssSkewX(Deg(a[0])),
-            ("skewy", 1) => new CssSkewY(Deg(a[0])),
-            ("perspective", 1) => new CssPerspective(new CssPerspectiveLength.Length(Px(a[0]))),
-            ("matrix", 6) => Matrix(a, is2D: true),
-            ("matrix3d", 16) => Matrix(a, is2D: false),
-            _ => null,
+            CssAngleUnit.Gradians => "grad",
+            CssAngleUnit.Radians => "rad",
+            CssAngleUnit.Turns => "turn",
+            _ => "deg",
+        });
+        return function switch
+        {
+            TransformFunction.Translate t => new CssTranslate(Length(t.X), Length(t.Y), null),
+            TransformFunction.Translate3D t => new CssTranslate(Length(t.X), Length(t.Y), Length(new LengthPercentage.Fixed(t.Z))),
+            TransformFunction.Scale s => new CssScale(N(s.X), N(s.Y), null),
+            TransformFunction.Scale3D s => new CssScale(N(s.X), N(s.Y), N(s.Z)),
+            TransformFunction.Rotate r => new CssRotate(Angle(r.Angle)),
+            TransformFunction.Rotate3D r => new CssRotate(N(r.X), N(r.Y), N(r.Z), Angle(r.Angle)),
+            TransformFunction.Skew k => new CssSkew(Angle(k.X), Angle(k.Y)),
+            TransformFunction.SkewX k => new CssSkewX(Angle(k.Angle)),
+            TransformFunction.SkewY k => new CssSkewY(Angle(k.Angle)),
+            TransformFunction.Perspective { Depth: { } depth } => new CssPerspective(new CssPerspectiveLength.Length(Length(new LengthPercentage.Fixed(depth)))),
+            TransformFunction.Perspective => new CssPerspective(new CssPerspectiveLength.Keyword(new CssKeywordValue("none"))),
+            TransformFunction.Matrix m => Matrix(TransformMatrix.FromAffine(m.Value), is2D: true),
+            TransformFunction.Matrix3D m => Matrix(m.Value, is2D: false),
+            _ => Matrix(function.ToMatrix(TransformContext.Empty), function.Is2D),
         };
     }
 
-    // CSS Transforms: a unitless zero is a zero length or angle.
-    private static CssNumericValue ZeroAs(CssNumericValue value, string unit) =>
-        value is CssUnitValue { Unit: CssUnits.Number, Value: 0 } ? new CssUnitValue(0, unit) : value;
-
-    private static CssMatrixComponent? Matrix(List<CssNumericValue> args, bool is2D)
+    private static CssNumericValue Length(LengthPercentage value) => value switch
     {
-        var numbers = new double[args.Count];
-        for (int i = 0; i < args.Count; i++)
-        {
-            if (args[i] is not CssUnitValue { Unit: CssUnits.Number } number)
-            {
-                return null;
-            }
+        LengthPercentage.Fixed { Length: var length } => new CssUnitValue(length.Value, length.Unit.ToCssText()),
+        LengthPercentage.Percent { Value: var percent } => new CssUnitValue(percent, "percent"),
+        LengthPercentage.Mixed { Calc: var calc } => ParseNumeric(calc.ToString()),
+        _ => throw new ArgumentOutOfRangeException(nameof(value)),
+    };
 
-            numbers[i] = number.Value;
-        }
-
-        double[] elements = is2D ? Matrix4.From2D(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]) : numbers;
-        return new CssMatrixComponent(new DomMatrix(AbstractMatrix.CreateExact(elements, is2D)), is2D);
-    }
+    private static CssMatrixComponent Matrix(TransformMatrix matrix, bool is2D)
+        => new(new DomMatrix(AbstractMatrix.CreateExact(matrix.ToArray(), is2D)), is2D);
 }

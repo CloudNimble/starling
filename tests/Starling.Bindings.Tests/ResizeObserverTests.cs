@@ -322,6 +322,8 @@ public sealed class ResizeObserverTests
     /// content and border width, so a script can resize a target.</summary>
     private sealed class FakeLayoutHost : ILayoutHost
     {
+        public GeometryVersion GeometryVersion => default;
+
         public readonly Dictionary<string, BoxSizes> Sizes = new();
         public bool LayoutCurrent = true;
 

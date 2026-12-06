@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Properties;
@@ -1198,6 +1199,11 @@ public static class PropertyRegistry
                     // see IsValidLonghandValue — so only properties with an
                     // explicit rule reject anything.
                     if (values.Count == 1 && !IsValidLonghandValue(id, value))
+                    {
+                        break;
+                    }
+
+                    if (!TransformParser.IsValidDeclaration(id, value))
                     {
                         break;
                     }
