@@ -85,6 +85,21 @@ public sealed class ContentEditableSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task A_click_aimed_by_selector_puts_the_caret_under_its_point()
+    {
+        using var files = new Pages();
+        var url = files.Write("selector.html", "<span id=host contenteditable style='font: 20px monospace'>abcdef</span>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#host");
+        await session.TypeTextAsync("|");
+
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("abc|def", "the press lands at the element's centre");
+    }
+
+    [SpecFact]
     [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
     public async Task Keys_split_blocks_insert_breaks_and_delete()
     {
