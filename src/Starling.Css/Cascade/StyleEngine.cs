@@ -2168,6 +2168,8 @@ public sealed class StyleEngine
         var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
         var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
 
+        customProperties = CustomPropertyCascade.ComputeRegistered(
+            customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext);
         var style = new ComputedStyle(values, customProperties)
         {
             RootFontSizePx = rootFontPx,
