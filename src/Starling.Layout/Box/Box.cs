@@ -179,6 +179,9 @@ public abstract class Box
     /// </summary>
     internal double? TextControlWidth;
 
+    /// <summary>The height of the lines a textarea's value or placeholder takes, from its last layout.</summary>
+    internal double? TextControlHeight;
+
     /// <summary>The laid-out value of a <c>&lt;textarea&gt;</c>, or null for other boxes and
     /// before layout.</summary>
     public TextControlLayout? TextControl { get; internal set; }

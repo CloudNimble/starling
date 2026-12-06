@@ -78,6 +78,28 @@ public sealed class InlineSvgRepaintTests
         after.GetPixel(75, 50).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
     }
 
+    [SpecFact]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+    [DataRow("#c{transform:translate(-25px,-25px)}", "#c{animation:k 1s linear infinite}@keyframes k{from{transform:translate(0px,0px)}to{transform:translate(-50px,-50px)}}")]
+    [DataRow("#b{fill:#0a0}", "#b{animation:k 1s steps(2,jump-none) infinite}@keyframes k{from{fill:#c33}to{fill:#0a0}}")]
+    public async Task An_engine_frame_paints_an_animated_shape_as_a_still_page_does(string still, string animated)
+    {
+        using var files = new Pages();
+        using var expected = await RenderAsync(files, "expected.html", still);
+        var engine = new StarlingEngine();
+        var url = files.Write("live.html", "<style>body{margin:0;background:#fff}svg{display:block}" + animated + "</style>"
+            + "<svg width=\"100\" height=\"100\" fill=\"#c33\">" + Grid + "</svg>");
+        var laid = await engine.LayoutPageAsync(url, new RenderOptions(new ViewportSize(100, 100), 16), CancellationToken.None);
+        laid.IsOk.Should().BeTrue();
+        using var page = laid.Value;
+
+        using var first = engine.RenderFrame(page, 0);
+        using var half = engine.RenderFrame(page, 500);
+
+        Differences(half, expected).Should().Be(0);
+        Differences(first, expected).Should().BeGreaterThan(0);
+    }
+
     private static async Task<PageSession> OpenAsync(Pages files, string name, string css)
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"

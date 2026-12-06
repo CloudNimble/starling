@@ -105,12 +105,14 @@ public sealed class InlineSvgComputedStyleTests
     [Spec("svg2", "https://www.w3.org/TR/SVG2/coords.html#VectorEffects", "8.11")]
     [DataRow("""vector-effect="non-scaling-stroke" """)]
     [DataRow("""style="vector-effect:non-scaling-stroke" """)]
+    [DataRow("""class="thin" """)]
     public async Task A_non_scaling_stroke_keeps_its_width_under_a_transform(string effect)
     {
         using var files = new Pages();
-        await using var session = await OpenAsync(files, $"""
+        await using var session = await OpenAsync(files, $$"""
+            <style>.thin{vector-effect:non-scaling-stroke}</style>
             <svg width="100" height="100"><g transform="scale(4)">
-              <rect x="5" y="5" width="15" height="15" fill="none" stroke="#ff0000" stroke-width="2" {effect}/>
+              <rect x="5" y="5" width="15" height="15" fill="none" stroke="#ff0000" stroke-width="2" {{effect}}/>
             </g></svg>
             """);
 

@@ -43,6 +43,7 @@ public sealed class InlineSvgScene
         (PropertyId.StrokeLinejoin, "stroke-linejoin"),
         (PropertyId.StrokeMiterlimit, "stroke-miterlimit"),
         (PropertyId.PaintOrder, "paint-order"),
+        (PropertyId.VectorEffect, "vector-effect"),
         (PropertyId.MarkerStart, "marker-start"),
         (PropertyId.MarkerMid, "marker-mid"),
         (PropertyId.MarkerEnd, "marker-end"),

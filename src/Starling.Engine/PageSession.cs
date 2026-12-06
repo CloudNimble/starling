@@ -357,6 +357,14 @@ public sealed partial class PageSession : IAsyncDisposable
             _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
+            // The load's layout samples no focus styles. A page that focuses an element while it loads,
+            // such as a form with autofocus, lays out with them now, so its first frame shows them and
+            // its first key lays out only the focused control's text.
+            if (_page.Document.FocusedElement is not null)
+            {
+                Relayout();
+            }
+
             _lastNavigation = new NavigationResult.Displayed();
             return Result<PageState, RenderError>.Ok(State());
         }
@@ -488,6 +496,9 @@ public sealed partial class PageSession : IAsyncDisposable
             RelayoutIfNeeded();
             return RequirePage();
         }, ct);
+
+    /// <summary>The page as it is, without laying it out again.</summary>
+    internal Task<LaidOutPage> PageAsync(CancellationToken ct = default) => ReadAsync(RequirePage, ct);
 
     /// <summary>The cascade work of the page's style engine so far.</summary>
     internal Task<Starling.Css.Cascade.StyleWorkCounts> StyleWorkCountsAsync(CancellationToken ct = default)

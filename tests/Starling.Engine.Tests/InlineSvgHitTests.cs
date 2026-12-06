@@ -51,6 +51,7 @@ public sealed class InlineSvgHitTests
     [DataRow("""<g id="g" transform="scale(2)"><rect id="r" width="20" height="20"/></g>""", 30, 30, "r")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 17, 50, "s")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 20, 50, "r")]
+    [DataRow("""<style>.thin{vector-effect:non-scaling-stroke}</style><g transform="scale(4)"><rect id="r" class="thin" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2"/></g>""", 17, 50, "s")]
     public async Task Element_from_point_reaches_the_shape_under_the_point(string content, int x, int y, string expected)
     {
         using var files = new Pages();
@@ -63,6 +64,28 @@ public sealed class InlineSvgHitTests
             """);
 
         (await OutAsync(session)).Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview", "7")]
+    [DataRow("")]
+    [DataRow("#box{height:100px;overflow:auto}")]
+    public async Task Scroll_into_view_brings_an_svg_child_to_the_top(string scroller)
+    {
+        using var files = new Pages();
+        await using var session = await OpenAsync(files, $$"""
+            <style>{{scroller}}</style>
+            <div id="box"><div style="height:300px"></div>
+            <svg id="s" width="100" height="400"><rect id="r" y="200" width="50" height="50"/></svg>
+            <div style="height:600px"></div></div>
+            <script>
+              var r = document.getElementById('r');
+              r.scrollIntoView();
+              document.getElementById('out').textContent = Math.round(r.getBoundingClientRect().top);
+            </script>
+            """);
+
+        (await OutAsync(session)).Should().Be("0");
     }
 
     [SpecFact]
