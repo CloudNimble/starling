@@ -193,8 +193,7 @@ internal sealed partial class ImageSharpBackend
     /// LRU cache for rasterized conic gradient layers. Capped at 32 MB by
     /// default (configurable via <c>STARLING_CONIC_CACHE_BYTES</c>) so repeated
     /// frames reuse previously-painted layers without re-running the per-pixel
-    /// rasterizer. The 64 M-pixel per-layer guard in <see cref="FillConicGradient"/>
-    /// is separate and still applies.
+    /// rasterizer for the masked and text-clipped background fills.
     /// </summary>
     private sealed class ConicLayerCache : IDisposable
     {

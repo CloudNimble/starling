@@ -44,21 +44,11 @@ public sealed class BackgroundImageTests
     {
         // McMaster's sprite math: `background-position: -60px` is shorthand
         // for `-60px center` and picks the second slice out of a horizontal
-        // sprite sheet. We require the value to round-trip as a CssLength so
-        // the painter can compute a negative source-rect offset.
+        // sprite sheet.
         var decls = Expand("background-position: -60px;");
 
-        var value = decls.Single(d => d.Id == PropertyId.BackgroundPosition).Value;
-        // Either a bare length (-60px → CssLength) or a list that begins
-        // with one. Both are acceptable; the painter must consume both.
-        if (value is CssValueList list)
-        {
-            list.Values[0].Should().Be(new CssLength(-60, CssLengthUnit.Px));
-        }
-        else
-        {
-            value.Should().Be(new CssLength(-60, CssLengthUnit.Px));
-        }
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionX).Value.Should().Be(new CssLength(-60, CssLengthUnit.Px));
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionY).Value.Should().Be(new CssKeyword("center"));
     }
 
     [TestMethod]
@@ -66,11 +56,8 @@ public sealed class BackgroundImageTests
     {
         var decls = Expand("background-position: -120px -60px;");
 
-        var value = decls.Single(d => d.Id == PropertyId.BackgroundPosition).Value;
-        value.Should().BeOfType<CssValueList>();
-        var list = (CssValueList)value;
-        list.Values[0].Should().Be(new CssLength(-120, CssLengthUnit.Px));
-        list.Values[^1].Should().Be(new CssLength(-60, CssLengthUnit.Px));
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionX).Value.Should().Be(new CssLength(-120, CssLengthUnit.Px));
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionY).Value.Should().Be(new CssLength(-60, CssLengthUnit.Px));
     }
 
     [TestMethod]

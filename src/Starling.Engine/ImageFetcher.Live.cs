@@ -153,6 +153,9 @@ internal sealed partial class ImageFetcher
 
         /// <summary>The viewport, device scale or media changed: each image whose
         /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
+        /// <summary>Device pixels per CSS px of the page's display.</summary>
+        public double DeviceScale => _context.DeviceScale;
+
         public void EnvironmentChanged(ImageSourceContext context)
         {
             if (_detached)
@@ -241,7 +244,7 @@ internal sealed partial class ImageFetcher
             foreach (var (sheet, sheetBase) in _sheets())
             {
                 var urls = new HashSet<string>(StringComparer.Ordinal);
-                CollectBackgroundUrls(sheet, urls);
+                CollectBackgroundUrls(sheet, urls, _context.DeviceScale);
                 foreach (var raw in urls)
                 {
                     bases.TryAdd(raw, sheetBase);

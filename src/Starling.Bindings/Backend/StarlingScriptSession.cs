@@ -797,7 +797,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // budget would never end the load.
         if (Observers.IntersectionObserverBinding.HasPending(_runtime))
         {
-            Observers.IntersectionObserverBinding.RunPending(_runtime);
+            Observers.IntersectionObserverBinding.RunPending(_runtime, _loop.NowMilliseconds);
             return true;
         }
 
@@ -918,7 +918,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         if (Observers.IntersectionObserverBinding.HasPending(_runtime))
         {
-            Observers.IntersectionObserverBinding.RunPending(_runtime);
+            Observers.IntersectionObserverBinding.RunPending(_runtime, _loop.NowMilliseconds);
             return true;
         }
 
@@ -1258,7 +1258,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _document.MutationVersion != before;
     }
 
-    public bool UpdateIntersectionObservations(double viewportWidth, double viewportHeight)
+    public bool UpdateIntersectionObservations()
     {
         if (_disposed)
         {
@@ -1266,13 +1266,16 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var before = _document.MutationVersion;
-        // WithActiveVm drains the microtask queue on exit, so the delivery
-        // microtasks the update schedules run (observer callbacks fire) before
-        // we read the mutation version back.
-        _runtime.WithActiveVm(() =>
-            Observers.IntersectionObserverBinding.UpdateForDocument(
-                _document, new ViewportRect(0, 0, viewportWidth, viewportHeight)));
-        return _document.MutationVersion != before;
+        // WithActiveVm drains the microtask queue on exit, so microtasks the
+        // callbacks queue run before the mutation version is read back.
+        _runtime.WithActiveVm(() => Observers.IntersectionObserverBinding.RunPending(_runtime, _loop.NowMilliseconds));
+        var framesChanged = false;
+        foreach (var frame in _frames.ToArray())
+        {
+            framesChanged |= frame.UpdateIntersectionObservations();
+        }
+
+        return framesChanged || _document.MutationVersion != before;
     }
 
     public void Dispose()
