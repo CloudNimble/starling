@@ -26,13 +26,12 @@ public interface IHtmlParserBackend
     /// <paramref name="ownerDocument"/>.</summary>
     DocumentFragment ParseFragment(string markup, Element context, Document ownerDocument);
 
-    /// <summary>Parses a scriptless document whose "allow declarative shadow
-    /// roots" is true (HTML §8.5.2 <c>parseHTMLUnsafe</c>). A backend without
-    /// declarative shadow roots parses their templates as ordinary ones.</summary>
-    Document ParseWithDeclarativeShadowRoots(string html);
+    /// <summary>Parses a document whose "allow declarative shadow roots" is true:
+    /// a document that navigation creates, or one from <c>parseHTMLUnsafe</c>
+    /// (HTML §8.5.2), which passes <paramref name="scriptingEnabled"/> false.</summary>
+    Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled);
 
     /// <summary>The fragment parsing algorithm with "allow declarative shadow
-    /// roots" set (HTML §8.5.2 <c>setHTMLUnsafe</c>). A backend without
-    /// declarative shadow roots parses their templates as ordinary ones.</summary>
+    /// roots" set (HTML §8.5.2 <c>setHTMLUnsafe</c>).</summary>
     DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument);
 }
