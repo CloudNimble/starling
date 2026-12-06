@@ -413,7 +413,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <summary>
     /// Renders the items of a <see cref="PushPlane"/> group upright into a
     /// layer, then warps the layer onto the canvas through the plane's
-    /// perspective map with one bilinear pass over premultiplied pixels. Each
+    /// perspective map in one pass over premultiplied pixels. Each
     /// device pixel maps back onto the plane; pixels whose point lies behind
     /// the viewer or off the layer stay untouched. The active clip still applies.
     /// </summary>
@@ -492,75 +492,77 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     /// <summary>
     /// Inverse-maps each pixel centre of <paramref name="visible"/> onto the
-    /// plane and samples <paramref name="layer"/> bilinearly in premultiplied
-    /// alpha, so edges fade without dark fringes.
+    /// plane and resamples <paramref name="layer"/> in premultiplied alpha, so
+    /// edges fade without dark fringes. Where the projection magnifies, the
+    /// sample is bilinear. Where it shrinks the layer, the sample is
+    /// trilinear over a box-filtered mip chain, with up to
+    /// <see cref="PlaneSampler.MaxAnisotropy"/> taps along the longer axis of
+    /// the pixel's footprint.
     /// </summary>
     private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible)
     {
-        var map = toDevice;
         var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
-        var width = layer.Width;
-        var height = layer.Height;
-        layer.ProcessPixelRows(result, (source, target) =>
+        if (!PlaneInverse.TryCreate(toDevice, out var inverse))
+        {
+            return result;
+        }
+
+        using var sampler = new PlaneSampler(layer);
+        var originX = bounds.X;
+        var originY = bounds.Y;
+        result.ProcessPixelRows(target =>
         {
             for (var y = 0; y < target.Height; y++)
             {
                 var row = target.GetRowSpan(y);
                 var deviceY = visible.Top + y + 0.5;
-                for (var x = 0; x < row.Length; x++)
+                var deviceX = visible.Left + 0.5;
+
+                // The three numerators are affine in device x, so they step by
+                // a constant per pixel along the row.
+                var nu = (inverse.A * deviceX) + (inverse.B * deviceY) + inverse.C;
+                var nv = (inverse.D * deviceX) + (inverse.E * deviceY) + inverse.F;
+                var nw = (inverse.G * deviceX) + (inverse.H * deviceY) + inverse.I;
+                for (var x = 0; x < row.Length; x++, nu += inverse.A, nv += inverse.D, nw += inverse.G)
                 {
-                    if (!map.TryUnprojectPoint(visible.Left + x + 0.5, deviceY, out var lx, out var ly))
+                    if (nw * inverse.Sign <= 0)
                     {
                         continue;
                     }
 
+                    var lx = nu / nw;
+                    var ly = nv / nw;
                     // Layer pixel centres sit at half-pixel offsets.
-                    var u = ((lx - bounds.X) * layerScale) - 0.5;
-                    var v = ((ly - bounds.Y) * layerScale) - 0.5;
-                    if (u <= -1 || v <= -1 || u >= width || v >= height)
+                    var u = ((lx - originX) * layerScale) - 0.5;
+                    var v = ((ly - originY) * layerScale) - 0.5;
+                    if (u <= -1 || v <= -1 || u >= sampler.Width || v >= sampler.Height)
                     {
                         continue;
                     }
 
-                    var x0 = (int)Math.Floor(u);
-                    var y0 = (int)Math.Floor(v);
-                    var fx = u - x0;
-                    var fy = v - y0;
-                    double r = 0, g = 0, b = 0, a = 0;
-                    Accumulate(source, x0, y0, (1 - fx) * (1 - fy), width, height, ref r, ref g, ref b, ref a);
-                    Accumulate(source, x0 + 1, y0, fx * (1 - fy), width, height, ref r, ref g, ref b, ref a);
-                    Accumulate(source, x0, y0 + 1, (1 - fx) * fy, width, height, ref r, ref g, ref b, ref a);
-                    Accumulate(source, x0 + 1, y0 + 1, fx * fy, width, height, ref r, ref g, ref b, ref a);
-                    if (a <= 0)
+                    // The footprint of one device pixel in layer pixels: the
+                    // derivatives of (u, v) along device x and y.
+                    var scale = layerScale / nw;
+                    var dux = (inverse.A - (lx * inverse.G)) * scale;
+                    var dvx = (inverse.D - (ly * inverse.G)) * scale;
+                    var duy = (inverse.B - (lx * inverse.H)) * scale;
+                    var dvy = (inverse.E - (ly * inverse.H)) * scale;
+                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
+                    if (sample.W <= 0.5f / 255f)
                     {
                         continue;
                     }
 
+                    var straight = new Vector4(sample.X, sample.Y, sample.Z, 1) * (255f / sample.W);
                     row[x] = new Rgba32(
-                        (byte)Math.Clamp(Math.Round(r / a), 0, 255),
-                        (byte)Math.Clamp(Math.Round(g / a), 0, 255),
-                        (byte)Math.Clamp(Math.Round(b / a), 0, 255),
-                        (byte)Math.Clamp(Math.Round(a), 0, 255));
+                        (byte)Math.Clamp(MathF.Round(straight.X), 0, 255),
+                        (byte)Math.Clamp(MathF.Round(straight.Y), 0, 255),
+                        (byte)Math.Clamp(MathF.Round(straight.Z), 0, 255),
+                        (byte)Math.Clamp(MathF.Round(sample.W * 255f), 0, 255));
                 }
             }
         });
         return result;
-
-        static void Accumulate(PixelAccessor<Rgba32> source, int x, int y, double weight, int width, int height,
-            ref double r, ref double g, ref double b, ref double a)
-        {
-            if (weight <= 0 || x < 0 || y < 0 || x >= width || y >= height)
-            {
-                return;
-            }
-
-            var p = source.GetRowSpan(y)[x];
-            var wa = weight * p.A;
-            r += wa * p.R;
-            g += wa * p.G;
-            b += wa * p.B;
-            a += wa;
-        }
     }
 
     /// <summary>
