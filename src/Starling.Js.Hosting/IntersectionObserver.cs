@@ -1,180 +1,347 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
 using Starling.Bindings;
 using Starling.Dom;
+
 namespace Starling.Js.Hosting;
 
-public readonly record struct IntersectionEntry(Element Target, bool Intersecting, double Ratio, ViewportRect Bounds, ViewportRect Intersection, ViewportRect RootBounds);
-public sealed class IntersectionObserver(Element? root, string rootMargin, IReadOnlyList<double> thresholds)
+/// <summary>Intersection Observer §2.2 intersection root: the implicit root
+/// (the document's viewport), an explicit document, or an element.</summary>
+public abstract record IntersectionRoot
 {
-    private readonly List<Element> _targets = new();
-    // Last threshold bucket reported per target. -1 means "never reported", so
-    // the first observation always fires (matching browser behavior). Shared by
-    // the host-driven and pump-front delivery paths so neither double-reports.
-    private readonly Dictionary<Element, int> _lastBucket = new(ReferenceEqualityComparer.Instance);
-    public Element? Root { get; } = root;
-    public string RootMargin { get; } = rootMargin;
-    public IReadOnlyList<double> Thresholds { get; } = ValidateThresholds(thresholds);
-
-    private static double[] ValidateThresholds(IReadOnlyList<double> thresholds)
+    private IntersectionRoot()
     {
-        var values = thresholds.ToArray();
-        foreach (double value in values)
+    }
+
+    /// <summary>The viewport of the target's document.</summary>
+    public sealed record Implicit : IntersectionRoot
+    {
+        public static Implicit Instance { get; } = new();
+    }
+
+    /// <summary>An explicit document root, which observes its viewport.</summary>
+    public sealed record OfDocument(Document Document) : IntersectionRoot;
+
+    /// <summary>An element root, which observes targets in its containing block chain.</summary>
+    public sealed record OfElement(Element Element) : IntersectionRoot;
+}
+
+/// <summary>One side of a root margin: CSS px or a percentage of the root
+/// intersection rectangle's width (left, right) or height (top, bottom).</summary>
+public readonly record struct MarginLength(double Value, bool IsPercentage)
+{
+    public double Resolve(double basis) => IsPercentage ? Value / 100 * basis : Value;
+
+    public override string ToString() => Value.ToString("R", CultureInfo.InvariantCulture) + (IsPercentage ? "%" : "px");
+}
+
+/// <summary>Intersection Observer §2.2 <c>rootMargin</c>, parsed.</summary>
+public readonly record struct IntersectionMargin(MarginLength Top, MarginLength Right, MarginLength Bottom, MarginLength Left)
+{
+    public static IntersectionMargin Zero { get; } = new(default, default, default, default);
+
+    /// <summary>Intersection Observer §2.2 "parse a margin": one to four
+    /// absolute lengths or percentages separated by white space, expanded as
+    /// the <c>margin</c> shorthand expands them. Returns false for any other input.</summary>
+    public static bool TryParse(string text, out IntersectionMargin margin)
+    {
+        margin = Zero;
+        var tokens = text.Split([' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length is 0 or > 4)
         {
+            return false;
+        }
+
+        Span<MarginLength> sides = stackalloc MarginLength[4];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            if (!TryParseLength(tokens[i], out sides[i]))
+            {
+                return false;
+            }
+        }
+
+        var top = sides[0];
+        var right = tokens.Length > 1 ? sides[1] : top;
+        var bottom = tokens.Length > 2 ? sides[2] : top;
+        var left = tokens.Length > 3 ? sides[3] : right;
+        margin = new IntersectionMargin(top, right, bottom, left);
+        return true;
+    }
+
+    private static bool TryParseLength(string token, out MarginLength length)
+    {
+        length = default;
+        if (token.EndsWith('%'))
+        {
+            if (!TryNumber(token.AsSpan(0, token.Length - 1), out var percent))
+            {
+                return false;
+            }
+
+            length = new MarginLength(percent, IsPercentage: true);
+            return true;
+        }
+
+        var unitStart = token.Length;
+        while (unitStart > 0 && char.IsAsciiLetter(token[unitStart - 1]))
+        {
+            unitStart--;
+        }
+
+        if (unitStart == token.Length || !TryNumber(token.AsSpan(0, unitStart), out var number))
+        {
+            return false;
+        }
+
+        // CSS Values 4 §6.2 absolute lengths, in px.
+        double? perUnit = token[unitStart..].ToLowerInvariant() switch
+        {
+            "px" => 1,
+            "cm" => 96 / 2.54,
+            "mm" => 96 / 25.4,
+            "q" => 96 / 101.6,
+            "in" => 96,
+            "pt" => 96 / 72d,
+            "pc" => 16,
+            _ => null,
+        };
+        if (perUnit is not { } factor)
+        {
+            return false;
+        }
+
+        length = new MarginLength(number * factor, IsPercentage: false);
+        return true;
+    }
+
+    private static bool TryNumber(ReadOnlySpan<char> text, out double value) =>
+        double.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out value)
+        && double.IsFinite(value);
+
+    /// <summary><paramref name="rect"/> grown by these margins; percentages
+    /// resolve against its own size.</summary>
+    public ViewportRect Expand(ViewportRect rect)
+    {
+        var top = Top.Resolve(rect.Height);
+        var bottom = Bottom.Resolve(rect.Height);
+        var left = Left.Resolve(rect.Width);
+        var right = Right.Resolve(rect.Width);
+        return new ViewportRect(rect.X - left, rect.Y - top, rect.Width + left + right, rect.Height + top + bottom);
+    }
+
+    public override string ToString() => $"{Top} {Right} {Bottom} {Left}";
+}
+
+/// <summary>One queued <c>IntersectionObserverEntry</c>.</summary>
+public readonly record struct IntersectionEntry(
+    Element Target,
+    double Time,
+    bool IsIntersecting,
+    double Ratio,
+    ViewportRect BoundingClientRect,
+    ViewportRect IntersectionRect,
+    ViewportRect RootBounds);
+
+/// <summary>
+/// One observer's part of the Intersection Observer §3.2.8 "run the update
+/// intersection observations steps". It re-evaluates its targets only when
+/// the layout host's geometry version or the viewport changed, or a target
+/// has not been evaluated yet.
+/// </summary>
+public sealed class IntersectionObserver
+{
+    private sealed class Observation(Element target)
+    {
+        public Element Target { get; } = target;
+
+        // -1 is the spec's initial previousThresholdIndex, which no evaluation matches.
+        public int PreviousThresholdIndex = -1;
+        public bool PreviousIsIntersecting;
+    }
+
+    private readonly List<Observation> _observations = [];
+    private readonly double[] _thresholds;
+    private (GeometryVersion Geometry, double Width, double Height)? _evaluatedAt;
+    private bool _hasUnevaluated;
+
+    /// <summary>An observer of <paramref name="root"/> that queues an entry when a target crosses one of <paramref name="thresholds"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">A threshold is outside [0, 1].</exception>
+    public IntersectionObserver(IntersectionRoot root, IntersectionMargin rootMargin, IReadOnlyList<double> thresholds)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(thresholds);
+        Root = root;
+        Margin = rootMargin;
+        _thresholds = SortedThresholds(thresholds);
+    }
+
+    public IntersectionRoot Root { get; }
+
+    public IntersectionMargin Margin { get; }
+
+    /// <summary>The serialized root margin, as the <c>rootMargin</c> attribute returns it.</summary>
+    public string RootMargin => Margin.ToString();
+
+    /// <summary>The thresholds in ascending order; <c>[0]</c> when none were given.</summary>
+    public IReadOnlyList<double> Thresholds => _thresholds;
+
+    private static double[] SortedThresholds(IReadOnlyList<double> thresholds)
+    {
+        if (thresholds.Count == 0)
+        {
+            return [0];
+        }
+
+        var values = new double[thresholds.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            var value = thresholds[i];
             if (!double.IsFinite(value) || value is < 0 or > 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(thresholds), "IntersectionObserver: threshold values must be in [0, 1]");
             }
+
+            values[i] = value;
         }
 
+        Array.Sort(values);
         return values;
     }
 
     public void Observe(Element target)
     {
-        foreach (var t in _targets)
+        foreach (var observation in _observations)
         {
-            if (ReferenceEquals(t, target))
+            if (ReferenceEquals(observation.Target, target))
             {
                 return;
             }
         }
 
-        _targets.Add(target);
-        // A re-observed target gets a fresh initial notification.
-        _lastBucket[target] = -1;
+        _observations.Add(new Observation(target));
+        _hasUnevaluated = true;
     }
 
     public void Unobserve(Element target)
-    {
-        for (var i = 0; i < _targets.Count; i++)
-        {
-            if (ReferenceEquals(_targets[i], target))
-            {
-                _targets.RemoveAt(i);
-                break;
-            }
-        }
+        => _observations.RemoveAll(o => ReferenceEquals(o.Target, target));
 
-        _lastBucket.Remove(target);
-    }
+    public void Disconnect() => _observations.Clear();
 
-    public void Disconnect()
+    /// <summary>True when an update could queue an entry: a target awaits its
+    /// first evaluation, or the geometry or viewport changed since the last
+    /// one. Reads no layout.</summary>
+    public bool NeedsUpdate(ILayoutHost? host, double viewportWidth, double viewportHeight)
+        => _observations.Count > 0
+            && (_hasUnevaluated || _evaluatedAt != (Version(host), viewportWidth, viewportHeight));
+
+    private static GeometryVersion Version(ILayoutHost? host) => host?.GeometryVersion ?? default;
+
+    /// <summary>
+    /// Evaluates the targets against the viewport of the given size and
+    /// returns an entry for each whose threshold index or intersecting state
+    /// changed. Without a layout host every target counts as fully visible,
+    /// so content gated on the observer still appears.
+    /// </summary>
+    public IReadOnlyList<IntersectionEntry> Update(ILayoutHost? host, double viewportWidth, double viewportHeight, double time)
     {
-        _targets.Clear();
-        _lastBucket.Clear();
-    }
-    public bool HasPending(ViewportRect viewport, ILayoutHost? host)
-    {
-        foreach (var target in _targets)
-        {
-            var bucket = ComputeBucket(host, viewport, target, out _, out _, out _, out _);
-            if (!_lastBucket.TryGetValue(target, out var last) || last != bucket)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-    public IReadOnlyList<IntersectionEntry> Gather(ViewportRect viewport, ILayoutHost? host)
-    {
-        if (_targets.Count == 0)
+        if (!NeedsUpdate(host, viewportWidth, viewportHeight))
         {
             return [];
         }
 
-        var rootRect = ResolveRoot(host, viewport);
-        List<IntersectionEntry> entries = [];
-        foreach (var target in _targets)
+        var onlyNew = _hasUnevaluated && _evaluatedAt == (Version(host), viewportWidth, viewportHeight);
+        _hasUnevaluated = false;
+        var viewport = new ViewportRect(0, 0, viewportWidth, viewportHeight);
+        var rootBounds = Margin.Expand(RootRect(host, viewport));
+        List<IntersectionEntry>? entries = null;
+        foreach (var observation in _observations.ToArray())
         {
-            var bucket = ComputeBucket(host, viewport, target, out var intersecting, out var ratio, out var bounds, out var inter);
-            if (_lastBucket.TryGetValue(target, out var last) && last == bucket)
+            if (onlyNew && observation.PreviousThresholdIndex >= 0)
             {
                 continue;
             }
 
-            _lastBucket[target] = bucket;
-            entries.Add(new(target, intersecting, ratio, bounds, inter, rootRect));
+            var entry = Evaluate(host, observation.Target, rootBounds, time);
+            var thresholdIndex = ThresholdIndex(entry.Ratio);
+            if (thresholdIndex == observation.PreviousThresholdIndex && entry.IsIntersecting == observation.PreviousIsIntersecting)
+            {
+                continue;
+            }
+
+            observation.PreviousThresholdIndex = thresholdIndex;
+            observation.PreviousIsIntersecting = entry.IsIntersecting;
+            (entries ??= []).Add(entry);
         }
 
-        return entries;
+        // Read after the evaluation: a stale layout lays out on the first
+        // geometry read, which moves the version.
+        _evaluatedAt = (Version(host), viewportWidth, viewportHeight);
+        return entries ?? (IReadOnlyList<IntersectionEntry>)[];
     }
-    private ViewportRect ResolveRoot(ILayoutHost? host, ViewportRect viewport)
-        => Root is { } r && host is not null && host.TryGetBoundingClientRect(r, out var rr)
-            ? rr
-            : viewport;
 
-    /// <summary>Geometry + threshold bucket for a target against the root region.
-    /// The bucket is the count of configured thresholds the current ratio meets;
-    /// it changes whenever the target crosses a threshold, which is exactly when
-    /// the spec queues a new entry. With no layout host at all (e.g. a non-laid-out
-    /// test realm) the target is treated as fully on-screen so content gated on the
-    /// observer firing still appears.</summary>
-    private int ComputeBucket(ILayoutHost? host, ViewportRect viewport, Element target,
-        out bool intersecting, out double ratio, out ViewportRect bounds, out ViewportRect inter)
+    /// <summary>§3.2.8 root intersection rectangle, before the margin.</summary>
+    private ViewportRect RootRect(ILayoutHost? host, ViewportRect viewport) => Root switch
     {
-        bounds = default;
-        inter = default;
-        ratio = 0;
-        intersecting = false;
+        IntersectionRoot.OfElement { Element: var element } =>
+            host is not null && host.TryGetIntersectionRootRect(element, out var rect) ? rect : default,
+        _ => viewport,
+    };
 
+    private IntersectionEntry Evaluate(ILayoutHost? host, Element target, ViewportRect rootBounds, double time)
+    {
         if (host is null)
         {
-            // No layout available: treat the target as on-screen so one-shot
-            // "render the whole page" contexts still fire the observer.
-            ratio = 1.0;
-            intersecting = true;
-            return BucketFor(ratio);
+            return new IntersectionEntry(target, time, IsIntersecting: true, Ratio: 1, rootBounds, rootBounds, rootBounds);
         }
-        if (!host.TryGetBoundingClientRect(target, out bounds))
+
+        var rootElement = Root is IntersectionRoot.OfElement { Element: var e } ? e : null;
+        if (!SameDocument(target)
+            || host.ComputeIntersection(target, rootElement) is not { } geometry)
         {
-            return 0; // laid-out host, but this target has no box yet → not intersecting
+            return new IntersectionEntry(target, time, IsIntersecting: false, Ratio: 0, default, default, rootBounds);
         }
 
-        var root = ResolveRoot(host, viewport);
-        var ix = Math.Max(bounds.Left, root.Left);
-        var iy = Math.Max(bounds.Top, root.Top);
-        var ax = Math.Min(bounds.Right, root.Right);
-        var ay = Math.Min(bounds.Bottom, root.Bottom);
-        var iw = Math.Max(0, ax - ix);
-        var ih = Math.Max(0, ay - iy);
-        var interArea = iw * ih;
-        inter = new ViewportRect(ix, iy, iw, ih);
-
-        var targetArea = bounds.Width * bounds.Height;
-        ratio = targetArea > 0 ? interArea / targetArea : (interArea > 0 ? 1 : 0);
-
-        // A target "is intersecting" once it meets the smallest configured
-        // threshold. A threshold of 0 means any non-zero overlap.
-        var minThreshold = double.MaxValue;
-        foreach (var t in Thresholds)
-        {
-            if (t < minThreshold)
-            {
-                minThreshold = t;
-            }
-        }
-
-        if (minThreshold == double.MaxValue)
-        {
-            minThreshold = 0;
-        }
-
-        intersecting = interArea > 0 && ratio + 1e-9 >= minThreshold;
-
-        return intersecting ? BucketFor(ratio) : 0;
+        var targetRect = geometry.TargetRect;
+        ViewportRect? intersection = geometry.ClippedRect is { } clipped ? InclusiveIntersect(clipped, rootBounds) : null;
+        var isIntersecting = intersection is not null;
+        var targetArea = targetRect.Width * targetRect.Height;
+        var intersectionArea = intersection is { } i ? i.Width * i.Height : 0;
+        var ratio = targetArea > 0 ? intersectionArea / targetArea : isIntersecting ? 1 : 0;
+        return new IntersectionEntry(target, time, isIntersecting, ratio, targetRect, intersection ?? default, rootBounds);
     }
 
-    private int BucketFor(double ratio)
+    // §3.2.8 step 2: an explicit root observes only targets in its own document.
+    private bool SameDocument(Element target) => Root switch
     {
-        var bucket = 0;
-        foreach (var t in Thresholds)
+        IntersectionRoot.OfElement { Element: var element } => ReferenceEquals(element.OwnerDocument, target.OwnerDocument),
+        IntersectionRoot.OfDocument { Document: var document } => ReferenceEquals(document, target.OwnerDocument),
+        _ => true,
+    };
+
+    /// <summary>The intersection of two rects, or null when they neither
+    /// overlap nor share an edge.</summary>
+    private static ViewportRect? InclusiveIntersect(ViewportRect a, ViewportRect b)
+    {
+        var left = Math.Max(a.Left, b.Left);
+        var top = Math.Max(a.Top, b.Top);
+        var right = Math.Min(a.Right, b.Right);
+        var bottom = Math.Min(a.Bottom, b.Bottom);
+        return right >= left && bottom >= top ? new ViewportRect(left, top, right - left, bottom - top) : null;
+    }
+
+    // §3.2.8: the index of the first threshold above the ratio, or the
+    // threshold count when the ratio reaches the last one.
+    private int ThresholdIndex(double ratio)
+    {
+        for (var i = 0; i < _thresholds.Length; i++)
         {
-            if (ratio + 1e-9 >= t)
+            if (_thresholds[i] > ratio)
             {
-                bucket++;
+                return i;
             }
         }
 
-        return Math.Max(bucket, 1);
+        return _thresholds.Length;
     }
 }

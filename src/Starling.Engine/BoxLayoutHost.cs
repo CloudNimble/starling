@@ -67,6 +67,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private BlockBox? _root;
     private StyleEngine? _style;
     private int _laidOutVersion;
+    // Counts the layouts the host has held, for GeometryVersion.
+    private int _layoutGeneration;
     private bool _laidOut;
     /// <summary>Document mutation version the current <see cref="_style"/>
     /// reflects. May equal <see cref="_laidOutVersion"/> (cascade built as a
@@ -231,6 +233,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _cascadeReadyVersion = _laidOutVersion;
         _laidOut = true;
+        _layoutGeneration++;
     }
 
     /// <summary>
@@ -270,6 +273,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
+        _layoutGeneration++;
     }
 
     /// <summary>Ensure a <see cref="StyleEngine"/> is current for the document's
@@ -471,6 +475,110 @@ internal sealed class BoxLayoutHost : ILayoutHost
             lineIndex = rects.Count;
             rects.Add(rect);
         }
+    }
+
+    public GeometryVersion GeometryVersion =>
+        new(((long)_layoutGeneration << 32) | (uint)(_document?.LayoutInvalidationVersion ?? 0), _scrollState?.OffsetVersion ?? 0);
+
+    // Intersection Observer §3.2.8: the padding area of a root with a content
+    // clip, else its border box.
+    public bool TryGetIntersectionRootRect(Element root, out ViewportRect rect)
+    {
+        EnsureFresh("intersection-observer");
+        if (!_boxByElement.TryGetValue(root, out var box))
+        {
+            rect = default;
+            return false;
+        }
+
+        if (ClipsContent(box, out _, out _))
+        {
+            rect = _geometry.ToViewport(box, PaddingBox(box));
+            return true;
+        }
+
+        return TryGetBoundingClientRect(root, out rect);
+    }
+
+    // Intersection Observer §3.2.8 "compute the intersection of a target
+    // element and the root": the target's bounding box, clipped by every
+    // content clip in its containing block chain below the root.
+    public IntersectionGeometry? ComputeIntersection(Element target, Element? root)
+    {
+        if (!TryGetBoundingClientRect(target, out var targetRect) || !_boxByElement.TryGetValue(target, out var box))
+        {
+            return null;
+        }
+
+        Box? rootBox = null;
+        if (root is not null && !_boxByElement.TryGetValue(root, out rootBox))
+        {
+            return null;
+        }
+
+        ViewportRect? clipped = targetRect;
+        for (var container = ContainingBlock(box); container is not null; container = ContainingBlock(container))
+        {
+            if (ReferenceEquals(container, rootBox))
+            {
+                return new IntersectionGeometry(targetRect, clipped);
+            }
+
+            if (clipped is { } current && ClipsContent(container, out var clipX, out var clipY))
+            {
+                var clip = _geometry.ToViewport(container, PaddingBox(container));
+                clipped = Clip(current, clip, clipX, clipY);
+            }
+        }
+
+        // The walk reached the viewport without meeting an element root.
+        return rootBox is null ? new IntersectionGeometry(targetRect, clipped) : null;
+    }
+
+    /// <summary>The box that establishes <paramref name="box"/>'s containing
+    /// block, or null for the viewport.</summary>
+    private static Box? ContainingBlock(Box box)
+    {
+        if (box.FixedToViewport)
+        {
+            return null;
+        }
+
+        var absolute = box.Style?.Get(PropertyId.Position) is CssKeyword { Name: "absolute" or "fixed" };
+        for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (!absolute || IsPositioned(ancestor))
+            {
+                return ancestor;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ClipsContent(Box box, out bool clipX, out bool clipY)
+    {
+        clipX = box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not "visible" };
+        clipY = box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not "visible" };
+        return clipX || clipY;
+    }
+
+    private static Rect PaddingBox(Box box) => new(
+        box.Border.Left,
+        box.Border.Top,
+        Math.Max(0, box.Frame.Width - box.Border.Horizontal),
+        Math.Max(0, box.Frame.Height - box.Border.Vertical));
+
+    /// <summary><paramref name="rect"/> limited to <paramref name="clip"/> on
+    /// the clipped axes, or null when nothing remains. Rects that only share
+    /// an edge still intersect, with zero area.</summary>
+    private static ViewportRect? Clip(ViewportRect rect, ViewportRect clip, bool clipX, bool clipY)
+    {
+        var left = clipX ? Math.Max(rect.Left, clip.Left) : rect.Left;
+        var right = clipX ? Math.Min(rect.Right, clip.Right) : rect.Right;
+        var top = clipY ? Math.Max(rect.Top, clip.Top) : rect.Top;
+        var bottom = clipY ? Math.Min(rect.Bottom, clip.Bottom) : rect.Bottom;
+        return right >= left && bottom >= top ? new ViewportRect(left, top, right - left, bottom - top) : null;
     }
 
     public bool IsLayoutCurrent =>
