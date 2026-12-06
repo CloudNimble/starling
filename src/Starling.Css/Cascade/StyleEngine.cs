@@ -1612,11 +1612,44 @@ public sealed class StyleEngine
         PropertyId.Direction, PropertyId.UnicodeBidi,
     ];
 
+    /// <summary>
+    /// Whether an author rule targets <paramref name="pseudo"/> of
+    /// <paramref name="element"/>. A highlight pseudo-element such as
+    /// <c>::selection</c> that no author rule styles keeps the user agent's
+    /// default highlight.
+    /// </summary>
+    public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        var b = InteractionContext ?? SelectorMatchContext.Default;
+        var context = new SelectorMatchContext
+        {
+            HoveredElement = b.HoveredElement,
+            ActiveElement = b.ActiveElement,
+            FocusedElement = b.FocusedElement,
+            TargetElement = b.TargetElement,
+            ScopeElement = b.ScopeElement,
+            DocumentUrl = b.DocumentUrl,
+            VisitedHrefs = b.VisitedHrefs,
+            PseudoElement = pseudo,
+        };
+        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly: true);
+    }
+
     private bool HasMatchingPseudoContentDeclaration(
         Element element,
         PseudoElement pseudo,
         ShadowRoot? tree,
         SelectorMatchContext context)
+        => HasMatchingPseudoRule(element, pseudo, tree, context, contentOnly: true, authorOnly: false);
+
+    private bool HasMatchingPseudoRule(
+        Element element,
+        PseudoElement pseudo,
+        ShadowRoot? tree,
+        SelectorMatchContext context,
+        bool contentOnly,
+        bool authorOnly)
     {
         var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
         var selectorScratchSeen = new HashSet<int>();
@@ -1625,7 +1658,8 @@ public sealed class StyleEngine
         foreach (var sheet in _documentSheets)
         {
             if ((tree is null || sheet.Origin != StyleOrigin.Author)
-                && SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                && (!authorOnly || sheet.Origin == StyleOrigin.Author)
+                && SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
             {
                 return true;
             }
@@ -1635,7 +1669,7 @@ public sealed class StyleEngine
         {
             foreach (var sheet in treeScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1647,7 +1681,7 @@ public sealed class StyleEngine
             var hostContext = context.WithShadowHost(element);
             foreach (var sheet in hostedScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, hostContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, hostContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1657,11 +1691,12 @@ public sealed class StyleEngine
         return false;
     }
 
-    private bool SheetDeclaresPseudoContent(
+    private bool SheetMatchesPseudo(
         StyleSheet sheet,
         Element element,
         PseudoElement pseudo,
         SelectorMatchContext context,
+        bool contentOnly,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
         HashSet<int> selectorScratchSeen)
     {
@@ -1670,7 +1705,7 @@ public sealed class StyleEngine
             return false;
         }
 
-        sheetIndex.ContentSelectors.GetCandidates(
+        (contentOnly ? sheetIndex.ContentSelectors : sheetIndex.Selectors).GetCandidates(
             element,
             selectorScratch,
             selectorScratchSeen,

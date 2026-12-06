@@ -80,6 +80,11 @@ public enum RequestTrigger
 
     /// <summary>The user, through the host rather than a page, as by typing an address.</summary>
     Host,
+
+    /// <summary>A navigation the user first made through the host, repeated without a user activation, as when
+    /// a page reloads itself after the user typed its address. It has no initiator, like <see cref="Host"/>,
+    /// but sends no <c>Sec-Fetch-User</c>.</summary>
+    HostWithoutActivation,
 }
 
 /// <summary>Why a fetch returned a network error.</summary>
@@ -182,6 +187,9 @@ public sealed record DocumentResponse(int Status, HttpHeaders Headers, byte[] Bo
     /// <summary>The <c>Referer</c> value the last request sent, or null when it sent none.
     /// The document reports it as <c>document.referrer</c>.</summary>
     public required string? Referrer { get; init; }
+
+    /// <summary>The method of the request that produced the response, after any redirect changed it.</summary>
+    public required string Method { get; init; }
 
     public required DocumentFetchTiming Timing { get; init; }
 

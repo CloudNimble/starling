@@ -67,7 +67,7 @@ internal sealed class SessionPage : IDisposable
         Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(Url).Value,
-            Fetcher: static (_, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
+            Fetcher: static (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
             Http: _http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
