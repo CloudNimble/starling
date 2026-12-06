@@ -825,6 +825,18 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
                 rect = clipped;
             }
+
+            // §3.2.8 also clips by a container's clip-path, by its bounding box.
+            if (Starling.Paint.DisplayList.ClipShape.FromStyle(container.Style, new Rect(0, 0, container.Frame.Width, container.Frame.Height),
+                    container.Margin, container.Border, container.Padding) is { } clipPath)
+            {
+                if (Clip(rect, clipPath.BoundingBox, clipX: true, clipY: true) is not { } clipped || clipPath is Starling.Paint.DisplayList.ClipShape.Empty)
+                {
+                    return new IntersectionGeometry(targetRect, null);
+                }
+
+                rect = clipped;
+            }
         }
 
         // An element root must be in the containing block chain.

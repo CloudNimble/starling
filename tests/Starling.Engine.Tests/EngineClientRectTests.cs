@@ -594,6 +594,43 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-masking-1", "https://drafts.fxtf.org/css-masking-1/#the-clip-path", "5.1")]
+    [Spec("css-backgrounds-3", "https://drafts.csswg.org/css-backgrounds-3/#corner-clipping", "5.3")]
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#calculate-intersection-rect-algo", "3.2.8")]
+    public async Task Clip_paths_and_rounded_corners_clip_hit_testing_pointer_events_and_observers()
+    {
+        using var files = new Pages();
+        var url = files.Write("clip.html", """
+            <style>html,body{margin:0;height:100%} div{position:absolute;box-sizing:border-box}</style>
+            <div id=circle style="left:0;top:0;width:100px;height:100px;clip-path:circle(50px)"><div id=inner style="left:0;top:0;width:100px;height:100px"></div></div>
+            <div id=scaled style="left:200px;top:0;width:100px;height:100px;transform:scale(2);transform-origin:0 0;clip-path:inset(0 50% 0 0)"></div>
+            <div id=pad style="left:0;top:150px;width:100px;height:100px;border:20px solid;clip-path:padding-box"></div>
+            <div id=round style="left:0;top:300px;width:100px;height:100px;border-radius:50px"></div>
+            <div id=hidden style="left:150px;top:300px;width:100px;height:100px;overflow:hidden;border-radius:50px"><div id=child style="left:0;top:0;width:100px;height:100px"></div></div>
+            <div style="left:300px;top:300px;width:100px;height:100px;clip-path:inset(0 0 60px 0)"><div id=watched style="left:0;top:60px;width:100px;height:40px"></div></div>
+            <script>
+            function at(x, y) { var e = document.elementFromPoint(x, y); return e ? e.id || e.tagName : 'null'; }
+            var seen = 'none';
+            new IntersectionObserver(function (entries) { seen = String(entries[0].isIntersecting); })
+              .observe(document.getElementById('watched'));
+            document.addEventListener('click', function (e) {
+              document.title = 'down=' + (e.target.id || e.target.tagName) + ' io=' + seen;
+            });
+            document.title = [at(5, 5), at(50, 50), at(250, 50), at(350, 50), at(10, 200), at(30, 200),
+              at(3, 303), at(50, 350), at(153, 303), at(200, 350)].join(' ');
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        var loaded = await session.NavigateAsync(url);
+        loaded.IsOk.Should().BeTrue();
+        loaded.Value.Title.Should().Be("BODY inner scaled BODY BODY pad BODY round BODY child");
+
+        await session.AdvanceAsync(16);
+        var clicked = await session.ClickAsync(5, 5);
+        clicked.Value.Title.Should().Be("down=BODY io=false");
+    }
+
+    [SpecFact]
     [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#dom-intersectionobserverinit-scrollmargin", "2.2")]
     public async Task Scroll_margin_grows_each_scrollport_in_the_chain()
     {
