@@ -22,7 +22,7 @@ public sealed class IndexedDatabase(string name)
     internal IdbObjectStore? FindStore(string storeName) => Stores.Find(s => s.Name == storeName);
 
     /// <summary>IndexedDB §2.7.2: starts each waiting transaction whose scope no
-    /// older unfinished transaction blocks.</summary>
+    /// older unfinished transaction blocks. Called under the storage's gate.</summary>
     internal void StartTransactions()
     {
         for (var i = 0; i < LiveTransactions.Count; i++)

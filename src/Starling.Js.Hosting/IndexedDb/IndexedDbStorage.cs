@@ -49,11 +49,18 @@ public sealed class InMemoryIndexedDbStore : IIndexedDbStore
 
 /// <summary>The Indexed Database state of one host: its databases and the
 /// connection queues that open and delete them. Globals of the same storage
-/// key that share this object see the same databases. Every global that uses
-/// it must run on one thread.</summary>
+/// key that share this object see the same databases, and they may run on
+/// different threads.</summary>
+/// <remarks><see cref="Gate"/> guards the state that globals share: the store,
+/// the connection queues, and each database's connections and transaction
+/// schedule. It is never held while script runs. Work for another global is a
+/// task queued on that global's event loop. The transaction schedule keeps
+/// overlapping writers apart, so record reads and writes need no lock.</remarks>
 public sealed class IndexedDbStorage(IIndexedDbStore store)
 {
     private readonly Dictionary<(string StorageKey, string Name), ConnectionQueue> _queues = [];
+
+    internal Lock Gate { get; } = new();
 
     internal IIndexedDbStore Store { get; } = store ?? throw new ArgumentNullException(nameof(store));
 
@@ -63,15 +70,19 @@ public sealed class IndexedDbStorage(IIndexedDbStore store)
 
     internal void Enqueue(string storageKey, string name, ConnectionQueue.Entry entry)
     {
-        if (!_queues.TryGetValue((storageKey, name), out var queue))
+        lock (Gate)
         {
-            queue = new ConnectionQueue(this, storageKey, name);
-            _queues.Add((storageKey, name), queue);
-        }
+            if (!_queues.TryGetValue((storageKey, name), out var queue))
+            {
+                queue = new ConnectionQueue(this, storageKey, name);
+                _queues.Add((storageKey, name), queue);
+            }
 
-        queue.Add(entry);
+            queue.Add(entry);
+        }
     }
 
+    // Under the gate: a connection closes inside it.
     internal void ConnectionClosed(string storageKey, string name)
     {
         if (_queues.TryGetValue((storageKey, name), out var queue))
@@ -82,7 +93,8 @@ public sealed class IndexedDbStorage(IIndexedDbStore store)
 }
 
 /// <summary>A connection queue (IndexedDB §2.8.2): the open and delete requests
-/// of one storage key and name, processed one at a time.</summary>
+/// of one storage key and name, processed one at a time. Every member runs
+/// under the storage's gate.</summary>
 internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKey, string name)
 {
     private readonly Queue<Entry> _entries = new();
@@ -189,7 +201,7 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
             return;
         }
 
-        var connection = new IdbConnection(database, open.Request.Loop, version, c => storage.ConnectionClosed(storageKey, c.Name));
+        var connection = new IdbConnection(database, open.Request.Loop, storage.Gate, version, c => storage.ConnectionClosed(storageKey, c.Name));
         open.Connection = connection;
         database.Connections.Add(connection);
         open.Created(connection);
@@ -217,14 +229,23 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         {
             connection.Loop.QueueTask(() =>
             {
-                if (!connection.ClosePending)
+                bool closePending;
+                lock (storage.Gate)
+                {
+                    closePending = connection.ClosePending;
+                }
+
+                if (!closePending)
                 {
                     connection.Loop.Dispatch(connection, new IdbVersionChangeEvent("versionchange", default, oldVersion, newVersion));
                 }
 
-                if (_waiting == Waiting.VersionChangeEvents && _awaitingVersionChange.Remove(connection) && _awaitingVersionChange.Count == 0)
+                lock (storage.Gate)
                 {
-                    VersionChangesFired();
+                    if (_waiting == Waiting.VersionChangeEvents && _awaitingVersionChange.Remove(connection) && _awaitingVersionChange.Count == 0)
+                    {
+                        VersionChangesFired();
+                    }
                 }
             });
         }
@@ -284,6 +305,7 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         database.Version = connection.Version;
         transaction.OnFinished = aborted =>
         {
+            using var gate = storage.Gate.EnterScope();
             _waiting = Waiting.None;
             if (aborted)
             {
