@@ -43,7 +43,7 @@ public sealed class CssTransforms1Tests
         public IReadOnlyList<TransformFunction> Functions => List?.Functions ?? [];
 
         public Matrix2D ToMatrix(double width, double height)
-            => List?.ToMatrix(new TransformContext(width, height, 16, 16)).ToAffineOnPlane() ?? Matrix2D.Identity;
+            => List?.ToMatrix(new TransformContext(width, height)).ToAffineOnPlane() ?? Matrix2D.Identity;
     }
 
     private static List<PropertyDeclaration> Expand(string css)
