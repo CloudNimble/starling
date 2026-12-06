@@ -1,7 +1,9 @@
 using AwesomeAssertions;
+using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Dom;
 
 namespace Starling.Css.Spec.Tests.CssFonts4;
 
@@ -127,5 +129,60 @@ public sealed class FontWeightTests
         // CSS Fonts 4 §4.3 — initial is `normal` which computes to 400.
         // Starling stores the computed numeric 400 directly.
         PropertyRegistry.InitialValue(PropertyId.FontWeight).Should().Be(new CssNumber(400));
+    }
+
+    // ── computed value ────────────────────────────────────────────────────
+
+    private static CssValue ComputedWeight(string parentWeight, string childWeight)
+    {
+        var doc = new Document();
+        var parent = doc.CreateElement("div");
+        var child = doc.CreateElement("span");
+        doc.AppendChild(parent);
+        parent.AppendChild(child);
+        parent.SetAttribute("style", $"font-weight: {parentWeight}");
+        child.SetAttribute("style", $"font-weight: {childWeight}");
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.Compute(parent);
+        return engine.Compute(child).Get(PropertyId.FontWeight);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#relative-weights")]
+    [DataRow("50", "bolder", 400)]
+    [DataRow("100", "bolder", 400)]
+    [DataRow("349", "bolder", 400)]
+    [DataRow("350", "bolder", 700)]
+    [DataRow("normal", "bolder", 700)]
+    [DataRow("549", "bolder", 700)]
+    [DataRow("550", "bolder", 900)]
+    [DataRow("bold", "bolder", 900)]
+    [DataRow("750", "bolder", 900)]
+    [DataRow("900", "bolder", 900)]
+    [DataRow("950", "bolder", 950)]
+    [DataRow("50", "lighter", 50)]
+    [DataRow("100", "lighter", 100)]
+    [DataRow("349", "lighter", 100)]
+    [DataRow("normal", "lighter", 100)]
+    [DataRow("549", "lighter", 100)]
+    [DataRow("550", "lighter", 400)]
+    [DataRow("bold", "lighter", 400)]
+    [DataRow("750", "lighter", 700)]
+    [DataRow("900", "lighter", 700)]
+    [DataRow("1000", "lighter", 700)]
+    public void Relative_weight_computes_against_the_inherited_weight(string parent, string child, double expected)
+    {
+        ComputedWeight(parent, child).Should().Be(new CssNumber(expected));
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-weight-prop")]
+    [DataRow("normal", 400)]
+    [DataRow("bold", 700)]
+    [DataRow("inherit", 300)]
+    [DataRow("123", 123)]
+    public void Absolute_weight_computes_to_a_number(string child, double expected)
+    {
+        ComputedWeight("300", child).Should().Be(new CssNumber(expected));
     }
 }

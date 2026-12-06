@@ -39,7 +39,7 @@ public sealed class EventInterfaceTests
         log.Should().Equal(
             "bubbles,cancelable,composed,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,modifierCapsLock,"
             + "modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,modifierSymbol,"
-            + "modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,relatedTarget,screenX,screenY,altitudeAngle,"
+            + "modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,screenX,screenY,altitudeAngle,"
             + "azimuthAngle,coalescedEvents,height,isPrimary,persistentDeviceId,pointerId,pointerType,predictedEvents,"
             + "pressure,tangentialPressure,tiltX,tiltY,twist,width");
     }
@@ -131,6 +131,21 @@ public sealed class EventInterfaceTests
             "MouseEvents:true", "TouchEvent!NotSupportedError", "PopStateEvent!NotSupportedError",
             "WheelEvent!NotSupportedError", "KeyEvents!NotSupportedError", "PointerEvent!NotSupportedError",
             "ProgressEvent!NotSupportedError", "UıEvent!NotSupportedError", "dispatch!InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("pointerlock", "https://w3c.github.io/pointerlock/#extensions-to-the-mouseevent-interface", "5")]
+    public void Mouse_pointer_wheel_and_drag_events_read_movement_from_their_init_dictionary()
+    {
+        var log = Run("""
+            var init = { movementX: 3, movementY: -2.5 };
+            log([new MouseEvent('x').movementX, new MouseEvent('x', init).movementX, new MouseEvent('x', init).movementY,
+                new PointerEvent('x', init).movementY, new WheelEvent('x', init).movementX, new DragEvent('x', init).movementY,
+                'movementX' in document.createEvent('MouseEvent'), 'requestPointerLock' in Element.prototype,
+                'onpointerlockchange' in document].join(','));
+            """);
+
+        log.Should().Equal("0,3,-2.5,-2.5,3,-2.5,true,false,false");
     }
 
     [SpecFact]

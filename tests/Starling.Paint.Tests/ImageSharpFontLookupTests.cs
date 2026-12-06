@@ -2,32 +2,25 @@ using AwesomeAssertions;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp.Drawing.Text;
 using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using Starling.Layout.Text;
 using Starling.Spec;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// Locks down the regression where the ImageSharp backend held only the
-/// bundled OpenSans-Regular in its <see cref="FontCollection"/>, so
-/// <c>font-family: "Helvetica Neue", Helvetica, Arial, sans-serif</c> resolved
-/// to OpenSans Regular even on Bold/Italic requests. <see cref="ImageSharpFontLookup"/>
-/// now loads system fonts and expands CSS generics so Bold/Italic faces
-/// resolve to real fonts on macOS (and other supported platforms).
+/// Font resolution through <see cref="FontSelector"/>: installed and bundled
+/// families, CSS generic families, web font faces and their fallback.
 /// </summary>
 [TestClass]
 public sealed class ImageSharpFontLookupTests
 {
     private const float Size = 16f;
 
-    /// <summary>Bundled OpenSans-Regular guarantees the collection is never empty.</summary>
+    /// <summary>Bundled OpenSans-Regular guarantees a font always resolves.</summary>
     [TestMethod]
-    public void Collection_loads_at_least_the_bundled_family()
+    public void Bundled_open_sans_is_an_installed_family()
     {
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var families = collection.Families.ToList();
-        families.Should().NotBeEmpty(
-            "the bundled OpenSans-Regular.ttf is embedded in Starling.Paint.dll and is the final fallback");
-        families.Should().Contain(f => f.Name.Contains("Open Sans", StringComparison.OrdinalIgnoreCase),
+        FontFaceRegistry.IsInstalledFamily("Open Sans").Should().BeTrue(
             "OpenSans is the deterministic fallback face the engine ships with");
     }
 
@@ -43,9 +36,7 @@ public sealed class ImageSharpFontLookupTests
     {
         if (!(HostHasInstalledSansSerif())) { Assert.Inconclusive("no major system sans-serif installed on this host; nothing to assert"); return; }
 
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var spec = new FontSpec(["sans-serif"], bold: false, italic: false);
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = Resolve(Spec(["sans-serif"]));
 
         // sans-serif must expand to a non-OpenSans system family when one is
         // present. Resolving to OpenSans on a host that has Helvetica/Arial
@@ -64,9 +55,7 @@ public sealed class ImageSharpFontLookupTests
     {
         if (!(HostHasInstalledFontStyle(FontStyle.Bold))) { Assert.Inconclusive("no system family with a Bold face on this host; can't verify Bold selection"); return; }
 
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var spec = new FontSpec(["sans-serif"], bold: true, italic: false);
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = Resolve(Spec(["sans-serif"], weight: 700));
 
         font.IsBold.Should().BeTrue(
             "a CSS Bold spec must round-trip to a real Bold face — synthesised bold doesn't fix the regression");
@@ -86,14 +75,58 @@ public sealed class ImageSharpFontLookupTests
         var families = SystemFamiliesWithNormalAndWidthVariantBold();
         if (families.Count == 0) { Assert.Inconclusive("no system family with both a normal and a width-variant Bold face on this host"); return; }
 
-        var collection = ImageSharpFontLookup.LoadCollection();
         foreach (var family in families)
         {
-            var font = ImageSharpFontLookup.CreateFont(collection, new FontSpec([family], bold: true, italic: false), Size);
+            var font = Resolve(Spec([family], weight: 700));
 
             font.FontMetrics.Description.FontSubFamilyNameInvariantCulture.Should().Be("Bold",
                 $"a Bold request for {family} must resolve to its normal-width Bold face, not {font.FontMetrics.Description.FontNameInvariantCulture}");
         }
+    }
+
+    /// <summary>
+    /// Installed families are matched on the weights their OS/2 tables
+    /// declare, so a request for 300 or 500 lands on the Light or Medium face
+    /// rather than on Regular. macOS Helvetica Neue ships both.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    [DataRow(300f, "Light")]
+    [DataRow(500f, "Medium")]
+    [DataRow(700f, "Bold")]
+    public void Installed_family_weight_selects_the_face_with_that_weight(float weight, string subfamily)
+    {
+        if (!HostHasFace("Helvetica Neue", subfamily)) { Assert.Inconclusive($"Helvetica Neue {subfamily} is not installed on this host"); return; }
+
+        Resolve(Spec(["Helvetica Neue"], weight)).FontMetrics.Description.FontSubFamilyNameInvariantCulture.Should().Be(subfamily);
+    }
+
+    private static bool HostHasFace(string family, string subfamily)
+    {
+        try
+        {
+            if (!SystemFonts.TryGet(family, out var installed) || !installed.TryGetPaths(out var paths))
+            {
+                return false;
+            }
+
+            foreach (var path in paths.ToArray().Distinct(StringComparer.Ordinal))
+            {
+                var faces = path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+                    ? FontDescription.LoadFontCollectionDescriptions(path).ToArray()
+                    : [FontDescription.LoadDescription(path)];
+                if (faces.Any(f => f.FontFamilyInvariantCulture == family && f.FontSubFamilyNameInvariantCulture == subfamily))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // System fonts unavailable on this host.
+        }
+
+        return false;
     }
 
     /// <summary>Same regression, italic variant.</summary>
@@ -102,9 +135,7 @@ public sealed class ImageSharpFontLookupTests
     {
         if (!(HostHasInstalledFontStyle(FontStyle.Italic))) { Assert.Inconclusive("no system family with an Italic face on this host; can't verify Italic selection"); return; }
 
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var spec = new FontSpec(["sans-serif"], bold: false, italic: true);
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = Resolve(Spec(["sans-serif"], style: FontStyleRequest.Italic));
 
         font.IsItalic.Should().BeTrue(
             "a CSS Italic spec must round-trip to a real Italic face");
@@ -118,17 +149,14 @@ public sealed class ImageSharpFontLookupTests
     [TestMethod]
     public void Unknown_family_falls_back_to_bundled_open_sans()
     {
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var spec = new FontSpec(["This Family Definitely Does Not Exist 12345"], bold: false, italic: false);
-
-        var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+        var font = Resolve(Spec(["This Family Definitely Does Not Exist 12345"]));
 
         font.Family.Name.Should().Contain("Open Sans",
             "the bundled OpenSans is the documented terminal fallback");
     }
 
     /// <summary>
-    /// Two specs that differ only in <see cref="FontSpec.Bold"/> must produce
+    /// Two specs that differ only in weight must produce
     /// fonts with different advance widths — proof that the lookup is
     /// actually pulling a different face, not synthesising weight via stroke
     /// width. This is the failure mode the regression bisects on: without the
@@ -140,13 +168,9 @@ public sealed class ImageSharpFontLookupTests
     {
         if (!(HostHasInstalledFontStyle(FontStyle.Bold))) { Assert.Inconclusive("no system Bold face on this host; can't compare Regular vs Bold metrics"); return; }
 
-        var collection = ImageSharpFontLookup.LoadCollection();
-        var regularSpec = new FontSpec(["sans-serif"], bold: false, italic: false);
-        var boldSpec = new FontSpec(["sans-serif"], bold: true, italic: false);
-
         const string Probe = "The quick brown fox jumps over the lazy dog";
-        var regularFont = ImageSharpFontLookup.CreateFont(collection, regularSpec, Size);
-        var boldFont = ImageSharpFontLookup.CreateFont(collection, boldSpec, Size);
+        var regularFont = Resolve(Spec(["sans-serif"]));
+        var boldFont = Resolve(Spec(["sans-serif"], weight: 700));
 
         var regularWidth = TextMeasurer.MeasureAdvance(Probe, new TextOptions(regularFont)).Width;
         var boldWidth = TextMeasurer.MeasureAdvance(Probe, new TextOptions(boldFont)).Width;
@@ -157,7 +181,7 @@ public sealed class ImageSharpFontLookupTests
 
     /// <summary>
     /// Probes the host's installed font collection directly (independent of
-    /// <see cref="ImageSharpFontLookup"/>), so a regression that ignores
+    /// <see cref="FontSelector"/>), so a regression that ignores
     /// system fonts fails the dependent test rather than skipping it.
     /// </summary>
     private static bool HostHasInstalledSansSerif()
@@ -249,103 +273,66 @@ public sealed class ImageSharpFontLookupTests
         return false;
     }
     /// <summary>
-    /// Locks down the <c>FontFaceRegistry</c> → <c>FontCollection</c> wiring:
-    /// font bytes registered through the per-document registry must appear in
-    /// the collection returned by <see cref="ImageSharpFontLookup.LoadCollection(FontFaceRegistry?)"/>.
-    /// Re-uses the bundled OpenSans bytes as a known-good font — the
-    /// assertion is on the registry round-trip, not on which family ends up
-    /// in the collection (that depends on what the font's own name table
-    /// reports, which SixLabors.Fonts uses verbatim during
-    /// <c>FontCollection.Add</c>).
+    /// Font bytes registered through the per-document registry resolve for
+    /// the family the <c>@font-face</c> rule names. The bytes are the bundled
+    /// Open Sans.
     /// </summary>
     [TestMethod]
-    public void Registered_web_font_bytes_appear_in_loaded_collection()
+    public void Registered_web_font_resolves_for_its_css_family()
     {
-        var asm = typeof(ImageSharpFontLookup).Assembly;
-        var fontResource = asm.GetManifestResourceNames()
-            .First(n => n.EndsWith("OpenSans-Regular.ttf", StringComparison.OrdinalIgnoreCase));
-        using var stream = asm.GetManifestResourceStream(fontResource)!;
-        var fontBytes = new byte[stream.Length];
-        stream.ReadExactly(fontBytes);
-
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("WebProbe", bold: false, italic: false, fontBytes).Should().BeTrue(
+        registry.TryAdd(Face("WebProbe"), BundledOpenSansBytes()).Should().BeTrue(
             "the bundled OpenSans is valid font data and should register cleanly");
 
-        var collection = ImageSharpFontLookup.LoadCollection(registry);
-        collection.TryGet("Open Sans", out _).Should().BeTrue(
-            "the registry-fed font identifies itself as 'Open Sans' via its name table, so LoadCollection must surface it");
+        Resolve(Spec(["WebProbe", "Geist"]), registry).Family.Name.Should().Contain("Open Sans");
     }
 
     /// <summary>
-    /// Regression (netclaw.dev terminal rendered as .notdef tofu): Google Fonts
-    /// splits a family into one <c>@font-face</c> per script subset, each with a
-    /// <c>unicode-range</c> but the same internal family name. SixLabors' font
-    /// collection is name-keyed and unicode-range-blind, so folding in a subset
-    /// that can't serve Basic Latin lets it shadow the Latin face and ASCII text
-    /// rasterises as tofu. <see cref="FontFaceRegistry.AddTo"/> must drop such a
-    /// face so the cascade's font-family fallback (e.g. → <c>monospace</c>) takes
-    /// over instead. (Bytes here are full OpenSans; the registry's
-    /// <c>unicode-range</c> metadata — straight from the CSS — is what marks the
-    /// face as a non-Latin subset.)
+    /// Google Fonts splits a family into one <c>@font-face</c> per script
+    /// subset, each with a <c>unicode-range</c>. The first available font is
+    /// the first face whose range holds the space (CSS Fonts 4 §5.2), so a
+    /// subset that cannot serve Basic Latin never becomes the primary font
+    /// and ASCII text does not render as .notdef boxes.
     /// </summary>
-    [TestMethod]
-    public void AddTo_drops_webfont_subset_that_excludes_basic_latin()
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#first-available-font")]
+    public void Subset_face_without_the_space_is_not_the_primary_font()
     {
-        var bytes = BundledOpenSansBytes();
         using var registry = new FontFaceRegistry();
-        var cyrillicOnly = new UnicodeRangeSet([(0x0400, 0x04FF)]);
-        registry.TryAdd("Probe", bold: false, italic: false, bytes, cyrillicOnly)
+        registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0400, 0x04FF)])), BundledOpenSansBytes())
             .Should().BeTrue("the bytes are valid OpenSans; the subset face registers");
 
-        var collection = new FontCollection();
-        registry.AddTo(collection);
-
-        collection.Families.Should().BeEmpty(
-            "a subset face that can't serve Basic Latin must not be folded into the paint collection — otherwise it shadows the Latin face and ASCII renders as tofu");
+        Resolve(Spec(["Probe", "Geist"]), registry).Family.Name.Should().Be("Geist");
     }
 
-    /// <summary>
-    /// The complement of <see cref="AddTo_drops_webfont_subset_that_excludes_basic_latin"/>:
-    /// the Latin-covering subset is the representative face and must be folded in.
-    /// </summary>
-    [TestMethod]
-    public void AddTo_keeps_webfont_subset_that_covers_basic_latin()
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#first-available-font")]
+    public void Subset_face_that_covers_basic_latin_is_the_primary_font()
     {
-        var bytes = BundledOpenSansBytes();
         using var registry = new FontFaceRegistry();
-        var latin = new UnicodeRangeSet([(0x0000, 0x00FF)]);
-        registry.TryAdd("Probe", bold: false, italic: false, bytes, latin).Should().BeTrue();
+        registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0000, 0x00FF)])), BundledOpenSansBytes()).Should().BeTrue();
 
-        var collection = new FontCollection();
-        registry.AddTo(collection);
-
-        collection.Families.Should().Contain(
-            f => f.Name.Contains("Open Sans", StringComparison.OrdinalIgnoreCase),
-            "the Latin-covering subset must be folded in so ASCII text resolves to a real face");
+        Resolve(Spec(["Probe", "Geist"]), registry).Family.Name.Should().Contain("Open Sans");
     }
 
     /// <summary>
     /// Mirrors Google Fonts' document order — non-Latin subsets first, the Latin
-    /// subset last. The Latin representative must still win regardless of order,
-    /// and ASCII must shape to real glyphs (not .notdef).
+    /// subset last. ASCII must shape to real glyphs from the Latin face.
     /// </summary>
-    [TestMethod]
-    public void AddTo_prefers_latin_face_when_a_non_latin_subset_is_registered_first()
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#composite-fonts")]
+    public void Latin_subset_serves_ascii_when_a_non_latin_subset_is_registered_first()
     {
         var bytes = BundledOpenSansBytes();
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("Probe", false, false, bytes, new UnicodeRangeSet([(0x0400, 0x04FF)]));
-        registry.TryAdd("Probe", false, false, bytes, new UnicodeRangeSet([(0x0000, 0x00FF)]));
+        registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0400, 0x04FF)])), bytes);
+        registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0000, 0x00FF)])), bytes);
 
-        var collection = new FontCollection();
-        registry.AddTo(collection);
+        var font = Resolve(Spec(["Probe", "Geist"]), registry);
 
-        collection.Families.Should().Contain(
-            f => f.Name.Contains("Open Sans", StringComparison.OrdinalIgnoreCase));
-        var font = ImageSharpFontLookup.CreateFont(collection, new FontSpec(["Open Sans"], false, false), Size);
+        font.Family.Name.Should().Contain("Open Sans");
         TextMeasurer.MeasureAdvance("netclaw init", new TextOptions(font)).Width
-            .Should().BeGreaterThan(0, "ASCII must shape to real glyphs once the Latin face is the representative");
+            .Should().BeGreaterThan(0, "ASCII must shape to real glyphs from the Latin face");
     }
 
     /// <summary>
@@ -358,25 +345,13 @@ public sealed class ImageSharpFontLookupTests
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
     public void Family_whose_face_cannot_load_is_skipped_for_the_next_family()
     {
-        var collection = new FontCollection();
-        using (var broken = new MemoryStream(BundledOpenSansWithRenamedTable("loca"u8)))
-        {
-            collection.Add(broken);
-        }
+        var broken = FontFaceHandle.FromBytes(FontFaceTraits.Default, unicodeRange: null, BundledOpenSansWithRenamedTable("loca"u8));
+        var selector = new FontSelector(registry: null, new Dictionary<string, FontFaceHandle[]> { ["Broken"] = [broken] });
 
-        using (var geist = new MemoryStream(BundledFontBytes("Geist-Variable.ttf")))
-        {
-            collection.Add(geist);
-        }
-
-        FontSpec[] specs =
-        [
-            new(["Open Sans", "Geist"], bold: false, italic: false),
-            new(["Open Sans", "Geist"], Bold: false, Italic: false, [new Starling.Layout.Text.FontVariation("wght", 700)]),
-        ];
+        FontSpec[] specs = [Spec(["Broken", "Geist"]), Spec(["Broken", "Geist"], weight: 700)];
         foreach (var spec in specs)
         {
-            var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+            var font = selector.Resolve(spec, Size);
 
             font.Family.Name.Should().Be("Geist");
             TextMeasurer.MeasureAdvance("Hello", ImageSharpFontLookup.BaselineTextOptions(font)).Width
@@ -397,8 +372,8 @@ public sealed class ImageSharpFontLookupTests
         using var measurer = new ImageSharpTextMeasurer();
         const string Text = "你好，世界 Hello";
 
-        measurer.MeasureWidth(Text, Size, new FontSpec(["PingFang SC", "Geist"], bold: false, italic: false))
-            .Should().Be(measurer.MeasureWidth(Text, Size, new FontSpec(["Geist"], bold: false, italic: false)));
+        measurer.MeasureWidth(Text, Size, Spec(["PingFang SC", "Geist"]))
+            .Should().Be(measurer.MeasureWidth(Text, Size, Spec(["Geist"])));
     }
 
     internal static bool InstalledFamilyFailsToLoad(string name)
@@ -457,7 +432,7 @@ public sealed class ImageSharpFontLookupTests
     {
         using var registry = new FontFaceRegistry();
 
-        registry.TryAdd("BrokenWebFont", bold: false, italic: false, [0x77, 0x4F, 0x46, 0x46])
+        registry.TryAdd(Face("BrokenWebFont"), [0x77, 0x4F, 0x46, 0x46])
             .Should().BeFalse("unreadable font data must not claim a CSS src slot");
     }
 
@@ -476,7 +451,7 @@ public sealed class ImageSharpFontLookupTests
 
         using var registry = new FontFaceRegistry();
 
-        registry.TryAdd("BrokenWebFont", bold: false, italic: false, bytes)
+        registry.TryAdd(Face("BrokenWebFont"), bytes)
             .Should().BeFalse("a font with no readable glyph table must not claim a CSS src slot");
     }
 
@@ -492,16 +467,30 @@ public sealed class ImageSharpFontLookupTests
         black.Should().BeGreaterThan(light, "the bundled Geist has a wght axis from 100 to 900");
     }
 
+    /// <summary>
+    /// An <c>@font-face</c> rule with no <c>font-weight</c> descriptor is
+    /// <c>auto</c>: the face covers the weights its own <c>fvar</c> axis
+    /// declares, so a variable web font draws bold text at the bold instance.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-prop-desc")]
+    public void Variable_web_font_without_a_weight_descriptor_covers_its_axis()
+    {
+        using var registry = new FontFaceRegistry();
+        registry.TryAdd(Face("Alias"), BundledFontBytes("Geist-Variable.ttf")).Should().BeTrue();
+        using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
+
+        measurer.MeasureWidth(StemText, Size, Spec(["Alias"], 900))
+            .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(900)))
+            .And.BeGreaterThan(measurer.MeasureWidth(StemText, Size, Spec(["Alias"], 400)));
+    }
+
     [SpecFact]
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-optical-sizing-def")]
     public void Opsz_variation_leaves_a_font_without_the_axis_unchanged()
     {
         using var measurer = new ImageSharpTextMeasurer();
-        var withOpsz = new FontSpec(
-            ["Geist"],
-            Bold: false,
-            Italic: false,
-            [new Starling.Layout.Text.FontVariation("opsz", 48), new Starling.Layout.Text.FontVariation("wght", 400)]);
+        var withOpsz = Spec(["Geist"], variations: [new Starling.Layout.Text.FontVariation("opsz", 48)]);
 
         measurer.MeasureWidth(StemText, Size, withOpsz)
             .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(400)), "the bundled Geist has only a wght axis");
@@ -526,11 +515,10 @@ public sealed class ImageSharpFontLookupTests
         foreach (var faceName in new[] { installed.FullName, installed.PostScriptName, installed.FullName.ToUpperInvariant() })
         {
             using var registry = new FontFaceRegistry();
-            registry.TryAddLocal("Alias", bold: false, italic: false, faceName, unicodeRange: null)
+            registry.TryAddLocal(Face("Alias"), faceName)
                 .Should().BeTrue($"'{faceName}' names an installed face");
 
-            var collection = ImageSharpFontLookup.LoadCollection(registry);
-            var font = ImageSharpFontLookup.CreateFont(collection, new FontSpec(["Alias"], bold: false, italic: false), Size);
+            var font = Resolve(Spec(["Alias"]), registry);
 
             font.FontMetrics.Description.FontNameInvariantCulture.Should().Be(installed.FullName);
         }
@@ -542,7 +530,7 @@ public sealed class ImageSharpFontLookupTests
     {
         using var registry = new FontFaceRegistry();
 
-        registry.TryAddLocal("Alias", bold: false, italic: false, "Starling No Such Face 7f3a", unicodeRange: null)
+        registry.TryAddLocal(Face("Alias"), "Starling No Such Face 7f3a")
             .Should().BeFalse();
         registry.Version.Should().Be(0);
     }
@@ -560,7 +548,7 @@ public sealed class ImageSharpFontLookupTests
     [DataRow(900f, 51, 36, 932)]
     public void Composite_glyph_follows_the_weight_axis_of_its_components(float weight, int composite, int first, int second)
     {
-        var font = ImageSharpFontLookup.CreateFont(ImageSharpFontLookup.LoadCollection(), GeistAtWeight(weight), 1000);
+        var font = FontSelector.For(null).Resolve(GeistAtWeight(weight), 1000);
 
         ContourArea(font, composite).Should().BeApproximately(
             ContourArea(font, first) + ContourArea(font, second),
@@ -588,8 +576,20 @@ public sealed class ImageSharpFontLookupTests
     // Stems only: glyphs built from components do not follow the axis in SixLabors.Fonts 3.2.1.
     private const string StemText = "lllll";
 
-    private static FontSpec GeistAtWeight(float weight)
-        => new(["Geist"], Bold: false, Italic: false, [new Starling.Layout.Text.FontVariation("wght", weight)]);
+    private static FontSpec GeistAtWeight(float weight) => Spec(["Geist"], weight);
+
+    internal static FontSpec Spec(
+        string[] families,
+        float weight = 400,
+        FontStyleRequest style = default,
+        Starling.Layout.Text.FontVariation[]? variations = null)
+        => new(families, new FontSelection(weight, 100f, style), variations ?? []);
+
+    internal static WebFontFace Face(string family, UnicodeRangeSet? unicodeRange = null)
+        => new(family, default, unicodeRange, FontDisplay.Auto);
+
+    private static Font Resolve(FontSpec spec, FontFaceRegistry? registry = null)
+        => FontSelector.For(registry).Resolve(spec, Size);
 
     private static (string FullName, string PostScriptName)? FirstInstalledFace()
     {
@@ -621,21 +621,4 @@ public sealed class ImageSharpFontLookupTests
 
         return null;
     }
-
-    /// <summary>
-    /// A null registry must behave identically to the legacy parameterless
-    /// loader — important because tests, the standalone text measurer, and
-    /// any caller without document context all pass <c>null</c>.
-    /// </summary>
-    [TestMethod]
-    public void Null_registry_matches_no_registry_overload()
-    {
-        var withNull = ImageSharpFontLookup.LoadCollection(webFonts: null);
-        var bare = ImageSharpFontLookup.LoadCollection();
-
-        withNull.Families.Select(f => f.Name).OrderBy(n => n)
-            .Should().Equal(bare.Families.Select(f => f.Name).OrderBy(n => n),
-                "passing a null registry must not change which families load");
-    }
 }
-

@@ -23,6 +23,8 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 
 Other recent library additions are present: `Array.fromAsync`, the iterator helpers with `Iterator.concat` and `Iterator.zip`, `Math.sumPrecise`, `JSON.rawJSON`, `Error.isError`, `Promise.try`, `Map` and `WeakMap` `getOrInsert`, and `ArrayBuffer` `transfer`, `resize` and `sliceToImmutable`.
 
+`Intl.Segmenter` splits text into grapheme clusters, words and sentences by the default Unicode 17 rules of Unicode Standard Annex (UAX) #29. It applies no locale tailoring, so `"Mr. "` ends a sentence and each Han ideograph is its own word. A word segment is word-like when it holds a letter, an ideograph, kana or a decimal or letter number. The DOM uses the same segmentation for word and sentence caret movement.
+
 ## Function compilation
 
 The compiler emits a script or module without compiling most nested function bodies. A function body compiles to bytecode at the function's first call. A function that never runs is never compiled.

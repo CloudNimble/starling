@@ -138,11 +138,15 @@ public sealed class DocumentAddress
     private static readonly ConditionalWeakTable<Document, DocumentAddress> Addresses = [];
     private readonly SessionHistory _history;
     private readonly Document _document;
+    private readonly Url.Origin? _creatorOrigin;
+    private readonly Func<Url.Origin?> _frameOrigin;
 
-    private DocumentAddress(Document document, SessionHistory history)
+    private DocumentAddress(Document document, SessionHistory history, Url.Origin? creatorOrigin, Func<Url.Origin?> frameOrigin)
     {
         _document = document;
         _history = history;
+        _creatorOrigin = creatorOrigin;
+        _frameOrigin = frameOrigin;
         InitialUrl = history.Reload();
         ParsedInitialUrl = UrlParser.Parse(InitialUrl) is { IsOk: true } result ? result.Value : null;
     }
@@ -178,15 +182,23 @@ public sealed class DocumentAddress
 
     /// <summary>The serialized effective domain of the document's origin: the host of
     /// its URL. Null when the origin is opaque.</summary>
-    public string? EffectiveDomain => _document.SandboxedOrigin is null && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
+    public string? EffectiveDomain => _document.SandboxedOrigin is null && _creatorOrigin is null
+        && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
 
     /// <summary>HTML §7.1.1 serialization of the document's origin: scheme, host and
     /// non-default port, or "null" when the origin is opaque.</summary>
-    public string Origin => _document.SandboxedOrigin is null && ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
+    public string Origin => _document.SandboxedOrigin is not null ? "null"
+        : _creatorOrigin is { } creator ? creator.Serialize()
+        : _frameOrigin() is { } frame ? frame.Serialize()
+        : ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
-    public static DocumentAddress Attach(Document document, SessionHistory history)
+    /// <summary>Records the address of <paramref name="document"/>. <paramref name="creatorOrigin"/> is the origin
+    /// an about:blank or javascript: result document took from its creator, or null when the URL gives it.
+    /// <paramref name="frameOrigin"/> gives a frame document's origin at each read, so an about:blank or
+    /// about:srcdoc frame follows its container; it returns null for a top-level document.</summary>
+    public static DocumentAddress Attach(Document document, SessionHistory history, Url.Origin? creatorOrigin, Func<Url.Origin?> frameOrigin)
     {
-        var address = new DocumentAddress(document, history);
+        var address = new DocumentAddress(document, history, creatorOrigin, frameOrigin);
         Addresses.AddOrUpdate(document, address);
         return address;
     }

@@ -571,7 +571,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
-        await session.ClickAsync("#out");
+        await session.ClickAsync(10, 10);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var text = "";

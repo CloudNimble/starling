@@ -19,8 +19,13 @@ internal sealed class SnapshotHttpServer : IDisposable
     private readonly Task _accept;
     private readonly string _root;
 
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requested = new();
+
     public int Port { get; }
     public string RootDirectory => _root;
+
+    /// <summary>The path and query of every request served, in arrival order.</summary>
+    public IReadOnlyCollection<string> RequestedPaths => _requested;
 
     private SnapshotHttpServer(TcpListener listener, string root)
     {
@@ -99,6 +104,8 @@ internal sealed class SnapshotHttpServer : IDisposable
         {
             return BuildStatus(400, "Bad Request");
         }
+
+        _requested.Enqueue(path);
 
         // Map "/" -> "/index.html" and strip any query string.
         var qIdx = path.IndexOf('?', StringComparison.Ordinal);

@@ -95,7 +95,7 @@ public sealed partial class PageSession
     {
         var document = page.Document;
         var selection = EditingSelection.Of(document);
-        if (!selection.Collapsed || document.Editor.IsComposing
+        if (!selection.Collapsed || document.Editor.IsComposing || !HtmlFocus.HasFocus(document)
             || (EditingHost.ForInput(document) is null && selection.Control is null))
         {
             _caretBlink = null;
@@ -124,7 +124,7 @@ public sealed partial class PageSession
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
                 Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
-                    ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page)),
+                    ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page), HtmlFocus.HasFocus(page.Document)),
             }
             : null;
 
@@ -134,6 +134,7 @@ public sealed partial class PageSession
             Document = page.Document,
             DomVersion = page.Document.LayoutInvalidationVersion,
             Focused = page.Document.FocusedElement,
+            Active = _activeElement,
             Hovered = _hoverStyleTarget,
             Viewport = _options.Viewport,
             FontVersion = page.WebFonts.Version,
@@ -167,7 +168,8 @@ public sealed partial class PageSession
     }
 
     // The caret phase is null without a caret, so time alone invalidates a frame only while a caret shows.
-    private readonly record struct EditingInputs(EditingSelection Selection, (int Start, int End)? Composition, bool? CaretShown);
+    private readonly record struct EditingInputs(EditingSelection Selection, (int Start, int End)? Composition, bool? CaretShown,
+        bool HasFocus);
 
     /// <summary>The document selection and, while a text control has focus, the control's own selection.</summary>
     private readonly record struct EditingSelection(SelectionInputs Document, Element? Control, int ControlStart, int ControlEnd)
@@ -204,6 +206,8 @@ public sealed partial class PageSession
         public required int DomVersion { get; init; }
 
         public required Element? Focused { get; init; }
+
+        public required Element? Active { get; init; }
 
         public required Element? Hovered { get; init; }
 

@@ -79,11 +79,13 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
-        var address = Hosting.DocumentAddress.Attach(document, state.History);
+        var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin,
+            () => Hosting.FrameContext.FrameOf(document) is null ? null : EnvironmentOrigins.Of(realm, document));
         document.BaseUrlCheck = DocumentDirectives.AllowsBase;
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
             ?? AboutBlankUrl);
+        HtmlIFrameElements.Attach(document, frame => IFrameBinding.OnSrcdocChanged(realm, frame));
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -490,6 +492,20 @@ public static class WindowBinding
         doc.SetUrl(global::Starling.Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlankUrl, aboutBaseUrl: null);
     }
 
+    /// <summary>Fetch "determine request's referrer" for a request whose referrer is
+    /// the client: the URL of <paramref name="document"/>, or of the nearest container
+    /// that is not an iframe srcdoc document. Null when the URL does not parse.</summary>
+    internal static global::Starling.Url.Url? ReferrerSource(JsRealm realm, Document document)
+    {
+        while (Hosting.FrameContext.FrameDocumentUrl(document) == "about:srcdoc"
+            && Hosting.FrameContext.FrameOf(document)?.OwnerDocument is { } container)
+        {
+            document = container;
+        }
+
+        return global::Starling.Url.UrlParser.Parse(UrlFor(realm, document)) is { IsOk: true } parsed ? parsed.Value : null;
+    }
+
     private static readonly global::Starling.Url.Url AboutBlankUrl = global::Starling.Url.UrlParser.Parse("about:blank").Value;
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
@@ -759,7 +775,7 @@ public static class WindowBinding
         {
             foreach (var el in root.DescendantElements().ToList())
             {
-                if (IFrameBinding.IsFrameElement(el) && !string.IsNullOrEmpty(el.GetAttribute("src")))
+                if (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc")))
                 {
                     IFrameBinding.LoadSubframeNow(runtime.Realm, el);
                 }

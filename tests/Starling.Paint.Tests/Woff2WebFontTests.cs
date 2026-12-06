@@ -38,8 +38,8 @@ public sealed class Woff2WebFontTests
         });
 
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("Probe", bold: false, italic: false, woff2).Should().BeTrue();
-        registry.TryGet("Probe", bold: false, italic: false, probeCodepoint: null, out var decoded).Should().BeTrue();
+        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2).Should().BeTrue();
+        var decoded = Woff2Decoder.Decode(woff2);
 
         Outline(LoadFont(decoded), PlusMinus).Should().Equal(
             Outline(LoadFont(ttf), Idieresis),
@@ -60,8 +60,9 @@ public sealed class Woff2WebFontTests
     {
         var ttf = BundledFont(file);
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("Probe", bold: false, italic: false, Woff2TestEncoder.Encode(ttf, transformHmtx)).Should().BeTrue();
-        registry.TryGet("Probe", bold: false, italic: false, probeCodepoint: null, out var decoded).Should().BeTrue();
+        var woff2 = Woff2TestEncoder.Encode(ttf, transformHmtx);
+        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2).Should().BeTrue();
+        var decoded = Woff2Decoder.Decode(woff2);
 
         var expectedFont = LoadFont(ttf, weight);
         var decodedFont = LoadFont(decoded, weight);
@@ -100,7 +101,7 @@ public sealed class Woff2WebFontTests
         var woff2 = Woff2TestEncoder.Encode(BundledFont("OpenSans-Regular.ttf"), transformHmtx: true);
         using var registry = new FontFaceRegistry();
 
-        registry.TryAdd("Probe", bold: false, italic: false, woff2.AsSpan(0, woff2.Length / 2))
+        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2.AsSpan(0, woff2.Length / 2))
             .Should().BeFalse("a truncated download must fall through to the next src entry");
     }
 
