@@ -72,6 +72,10 @@ public sealed class ComputedStyle
     /// the root element's computed font size.</summary>
     internal double RootFontSizePx { get; init; } = 16d;
 
+    /// <summary>The fonts, viewport and container that resolved this
+    /// element's relative lengths. Keyframe values compute against it.</summary>
+    internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
+
     public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
@@ -135,7 +139,7 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx };
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
     }
 
     /// <summary>
@@ -161,7 +165,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx };
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, LengthContext = LengthContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining

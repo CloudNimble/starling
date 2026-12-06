@@ -5,23 +5,23 @@ using Starling.Css.Values;
 namespace Starling.Css.Transforms;
 
 /// <summary>
-/// The lengths a transform needs at used-value time: the reference box that
-/// percentages resolve against and the font sizes for a font-relative length
-/// that reached paint unresolved, as a keyframe value does.
+/// The reference box that transform percentages resolve against. Every
+/// length reaches a transform computed, so only absolute units remain.
 /// </summary>
-public readonly record struct TransformContext(double Width, double Height, double FontSizePx, double RootFontSizePx)
+public readonly record struct TransformContext(double Width, double Height)
 {
-    /// <summary>A zero-sized reference box with the initial 16px font.</summary>
-    public static TransformContext Empty { get; } = new(0, 0, 16, 16);
+    /// <summary>A zero-sized reference box.</summary>
+    public static TransformContext Empty { get; } = new(0, 0);
 
-    /// <summary>The length in px, with font-relative units taken from this context.</summary>
-    public double ToPx(CssLength length) => length.Unit switch
+    /// <summary>
+    /// The length in px. A relative unit means the length was not computed
+    /// against its element, so it resolves to 0, as an unresolvable length does.
+    /// </summary>
+    public static double ToPx(CssLength length) => length.Unit switch
     {
         CssLengthUnit.Px => length.Value,
-        CssLengthUnit.Em => length.Value * FontSizePx,
-        CssLengthUnit.Rem => length.Value * RootFontSizePx,
         _ when length.Unit.IsAbsolute() => length.Unit.AbsoluteToPx(length.Value),
-        _ => CssCalcResolver.ResolveToPx(length, CssResolutionContext.Default),
+        _ => 0,
     };
 }
 
@@ -48,7 +48,7 @@ public abstract record LengthPercentage
     /// <summary>A length in any unit.</summary>
     public sealed record Fixed(CssLength Length) : LengthPercentage
     {
-        public override double Resolve(double basis, in TransformContext context) => context.ToPx(Length);
+        public override double Resolve(double basis, in TransformContext context) => TransformContext.ToPx(Length);
 
         public override bool NeedsContext => !Length.Unit.IsAbsolute();
 
@@ -74,17 +74,17 @@ public abstract record LengthPercentage
     /// <summary>A <c>calc()</c> that mixes lengths and percentages.</summary>
     public sealed record Mixed(CssCalc Calc) : LengthPercentage
     {
+        // A computed calc() holds only absolute lengths and percentages, so
+        // every field but the percentage basis goes unread.
+        private static readonly CssResolutionContext PercentageOnly = new(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, double.NaN);
+
         public override double Resolve(double basis, in TransformContext context)
         {
-            var resolved = CssCalcResolver.Resolve(Calc, CssResolutionContext.Default with
-            {
-                FontSizePx = context.FontSizePx,
-                RootFontSizePx = context.RootFontSizePx,
-                PercentageBasisPx = basis,
-            });
+            var resolved = CssCalcResolver.Resolve(Calc, PercentageOnly with { PercentageBasisPx = basis });
             return resolved switch
             {
-                CssLength length => context.ToPx(length),
+                CssLength length => TransformContext.ToPx(length),
                 CssNumber number => number.Value,
                 _ => 0,
             };

@@ -67,6 +67,7 @@ public sealed class LaidOutPage : IDisposable
         ScrollState = scrollState ?? new Starling.Layout.Scroll.ScrollStateStore();
         ScrollOffsetLookup = ScrollState.GetOffset;
         StickyShiftLookup = ScrollState.GetStickyShift;
+        FrameStyleLookup = FrameStyle;
         Root = root;
         Document = document;
         Style = style;
@@ -87,6 +88,13 @@ public sealed class LaidOutPage : IDisposable
 
     public BlockBox Root { get; }
     public Document Document { get; }
+
+    private ComputedStyle? FrameStyle(Box box)
+    {
+        // A text box carries its parent's style and animates with it.
+        var owner = box is TextBox { Parent: { } parent } && ReferenceEquals(box.Style, parent.Style) ? parent : box;
+        return owner is { Element: { } element, Style: { } style } ? Style.Compositor.Sample(element, style) : box.Style;
+    }
 
     /// <summary>
     /// The one shared scroll store for this document: per-element clamped offsets,
@@ -114,6 +122,15 @@ public sealed class LaidOutPage : IDisposable
     /// not allocate a delegate per present (scroll-model.md WP5).
     /// </summary>
     public Func<Element, (double X, double Y)> StickyShiftLookup { get; }
+
+    /// <summary>
+    /// The style a box paints with at the animation time of the last frame
+    /// <see cref="StarlingEngine.RenderFrame"/> prepared: its layout style with
+    /// running animations and transitions sampled over it. A frame can paint
+    /// a tree rebuilt at that time, so hit tests on <see cref="Root"/> pass
+    /// this lookup to meet boxes where that frame painted them.
+    /// </summary>
+    public Func<Box, ComputedStyle?> FrameStyleLookup { get; }
 
     /// <summary>
     /// The live JS context for this page, or null for pages without scripts (or

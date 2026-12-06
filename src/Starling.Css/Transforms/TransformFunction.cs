@@ -45,7 +45,7 @@ public abstract record TransformFunction
     public sealed record Translate3D(LengthPercentage X, LengthPercentage Y, CssLength Z) : TransformFunction
     {
         public override TransformMatrix ToMatrix(in TransformContext context)
-            => TransformMatrix.Translate(X.Resolve(context.Width, context), Y.Resolve(context.Height, context), context.ToPx(Z));
+            => TransformMatrix.Translate(X.Resolve(context.Width, context), Y.Resolve(context.Height, context), TransformContext.ToPx(Z));
 
         public override bool Is2D => false;
 
@@ -130,7 +130,7 @@ public abstract record TransformFunction
     public sealed record Perspective(CssLength? Depth) : TransformFunction
     {
         public override TransformMatrix ToMatrix(in TransformContext context)
-            => Depth is { } depth ? TransformMatrix.Perspective(context.ToPx(depth)) : TransformMatrix.Identity;
+            => Depth is { } depth ? TransformMatrix.Perspective(TransformContext.ToPx(depth)) : TransformMatrix.Identity;
 
         public override bool Is2D => false;
 

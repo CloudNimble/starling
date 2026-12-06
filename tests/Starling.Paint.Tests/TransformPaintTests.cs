@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Common.Image;
+using Starling.Css.Cascade;
 using Starling.Html;
+using Starling.Layout;
+using Starling.Layout.Scroll;
+using Starling.Layout.Text;
+using Starling.Paint.Backend;
+using Starling.Paint.DisplayList;
 using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
 
@@ -151,6 +157,34 @@ public sealed class TransformPaintTests
         IsRed(bmp.GetPixel(110, 159)).Should().BeTrue("the near bottom edge reaches y 163");
         IsRed(bmp.GetPixel(110, 167)).Should().BeFalse("the bottom edge stops at y 163");
         BitmapPixels.Count(bmp, IsRed).Should().BeInRange(7100, 8000, "the trapezoid keeps its area");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#perspective-origin-property")]
+    public void Perspective_origin_of_a_scrolled_container_stays_on_its_border_box()
+    {
+        // The scroller's vanishing point is its border-box centre (100, 100).
+        // Scrolled by 50, the tilted box paints at 50..150, as in the
+        // unscrolled trapezoid case, so the projection must match it.
+        var document = HtmlParser.Parse(
+            "<body style=\"margin:0\"><div id=\"sc\" style=\"overflow:auto;width:200px;height:200px;perspective:200px\">" +
+            "<div style=\"height:100px\"></div>" +
+            "<div style=\"margin-left:50px;width:100px;height:100px;background-color:#ff0000;transform:rotateX(45deg)\"></div>" +
+            "<div style=\"height:200px\"></div></div></body>");
+        var store = new ScrollStateStore();
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance) { ScrollState = store };
+        var root = engine.LayoutDocument(document, new LayoutSize(View, View));
+        store.Write(document.GetElementById("sc")!, 0, 50);
+        var list = new DisplayListBuilder().Build(
+            root, viewport: null, styleOverride: null, images: null,
+            scrollOffsets: store.GetOffset, canvasRect: null, stickyShifts: store.GetStickyShift);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(View, View));
+
+        IsRed(bmp.GetPixel(100, 66)).Should().BeFalse("the receding top edge drops to y 70");
+        IsRed(bmp.GetPixel(100, 139)).Should().BeTrue("the near bottom edge reaches y 143");
+        IsRed(bmp.GetPixel(45, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
+        IsRed(bmp.GetPixel(155, 138)).Should().BeTrue("the near edge widens symmetrically about x 100");
     }
 
     private static RenderedBitmap Render(string body)
