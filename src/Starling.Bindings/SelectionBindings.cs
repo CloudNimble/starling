@@ -23,6 +23,13 @@ internal static partial class SelectionBindings
     private static partial JsValue WindowGetSelection(JsRealm realm) =>
         IdlInterfaces.Wrap(realm, WindowBinding.AssociatedDocument(realm).Selection);
 
+    // [Selection API] the stringifier gives the selection's rendered text, as Chrome and Firefox do, which only
+    // the realm's layout host can compute.
+    private static partial JsValue SelectionToString(JsRealm realm, DomSelection self, JsObject wrapper) =>
+        JsValue.String(self.Range is { } range
+            ? Starling.Js.Hosting.RenderedText.Get(ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document) ? WindowBinding.LayoutHostForRealm(realm) : null, range)
+            : string.Empty);
+
     // Line moves need caret geometry, which only the realm's layout host has. Reading it lays
     // out the page, so other granularities skip it.
     private static partial JsValue SelectionModify(JsRealm realm, DomSelection self, JsObject wrapper, string? alter, string? direction, string? granularity)

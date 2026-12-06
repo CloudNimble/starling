@@ -171,7 +171,7 @@ internal static partial class SelectionBindings
             return JsValue.Boolean(self.ContainsNode(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
-            JsValue.String(IdlMarshal.Receiver<DomSelection>(realm, thisValue, "Selection", "toString").Stringify()));
+            SelectionToString(realm, IdlMarshal.Receiver<DomSelection>(realm, thisValue, "Selection", "toString"), thisValue.AsObject));
     }
 
     private static void InstallDocument(JsRealm realm)
@@ -196,6 +196,8 @@ internal static partial class SelectionBindings
     private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args);
 
     private static partial JsValue SelectionModify(JsRealm realm, DomSelection self, JsObject wrapper, string? @alter, string? @direction, string? @granularity);
+
+    private static partial JsValue SelectionToString(JsRealm realm, DomSelection self, JsObject wrapper);
 
     private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsObject wrapper);
 

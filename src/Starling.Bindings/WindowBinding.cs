@@ -357,6 +357,10 @@ public static class WindowBinding
     internal static ILayoutHost? LayoutHostForRealm(JsRealm realm)
         => RealmToLayoutHost.TryGetValue(realm, out var h) ? h : null;
 
+    /// <summary>The layout host of the realm whose active document is <paramref name="document"/>, or null.</summary>
+    internal static ILayoutHost? LayoutHostForDocument(Document document)
+        => ActiveRealms.TryGetValue(document, out var realm) ? LayoutHostForRealm(realm) : null;
+
     /// <summary>window.scroll()/scrollTo()/scrollBy() — shared element/window
     /// argument parsing lives in <see cref="NodeBindings.ParseScrollArgs"/>.</summary>
     private static JsValue WindowScroll(JsRealm realm, JsValue[] args, bool relative)
