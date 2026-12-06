@@ -76,6 +76,8 @@ public sealed class PageSessionTransformAnimationTests
     [DataRow("section{animation:k 1s linear infinite} div{width:3em}", "font-size:20px")]
     [DataRow("section{animation:k 1s linear infinite} div{width:6em;font-size:50%}", "font-size:20px")]
     [DataRow("section{animation:k 1s linear infinite} div{width:2lh;line-height:2}", "font-size:15px")]
+    [DataRow("html{animation:k 1s linear infinite} div{width:3rem;font-size:10px}", "font-size:20px")]
+    [DataRow("html{line-height:10px;animation:k 1s linear infinite} div{width:2rlh;line-height:5px}", "line-height:30px")]
     public async Task Static_font_relative_lengths_follow_an_animated_font(string css, string keyframe)
     {
         // Every row animates a font so that the static width resolves to 60px.
@@ -94,6 +96,34 @@ public sealed class PageSessionTransformAnimationTests
         using var frame = await session.RenderAsync();
         frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
         frame.GetPixel(63, 5).Should().Be(Blue, "the box is 60px wide");
+    }
+
+    [SpecFact]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#resolved-values")]
+    public async Task Computed_style_under_an_animated_font_matches_the_frame()
+    {
+        using var files = new Pages();
+        var url = files.Write("font.html", """
+            <style>body{margin:0}
+            section{animation:k 1s linear infinite} div{width:3em;height:20px;padding-left:1rem}
+            html{animation:r 1s linear infinite}
+            @keyframes k{from{font-size:20px}to{font-size:20px}}
+            @keyframes r{from{font-size:8px}to{font-size:8px}}</style>
+            <section><div></div></section>
+            <script>
+            document.addEventListener('click', function(){
+              var d = getComputedStyle(document.querySelector('div'));
+              document.title = [d.fontSize, d.width, d.paddingLeft].join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("20px 60px 8px");
     }
 
     [SpecFact]

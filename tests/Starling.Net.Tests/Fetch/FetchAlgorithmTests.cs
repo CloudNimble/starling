@@ -623,4 +623,51 @@ public sealed class FetchAlgorithmTests
         result.IsErr.Should().BeTrue();
         result.Error.Kind.Should().Be(FetchFailureKind.Transport);
     }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task A_fetch_cancelled_while_its_response_arrives_throws_with_the_callers_token(bool duringBody, bool subresource)
+    {
+        // Loopback socket buffers hold far less than this, so once the server
+        // has written it the client has read the headers and is reading the body.
+        const int BodyReadingBytes = 16 * 1024 * 1024;
+        using var release = new CancellationTokenSource();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = FetchServer.Start(async ctx =>
+        {
+            if (!duringBody)
+            {
+                reached.TrySetResult();
+                await Task.Delay(Timeout.Infinite, release.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+                return;
+            }
+
+            ctx.Response.SendChunked = true;
+            var chunk = new byte[64 * 1024];
+            for (long written = 0; !release.IsCancellationRequested; written += chunk.Length)
+            {
+                if (written >= BodyReadingBytes)
+                {
+                    reached.TrySetResult();
+                }
+
+                await ctx.Response.OutputStream.WriteAsync(chunk, release.Token);
+            }
+        });
+        using var client = new StarlingHttpClient();
+        using var cancel = new CancellationTokenSource();
+
+        Task fetch = subresource
+            ? client.FetchSubresourceAsync(Request(server.Origin + "/slow", server.Origin), int.MaxValue, cancel.Token)
+            : client.GetAsync(server.Origin + "/slow", cancel.Token);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await cancel.CancelAsync();
+        var outcome = await FluentActions.Awaiting(() => fetch).Should().ThrowAsync<OperationCanceledException>();
+        await release.CancelAsync();
+
+        outcome.Which.CancellationToken.Should().Be(cancel.Token);
+    }
 }

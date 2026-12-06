@@ -103,6 +103,11 @@ public static class CssCalcResolver
         }
     }
 
+    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font: rem or rlh.</summary>
+    public static bool UsesRootFontUnits(CssValue value) => UsesUnit(value, IsRootFontUnit);
+
+    private static bool IsRootFontUnit(CssLengthUnit unit) => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh;
+
     private static bool IsFontRelativeUnit(CssLengthUnit unit)
         => unit is CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
             or CssLengthUnit.Ic or CssLengthUnit.Lh;
