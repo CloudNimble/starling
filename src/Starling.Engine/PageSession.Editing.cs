@@ -54,16 +54,10 @@ public sealed partial class PageSession
         RelayoutIfNeeded();
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
-        if (CaretGeometry.FindControl(page.Root, control) is not { } found
-            || found.PlacedValue(ControlScrollX(control)) is not { } value)
+        if (ControlTextLayout.Find(page.Root, control) is { } layout)
         {
-            return;
-        }
-
-        var caret = SelectionModel.CaretFromPoint([value], x + scroll.OffsetX, value.Y + value.Height / 2);
-        if (caret.IsValid)
-        {
-            HtmlFormControls.SetSelectionRange(control, caret.CharOffset, caret.CharOffset, "none");
+            var offset = layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, ControlScrollX(control));
+            HtmlFormControls.SetSelectionRange(control, offset, offset, "none");
         }
     }
 

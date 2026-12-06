@@ -1421,10 +1421,14 @@ internal sealed class BoxTreeBuilder
         // The live IDL value (typed text / scripted assignment) shadows the
         // `value` content attribute once the field has been edited; until then
         // the attribute supplies the initial value.
-        var value = HtmlFormControls.IsTextControl(input) ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
+        var textControl = HtmlFormControls.IsTextControl(input);
+        var value = textControl ? HtmlFormControls.EditText(input) : input.InputValue ?? input.GetAttribute("value");
         if (!string.IsNullOrEmpty(value))
         {
-            box.AppendChild(new TextBox(value, style));
+            // A password field shows one mask character per value character, so selection offsets index
+            // the shown text. The bullet is the mask Chrome and Safari draw.
+            var shown = type == "password" ? new string('\u2022', value.Length) : value;
+            box.AppendChild(new TextBox(shown, style) { IsControlValue = textControl });
             return;
         }
 
@@ -1474,7 +1478,7 @@ internal sealed class BoxTreeBuilder
         var value = HtmlFormControls.Value(element);
         if (!string.IsNullOrEmpty(value))
         {
-            box.AppendChild(new TextBox(value, style));
+            box.AppendChild(new TextBox(value, style) { IsControlValue = HtmlFormControls.IsTextControl(element) });
             return;
         }
 
