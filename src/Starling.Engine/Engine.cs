@@ -2464,6 +2464,11 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// </summary>
     public double DeviceScaleFactor { get; init; } = 1;
 
+    /// <summary>These options without the hooks that belong to one top-level document load, for state that
+    /// outlives the load, such as the document's frames. A hook captures the load, and through it the outgoing
+    /// page.</summary>
+    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null };
+
     /// <summary>The media features these options set, over <paramref name="media"/>'s other features.
     /// The <c>resolution</c> feature is <see cref="DeviceScaleFactor"/>, the value scripts read as
     /// <c>window.devicePixelRatio</c>.</summary>
