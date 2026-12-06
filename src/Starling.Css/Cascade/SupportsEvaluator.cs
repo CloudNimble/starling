@@ -195,10 +195,8 @@ public static class SupportsEvaluator
     }
 
     // CSS Conditional 5 §2.2: a declaration is supported only when its value is
-    // valid for the property. Permissive by default (via the registry's
-    // longhand validator); `color` is additionally checked here — and only here,
-    // not on the normal parse path — so that dynamic forms like attr()/color-mix()
-    // still parse normally while `@supports (color: <garbage>)` reports false.
+    // valid for the property: the registry's grammar check, and then the
+    // engine's own value validation.
     private static bool IsSupportedValue(PropertyDeclaration d)
     {
         // CSS Variables 1 §3: a value with a substitution function is valid
@@ -206,16 +204,6 @@ public static class SupportsEvaluator
         if (d.Value is CssPendingSubstitution)
         {
             return true;
-        }
-
-        if (d.Id == PropertyId.Color)
-        {
-            return d.Value is CssColor
-                || d.Value is CssKeyword
-                {
-                    Name: "currentcolor" or "transparent"
-                        or "inherit" or "initial" or "unset" or "revert" or "revert-layer"
-                };
         }
 
         return PropertyRegistry.IsValidLonghandValue(d.Id, d.Value);
