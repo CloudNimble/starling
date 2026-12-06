@@ -153,8 +153,7 @@ internal static partial class SelectionBindings
             var arg1 = value1.IsUndefined ? null : IdlMarshal.ToDomString(realm, value1);
             var value2 = IdlMarshal.Argument(args, 2);
             var arg2 = value2.IsUndefined ? null : IdlMarshal.ToDomString(realm, value2);
-            self.Modify(arg0, arg1, arg2);
-            return JsValue.Undefined;
+            return SelectionModify(realm, self, thisValue.AsObject, arg0, arg1, arg2);
         });
         IdlInterfaces.Operation(realm, prototype, "deleteFromDocument", 0, (thisValue, args) =>
         {
@@ -195,6 +194,8 @@ internal static partial class SelectionBindings
     }
 
     private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args);
+
+    private static partial JsValue SelectionModify(JsRealm realm, DomSelection self, JsObject wrapper, string? @alter, string? @direction, string? @granularity);
 
     private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsObject wrapper);
 

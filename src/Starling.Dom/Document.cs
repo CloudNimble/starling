@@ -591,6 +591,57 @@ public sealed class Document : Node
     /// Script reaches it only when the document has a browsing context.</summary>
     public DomSelection Selection => _selection ??= new DomSelection(this);
 
+    /// <summary>HTML §6.8.2 design mode enabled: every HTML element of the document is editable.</summary>
+    public bool DesignModeEnabled { get; private set; }
+
+    /// <summary>HTML §6.8.2 <c>designMode</c>: <c>"on"</c> or <c>"off"</c>. Setting another value
+    /// does nothing. Turning it on collapses the selection to the start of the document and
+    /// focuses the viewport.</summary>
+    public string DesignMode
+    {
+        get => DesignModeEnabled ? "on" : "off";
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            bool enable;
+            if (value.Equals("on", StringComparison.OrdinalIgnoreCase))
+            {
+                enable = true;
+            }
+            else if (value.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                enable = false;
+            }
+            else
+            {
+                return;
+            }
+
+            if (enable == DesignModeEnabled)
+            {
+                return;
+            }
+
+            DesignModeEnabled = enable;
+            NoteStyleInputChange();
+            BumpMutationVersion();
+            BumpLayoutInvalidationVersion();
+            if (enable)
+            {
+                // The document element's focusable area is the viewport, which leaves no
+                // element focused.
+                Selection.Collapse(this, 0);
+                FocusedElement = null;
+            }
+        }
+    }
+
+    private Editing.Editor? _editor;
+
+    /// <summary>The document's editing state: undo history, pending typing style and the active
+    /// composition of its editing hosts.</summary>
+    public Editing.Editor Editor => _editor ??= new Editing.Editor(this);
+
     /// <summary>DOM §4.5 createRange: a live range at (this, 0).</summary>
     public DomRange CreateRange() => new(this);
 

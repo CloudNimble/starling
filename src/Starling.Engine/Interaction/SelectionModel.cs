@@ -184,6 +184,11 @@ public static class SelectionModel
         return sb.ToString();
     }
 
+    /// <summary>The pen X of the caret before <paramref name="charOffset"/>, relative to the
+    /// fragment origin.</summary>
+    public static double XAt(BoxHitTester.PlacedFragment fragment, int charOffset) =>
+        SubFragmentBounds(fragment, 0, Math.Clamp(charOffset, 0, fragment.Text.Length)).Right;
+
     private static int CharOffsetAtX(BoxHitTester.PlacedFragment f, double localX)
     {
         if (f.Text.Length == 0 || f.Width <= 0)

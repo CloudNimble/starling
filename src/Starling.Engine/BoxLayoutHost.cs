@@ -859,6 +859,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return null;
     }
 
+    public Starling.Dom.Editing.ICaretLayout? CaretLayout
+    {
+        get
+        {
+            EnsureFresh("selection-modify");
+            return _root is null ? null : new CaretGeometry(_root);
+        }
+    }
+
     public bool MatchMedia(string query)
     {
         if (string.IsNullOrEmpty(query))

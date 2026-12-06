@@ -314,6 +314,7 @@ internal static partial class EventsBindings
         var data = init.NullableString("data");
         var inputType = init.String("inputType");
         var isComposing = init.Boolean("isComposing");
+        var targetRanges = init.Sequence("targetRanges", item => IdlMarshal.ToInterface<StaticRange>(realm, item, "StaticRange"));
         return () => new InputEvent(type, eventInit)
         {
             Detail = ui.Detail,
@@ -322,8 +323,12 @@ internal static partial class EventsBindings
             Data = data,
             InputType = inputType,
             IsComposing = isComposing,
+            TargetRanges = targetRanges,
         };
     }
+
+    private static partial JsValue InputEventGetTargetRanges(JsRealm realm, InputEvent self, JsObject wrapper) =>
+        NodeBindings.MakeArray(realm, [.. self.GetTargetRanges().Select(range => IdlInterfaces.Wrap(realm, range))]);
 
     private static partial Func<FocusEvent> ConstructFocusEvent(JsRealm realm, JsValue[] args)
     {

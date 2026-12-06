@@ -202,6 +202,7 @@ public static class HtmlElementMembers
             if (element.OwnerDocument is { } doc && !HtmlDialog.IsInert(element))
             {
                 doc.FocusedElement = element;
+                Editing.EditingHost.PlaceCaretOnFocus(element);
             }
         }
 
