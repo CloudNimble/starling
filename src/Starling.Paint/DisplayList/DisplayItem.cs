@@ -721,19 +721,21 @@ public sealed record PopBlendGroup : DisplayItem
 
 /// <summary>
 /// Applies `backdrop-filter` (Filter Effects 2 §6) at the element's paint
-/// position: the backend snapshots the CURRENT canvas content under the
-/// element's border box <see cref="Bounds"/> (expanded by the chain's blur
-/// halo so the Gaussian has real neighbours at the edge), runs
-/// <see cref="Filters"/> over the patch, and draws it back clipped to the
-/// border box rounded by <see cref="Radii"/>. The element's own background /
-/// content items follow this item in paint order, so they paint over the
-/// filtered backdrop and stay sharp.
-/// <para>
-/// The snapshot reads the flattened canvas painted so far. There is no
-/// backdrop-root isolation for overlapping stacking contexts.
-/// </para>
+/// position. The backend reads what the element's backdrop root painted so
+/// far under the border box <see cref="Bounds"/>, runs <see cref="Filters"/>
+/// over it, and draws the result clipped to the border box rounded by
+/// <see cref="Radii"/>. The element's own background and content follow this
+/// item, so they paint over the filtered backdrop and stay sharp.
 /// </summary>
+/// <param name="Bounds">The border box, in the item's local coordinates.</param>
+/// <param name="Radii">The border box's corner radii.</param>
+/// <param name="Filters">The resolved filter chain, applied in order.</param>
+/// <param name="EnclosingOwnGroups">How many offscreen groups the element
+/// itself opens around this item: its <c>mix-blend-mode</c> group and its
+/// <c>filter</c> and <c>opacity</c> group, 0 to 2. The backdrop is read
+/// outside them, and the filtered result composites inside them.</param>
 public sealed record DrawBackdropFilter(
     Rect Bounds,
     CornerRadii Radii,
-    IReadOnlyList<FilterFunction> Filters) : DisplayItem;
+    IReadOnlyList<FilterFunction> Filters,
+    int EnclosingOwnGroups) : DisplayItem;

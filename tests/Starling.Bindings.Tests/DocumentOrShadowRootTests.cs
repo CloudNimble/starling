@@ -36,6 +36,56 @@ public sealed class DocumentOrShadowRootTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps", "6.6.4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-focus", "6.6.5")]
+    public void Script_focus_and_blur_fire_focus_events_and_skip_elements_that_cannot_take_focus()
+    {
+        Run("""
+            var a = document.body.appendChild(document.createElement('button'));
+            a.id = 'a';
+            var b = document.body.appendChild(document.createElement('input'));
+            b.id = 'b';
+            var plain = document.body.appendChild(document.createElement('div'));
+            var seen = [];
+            function name(n) { return n ? (n.id || n.localName) : 'null'; }
+            ['focus', 'blur', 'focusin', 'focusout'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                seen.push(type + '@' + name(e.target) + '>' + name(e.relatedTarget) + ':' + name(document.activeElement) + ':' + e.isTrusted);
+              }, true);
+            });
+            a.focus();
+            b.focus();
+            plain.focus();
+            log(name(document.activeElement));
+            b.blur();
+            log(seen.join(' '));
+            log(name(document.activeElement));
+            """).Should().Equal(
+            "b",
+            "focus@a>null:a:true focusin@a>null:a:true blur@a>b:body:true focusout@a>b:body:true "
+            + "focus@b>a:b:true focusin@b>a:b:true blur@b>null:body:true focusout@b>null:body:true",
+            "body");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/infrastructure.html#dom-trees", "2.1.6")]
+    public void Removing_the_focused_element_or_its_ancestor_moves_focus_to_the_body_without_blur()
+    {
+        Run("""
+            var wrap = document.body.appendChild(document.createElement('div'));
+            var input = wrap.appendChild(document.createElement('input'));
+            var blurs = 0;
+            input.addEventListener('blur', function () { blurs++; });
+            input.focus();
+            wrap.remove();
+            log(document.activeElement === document.body);
+            document.body.appendChild(wrap);
+            log(document.activeElement === document.body);
+            log(blurs);
+            """).Should().Equal("true", "true", "0");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-documentorshadowroot-activeelement", "6.6.4 activeElement")]
     public void ActiveElement_falls_back_to_the_document_element_without_a_body()
     {

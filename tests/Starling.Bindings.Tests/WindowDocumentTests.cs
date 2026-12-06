@@ -198,8 +198,9 @@ public sealed class WindowDocumentTests
         """).AsNumber.Should().Be(0);
     }
 
-    [TestMethod]
-    public void Event_composedPath_returns_dispatch_path()
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#interface-document", "4.5 get the parent")]
+    public void Event_composedPath_runs_from_the_target_through_the_document_to_the_window_except_for_load()
     {
         var (runtime, _) = BuildEnv();
         var errors = new List<string>();
@@ -209,18 +210,17 @@ public sealed class WindowDocumentTests
             var button = document.createElement('button');
             outer.appendChild(button);
             document.body.appendChild(outer);
-            var ok = false;
-            document.addEventListener('click', function (e) {
+            var seen = [];
+            window.addEventListener('click', function (e) {
                 var path = e.composedPath();
-                ok = Array.isArray(path) &&
-                    path.length >= 5 &&
-                    path[0] === button &&
-                    path[1] === outer &&
-                    path[path.length - 1] === document;
+                seen.push([path[0] === button, path[1] === outer, path[path.length - 2] === document,
+                    path[path.length - 1] === window, e.currentTarget === window, e.target === button].join());
             });
+            window.addEventListener('load', function () { seen.push('load'); });
             button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-            result = ok;
-        """).AsBool.Should().BeTrue();
+            document.dispatchEvent(new Event('load'));
+            result = seen.join('|');
+        """).AsString.Should().Be("true,true,true,true,true,true");
         errors.Should().BeEmpty();
     }
 

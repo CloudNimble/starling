@@ -122,7 +122,7 @@ public static class ReflectedAttributes
         _ => false,
     };
 
-    private static bool IsSummaryForParentDetails(Element element)
+    internal static bool IsSummaryForParentDetails(Element element)
     {
         if (element.LocalName != "summary" || element.ParentElement is not { LocalName: "details", Namespace: Element.HtmlNamespace } details)
         {
