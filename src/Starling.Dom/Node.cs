@@ -1136,6 +1136,7 @@ public abstract class Node : EventTarget
         HtmlImageElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
         {
+            HtmlFocus.Removed(this, popoverDocument);
             HtmlPopover.Removed(this, popoverDocument);
             HtmlDialog.Removed(this, popoverDocument);
         }
