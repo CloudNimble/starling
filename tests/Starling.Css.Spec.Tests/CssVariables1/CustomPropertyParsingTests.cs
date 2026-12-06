@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssVariables1;
 
@@ -25,7 +26,7 @@ public sealed class CustomPropertyParsingTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { " + css + " }"));
         return engine.Compute(el);
     }

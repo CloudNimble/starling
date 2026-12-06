@@ -15,6 +15,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Layout.Verification;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -29,7 +30,7 @@ public sealed class ScriptLayoutTests
 
     private static StyleEngine Engine(StyleSheet sheet)
     {
-        var style = new StyleEngine
+        var style = new StyleEngine(new CustomPropertyRegistry())
         {
             MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
         };

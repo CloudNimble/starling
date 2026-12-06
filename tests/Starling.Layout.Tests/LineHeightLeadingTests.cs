@@ -7,6 +7,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -25,7 +26,7 @@ public sealed class LineHeightLeadingTests
     private const double ContentArea = 1.2;
 
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(HtmlParser.Parse(html), viewport);
 
     [TestMethod]
@@ -163,7 +164,7 @@ public sealed class LineHeightLeadingTests
     [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#line-height", section: "10.8")]
     public void Replaced_inline_sits_on_the_baseline_and_later_lines_follow_the_taller_line()
     {
-        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance, new SquareImages());
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, new SquareImages());
         var root = engine.LayoutDocument(
             HtmlParser.Parse("""<body style="margin:0;font:16px/24px serif"><div id=d>x<img id=i src=a.png>y<br><b id=z>z</b></div></body>"""),
             new Size(400, 300));

@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout.Incremental;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Scroll;
 
@@ -29,7 +30,7 @@ public sealed class ScrollStateStoreTests
 
     private static void Relayout(Document doc, ScrollStateStore store, Size? viewport = null)
     {
-        var engine = new LayoutEngine(new StyleEngine()) { ScrollState = store };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store };
         engine.LayoutDocument(doc, viewport ?? Viewport);
     }
 
@@ -337,7 +338,7 @@ public sealed class ScrollStateStoreTests
         var doc = HtmlParser.Parse(TallScroller(innerHeight: 300));
         doc.RecordLayoutMutations = true;
         var store = new ScrollStateStore();
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var session = new LayoutSession(style) { ScrollState = store };
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 

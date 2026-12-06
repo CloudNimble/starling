@@ -1,7 +1,24 @@
 using System.Text;
 using Starling.Css.Parser;
+using Starling.Css.Properties;
 
 namespace Starling.Css.Cssom;
+
+/// <summary>What a declaration block holds, which decides the declarations
+/// that are valid in it.</summary>
+internal enum DeclarationContext
+{
+    Unknown = 0,
+
+    /// <summary>Properties, as in a style rule or keyframe.</summary>
+    Style,
+
+    /// <summary>The descriptors of <c>@font-face</c>.</summary>
+    FontFace,
+
+    /// <summary>The descriptors of <c>@page</c> and properties.</summary>
+    Page,
+}
 
 /// <summary>
 /// A live, mutable CSSOM declaration block (CSSOM §6.4 CSSStyleDeclaration),
@@ -11,22 +28,60 @@ namespace Starling.Css.Cssom;
 /// </summary>
 public sealed class CssomDeclarationBlock : CssStyleProperties
 {
+    private readonly DeclarationContext _context;
     private List<Entry>? _entries;
 
-    // The parsed declarations, kept until the first edit. They feed the cascade
-    // unchanged, so fallbacks such as `display:-webkit-box; display:flex` survive.
+    // The valid parsed declarations, kept until the first edit. They feed the
+    // cascade unchanged, so fallbacks such as `display:-webkit-box;
+    // display:flex` survive.
     private IReadOnlyList<CssDeclaration>? _original;
 
     // Tokens keeps the parsed value for the cascade, because the serialized
     // Value does not round-trip every token (strings lose their quotes).
     private sealed record Entry(string Name, string Value, bool Important, IReadOnlyList<CssComponentValue> Tokens);
 
-    public CssomDeclarationBlock() { }
-
-    public CssomDeclarationBlock(IEnumerable<CssDeclaration> declarations)
+    /// <summary>An empty block of properties.</summary>
+    public CssomDeclarationBlock()
     {
-        _original = [.. declarations];
+        _context = DeclarationContext.Style;
     }
+
+    /// <summary>A block of properties. A declaration whose name is not a
+    /// property or whose value does not match the property's grammar is
+    /// dropped.</summary>
+    public CssomDeclarationBlock(IEnumerable<CssDeclaration> declarations)
+        : this(declarations, DeclarationContext.Style)
+    {
+    }
+
+    internal CssomDeclarationBlock(IEnumerable<CssDeclaration> declarations, DeclarationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(declarations);
+        if (context == DeclarationContext.Unknown)
+        {
+            throw new ArgumentOutOfRangeException(nameof(context));
+        }
+
+        _context = context;
+        _original = [.. declarations.Where(IsValid)];
+    }
+
+    // CSS Syntax 3 §8.2, CSSOM §6.6: a declaration that is not valid in the
+    // block's context is dropped.
+    private bool IsValid(CssDeclaration declaration)
+    {
+        var name = declaration.Name.ToLowerInvariant();
+        return _context switch
+        {
+            DeclarationContext.Style => IsValidProperty(declaration),
+            DeclarationContext.FontFace => PropertyGrammar.MatchesDescriptor("@font-face", name, declaration.Value),
+            DeclarationContext.Page => PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || IsValidProperty(declaration),
+            _ => false,
+        };
+    }
+
+    private static bool IsValidProperty(CssDeclaration declaration)
+        => declaration.Name.StartsWith("--", StringComparison.Ordinal) || PropertyRegistry.Parse(declaration).Any();
 
     private List<Entry> Entries
     {
@@ -122,6 +177,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
         else if (key.Equals("unicode-range", StringComparison.OrdinalIgnoreCase))
         {
+            if (_context != DeclarationContext.FontFace)
+            {
+                return;
+            }
+
             // CSS Syntax §4.3.10 <urange> — special canonicalization.
             var canonical = UrangeParser.Canonicalize(value);
             if (canonical is null)
@@ -142,8 +202,16 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             stored = canonical;
         }
 
+        // A <urange> is checked on its text above, as its numeric tokens keep
+        // no representation.
         var parsed = new CssParser($"{key}: {value}").ParseDeclarationList();
-        SetRaw(key, stored, important, parsed.Count > 0 ? parsed[0].Value : []);
+        if (parsed.Count == 0
+            || (key != "unicode-range" && !IsValid(new CssDeclaration(key, parsed[0].Value, important))))
+        {
+            return;
+        }
+
+        SetRaw(key, stored, important, parsed[0].Value);
         OnEdited();
     }
 
@@ -207,7 +275,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             var decls = new CssParser(value ?? string.Empty).ParseDeclarationList();
             foreach (var d in decls)
             {
-                SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Name, d.Value), d.Important, d.Value);
+                if (IsValid(d))
+                {
+                    SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Name, d.Value), d.Important, d.Value);
+                }
             }
 
             OnEdited();

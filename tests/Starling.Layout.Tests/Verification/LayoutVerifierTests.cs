@@ -8,6 +8,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Verification;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Verification;
 
@@ -15,7 +16,7 @@ namespace Starling.Layout.Tests.Verification;
 public sealed class LayoutVerifierTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     // --- the identity check that proves the harness itself works --------------
 
@@ -108,7 +109,7 @@ public sealed class LayoutVerifierTests
         var baselineOk = metrics.CountOf("layout.verify.ok");
         var baselineDivergent = metrics.CountOf("layout.verify.divergent");
 
-        var engine = new LayoutEngine(new StyleEngine(), loggerFactory: factory) { VerifyLayout = true };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: factory) { VerifyLayout = true };
         engine.LayoutDocument(
             HtmlParser.Parse("<body><h1>x</h1><p>words words words</p></body>"),
             new Size(320, 600));
@@ -126,7 +127,7 @@ public sealed class LayoutVerifierTests
         var baselineOk = metrics.CountOf("layout.verify.ok");
         var baselineRuns = metrics.CountOf("layout.runs");
 
-        var engine = new LayoutEngine(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance) { VerifyLayout = false };
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), loggerFactory: NullLoggerFactory.Instance) { VerifyLayout = false };
         engine.LayoutDocument(HtmlParser.Parse("<body><p>x</p></body>"), new Size(320, 600));
 
         (metrics.CountOf("layout.verify.ok") - baselineOk).Should().Be(0);
@@ -153,8 +154,8 @@ public sealed class LayoutVerifierTests
         {
             var html = File.ReadAllText(file);
             var doc = HtmlParser.Parse(html);
-            var a = new LayoutEngine(new StyleEngine()).LayoutDocument(doc, new Size(1024, 768));
-            var b = new LayoutEngine(new StyleEngine()).LayoutDocument(doc, new Size(1024, 768));
+            var a = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, new Size(1024, 768));
+            var b = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc, new Size(1024, 768));
             LayoutVerifier.FindFirstDivergence(a, b)
                 .Should().BeNull($"layout of {Path.GetFileName(file)} should be deterministic");
         }

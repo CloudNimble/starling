@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 namespace Starling.Layout.Tests.Position;
 
 /// <summary>
@@ -21,7 +22,7 @@ namespace Starling.Layout.Tests.Position;
 [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-height", section: "10.6.4")]
 public sealed class StaticPositionFallbackTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static LayoutEngine NewEngine() => new(new StyleEngine(new CustomPropertyRegistry()));
 
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);

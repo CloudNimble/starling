@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -21,7 +22,7 @@ public sealed class RevertUnsetTests
         var child = doc.CreateElement("p");
         doc.AppendChild(parent);
         parent.AppendChild(child);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             div { color: red; }
             p { color: unset; }
@@ -36,7 +37,7 @@ public sealed class RevertUnsetTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             p { background-color: red; background-color: unset; }
             """));
@@ -50,7 +51,7 @@ public sealed class RevertUnsetTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: blue; }", StyleOrigin.User));
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: red; }"));
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: revert; }"));
@@ -65,7 +66,7 @@ public sealed class RevertUnsetTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer base, theme;
             @layer base { p { color: blue; } }
@@ -81,7 +82,7 @@ public sealed class RevertUnsetTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             p { color: red; background-color: yellow; all: initial; }
             """));
@@ -97,7 +98,7 @@ public sealed class RevertUnsetTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: blue; }", StyleOrigin.User));
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { color: red; all: revert; }"));
 

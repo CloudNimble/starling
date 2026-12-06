@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 using CssColorValue = Starling.Css.Values.CssColor;
 
 namespace Starling.Css.Spec.Tests.CssLogical1;
@@ -27,7 +28,7 @@ public sealed class LogicalMappingTests
         var doc = new Document();
         var div = doc.CreateElement("div");
         doc.AppendChild(div);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"div {{ {css} }}"));
         return engine.Compute(div);
     }
@@ -39,7 +40,7 @@ public sealed class LogicalMappingTests
         var child = doc.CreateElement("div");
         doc.AppendChild(parent);
         parent.AppendChild(child);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             $"div.parent {{ {parentCss} }} div.child {{ {childCss} }}"));
         parent.ClassList.Add("parent");

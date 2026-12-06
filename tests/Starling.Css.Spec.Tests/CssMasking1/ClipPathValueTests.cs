@@ -5,6 +5,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.PropertiesValues;
 using Starling.Dom;
 
 namespace Starling.Css.Spec.Tests.CssMasking1;
@@ -22,7 +23,7 @@ public sealed class ClipPathValueTests
         var document = new Document();
         var element = document.CreateElement("div");
         document.AppendChild(element);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { font-size: 10px; " + declarations + " }"));
         return engine.Compute(element)!;
     }

@@ -3,6 +3,7 @@ using Starling.Css.Parser;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssCascade;
 
@@ -40,7 +41,7 @@ public sealed class AtRuleTests
         var doc = new Document();
         var p = doc.CreateElement("p");
         doc.AppendChild(p);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""
             @layer base { p { color: red; } }
             p { color: blue; }

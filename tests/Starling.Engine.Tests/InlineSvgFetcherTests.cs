@@ -8,6 +8,7 @@ using Starling.Html;
 using Starling.Layout.Tree;
 using Starling.Spec;
 using Starling.Url;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Engine.Tests;
 
@@ -26,7 +27,7 @@ public sealed class InlineSvgFetcherTests
 
     private static Func<Element, ComputedStyle> StylesOf(string css)
     {
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine.Compute;
     }

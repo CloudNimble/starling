@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssVariables1;
 
@@ -29,7 +30,7 @@ public sealed class ComprehensiveTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { " + divCss + " }"));
         return engine.Compute(el);
     }
@@ -46,7 +47,7 @@ public sealed class ComprehensiveTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "section { " + parentCss + " } div { " + childCss + " }"));
         return engine.Compute(child);
@@ -207,7 +208,7 @@ public sealed class ComprehensiveTests
         doc.AppendChild(parent);
         parent.AppendChild(child);
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "section { color: purple; } div { color: var(--undefined); }"));
 

@@ -6,6 +6,7 @@ using Starling.Html;
 using Starling.Layout.Incremental;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Position;
 
@@ -28,7 +29,7 @@ public sealed class RelativeStickyDriftTests
         var doc = HtmlParser.Parse(html);
         doc.RecordLayoutMutations = true;
         var store = new ScrollStateStore();
-        var session = new LayoutSession(new StyleEngine()) { ScrollState = store };
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store };
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         return (doc, session, store);
     }
@@ -39,7 +40,7 @@ public sealed class RelativeStickyDriftTests
     {
         var doc = HtmlParser.Parse(html);
         doc.RecordLayoutMutations = true;
-        var session = new LayoutSession(new StyleEngine());
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry()));
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         return (doc, session);
     }
