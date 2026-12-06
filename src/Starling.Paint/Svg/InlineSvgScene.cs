@@ -321,7 +321,15 @@ public sealed class InlineSvgScene
         // as a presentation attribute, so the computed value, none included,
         // replaces it. The origin and reference box apply to either.
         var transform = style.Get(PropertyId.Transform);
-        if (TransformParser.AsList(transform) is not null || element.HasAttribute("transform"))
+        if (parentStyle is null)
+        {
+            // The outermost svg's transform moves its CSS box, which carries the drawing.
+            if (authored is not null || element.HasAttribute("transform"))
+            {
+                Append(text, "transform", "none");
+            }
+        }
+        else if (TransformParser.AsList(transform) is not null || element.HasAttribute("transform"))
         {
             Append(text, "transform", ComputedStyle.ToCssText(transform));
             Append(text, "transform-origin", ComputedStyle.ToCssText(style.Get(PropertyId.TransformOrigin)));
