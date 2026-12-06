@@ -51,6 +51,7 @@
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
     "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode"
   ],
+  "rawArguments": ["Document.execCommand"],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLTemplateElement.content": "TemplateContent",
