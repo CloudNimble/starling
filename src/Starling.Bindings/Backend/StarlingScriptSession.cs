@@ -75,15 +75,20 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     private Action<ConsoleLevel, string> _consoleSink = static (_, _) => { };
 
-    public StarlingScriptSession(ScriptSessionOptions options)
-        : this(options, parent: null)
+    /// <summary>Creates the window of a page.</summary>
+    /// <param name="options">The page and its host services.</param>
+    /// <param name="sourceCache">The cache that the window, its frames and its
+    /// workers parse through.</param>
+    public StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache)
+        : this(options, sourceCache, parent: null)
     {
     }
 
     // A frame's window shares its parent's event loop: its clock reads the parent's
     // and one microtask checkpoint serves both realms.
-    private StarlingScriptSession(ScriptSessionOptions options, StarlingScriptSession? parent)
+    private StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache, StarlingScriptSession? parent)
     {
+        ArgumentNullException.ThrowIfNull(sourceCache);
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _parent = parent;
@@ -101,7 +106,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
-        _runtime = new JsRuntime();
+        _runtime = new JsRuntime { SourceCache = sourceCache };
         if (parent is not null)
         {
             _runtime.JoinEventLoop(parent.Root._runtime);
@@ -222,7 +227,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
-        }, this);
+        }, _runtime.SourceCache, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
         context.Document.NodeConnected = node =>
@@ -449,6 +454,20 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        RunClassic(source, compile: null, label, element, mutedErrors);
+    }
+
+    public void RunClassicScript(PreparedClassicScript script, Element? element, bool mutedErrors)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        var prepared = script as StarlingPreparedClassicScript
+            ?? throw new ArgumentException("The script was prepared by another backend.", nameof(script));
+        RunClassic(prepared.Source, prepared.Compile, prepared.Label, element, mutedErrors);
+    }
+
+    // The compile, when there is one, is used only if the text that runs is the text it compiled.
+    private void RunClassic(string source, PendingCompile<Chunk>? compile, string label, Element? element, bool mutedErrors)
+    {
         // HTML "run a classic script": a script does not run while scripting is disabled.
         if (_scriptingDisabled)
         {
@@ -503,11 +522,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _document.CurrentScript = element;
         try
         {
-            Starling.Js.Bytecode.Chunk chunk;
+            Chunk chunk;
             using (StarlingTelemetry.Span("js", "parse+compile"))
             {
-                var program = ParsedSourceCache.Shared.ParseScript(source);
-                chunk = JsCompiler.Compile(program, label);
+                chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                    ? compile.Take()
+                    : JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
             }
             var vm = new JsVm(_runtime);
             using (StarlingTelemetry.Span("js", "execute"))
@@ -1361,12 +1381,25 @@ internal sealed class StarlingScriptSession : IScriptSession
 /// The Starling backend's <see cref="IScriptEngineFactory"/>. Named
 /// <c>"starling"</c> — the one JS engine.
 /// </summary>
-public sealed class StarlingScriptEngineFactory : IScriptEngineFactory
+/// <summary>Creates Starling sessions that parse through one cache.</summary>
+/// <param name="sourceCache">The cache that every session, frame and worker of
+/// this factory parses through, and that prepared scripts compile from.</param>
+public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) : IScriptEngineFactory
 {
     public string Name => "starling";
 
     public IScriptSession CreateSession(ScriptSessionOptions options)
-        => new StarlingScriptSession(options);
+        => new StarlingScriptSession(options, sourceCache);
+
+    public PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct)
+        => new StarlingPreparedClassicScript(BackgroundCompile.Script(sourceCache, source, label, ct), label);
+}
+
+/// <summary>A classic script with its <see cref="PendingCompile{T}"/>.</summary>
+internal sealed class StarlingPreparedClassicScript(PendingCompile<Chunk> compile, string label)
+    : PreparedClassicScript(compile.Source, label)
+{
+    public PendingCompile<Chunk> Compile { get; } = compile;
 }
 
 internal static partial class StarlingScriptSessionLog
