@@ -736,10 +736,10 @@ public sealed class Document : Node
             BumpLayoutInvalidationVersion();
             if (enable)
             {
-                // The document element's focusable area is the viewport, which leaves no
-                // element focused.
+                // The focusing steps for the document element: its focusable area is the viewport,
+                // so the focused element gets blur and focusout.
                 Selection.Collapse(this, 0);
-                FocusedElement = null;
+                HtmlFocus.FocusViewport(this, EventDispatch.Direct);
             }
         }
     }
