@@ -344,4 +344,7 @@ public enum PropertyId
     CounterReset,
     CounterIncrement,
     CounterSet,
+
+    // CSS Break 3 §5.4: box-decoration-break.
+    BoxDecorationBreak,
 }

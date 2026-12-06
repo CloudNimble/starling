@@ -118,11 +118,42 @@ public sealed class AnimationCompositor
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var resolver = new KeyframeValueResolver(element, baseStyle);
+        var animated = _animations.ActiveProperties(element);
+
+        // The font size samples first, so font-relative lengths in the other
+        // keyframes resolve against the font this frame paints with.
+        if (animated.Contains(PropertyId.FontSize))
+        {
+            resolver.Property = PropertyId.FontSize;
+            if (_animations.GetEffective(element, PropertyId.FontSize, baseStyle.Get(PropertyId.FontSize), resolver.Resolve) is { } fontSize)
+            {
+                (overrides ??= new Dictionary<PropertyId, CssValue>())[PropertyId.FontSize] = fontSize;
+            }
+        }
+
+        if (_transitions.ActiveProperties(element).Contains(PropertyId.FontSize)
+            && _transitions.GetEffective(element, PropertyId.FontSize) is { } transitionedFontSize)
+        {
+            (overrides ??= new Dictionary<PropertyId, CssValue>())[PropertyId.FontSize] = transitionedFontSize;
+        }
+
+        var lengthContext = baseStyle.LengthContext;
+        if (overrides is not null && overrides.TryGetValue(PropertyId.FontSize, out var sampledFontSize)
+            && sampledFontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
+        {
+            lengthContext = WithFontSize(baseStyle, fontPx.Value);
+            resolver.LengthContext = lengthContext;
+        }
 
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
-        foreach (var prop in _animations.ActiveProperties(element))
+        foreach (var prop in animated)
         {
+            if (prop == PropertyId.FontSize)
+            {
+                continue;
+            }
+
             resolver.Property = prop;
             var animVal = baseStyle.TryGet(prop, out var underlying)
                 ? _animations.GetEffective(element, prop, underlying, resolver.Resolve)
@@ -146,7 +177,40 @@ public sealed class AnimationCompositor
             (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = transVal;
         }
 
-        return overrides is null ? baseStyle : baseStyle.WithOverrides(overrides);
+        if (overrides is null)
+        {
+            return baseStyle;
+        }
+
+        return lengthContext.Equals(baseStyle.LengthContext)
+            ? baseStyle.WithOverrides(overrides)
+            : baseStyle.WithAnimatedFont(overrides, lengthContext);
+    }
+
+    /// <summary>
+    /// <paramref name="style"/>'s length context for a font of
+    /// <paramref name="fontPx"/>. The font metrics scale with the size, and
+    /// so does a line height given as a number or <c>normal</c>.
+    /// </summary>
+    private static CssResolutionContext WithFontSize(ComputedStyle style, double fontPx)
+    {
+        var context = style.LengthContext;
+        if (context.FontSizePx <= 0 || fontPx == context.FontSizePx)
+        {
+            return context;
+        }
+
+        var scale = fontPx / context.FontSizePx;
+        var lineHeightScales = style.Get(PropertyId.LineHeight) is CssNumber or CssKeyword;
+        return context with
+        {
+            FontSizePx = fontPx,
+            XHeightPx = context.XHeightPx * scale,
+            CapHeightPx = context.CapHeightPx * scale,
+            ZeroAdvancePx = context.ZeroAdvancePx * scale,
+            IcAdvancePx = context.IcAdvancePx * scale,
+            LineHeightPx = lineHeightScales ? context.LineHeightPx * scale : context.LineHeightPx,
+        };
     }
 
     /// <summary>
@@ -197,8 +261,8 @@ public sealed class AnimationCompositor
     /// because they are live: a keyframe value substitutes the element's
     /// current custom properties, then makes its lengths absolute with the
     /// element's own length context, as the cascade does for a declared value.
-    /// <c>font-size</c> keeps its relative units, which resolve against the
-    /// parent's font rather than the element's.
+    /// <c>font-size</c> resolves against the parent's font instead, as the
+    /// cascade resolved the declared font size.
     /// </summary>
     private sealed class KeyframeValueResolver
     {
@@ -213,10 +277,14 @@ public sealed class AnimationCompositor
         {
             _element = element;
             _style = style;
+            LengthContext = style.LengthContext;
             Resolve = ResolveValue;
         }
 
         public PropertyId Property { get; set; }
+
+        /// <summary>The context for every property but font-size; the frame's animated font replaces the element's.</summary>
+        public CssResolutionContext LengthContext { get; set; }
 
         public Func<CssValue, CssValue?> Resolve { get; }
 
@@ -227,12 +295,7 @@ public sealed class AnimationCompositor
                 return null;
             }
 
-            if (Property == PropertyId.FontSize)
-            {
-                return substituted;
-            }
-
-            var context = _style.LengthContext;
+            var context = Property == PropertyId.FontSize ? _style.FontSizeContext : LengthContext;
             if (!ReferenceEquals(substituted, value))
             {
                 return CssCalcResolver.Resolve(substituted, context);

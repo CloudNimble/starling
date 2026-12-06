@@ -333,6 +333,12 @@ public interface IScriptEngineFactory
     /// <param name="ct">Stops work that has not started, such as for a
     /// navigation that ends.</param>
     PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct);
+
+    /// <summary>Starts parsing a module on a background thread, so the module
+    /// loader finds its syntax tree when the module's turn comes.</summary>
+    /// <param name="source">The module text.</param>
+    /// <param name="ct">Stops the parse if it has not started.</param>
+    void PrepareModuleScript(string source, CancellationToken ct);
 }
 
 /// <summary>
