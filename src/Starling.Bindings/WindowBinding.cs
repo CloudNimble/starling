@@ -79,7 +79,7 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
-        var address = Hosting.DocumentAddress.Attach(document, state.History);
+        var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -200,6 +200,11 @@ public static class WindowBinding
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         EnvironmentOrigins.Set(document, state.Origin);
+        if (state.Creator is { } creator)
+        {
+            CreatorBaseUrls.AddOrUpdate(document, creator.BaseUrl);
+        }
+
         var navigator = new Hosting.WindowNavigator(options.UserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
@@ -480,6 +485,13 @@ public static class WindowBinding
     /// <summary>Gives a document made by DOMParser its URL. The document stays
     /// without a browsing context.</summary>
     internal static void SetParsedDocumentUrl(Document doc, string url) => ParsedDocumentUrls.AddOrUpdate(doc, url);
+
+    private static readonly ConditionalWeakTable<Document, Url.Url> CreatorBaseUrls = new();
+
+    /// <summary>HTML "fallback base URL": an <c>about:blank</c> document that a navigation created has its
+    /// creator's base URL. Any other document has its URL.</summary>
+    internal static Url.Url FallbackBaseUrl(Document document, Url.Url documentUrl) =>
+        documentUrl.ToString() == "about:blank" && CreatorBaseUrls.TryGetValue(document, out var creatorBase) ? creatorBase : documentUrl;
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
     private static readonly ConditionalWeakTable<JsRealm, Func<JsValue>> TopResolvers = new();

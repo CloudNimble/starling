@@ -136,6 +136,7 @@ public sealed class BrowserSession : IDisposable
             new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
             {
                 Post = new PostResource(post.Body, post.ContentType),
+                Creator = initiator.Creator,
             },
             options,
             onFirstPaint,
@@ -155,7 +156,7 @@ public sealed class BrowserSession : IDisposable
         => NavigateWithHistoryAsync(
             "follow",
             url,
-            new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy),
+            new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy) { Creator = initiator.Creator },
             options,
             onFirstPaint,
             (navigationOptions, onCommit) => _engine.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));

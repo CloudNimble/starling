@@ -198,6 +198,10 @@ public interface IScriptSession : IDisposable
     /// non-null fragment. Returns false, doing nothing, for any other URL.</summary>
     bool TryNavigateToFragment(string url) => false;
 
+    /// <summary>HTML "navigate to a <c>javascript:</c> URL" from browser UI. The script runs in a later task of
+    /// the document's event loop. Returns false, doing nothing, when the window has no navigation state.</summary>
+    bool TryNavigateToJavaScriptUrl(string url) => false;
+
     /// <summary>HTML "inform the navigation API about aborting navigation", for a navigation the host could not
     /// load.</summary>
     void AbortOngoingNavigation()

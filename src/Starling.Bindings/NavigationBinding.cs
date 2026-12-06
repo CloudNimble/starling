@@ -745,7 +745,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return NavigationOutcome.Handled;
         }
 
-        return RequestDocument(new DocumentNavigationRequest.Load(url, handling == NavigationType.Replace) { Post = post, Initiator = initiator });
+        // [URL] Parsing a blob: URL resolves its entry now, so revoking the URL afterwards does not stop the load.
+        var blob = UrlParser.Parse(url) is { IsOk: true, Value.IsBlob: true } blobUrl ? FileApiBinding.Resolve(Realm, blobUrl.Value) : null;
+        return RequestDocument(new DocumentNavigationRequest.Load(url, handling == NavigationType.Replace) { Post = post, Initiator = initiator, Blob = blob });
     }
 
     /// <summary>HTML "reload" for a reload the page starts. It fires <c>navigate</c>, then asks the host to load
@@ -854,6 +856,10 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         return true;
     }
 
+    /// <summary>HTML "navigate to a javascript: URL" from browser UI, where the document's own origin is the
+    /// initiator. The script runs in a later task.</summary>
+    public void NavigateToJavaScriptUrlFromBrowser(string url) => NavigateToJavaScriptUrl(url, OwnOrigin);
+
     /// <summary>HTML "Location-object navigate": a navigation before the document completely loads
     /// replaces its entry. <paramref name="initiator"/> is the document of the script that navigates.</summary>
     public NavigationOutcome NavigateLocation(string url, bool replace, NavigationInitiator initiator)
@@ -875,7 +881,33 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     {
         var referrer = UrlParser.Parse(sourceUrl) is { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } parsed ? parsed.Value : null;
         var policy = element is null ? DocumentReferrers.PolicyOf(source) : DocumentReferrers.ForHyperlink(element);
-        return new NavigationInitiator(origin, referrer, policy, involvement is UserInvolvement.Activation or UserInvolvement.BrowserUI);
+        return new NavigationInitiator(origin, referrer, policy, involvement is UserInvolvement.Activation or UserInvolvement.BrowserUI)
+        {
+            Creator = CreatorOf(origin, source, sourceUrl),
+        };
+    }
+
+    /// <summary>The origin, URL and base URL of <paramref name="source"/>, at <paramref name="sourceUrl"/>.</summary>
+    internal static CreatorEnvironment CreatorOf(Url.Origin origin, Document source, string sourceUrl)
+    {
+        var url = UrlParser.Parse(sourceUrl) is { IsOk: true } parsed ? parsed.Value : UrlParser.Parse("about:blank").Value;
+        return new CreatorEnvironment(origin, url, DocumentBaseUrl(source, url));
+    }
+
+    // HTML "document base URL": the first base element with an href, else the fallback base URL.
+    private static Url.Url DocumentBaseUrl(Document document, Url.Url documentUrl)
+    {
+        foreach (var element in document.DescendantElements())
+        {
+            if (element is { LocalName: "base" } && element.GetAttribute("href") is { } href)
+            {
+                return UrlParser.Parse(href, documentUrl) is { IsOk: true } resolved && DocumentDirectives.AllowsBase(element, resolved.Value)
+                    ? resolved.Value
+                    : WindowBinding.FallbackBaseUrl(document, documentUrl);
+            }
+        }
+
+        return WindowBinding.FallbackBaseUrl(document, documentUrl);
     }
 
     /// <summary>HTML "shared history push/replace state steps" after the URL checks.</summary>
@@ -1521,8 +1553,16 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
             try
             {
-                var chunk = Starling.Js.Bytecode.JsCompiler.Compile(new Starling.Js.Parse.JsParser(source).ParseProgram(), "javascript:");
-                new JsVm(runtime).Run(chunk);
+                // The script's completion value is its result.
+                var chunk = Starling.Js.Bytecode.JsCompiler.CompileForScriptEval(new Starling.Js.Parse.JsParser(source).ParseProgram(), "javascript:");
+                var result = new JsVm(runtime).Run(chunk);
+
+                // HTML "evaluate a javascript: URL": only a string result replaces the document, at its own URL.
+                if (result.IsString && Navigation.IsFullyActive)
+                {
+                    var current = History.Reload();
+                    RequestDocument(new DocumentNavigationRequest.JavaScriptResult(result.AsString, CreatorOf(OwnOrigin, Document, current)));
+                }
             }
             catch (JsThrow ex)
             {

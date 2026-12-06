@@ -162,6 +162,9 @@ Every same-origin decision compares origins as values, never their serialization
 | `file:` URL | Opaque, its own | The file URL without query or fragment |
 | `data:` URL, or a URL that does not parse | Opaque, its own | None |
 | `about:blank` or `about:srcdoc` frame | The parent's | The parent's |
+| Top-level `blob:` URL | The blob URL's creator's | The origin |
+| Top-level `about:blank` from a page, or a `javascript:` URL's string result | The page's that navigated | The page's |
+| Top-level `about:blank` from the host | Opaque, its own | None |
 | `data:` worker | Opaque, its own | None |
 | `blob:` worker | The blob URL's creator's | None, as workers have no storage |
 
@@ -222,6 +225,11 @@ An idle callback's `timeRemaining()` counts real time, because the page clock st
 
 Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigation request. That covers host calls, link clicks, form submissions, location changes, refreshes, reloads and traversals.
 
+- A `blob:` navigation loads the blob's bytes as a response of the blob's type, so its type picks the document kind. The URL is resolved when the navigation starts, so revoking it after `location.href = url` still loads it. A URL revoked before that loads nothing. A page of another origin cannot navigate to the blob. The document's `referrer` is the page's URL.
+- The host can load a `data:` URL with `NavigateAsync`. The document has an opaque origin and no referrer.
+- `about:blank` loads an empty document with no referrer. From a page, it takes that page's origin and base URL and replaces the current entry. From the host, it has an opaque origin and adds an entry. `about:srcdoc` and other `about:` URLs fail at top level.
+- `PageState.HttpStatus` is null for `blob:`, `data:` and `about:` documents.
+
 - **Request headers.** The request sends `Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8` and `Upgrade-Insecure-Requests: 1`. It also sends `Accept-Language`, built from `RenderOptions.Languages` (default `en-US`, `en`). `navigator.language` and `navigator.languages` report the same list. To a potentially trustworthy URL, such as `https:` or `127.0.0.1`, it also sends `Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Site`. `Sec-Fetch-User: ?1` goes with host calls and with user-activated link clicks and form submissions.
 - **Referrer.** A link click, form submission, location change or refresh sends the starting document's URL as `Referer`, cut down by the referrer policy. A host `NavigateAsync` sends none, and `Sec-Fetch-Site` is then `none`. `document.referrer` reports the `Referer` sent. A POST also sends `Origin`.
 - **Reload and traversal.** Each history entry keeps the request that loaded its document: the initiating origin, the referrer URL, the referrer policy and, for a POST, the body. A reload or traversal sends that request again, from the host or from script. So `Referer`, `document.referrer`, `Origin` and `Sec-Fetch-Site` match the first load, and an entry the host loaded keeps `Sec-Fetch-Site: none`. `Sec-Fetch-User: ?1` goes with host `BackAsync`, `ForwardAsync` and `ReloadAsync`, and with script calls made during a user activation. Browsers ask before they post a form again. The session does not ask: reloading or returning to the result of a POST posts the same body again. A POST that a 301, 302 or 303 redirect turned into a GET is reloaded with GET.
@@ -257,7 +265,7 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 - A page loads only `http`, `https`, `about` and `blob` URLs. A `file:` page may also load `file:` URLs. A page cannot load a `data:` URL as the top-level document, as in browsers. Frames may still use `data:` URLs.
 - Set `RefusePageNavigations = true` when creating the session to refuse every page-started navigation to another document, including link clicks and form submissions. Host `NavigateAsync`, `BackAsync`, `ForwardAsync` and `ReloadAsync` still load.
 - A refused or failed page navigation keeps the current page and logs a console warning. The page's `committed` and `finished` promises reject with `AbortError`. The promises of a page that is replaced never settle, as in the standard.
-- A `javascript:` URL runs in its own document from a later task, keeps the URL and fires no `navigate`. It runs only when the document that started it has the same origin. A string result does not replace the document.
+- A `javascript:` URL runs in its own document from a later task, keeps the URL and fires no `navigate`. It is never fetched. It runs only when the document that started it has the same origin, and only when the document's policy allows inline script. When its result is a string, a new HTML document made from the string replaces the current one at the same URL and history entry, after the old one unloads. The new document has the old one's origin and no referrer. Any other result keeps the document. `NavigateAsync` with a `javascript:` URL queues it in the shown page, and the next `AdvanceAsync` runs it.
 - File URLs have an opaque origin, so their pages get no navigation entries and no `navigate` events.
 - Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk. A `localStorage` change fires `storage` as a task on every other window with the same storage key, on that window's own event loop. See [Origins and storage](#origins-and-storage) for `file:` and `data:` pages.
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.

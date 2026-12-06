@@ -279,7 +279,10 @@ public static class NodeBindings
 
             break;
         }
-        return documentUrl;
+
+        return Starling.Url.UrlParser.Parse(documentUrl) is { IsOk: true } parsedUrl
+            ? WindowBinding.FallbackBaseUrl(doc, parsedUrl.Value).ToString()
+            : documentUrl;
     }
 
     /// <summary>Build a real <see cref="JsArray"/> snapshot of a DOM result list.

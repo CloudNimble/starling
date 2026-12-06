@@ -847,6 +847,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         return navigated;
     }
 
+    public bool TryNavigateToJavaScriptUrl(string url)
+    {
+        if (NavigationBindings.For(_document) is not { } navigation)
+        {
+            return false;
+        }
+
+        _runtime.WithActiveVm(() => navigation.NavigateToJavaScriptUrlFromBrowser(url));
+        return true;
+    }
+
     public void AbortOngoingNavigation()
     {
         if (NavigationBindings.For(_document) is { } navigation)
