@@ -221,6 +221,20 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
+    public async Task Enter_on_a_link_in_the_picture_view_keeps_the_picture_up_while_the_page_loads()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Enter));
+
+        screen.Lines[0].Should().StartWith("About — ");
+        var beforeLeave = run.Output[..run.Output.LastIndexOf(AnsiFrame.ClearPicturesSequence + AnsiFrame.LeaveSequence, StringComparison.Ordinal)];
+        beforeLeave.Should().NotContain(AnsiFrame.ClearPicturesSequence);
+    }
+
+    [TestMethod]
     public async Task A_click_on_a_link_in_the_picture_opens_its_page()
     {
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));

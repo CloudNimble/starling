@@ -32,6 +32,9 @@ internal sealed class TerminalScreen(Stream output)
 
     private readonly Queue<string> _segments = new();
     private bool _entered;
+
+    // Null when the screen's lines are unknown.
+    private IReadOnlyList<FrameLine>? _lines;
     private PlacedPicture? _shown;
     private bool _shownLost;
     private PictureTransport _transport = new PictureTransport.Inline();
@@ -54,6 +57,7 @@ internal sealed class TerminalScreen(Stream output)
     public void Enter()
     {
         _entered = true;
+        _lines = null;
         Write(AnsiFrame.EnterSequence);
     }
 
@@ -116,20 +120,34 @@ internal sealed class TerminalScreen(Stream output)
         _shown = null;
     }
 
-    /// <summary>Draws the text frame, then <paramref name="picture"/> over its rows when there is one.</summary>
+    /// <summary>The terminal may have dropped or rewrapped its lines, so the next <see cref="Draw"/> writes them all.</summary>
+    public void Resized() => _lines = null;
+
+    /// <summary>
+    /// Makes the screen show the text frame, with <paramref name="picture"/> over its rows when there is one.
+    /// Writes only the lines and the picture that differ from what the screen shows.
+    /// </summary>
     public void Draw(IReadOnlyList<FrameLine> frame, PlacedPicture? picture)
     {
-        // The terminal keeps a picture until told otherwise, so an unchanged one is not sent again.
+        // The terminal keeps a picture until told otherwise.
         // Mouse reports are on only while a picture shows, so text selection works in the outline.
         var clear = _shown is not null && picture is null
             ? AnsiFrame.ClearPicturesSequence + AnsiFrame.PointerOffSequence
             : "";
-        var draw = picture is null || (picture == _shown && !_shownLost) ? "" : ComposePicture(picture);
+        var draw = picture is null || (!_shownLost && Shows(picture)) ? "" : ComposePicture(picture);
         var pointerOn = _shown is null && picture is not null ? AnsiFrame.PointerOnSequence : "";
-        Write(clear + AnsiFrame.Compose(frame) + draw + pointerOn);
+        Write(clear + AnsiFrame.Compose(frame, _lines) + draw + pointerOn);
+        _lines = frame;
         _shown = picture;
         _shownLost = false;
     }
+
+    private bool Shows(PlacedPicture picture) =>
+        _shown is { } shown
+        && shown.Box == picture.Box
+        && shown.Picture.Width == picture.Picture.Width
+        && shown.Picture.Height == picture.Picture.Height
+        && shown.Picture.Rgba.AsSpan().SequenceEqual(picture.Picture.Rgba);
 
     private string ComposePicture(PlacedPicture picture)
     {
@@ -176,6 +194,11 @@ internal sealed class TerminalScreen(Stream output)
 
     private void Write(string text)
     {
+        if (text.Length == 0)
+        {
+            return;
+        }
+
         output.Write(Encoding.UTF8.GetBytes(text));
         output.Flush();
     }
@@ -199,18 +222,30 @@ internal static class AnsiFrame
     public const string PointerOffSequence = "\u001B[?1003l\u001B[?1002l\u001B[?1000l\u001B[?1006l";
 
     /// <summary>
-    /// Builds the bytes for one frame. Lines are overwritten in place rather
-    /// than clearing the screen first, so the terminal never shows a blank frame.
-    /// Each line is erased before it is written: erasing after a full-width
-    /// line would also erase the last column, where the cursor stops.
+    /// Builds the bytes that turn a screen showing <paramref name="shown"/> into
+    /// one showing <paramref name="frame"/>: the lines that differ, each
+    /// overwritten in place, so the terminal never shows a blank frame. Every
+    /// line is written when <paramref name="shown"/> is null or has another
+    /// line count. Each line is erased before it is written: erasing after a
+    /// full-width line would also erase the last column, where the cursor stops.
     /// </summary>
-    public static string Compose(IReadOnlyList<FrameLine> frame)
+    public static string Compose(IReadOnlyList<FrameLine> frame, IReadOnlyList<FrameLine>? shown)
     {
-        var builder = new StringBuilder("\u001B[H");
+        if (shown?.Count != frame.Count)
+        {
+            shown = null;
+        }
+
+        var builder = new StringBuilder();
         for (var i = 0; i < frame.Count; i++)
         {
             var line = frame[i];
-            builder.Append("\u001B[K");
+            if (shown is not null && shown[i] == line)
+            {
+                continue;
+            }
+
+            builder.Append(CultureInfo.InvariantCulture, $"\u001B[{i + 1};1H\u001B[K");
             if (line.Style == LineStyle.Reverse)
             {
                 builder.Append("\u001B[7m").Append(line.Text).Append("\u001B[0m");
@@ -218,12 +253,6 @@ internal static class AnsiFrame
             else
             {
                 builder.Append(line.Text);
-            }
-
-            // A newline after the bottom row would scroll the screen up.
-            if (i < frame.Count - 1)
-            {
-                builder.Append("\r\n");
             }
         }
 
@@ -321,7 +350,7 @@ internal static class BrowseLoop
             screen.AskForSharedMemory();
             var state = BrowseState.Create(new PageOutline("", startUrl, [], HttpStatus: null)).WithView(startView);
             await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct);
-            state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), size, ct);
+            state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), placed: null, size, ct);
             var picture = await CurrentPictureAsync(driver, state, ct);
             var placed = Draw(screen, state, picture, size);
             TerminalInput? pending = null;
@@ -334,6 +363,7 @@ internal static class BrowseLoop
                 {
                     case TerminalInput.Resized resized:
                         size = resized.Size;
+                        screen.Resized();
                         state = state.WithCursor(state.Cursor, OutlineRenderer.ViewportHeight(size));
                         if (await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct) is { } relaid)
                         {
@@ -401,7 +431,7 @@ internal static class BrowseLoop
                 var clicked = await ClickAsync(driver, screen, next, click.Point, placed, size, ct);
                 return (clicked, await CurrentPictureAsync(driver, clicked, ct), false);
             default:
-                var driven = await RunEffectAsync(driver, screen, next, effect, size, ct);
+                var driven = await RunEffectAsync(driver, screen, next, effect, placed, size, ct);
                 return (driven, await CurrentPictureAsync(driver, driven, ct), false);
         }
     }
@@ -486,10 +516,12 @@ internal static class BrowseLoop
         TerminalScreen screen,
         BrowseState state,
         BrowseEffect effect,
+        PlacedPicture? placed,
         TerminalSize size,
         CancellationToken ct)
     {
-        screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), null);
+        // The picture on screen stays until the next one replaces it.
+        screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), placed);
 
         screen.Report(ProgramStatus.Working(effect is BrowseEffect.OpenUrl open ? $"Loading {open.Url}" : "Loading page"));
 

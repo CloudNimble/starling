@@ -117,9 +117,9 @@ public sealed class OutlineRendererTests
     {
         FrameLine[] frame = [new("top", LineStyle.Plain), new("> sel", LineStyle.Reverse), new("end", LineStyle.Plain)];
 
-        var ansi = AnsiFrame.Compose(frame);
+        var ansi = AnsiFrame.Compose(frame, shown: null);
 
-        ansi.Should().Be("\u001B[H\u001B[Ktop\r\n\u001B[K\u001B[7m> sel\u001B[0m\r\n\u001B[Kend");
+        ansi.Should().Be("\u001B[1;1H\u001B[Ktop\u001B[2;1H\u001B[K\u001B[7m> sel\u001B[0m\u001B[3;1H\u001B[Kend");
     }
 
     [TestMethod]

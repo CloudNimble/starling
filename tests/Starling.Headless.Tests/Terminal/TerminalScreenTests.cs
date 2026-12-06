@@ -156,6 +156,43 @@ public sealed partial class TerminalScreenTests
         InlinePixels(Written()).Should().BeNull();
     }
 
+    [TestMethod]
+    public void A_frame_with_one_changed_line_writes_only_that_line()
+    {
+        var screen = new TerminalScreen(_output);
+        screen.Draw([new("top", LineStyle.Plain), new("old", LineStyle.Plain), new("end", LineStyle.Plain)], null);
+        Written();
+
+        screen.Draw([new("top", LineStyle.Plain), new("new", LineStyle.Reverse), new("end", LineStyle.Plain)], null);
+
+        Written().Should().Be("\u001B[2;1H\u001B[K\u001B[7mnew\u001B[0m");
+    }
+
+    [TestMethod]
+    public void A_frame_and_picture_already_on_screen_write_nothing()
+    {
+        var screen = new TerminalScreen(_output);
+        screen.Draw(Frame, Picture(1));
+        Written();
+
+        screen.Draw(Frame, Picture(1));
+
+        Written().Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void A_resized_terminal_gets_every_line_again()
+    {
+        var screen = new TerminalScreen(_output);
+        screen.Draw(Frame, null);
+        Written();
+
+        screen.Resized();
+        screen.Draw(Frame, null);
+
+        Written().Should().Be("\u001B[1;1H\u001B[Ktitle");
+    }
+
     [GeneratedRegex(@"\x1B_Ga=q,t=s,f=32,s=1,v=1,i=2;[A-Za-z0-9+/=]+\x1B\\")]
     private static partial Regex Query();
 
