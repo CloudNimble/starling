@@ -8,8 +8,8 @@ using Starling.Url;
 
 namespace Starling.Bindings.Tests;
 
-/// <summary>A script session whose window shares the channel hub and lock
-/// registry of one host with other windows. <c>log(value)</c> appends to <see cref="Log"/>.</summary>
+/// <summary>A script session whose window shares the channel hub, lock
+/// registry, local storage and Indexed Database storage of one host with other windows. <c>log(value)</c> appends to <see cref="Log"/>.</summary>
 internal sealed class SharedHostWindow : IDisposable
 {
     private const string Logger = """
@@ -22,7 +22,7 @@ internal sealed class SharedHostWindow : IDisposable
     private readonly Element _html;
     private readonly StarlingHttpClient _http = new();
 
-    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks, WebStorage localStorage)
+    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks, WebStorage localStorage, Js.Hosting.IndexedDb.IndexedDbStorage indexedDb)
     {
         var document = new Document();
         _html = document.CreateElement("html");
@@ -39,8 +39,7 @@ internal sealed class SharedHostWindow : IDisposable
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
-            WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history,
-                new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new SessionClipboard(),
+            WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history, indexedDb, new SessionClipboard(),
                 NavigationTiming.StartNow(NavigationTimingType.Navigate)),
             DevicePixelRatio = 1,
         });

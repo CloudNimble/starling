@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -13,9 +14,9 @@ public sealed class BroadcastChannelTests
     public void Messages_reach_other_same_origin_channels_with_the_same_name_but_not_the_sender()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/one.html", hub, new LockRegistry(), new WebStorage());
-        using var b = new SharedHostWindow("https://a.test/two.html", hub, new LockRegistry(), new WebStorage());
-        using var other = new SharedHostWindow("https://b.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/one.html", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var b = new SharedHostWindow("https://a.test/two.html", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var other = new SharedHostWindow("https://b.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         b.Run("""
             var bc = new BroadcastChannel('news');
             bc.onmessage = function (e) {
@@ -48,9 +49,9 @@ public sealed class BroadcastChannelTests
     public void Each_receiver_gets_its_own_copy_of_the_data()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
-        using var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
-        using var c = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var c = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         b.Run("new BroadcastChannel('c').onmessage = function (e) { e.data[0] = 99; log(e.data[0]); };");
         c.Run("new BroadcastChannel('c').onmessage = function (e) { log(e.data[0] + ':' + (e.data instanceof Uint8Array)); };");
         a.Run("var bytes = new Uint8Array([7]); new BroadcastChannel('c').postMessage(bytes); bytes[0] = 1;");
@@ -66,7 +67,7 @@ public sealed class BroadcastChannelTests
     public void A_frame_window_exchanges_messages_with_its_parent()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         a.Run("""
             var frame = document.createElement('iframe');
             document.body.appendChild(frame);
@@ -92,7 +93,7 @@ public sealed class BroadcastChannelTests
     public void A_closed_channel_rejects_posts_and_receives_nothing()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         a.Run("""
             var receiver = new BroadcastChannel('c');
             receiver.onmessage = function (e) { log('got:' + e.data); };
@@ -116,7 +117,7 @@ public sealed class BroadcastChannelTests
     public void Interface_follows_web_idl()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         a.Run("""
             function err(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
             var bc = new BroadcastChannel(42);
@@ -134,8 +135,8 @@ public sealed class BroadcastChannelTests
     public void Disposing_a_session_closes_its_channels()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
-        var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         b.Run("new BroadcastChannel('c').onmessage = function () { log('late'); };");
         a.Run("var bc = new BroadcastChannel('c');");
         hub.Count.Should().Be(2);
@@ -155,8 +156,8 @@ public sealed class BroadcastChannelTests
     public void Opaque_origin_windows_do_not_share_a_channel(string first, string second)
     {
         var hub = new BroadcastChannelHub();
-        using var a = new SharedHostWindow(first, hub, new LockRegistry(), new WebStorage());
-        using var b = new SharedHostWindow(second, hub, new LockRegistry(), new WebStorage());
+        using var a = new SharedHostWindow(first, hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        using var b = new SharedHostWindow(second, hub, new LockRegistry(), new WebStorage(), new IndexedDbStorage(new InMemoryIndexedDbStore()));
         b.Run("new BroadcastChannel('c').onmessage = function (e) { log('got ' + e.data); };");
         a.Run("var own = new BroadcastChannel('c'); own.onmessage = function (e) { log('own ' + e.data); }; new BroadcastChannel('c').postMessage(1);");
 
