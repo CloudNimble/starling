@@ -95,7 +95,7 @@ public sealed record TransformList : CssValue
 public sealed record TranslateValue(LengthPercentage X, LengthPercentage Y, CssLength Z) : CssValue
 {
     public TransformMatrix ToMatrix(in TransformContext context)
-        => TransformMatrix.Translate(X.Resolve(context.Width, context), Y.Resolve(context.Height, context), context.ToPx(Z));
+        => TransformMatrix.Translate(X.Resolve(context.Width, context), Y.Resolve(context.Height, context), TransformContext.ToPx(Z));
 
     public bool Is2D => Z.Value == 0;
 

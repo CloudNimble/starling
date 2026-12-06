@@ -527,7 +527,7 @@ public static class TransformInterpolation
             ? new CssLength(Lerp(a.Value, b.Value, p), a.Unit)
             : new CssLength(Lerp(Px(a), Px(b), p), CssLengthUnit.Px);
 
-    private static double Px(CssLength length) => TransformContext.Empty.ToPx(length);
+    private static double Px(CssLength length) => TransformContext.ToPx(length);
 
     /// <summary>
     /// Interpolates two length-percentages: like kinds stay that kind, and a

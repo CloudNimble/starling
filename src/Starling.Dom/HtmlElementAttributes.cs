@@ -188,27 +188,8 @@ public static class HtmlElementAttributes
         }
     }
 
-    /// <summary>HTML §6.6.1: true for an editing host or an element inside one.</summary>
-    public static bool IsContentEditable(Element element)
-    {
-        for (var current = element; current is not null; current = current.ParentElement)
-        {
-            if (!IsHtml(current))
-            {
-                continue;
-            }
-
-            switch (ContentEditable(current))
-            {
-                case "true" or "plaintext-only":
-                    return true;
-                case "false":
-                    return false;
-            }
-        }
-
-        return false;
-    }
+    /// <summary>HTML §6.8.1: true for an editing host or an editable element.</summary>
+    public static bool IsContentEditable(Element element) => Editing.EditingHost.IsContentEditable(element);
 
     private static double ProgressMax(Element progress) =>
         HtmlInputTypes.ParseFloat(progress.GetAttribute("max")) is { } max && max > 0 ? max : 1;
