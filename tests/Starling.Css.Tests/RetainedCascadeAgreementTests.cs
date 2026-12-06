@@ -20,7 +20,18 @@ public sealed class RetainedCascadeAgreementTests
 {
     private const int Rounds = 120;
 
-    private static readonly string[] Tags = ["div", "span", "p", "section", "li"];
+    private static readonly string[] Tags = ["div", "span", "p", "section", "li", "input"];
+
+    private static readonly (string Name, string[] Values)[] FormAttributes =
+    [
+        ("type", ["checkbox", "text", "email"]),
+        ("checked", [""]),
+        ("disabled", [""]),
+        ("required", [""]),
+        ("readonly", [""]),
+        ("placeholder", ["p"]),
+        ("value", ["", "x", "a@b"]),
+    ];
     private static readonly string[] Classes = ["a", "b", "c", "d"];
 
     private static readonly string[] Simples =
@@ -29,6 +40,8 @@ public sealed class RetainedCascadeAgreementTests
         ":active", ":focus-within", ":target", ":empty", ":first-child", ":last-child", ":only-child",
         ":nth-child(2n+1)", ":nth-of-type(2)", ":nth-last-child(2)", ":not(.b)", ":is(.c, .d)", ":is(.c .d)",
         ":has(> .a)", ":has(.b)", ":has(+ .c)", ":has(~ [data-x])", ":has(:hover)", ":defined", ":nth-child(odd of .a)",
+        ":lang(fr)", ":dir(rtl)", "[dir=rtl]", ":checked", ":disabled", ":enabled", ":required", ":invalid",
+        ":placeholder-shown", ":read-only", ":host", "[part]",
     ];
 
     private static readonly string[] Combinators = [" ", " > ", " + ", " ~ "];
@@ -48,7 +61,8 @@ public sealed class RetainedCascadeAgreementTests
     [
         "color: rgb(200, 10, 10)", "background-color: rgb(10, 200, 10)", "margin-left: 7px", "font-size: 1.25em",
         "--v: 9px", "width: var(--v, 3px)", "padding-left: var(--r)", "--r: 4px", "outline: 2px solid",
-        "display: none", "line-height: 2", "text-decoration-line: underline",
+        "display: none", "line-height: 2", "text-decoration-line: underline", "--w: attr(data-x)",
+        "margin-right: attr(data-x px, 1px)", "padding-bottom: 1cqw",
     ];
 
     private const string FixedRules = """
@@ -57,7 +71,12 @@ public sealed class RetainedCascadeAgreementTests
         @layer top { .b { margin-top: 5px } }
         @layer base { .b { margin-top: 3px; color: rgb(1, 1, 1) } }
         @media (min-width: 600px) { .a { color: rgb(9, 9, 9) } span { padding-top: 2px } }
-        div { padding-right: 1em }
+        @media (min-resolution: 2dppx) { .d { color: rgb(7, 7, 7) } p { border-left: 1px solid } }
+        @supports (display: grid) { p { margin-left: 1px } }
+        @supports not (display: grid) { p { margin-left: 2px } }
+        @container (min-width: 300px) { span { margin-bottom: 3px } .c { color: rgb(2, 2, 2) } }
+        div { padding-right: 1em; container-type: inline-size }
+        #host::part(x) { color: rgb(0, 99, 0) }
         """;
 
     private const string HasRules = """
@@ -68,7 +87,10 @@ public sealed class RetainedCascadeAgreementTests
 
     private const string ExtraSheet = ".c { padding-top: 4px } :hover > .d { border-left: 3px solid }";
 
-    private const string ShadowSheet = ":host { margin-right: 2px } .a { color: rgb(3, 4, 5) } span:hover { padding-bottom: 6px }";
+    private const string ShadowSheet = """
+        :host { margin-right: 2px } :host(.b) { padding-left: 3px } .a { color: rgb(3, 4, 5) } span:hover { padding-bottom: 6px }
+        ::slotted(.c) { margin-left: 5px } ::slotted(*) { line-height: 3 } slot[name=s] { color: rgb(5, 0, 5) }
+        """;
 
     [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#cascading", section: "6")]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#relational", section: "14.1")]
@@ -192,6 +214,53 @@ public sealed class RetainedCascadeAgreementTests
         (reds > 0).Should().Be(red);
     }
 
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-pseudo", section: "9.2")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-focus-within-pseudo", section: "9.4")]
+    [TestMethod]
+    [DataRow("#host:focus { color: rgb(255, 0, 0) }", "inner", "host")]
+    [DataRow("slot:focus-within { color: rgb(255, 0, 0) }", "light", "slot")]
+    [DataRow("p:focus-within { color: rgb(255, 0, 0) }", "light", "wrapper")]
+    public void Focus_moving_through_a_shadow_tree_restyles_what_it_reaches(string rule, string focus, string styled)
+    {
+        // <div id=host>#shadow(<p><slot/></p><span/>)<em/></div>
+        var document = new Document();
+        var body = document.CreateElement("body");
+        document.AppendChild(body);
+        var host = document.CreateElement("div");
+        host.SetAttribute("id", "host");
+        body.AppendChild(host);
+        var light = document.CreateElement("em");
+        host.AppendChild(light);
+        var shadow = host.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        var wrapper = document.CreateElement("p");
+        var slot = document.CreateElement("slot");
+        wrapper.AppendChild(slot);
+        shadow.AppendChild(wrapper);
+        var inner = document.CreateElement("span");
+        shadow.AppendChild(inner);
+        var elements = new Dictionary<string, Element> { ["host"] = host, ["light"] = light, ["slot"] = slot, ["wrapper"] = wrapper, ["inner"] = inner };
+
+        var sheet = CssParser.ParseStyleSheet(rule);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(sheet);
+        engine.AddStyleSheet(sheet, shadow);
+        var cache = new CascadeCache();
+        engine.PrecomputeTree(body, cache);
+        engine.Compute(elements[styled], new SelectorMatchContext(), cache).GetPropertyValue("color").Should().NotBe("rgb(255, 0, 0)");
+
+        var focused = new SelectorMatchContext { FocusedElement = elements[focus] };
+        engine.PrecomputeTree(body, cache, focused);
+
+        engine.Compute(elements[styled], focused, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+    }
+
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-invalid", section: "4.16.3")]
     [TestMethod]
     public void A_form_id_write_restyles_the_form_a_control_names()
@@ -230,6 +299,8 @@ public sealed class RetainedCascadeAgreementTests
         private readonly StyleSheet _extra = CssParser.ParseStyleSheet(ExtraSheet);
         private readonly StyleSheet _shadow = CssParser.ParseStyleSheet(ShadowSheet);
         private readonly ShadowRoot _shadowRoot;
+        private readonly List<ShadowRoot> _attached = [];
+        private readonly Dictionary<Element, double> _containers = new(ReferenceEqualityComparer.Instance);
         private readonly Element _body;
         private bool _extraAttached;
         private StyleEngine.RuleInputs? _inputs;
@@ -268,6 +339,10 @@ public sealed class RetainedCascadeAgreementTests
             inner.AppendChild(Document.CreateElement("slot"));
             _shadowRoot.AppendChild(inner);
             _shadowRoot.AppendChild(Document.CreateElement("p"));
+            var named = Document.CreateElement("slot");
+            named.SetAttribute("name", "s");
+            _shadowRoot.AppendChild(named);
+            host.AppendChild(NewElement());
 
             var svg = Document.CreateElementNS(SvgNamespace, "svg");
             _body.AppendChild(svg);
@@ -279,9 +354,7 @@ public sealed class RetainedCascadeAgreementTests
                 group.AppendChild(Document.CreateElementNS(SvgNamespace, "stop"));
             }
 
-            Engine = new StyleEngine(new CustomPropertyRegistry());
-            Engine.AddStyleSheet(_main);
-            Engine.AddStyleSheet(_shadow, _shadowRoot);
+            Engine = NewEngine();
             Engine.MediaContext = new MediaContext(ViewportWidthPx: 800);
             Engine.InteractionContext = new SelectorMatchContext();
             Document.TryDrainStyleChanges(out _);
@@ -321,7 +394,7 @@ public sealed class RetainedCascadeAgreementTests
         {
             _moved.Clear();
             var element = RandomElement();
-            switch (_random.Next(16))
+            switch (_random.Next(24))
             {
                 case 0:
                 case 1:
@@ -451,22 +524,77 @@ public sealed class RetainedCascadeAgreementTests
                     }
 
                     return $"{attribute.Name} of {Name(target)}";
-                default:
-                    Engine.MediaContext = new MediaContext(ViewportWidthPx: Engine.MediaContext.ViewportWidthPx > 600 ? 500 : 800);
+                case 15:
+                    Engine.MediaContext = Engine.MediaContext with { ViewportWidthPx = Engine.MediaContext.ViewportWidthPx > 600 ? 500 : 800 };
                     return $"viewport width {Engine.MediaContext.ViewportWidthPx}";
+                case 16:
+                    Engine.MediaContext = Engine.MediaContext with { Resolution = Engine.MediaContext.Resolution > 1 ? 1 : 2 };
+                    return $"device scale {Engine.MediaContext.Resolution}";
+                case 17:
+                    return Toggle(element, _random.Next(2) == 0 ? "lang" : "dir", _random.Next(2) == 0 ? ["fr", "en"] : ["rtl", "ltr", "auto"]);
+                case 18:
+                    var inputs = Elements().Where(e => e.LocalName == "input").ToList();
+                    if (inputs.Count == 0)
+                    {
+                        return "nothing";
+                    }
+
+                    var input = inputs[_random.Next(inputs.Count)];
+                    var state = FormAttributes[_random.Next(FormAttributes.Length)];
+                    return Toggle(input, state.Name, state.Values);
+                case 19:
+                    var light = _shadowRoot.Host.ChildNodes.OfType<Element>().ToList();
+                    return light.Count == 0 ? "nothing" : Toggle(light[_random.Next(light.Count)], "slot", ["s", "t"]);
+                case 20:
+                    var parts = Elements().Where(e => e.GetRootNode(default) is ShadowRoot).ToList();
+                    return Toggle(parts[_random.Next(parts.Count)], "part", ["x", "y"]);
+                case 21:
+                    if (element.ShadowRoot is not null || element.LocalName is not ("div" or "span" or "p" or "section"))
+                    {
+                        return "nothing";
+                    }
+
+                    var attached = element.AttachShadow(new ShadowRootInit
+                    {
+                        Mode = ShadowRootMode.Open,
+                        DelegatesFocus = false,
+                        SlotAssignment = SlotAssignmentMode.Named,
+                        Clonable = false,
+                        Serializable = false,
+                    });
+                    var holder = Document.CreateElement("span");
+                    holder.SetAttribute("class", "a");
+                    holder.AppendChild(Document.CreateElement("slot"));
+                    attached.AppendChild(holder);
+                    _attached.Add(attached);
+                    Engine.AddStyleSheet(_shadow, attached);
+                    return $"shadow root attached to {Name(element)}";
+                case 22:
+                    var divs = Elements().Where(e => e.LocalName == "div").ToList();
+                    if (divs.Count == 0)
+                    {
+                        return "nothing";
+                    }
+
+                    var container = divs[_random.Next(divs.Count)];
+                    _containers[container] = _random.Next(2) == 0 ? 200 : 400;
+
+                    // Layout restyles what a container's new size reaches; the cascade alone cannot see it.
+                    Engine.InvalidateSubtrees(Cache, [container]);
+                    return $"container {Name(container)} width {_containers[container]}";
+                default:
+                    return Toggle(element, "data-x", ["1", "7"]);
             }
         }
 
         public void CheckAgainstScratch(string change)
         {
-            var scratch = new StyleEngine(new CustomPropertyRegistry());
-            scratch.AddStyleSheet(_main);
+            var scratch = NewEngine();
             if (_extraAttached)
             {
                 scratch.AddStyleSheet(_extra);
             }
 
-            scratch.AddStyleSheet(_shadow, _shadowRoot);
             scratch.MediaContext = Engine.MediaContext;
             scratch.InteractionContext = Engine.InteractionContext;
             // No cache on this side, so no style is shared: a wrong share on
@@ -515,6 +643,35 @@ public sealed class RetainedCascadeAgreementTests
             }
         }
 
+        private StyleEngine NewEngine()
+        {
+            var engine = new StyleEngine(new CustomPropertyRegistry());
+            engine.AddStyleSheet(_main);
+            engine.AddStyleSheet(_shadow, _shadowRoot);
+            foreach (var root in _attached)
+            {
+                engine.AddStyleSheet(_shadow, root);
+            }
+
+            engine.ContainerSizeLookup = element => _containers.TryGetValue(element, out var width)
+                ? new QueryContainer(width, null)
+                : null;
+            return engine;
+        }
+
+        private string Toggle(Element element, string name, string[] values)
+        {
+            if (_random.Next(3) == 0)
+            {
+                element.RemoveAttribute(name);
+                return $"{name} of {Name(element)} removed";
+            }
+
+            var value = values[_random.Next(values.Length)];
+            element.SetAttribute(name, value);
+            return $"{name} of {Name(element)} to {value}";
+        }
+
         private IEnumerable<Element> Elements()
         {
             var stack = new Stack<Node>();
@@ -540,14 +697,26 @@ public sealed class RetainedCascadeAgreementTests
             }
         }
 
+        // The moved element and its shadow-including descendants, which a
+        // cascade styles as new.
         private void MarkMoved(Element root)
         {
-            _moved.Add(root);
-            foreach (var node in root.Descendants())
+            var pending = new Stack<Node>();
+            pending.Push(root);
+            while (pending.TryPop(out var node))
             {
                 if (node is Element element)
                 {
                     _moved.Add(element);
+                    if (element.ShadowRoot is { } shadow)
+                    {
+                        pending.Push(shadow);
+                    }
+                }
+
+                for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+                {
+                    pending.Push(child);
                 }
             }
         }
