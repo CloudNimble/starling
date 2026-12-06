@@ -344,8 +344,10 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
 
     private void Attribute(Element element, string name, string? oldValue)
     {
-        // attr() reads any attribute of its own element.
-        if (UsesAttr || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true)
+        // attr() reads any attribute of its own element, and the cascade reads
+        // a presentation attribute as a declaration.
+        if (UsesAttr || StyleEngine.IsPresentationAttribute(element, name)
+            || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true)
         {
             Mark(element);
         }

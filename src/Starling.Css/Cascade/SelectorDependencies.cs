@@ -70,6 +70,7 @@ internal sealed partial class SelectorDependencies
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
     private bool _hasSiblings;
+    private bool _pseudoElements;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
     /// anchor matches.</summary>
@@ -95,7 +96,14 @@ internal sealed partial class SelectorDependencies
     public bool UsesEmpty { get; private set; }
 
     public void AddRule(SelectorList selectors, IReadOnlyList<CssDeclaration> declarations)
-        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true, declarations);
+    {
+        foreach (var complex in selectors.Selectors)
+        {
+            _pseudoElements |= complex.TargetPseudoElement is not null;
+        }
+
+        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true, declarations);
+    }
 
     public void UnionWith(SelectorDependencies other)
     {
@@ -115,6 +123,7 @@ internal sealed partial class SelectorDependencies
         _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
         _hasSiblings |= other._hasSiblings;
+        _pseudoElements |= other._pseudoElements;
         UsesEmpty |= other.UsesEmpty;
         _usesFormValidity |= other._usesFormValidity;
         _usesFormValue |= other._usesFormValue;

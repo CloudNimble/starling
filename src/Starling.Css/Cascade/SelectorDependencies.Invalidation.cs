@@ -100,6 +100,10 @@ internal sealed partial class SelectorDependencies
     /// siblings through <c>+</c> or <c>~</c>.</summary>
     public bool UsesHasSiblings => _hasSiblings;
 
+    /// <summary>Whether a rule targets a pseudo-element, whose style can
+    /// change while its originating element's style does not.</summary>
+    public bool UsesPseudoElements => _pseudoElements;
+
     public bool UsesFormValidity => _usesFormValidity;
 
     /// <summary>Whether any selector tests the pseudo-class <paramref name="name"/>.</summary>
