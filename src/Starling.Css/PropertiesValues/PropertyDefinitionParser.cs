@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 
@@ -141,60 +139,8 @@ public static class PropertyDefinitionParser
         return null;
     }
 
-    // The parser drops whitespace inside descriptor values, so adjacent
-    // components are separated by one space; otherwise "1px 2px" would
-    // re-tokenize as the single dimension "1px2px".
+    // CSS Properties and Values API 1 §4.1: the initial value serializes as
+    // written, like a custom property value.
     private static string Serialize(IReadOnlyList<CssComponentValue> value)
-    {
-        var sb = new StringBuilder();
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue { Token.Type: CssTokenType.Whitespace })
-            {
-                continue;
-            }
-
-            if (sb.Length > 0 && v is not CssTokenValue { Token.Type: CssTokenType.Comma })
-            {
-                sb.Append(' ');
-            }
-
-            sb.Append(ComponentText(v));
-        }
-
-        return sb.ToString();
-    }
-
-    private static string ComponentText(CssComponentValue value) => value switch
-    {
-        CssTokenValue token => TokenText(token.Token),
-        CssFunction function => $"{function.Name}({Serialize(function.Values)})",
-        CssSimpleBlock block => block.StartToken switch
-        {
-            CssTokenType.LeftSquare => $"[{Serialize(block.Values)}]",
-            CssTokenType.LeftBrace => $"{{{Serialize(block.Values)}}}",
-            _ => $"({Serialize(block.Values)})",
-        },
-        _ => string.Empty,
-    };
-
-    private static string TokenText(CssToken token) => token.Type switch
-    {
-        CssTokenType.Ident => token.Value,
-        CssTokenType.Number => Num(token.Number),
-        CssTokenType.Percentage => Num(token.Number) + "%",
-        CssTokenType.Dimension => Num(token.Number) + token.Unit,
-        CssTokenType.String => "\"" + token.Value + "\"",
-        CssTokenType.Hash => "#" + token.Value,
-        CssTokenType.Whitespace => " ",
-        CssTokenType.Comma => ",",
-        CssTokenType.Delim => token.Delimiter.ToString(),
-        CssTokenType.Url => "url(" + token.Value + ")",
-        CssTokenType.Colon => ":",
-        CssTokenType.Semicolon => ";",
-        _ => token.Value ?? string.Empty,
-    };
-
-    private static string Num(double n)
-        => n.ToString("0.################", CultureInfo.InvariantCulture);
+        => value is SourcedComponentValues sourced ? sourced.Text : Cssom.CssomText.Verbatim(value);
 }

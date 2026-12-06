@@ -202,10 +202,14 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
     /// retains its full-precision components.</summary>
     public bool HasWideGamutData => Space != ColorSpace.Srgb || double.IsNaN(C1) || double.IsNaN(C2) || double.IsNaN(C3) || double.IsNaN(AlphaF);
 
-    public override string ToString()
-        => A == 255
-            ? $"rgb({R}, {G}, {B})"
-            : $"rgba({R}, {G}, {B}, {(A / 255d).ToString("0.###", CultureInfo.InvariantCulture)})";
+    /// <summary>True for an sRGB color written as <c>color(srgb …)</c> or mixed
+    /// in the <c>srgb</c> space, which serializes in the <c>color()</c> form
+    /// rather than the legacy <c>rgb()</c> form. Other spaces ignore it.</summary>
+    public bool IsColorFunction { get; init; }
+
+    /// <summary>The computed-value serialization (CSS Color 4 §15, CSSOM
+    /// "serialize a CSS component value").</summary>
+    public override string ToString() => ColorSerializer.Serialize(this);
 
     /// <summary>Construct from float sRGB components in 0..1, with metadata.
     /// NaN components are preserved (representing CSS "none").</summary>
@@ -242,6 +246,7 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
             C2 = c2,
             C3 = c3,
             AlphaF = alpha,
+            IsColorFunction = space == ColorSpace.Srgb,
         };
     }
 

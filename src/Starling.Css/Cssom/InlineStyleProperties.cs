@@ -25,7 +25,23 @@ public static class InlineStyleProperties
         }
 
         public string GetPropertyValue(string property) => Get(element, property);
-        public void SetProperty(string property, string value, string priority) => Set(element, property, value.Trim());
+        /// <summary>CSSOM §6.6.1 setProperty: an empty value removes the
+        /// property, and a value that does not parse leaves the style unchanged.</summary>
+        public void SetProperty(string property, string value, string priority)
+        {
+            var name = NormalizeName(property);
+            var trimmed = value.Trim();
+            if (trimmed.Length == 0 || name.StartsWith("--", StringComparison.Ordinal))
+            {
+                Set(element, name, trimmed);
+                return;
+            }
+
+            if (CssValueSerializer.CanonicalizeDeclaration(name, trimmed) is { } canonical)
+            {
+                Set(element, name, canonical);
+            }
+        }
         public void ClearStyle() => element.RemoveAttribute("style");
 
         public string RemoveProperty(string property)
