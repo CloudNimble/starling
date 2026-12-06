@@ -67,6 +67,7 @@ public static class HtmlActivation
     /// link or form it activates counts as user-involved.</summary>
     internal static void ClickFromUser(Element element) => FireSyntheticClick(element, trusted: true);
 
+    // [HTML] "fire a synthetic pointer event" named click: no pointing device caused this click.
     private static void FireSyntheticClick(Element element, bool trusted)
     {
         if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
@@ -82,7 +83,6 @@ public static class HtmlActivation
         ClicksInProgress.Add(element, element);
         try
         {
-            // [HTML] "fire a synthetic pointer event": no pointing device caused this click.
             element.DispatchEvent(new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
             {
                 PointerId = PointerEvent.NonPointerId,
@@ -378,7 +378,14 @@ public static class HtmlActivation
             }
         }
 
-        Click(control);
+        // Like Chrome and Firefox, a user's click on a label focuses its control before the control gets a click
+        // that is as trusted as the label's.
+        if (@event.IsTrusted)
+        {
+            HtmlFocus.FocusFromUser(control);
+        }
+
+        FireSyntheticClick(control, @event.IsTrusted);
     }
 
     private static Element? LabeledControl(Element label) => HtmlFormControls.LabeledControl(label);

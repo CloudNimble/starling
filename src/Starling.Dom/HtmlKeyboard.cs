@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Dom.Editing;
 using Starling.Dom.Events;
 
 namespace Starling.Dom;
@@ -25,12 +26,18 @@ public static class HtmlKeyboard
     }
 
     /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
-    /// <paramref name="target"/>. A cancelled event runs none.</summary>
-    public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown)
+    /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
+    /// page for caret moves by line in an editing host, and is called only for them. <paramref name="dispatch"/>
+    /// fires the input events of an editing host, so that the host can run a microtask checkpoint after
+    /// each.</summary>
+    public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
+        Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(keydown);
+        ArgumentNullException.ThrowIfNull(caretLayout);
+        ArgumentNullException.ThrowIfNull(dispatch);
         SpacePressed.Remove(document);
         if (keydown.DefaultPrevented)
         {
@@ -61,6 +68,11 @@ public static class HtmlKeyboard
             return;
         }
 
+        if (EditingHost.ForInput(document) is { } host && RunEditingHostKey(document, host, keydown, caretLayout, dispatch))
+        {
+            return;
+        }
+
         if (command)
         {
             return;
@@ -79,7 +91,7 @@ public static class HtmlKeyboard
 
         if (key == "Enter" || KeyboardKeys.IsCharacter(key))
         {
-            KeyPress(document, keydown);
+            KeyPress(document, keydown, dispatch);
         }
     }
 
@@ -143,15 +155,40 @@ public static class HtmlKeyboard
         }
     }
 
+    // Caret, deletion and shortcut keys of an editing host. Typed characters and Enter wait for keypress.
+    // Returns true when the key needs no further default.
+    private static bool RunEditingHostKey(Document document, Element host, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
+        Action<EventTarget, Event> dispatch)
+    {
+        var meaning = EditingKey.Interpret(keydown.Key, keydown.ShiftKey, keydown.CtrlKey, keydown.AltKey, keydown.MetaKey);
+        if (meaning is null or EditingKey.Edit { Action: EditAction.InsertText or EditAction.InsertParagraph or EditAction.InsertLineBreak })
+        {
+            return false;
+        }
+
+        var layout = meaning is EditingKey.Move { Granularity: CaretGranularity.Line or CaretGranularity.LineBoundary } ? caretLayout() : null;
+        document.Editor.HandleKey(host, meaning, layout, dispatch);
+        return true;
+    }
+
     // [UI Events] keypress follows an uncancelled keydown of a character key or Enter, at the element focused
     // now, since a keydown listener may have moved focus.
-    private static void KeyPress(Document document, KeyboardEvent keydown)
+    private static void KeyPress(Document document, KeyboardEvent keydown, Action<EventTarget, Event> dispatch)
     {
         var target = KeyTarget(document);
         var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View);
         target.DispatchEvent(keypress);
         if (keypress.DefaultPrevented || KeyTarget(document) is not Element focused)
         {
+            return;
+        }
+
+        if (EditingHost.ForInput(document) is { } host)
+        {
+            EditAction action = keydown.Key != "Enter" ? new EditAction.InsertText(keydown.Key)
+                : keydown.ShiftKey ? new EditAction.InsertLineBreak()
+                : new EditAction.InsertParagraph();
+            document.Editor.Perform(host, action, EditOrigin.User, dispatch);
             return;
         }
 

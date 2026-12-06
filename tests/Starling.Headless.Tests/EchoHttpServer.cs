@@ -6,16 +6,20 @@ using System.Text;
 namespace Starling.Headless.Tests;
 
 /// <summary>
-/// A loopback HTTP server that answers every request with a page of three
-/// paragraphs: the method and path, the Content-Type (or "-"), and the body.
+/// A loopback HTTP server that answers a GET of a path in its pages with that
+/// page, and every other request with a page of three paragraphs: the method
+/// and path, the Content-Type (or "-"), and the body. That page's title is the
+/// request's Origin and Referer headers.
 /// </summary>
 internal sealed class EchoHttpServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
+    private readonly IReadOnlyDictionary<string, string> _pages;
 
-    private EchoHttpServer()
+    private EchoHttpServer(IReadOnlyDictionary<string, string> pages)
     {
+        _pages = pages;
         _listener.Start();
         _ = AcceptAsync();
     }
@@ -24,7 +28,9 @@ internal sealed class EchoHttpServer : IDisposable
 
     public string Url(string path) => $"http://localhost:{Port}{path}";
 
-    public static EchoHttpServer Start() => new();
+    public static EchoHttpServer Start() => new(new Dictionary<string, string>());
+
+    public static EchoHttpServer Start(IReadOnlyDictionary<string, string> pages) => new(pages);
 
     public void Dispose()
     {
@@ -79,8 +85,9 @@ internal sealed class EchoHttpServer : IDisposable
             var head = Encoding.ASCII.GetString([.. received], 0, headerEnd);
             var requestLine = head[..head.IndexOf("\r\n", StringComparison.Ordinal)].Split(' ');
             var body = Encoding.UTF8.GetString([.. received], headerEnd, contentLength);
-            var page = Encoding.UTF8.GetBytes(
-                "<!doctype html><title>Echo</title>"
+            var page = Encoding.UTF8.GetBytes(requestLine[0] == "GET" && _pages.TryGetValue(requestLine[1], out var fixedPage)
+                ? fixedPage
+                : $"<!doctype html><title>Origin {WebUtility.HtmlEncode(Header(head, "Origin") ?? "-")} Referer {WebUtility.HtmlEncode(Header(head, "Referer") ?? "-")}</title>"
                 + $"<p>{WebUtility.HtmlEncode(requestLine[0] + " " + requestLine[1])}</p>"
                 + $"<p>{WebUtility.HtmlEncode(Header(head, "Content-Type") ?? "-")}</p>"
                 + $"<p>{WebUtility.HtmlEncode(body)}</p>");

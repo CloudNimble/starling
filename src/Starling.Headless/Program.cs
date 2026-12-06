@@ -383,6 +383,11 @@ internal static class Program
                     {
                         var ok = engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
                         Console.WriteLine($"rendered {ok.OutputPath} ({ok.Width}x{ok.Height})");
+                        if (ErrorStatusFailure(url, page.HttpStatus) is { } failure)
+                        {
+                            return failure;
+                        }
+
                         ProgramStatus.Write(ProgramStatus.Done($"Rendered {ok.OutputPath} ({ok.Width}x{ok.Height})"));
                         return 0;
                     }
@@ -394,6 +399,10 @@ internal static class Program
             },
             err => RenderFailed(err.Message));
     }
+
+    // The picture of an error page is still written, but scripts must see that the page was not found.
+    private static int? ErrorStatusFailure(string url, int? httpStatus) =>
+        httpStatus is >= 400 and var status ? RenderFailed($"{url} returned HTTP {status}") : null;
 
     private static int RenderFailed(string message)
     {
@@ -455,6 +464,11 @@ internal static class Program
                         }
 
                         Console.WriteLine($"wrote {frames} frames ({width}x{height}) step={frameStepMs}ms.");
+                        if (ErrorStatusFailure(url, page.HttpStatus) is { } failure)
+                        {
+                            return failure;
+                        }
+
                         ProgramStatus.Write(ProgramStatus.Done($"Rendered {frames} frames ({width}x{height})"));
                         return 0;
                     }

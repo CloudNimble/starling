@@ -117,15 +117,16 @@ public sealed class AnimationCompositor
     private ComputedStyle Overlay(Element element, ComputedStyle baseStyle)
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
-        var resolve = KeyframeValueResolver(element, baseStyle);
+        var resolver = new KeyframeValueResolver(element, baseStyle);
 
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var prop in _animations.ActiveProperties(element))
         {
+            resolver.Property = prop;
             var animVal = baseStyle.TryGet(prop, out var underlying)
-                ? _animations.GetEffective(element, prop, underlying, resolve)
-                : _animations.GetEffective(element, prop, resolve);
+                ? _animations.GetEffective(element, prop, underlying, resolver.Resolve)
+                : _animations.GetEffective(element, prop, resolver.Resolve);
             if (animVal is null)
             {
                 continue;
@@ -171,12 +172,13 @@ public sealed class AnimationCompositor
         }
 
         var document = _animations.Document;
-        var resolve = KeyframeValueResolver(element, pseudoStyle);
+        var resolver = new KeyframeValueResolver(element, pseudoStyle);
         Dictionary<PropertyId, CssValue>? overrides = null;
         foreach (var prop in document.AnimatedProperties(element, selector))
         {
+            resolver.Property = prop;
             var underlying = pseudoStyle.TryGet(prop, out var value) ? value : null;
-            if (document.Sample(element, selector, prop, underlying, resolve) is { } sampled)
+            if (document.Sample(element, selector, prop, underlying, resolver.Resolve) is { } sampled)
             {
                 (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = sampled;
             }
@@ -190,11 +192,64 @@ public sealed class AnimationCompositor
     /// the element's generated boxes.</summary>
     public bool AnimatesPseudoElement(Element element) => _animations.Document.AnimatesPseudoElement(element);
 
-    // Keyframe values are recomputed against the element's current custom
-    // properties on every sample, as computed keyframes are live
-    // (Web Animations 1 §5.3.2).
-    private static Func<CssValue, CssValue?> KeyframeValueResolver(Element element, ComputedStyle style)
-        => value => StyleEngine.ResolveKeyframeValue(value, style.CustomProperties, element);
+    /// <summary>
+    /// Web Animations 1 §5.3.2 computed keyframes, recomputed on every sample
+    /// because they are live: a keyframe value substitutes the element's
+    /// current custom properties, then makes its lengths absolute with the
+    /// element's own length context, as the cascade does for a declared value.
+    /// <c>font-size</c> keeps its relative units, which resolve against the
+    /// parent's font rather than the element's.
+    /// </summary>
+    private sealed class KeyframeValueResolver
+    {
+        // A keyframe value without references is the same instance every
+        // frame, so its computed form is kept until the context changes.
+        private static readonly ConditionalWeakTable<CssValue, ComputedKeyframe> Computed = new();
+
+        private readonly Element _element;
+        private readonly ComputedStyle _style;
+
+        public KeyframeValueResolver(Element element, ComputedStyle style)
+        {
+            _element = element;
+            _style = style;
+            Resolve = ResolveValue;
+        }
+
+        public PropertyId Property { get; set; }
+
+        public Func<CssValue, CssValue?> Resolve { get; }
+
+        private CssValue? ResolveValue(CssValue value)
+        {
+            if (StyleEngine.ResolveKeyframeValue(value, _style.CustomProperties, _element) is not { } substituted)
+            {
+                return null;
+            }
+
+            if (Property == PropertyId.FontSize)
+            {
+                return substituted;
+            }
+
+            var context = _style.LengthContext;
+            if (!ReferenceEquals(substituted, value))
+            {
+                return CssCalcResolver.Resolve(substituted, context);
+            }
+
+            if (Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context))
+            {
+                return cached.Value;
+            }
+
+            var computed = CssCalcResolver.Resolve(value, context);
+            Computed.AddOrUpdate(value, new ComputedKeyframe(context, computed));
+            return computed;
+        }
+
+        private sealed record ComputedKeyframe(CssResolutionContext Context, CssValue Value);
+    }
 
     /// <summary>
     /// Records <paramref name="staticStyle"/> as the style the next change to

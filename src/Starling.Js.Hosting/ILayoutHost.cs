@@ -179,6 +179,10 @@ public interface ILayoutHost
     /// cannot hit-test finds no box.
     /// </summary>
     IReadOnlyList<Element> HitTestAll(double x, double y) => [];
+
+    /// <summary>Caret geometry for line moves of <c>Selection.modify()</c>, or null when the
+    /// host cannot place carets. Default: null.</summary>
+    Starling.Dom.Editing.ICaretLayout? CaretLayout => null;
 }
 
 /// <summary>Box sizes returned by <see cref="ILayoutHost.TryGetBoxSizes"/>, in

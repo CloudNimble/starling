@@ -319,7 +319,7 @@ internal static class BrowseLoop
 
             // On the alternate screen, so a terminal that prints the question loses it on leave.
             screen.AskForSharedMemory();
-            var state = BrowseState.Create(new PageOutline("", startUrl, [])).WithView(startView);
+            var state = BrowseState.Create(new PageOutline("", startUrl, [], HttpStatus: null)).WithView(startView);
             await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct);
             state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), size, ct);
             var picture = await CurrentPictureAsync(driver, state, ct);
@@ -508,7 +508,7 @@ internal static class BrowseLoop
                     loaded.Outline,
                     toTop: toTop || loaded.Outline.Url != state.Outline.Url,
                     OutlineRenderer.ViewportHeight(size))
-                .WithStatus(""),
+                .WithStatus(loaded.Outline.HttpStatus is >= 400 and var status ? $"HTTP {status}" : ""),
             DriveResult.Failed failed => state.WithStatus(failed.Message),
             _ => throw new InvalidOperationException($"Unknown result {result}."),
         };
