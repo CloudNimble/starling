@@ -626,12 +626,16 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct, _abortToken);
         while (!pending.Ready.IsCompleted)
         {
-            await Task.WhenAny(pending.Ready, _moduleLoader.WhenFetchCompletes()).WaitAsync(ct).ConfigureAwait(false);
+            await Task.WhenAny(pending.Ready, _moduleLoader.WhenFetchCompletes()).WaitAsync(cancel.Token).ConfigureAwait(false);
             _runtime.WithActiveVm(() => _moduleLoader.RunCompletedFetches());
         }
 
+        // Aborting the session fails its fetches, which can finish the graph:
+        // the load is cancelled, not a fetch error.
+        cancel.Token.ThrowIfCancellationRequested();
         pending.Run();
     }
 
@@ -761,7 +765,15 @@ internal sealed class StarlingScriptSession : IScriptSession
     public bool PreloadModule(StarlingUrl url)
     {
         ArgumentNullException.ThrowIfNull(url);
-        return !_disposed && _moduleLoader.Preload(url.ToString());
+        if (_disposed)
+        {
+            return false;
+        }
+
+        // Waiting for the fetch takes up other finished fetches, which can run a graph.
+        var preloaded = false;
+        _runtime.WithActiveVm(() => preloaded = _moduleLoader.Preload(url.ToString()));
+        return preloaded;
     }
 
     public void FireDomContentLoaded()
