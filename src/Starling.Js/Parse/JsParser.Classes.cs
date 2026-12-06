@@ -484,7 +484,7 @@ public ref partial struct JsParser
         }
 
         IReadOnlyList<Expression> parameters;
-        BlockStatement body;
+        FunctionBody body;
         JsPosition endPos;
         var (savedAsync, savedGen) = (_inAsync, _inGenerator);
         var savedModuleAwait = _moduleTopAwait;
@@ -510,10 +510,13 @@ public ref partial struct JsParser
             // Class bodies are always strict (§15.7), so _strict is already
             // true here; ParseFunctionBody preserves it (no prologue can clear
             // it). Validate params under strict semantics.
-            (body, _) = ParseFunctionBody();
+            var parsed = ParseFunctionBody(arrow: false, runsNow: false);
             CheckUseStrictSimpleParams(parameters, memberStart);
             ValidateParameters(parameters, strict: true);
-            CheckParamsVsLexicalBody(parameters, body);
+            CheckParamsVsLexicalBody(parameters, parsed.Body);
+            // A constructor compiles with its class, so a pre-parse would only
+            // parse it twice.
+            body = isCtor ? parsed.Body : FinishBody(parameters, parsed, memberStart, expression: false);
             endPos = body.End;
         }
         finally
@@ -722,8 +725,8 @@ public ref partial struct JsParser
         var value = new Identifier("value", memberStart, end);
         var setBody = new BlockStatement([new ExpressionStatement(
             new AssignmentExpression(JsTokenKind.Eq, Storage(), value, memberStart, end), memberStart, end)], memberStart, end);
-        methods.Add(new MethodDefinition(key, MethodKind.Get, isStatic, computed, [], getBody, memberStart, end, Strict: true) { Decorators = [] });
-        methods.Add(new MethodDefinition(key, MethodKind.Set, isStatic, computed, [value], setBody, memberStart, end, Strict: true) { Decorators = [] });
+        methods.Add(new MethodDefinition(key, MethodKind.Get, isStatic, computed, [], new ParsedFunctionBody(getBody), memberStart, end, Strict: true) { Decorators = [] });
+        methods.Add(new MethodDefinition(key, MethodKind.Set, isStatic, computed, [value], new ParsedFunctionBody(setBody), memberStart, end, Strict: true) { Decorators = [] });
     }
 
     /// <summary>§15.4.1 — validate accessor arity. A getter

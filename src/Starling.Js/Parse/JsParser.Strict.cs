@@ -321,15 +321,19 @@ public ref partial struct JsParser
     /// around its whole parse (including the parameter list, whose early errors
     /// use the resulting strictness per §15.2.1 — the directive prologue's
     /// effect applies to the entire function definition).</summary>
-    /// <summary>§15.2.1 — true when the most recently parsed FunctionBody's
-    /// directive prologue literally contained a <c>"use strict"</c> directive
-    /// (ContainsUseStrict). Read by callers right after
-    /// <see cref="ParseFunctionBody"/> to enforce the simple-parameter-list
-    /// rule, independent of any inherited strictness.</summary>
-
-    private (BlockStatement Body, bool Strict) ParseFunctionBody(bool arrow = false)
+    /// <param name="arrow">The body is an arrow's.</param>
+    /// <param name="runsNow">The function is expected to be called during the load.</param>
+    private ParsedBody ParseFunctionBody(bool arrow, bool runsNow)
     {
         NestingGuard.Ensure(_current.Start);
+        if (TrySkipKnownBody(out var known))
+        {
+            _strict = known.Outcome.Strict;
+            _lastBodyContainsUseStrict = known.Outcome.ContainsUseStrict;
+            return new ParsedBody(known, known.Outcome.Strict, known.Outcome.ContainsUseStrict, Entry: null);
+        }
+
+        var entry = EnterBody(arrow, runsNow);
         var start = _current.Start;
         Expect(JsTokenKind.LBrace, "{ expected");
         var savedNoIn = _disallowInDepth;
@@ -349,6 +353,8 @@ public ref partial struct JsParser
         var savedNewTarget = _newTargetDepth;
         var savedLabels = _activeLabels;
         _activeLabels = [];
+        var (savedRunsNow, savedCallArguments) = (_runsNow, _callArgumentDepth);
+        (_runsNow, _callArgumentDepth) = (runsNow, 0);
         if (!arrow)
         {
             _newTargetDepth++;
@@ -369,10 +375,12 @@ public ref partial struct JsParser
             // §15.2.1 — the FunctionBody's own lexical/var early errors.
             CheckScopeEarlyErrors(body, ScopeKind.TopLevel);
             _lastBodyContainsUseStrict = _prologueHadUseStrict;
-            return (new BlockStatement(LowerUsingScope(body), start, end), _strict);
+            var block = new BlockStatement(LowerUsingScope(body), start, end);
+            return new ParsedBody(new ParsedFunctionBody(block), _strict, _prologueHadUseStrict, entry);
         }
         finally
         {
+            (_runsNow, _callArgumentDepth) = (savedRunsNow, savedCallArguments);
             _disallowInDepth = savedNoIn;
             _functionDepth--;
             _newTargetDepth = savedNewTarget;

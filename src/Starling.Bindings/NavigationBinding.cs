@@ -822,18 +822,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// the page's timer clock.</summary>
     public void StartDeclarativeRefresh()
     {
-        Element? meta = null;
-        foreach (var element in Document.DescendantElements())
-        {
-            if (element.LocalName == "meta" && element.GetAttribute("content") is not null
-                && string.Equals(element.GetAttribute("http-equiv")?.Trim(), "refresh", StringComparison.OrdinalIgnoreCase))
-            {
-                meta = element;
-                break;
-            }
-        }
-
-        if (meta is null || DeclarativeRefresh.Parse(meta.GetAttribute("content")!) is not { } refresh)
+        if (DeclarativeRefresh.Of(Document) is not { } refresh)
         {
             return;
         }

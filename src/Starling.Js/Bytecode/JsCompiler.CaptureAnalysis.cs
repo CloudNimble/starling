@@ -68,9 +68,37 @@ internal sealed class CaptureAnalysis
     /// direct eval, which can read any enclosing binding.</param>
     internal readonly record struct FunctionFacts(HashSet<string> FreeNames, bool CallsEval);
 
-    /// <summary>Set while <see cref="FreeNames"/> walks a function that has a
+    /// <summary>Set while <see cref="FreeNames(IReadOnlyList{Expression}, IReadOnlyList{Statement})"/> walks a function that has a
     /// call to the identifier <c>eval</c>.</summary>
     private bool _sawEvalCall;
+
+    internal FunctionFacts Describe(IReadOnlyList<Expression> parameters, FunctionBody body) => body switch
+    {
+        ParsedFunctionBody parsed => Describe(parameters, parsed.Block.Body),
+        PreParsedFunctionBody preParsed => preParsed.Outcome.Facts,
+        _ => throw new InvalidOperationException($"Unknown function body {body.GetType().Name}."),
+    };
+
+    /// <summary>What the code around an arrow reads from its block body; see
+    /// <see cref="ArrowBodyFacts"/>.</summary>
+    internal static ArrowBodyFacts DescribeArrowBody(IReadOnlyList<Statement> body) => new(
+        ReadsThis: body.Any(ThisRefStmt),
+        NamesArguments: RefAny("arguments", body),
+        NamesEval: RefAny("eval", body),
+        ContainsArguments: body.Any(EvalCAStmt));
+
+    private static ArrowBodyFacts ArrowFacts(PreParsedFunctionBody body) =>
+        body.Outcome.Arrow ?? throw new InvalidOperationException("A pre-parsed arrow body has no arrow facts.");
+
+    private static bool ArrowNames(PreParsedFunctionBody body, string name) => name switch
+    {
+        "arguments" => ArrowFacts(body).NamesArguments,
+        "eval" => ArrowFacts(body).NamesEval,
+        _ => throw new InvalidOperationException($"A pre-parse does not record whether an arrow names '{name}'."),
+    };
+
+    private static InvalidOperationException UnknownArrowBody(ArrowFunctionExpression arrow) =>
+        new($"Unknown arrow body {arrow.Body.GetType().Name}.");
 
     internal FunctionFacts Describe(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
@@ -431,7 +459,8 @@ internal sealed class CaptureAnalysis
                 {
                     BlockStatement block => block.Body.Any(EvalCAStmt),
                     Expression expr => EvalCAExpr(expr),
-                    _ => false,
+                    PreParsedFunctionBody preParsed => ArrowFacts(preParsed).ContainsArguments,
+                    _ => throw UnknownArrowBody(arrow),
                 };
             // §15.7.1 — a nested ORDINARY function expression establishes its own
             // `arguments`; do not descend into its parameters / body. A NAMED
@@ -737,7 +766,8 @@ internal sealed class CaptureAnalysis
                 {
                     BlockStatement block => block.Body.Any(ThisRefStmt),
                     Expression expr => ThisRefExpr(expr),
-                    _ => false,
+                    PreParsedFunctionBody preParsed => ArrowFacts(preParsed).ReadsThis,
+                    _ => throw UnknownArrowBody(arrow),
                 };
             case BinaryExpression bin: return FindArrowThisExpr(bin.Left) || FindArrowThisExpr(bin.Right);
             case LogicalExpression log: return FindArrowThisExpr(log.Left) || FindArrowThisExpr(log.Right);
@@ -942,7 +972,8 @@ internal sealed class CaptureAnalysis
                 {
                     BlockStatement block => block.Body.Any(ThisRefStmt),
                     Expression expr => ThisRefExpr(expr),
-                    _ => false,
+                    PreParsedFunctionBody preParsed => ArrowFacts(preParsed).ReadsThis,
+                    _ => throw UnknownArrowBody(arrow),
                 };
             // Ordinary nested function expressions / classes have their own `this`.
             case FunctionExpression: return false;
@@ -1121,7 +1152,8 @@ internal sealed class CaptureAnalysis
                 {
                     BlockStatement block => RefAny(name, block.Body),
                     Expression expr => RefExpr(name, expr),
-                    _ => false,
+                    PreParsedFunctionBody preParsed => ArrowNames(preParsed, name),
+                    _ => throw UnknownArrowBody(arrow),
                 };
             // Ordinary nested function expressions have their own `arguments`.
             case FunctionExpression: return false;
@@ -1347,7 +1379,7 @@ internal sealed class CaptureAnalysis
             case FunctionDeclaration fd:
                 // A nested function. Compute its free names (after subtracting
                 // its own params + inner declarations) and union into captured.
-                AddFreeNames(fd.Params, fd.Body.Body, captured);
+                AddFreeNames(fd.Params, fd.Body, captured);
                 return;
             case ClassDeclaration cd:
                 foreach (var outer in ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body))
@@ -1487,7 +1519,7 @@ internal sealed class CaptureAnalysis
                 return;
             case SpreadElement sp: WalkExpressionInOuter(sp.Argument, captured); return;
             case FunctionExpression fe:
-                AddFreeNames(fe.Params, fe.Body.Body, captured);
+                AddFreeNames(fe.Params, fe.Body, captured);
                 return;
             case ArrowFunctionExpression arrow:
                 {
@@ -1495,6 +1527,10 @@ internal sealed class CaptureAnalysis
                     if (arrow.Body is BlockStatement block)
                     {
                         AddFreeNames(arrow.Params, block.Body, captured);
+                    }
+                    else if (arrow.Body is PreParsedFunctionBody preParsed)
+                    {
+                        captured.UnionWith(PreParsedFreeNames(preParsed));
                     }
                     else if (arrow.Body is Expression expr)
                     {
@@ -1545,6 +1581,27 @@ internal sealed class CaptureAnalysis
         IReadOnlyList<Statement> body,
         HashSet<string> outerCaptured)
         => outerCaptured.UnionWith(FreeNames(parameters, body));
+
+    private void AddFreeNames(
+        IReadOnlyList<Expression> parameters,
+        FunctionBody body,
+        HashSet<string> outerCaptured)
+        => outerCaptured.UnionWith(FreeNames(parameters, body));
+
+    private HashSet<string> FreeNames(IReadOnlyList<Expression> parameters, FunctionBody body) => body switch
+    {
+        ParsedFunctionBody parsed => FreeNames(parameters, parsed.Block.Body),
+        PreParsedFunctionBody preParsed => PreParsedFreeNames(preParsed),
+        _ => throw new InvalidOperationException($"Unknown function body {body.GetType().Name}."),
+    };
+
+    /// <summary>The free names a pre-parse recorded, which it found with
+    /// <see cref="FreeNames(IReadOnlyList{Expression}, IReadOnlyList{Statement})"/>.</summary>
+    private HashSet<string> PreParsedFreeNames(PreParsedFunctionBody body)
+    {
+        _sawEvalCall |= body.Outcome.Facts.CallsEval;
+        return body.Outcome.Facts.FreeNames;
+    }
 
     /// <summary>The names a nested function references that its own
     /// parameters and declarations do not bind. Computed once per function and
@@ -1714,7 +1771,7 @@ internal sealed class CaptureAnalysis
     {
         if (body.Constructor is not null)
         {
-            AddFreeNames(body.Constructor.Params, body.Constructor.Body.Body, outerCaptured);
+            AddFreeNames(body.Constructor.Params, body.Constructor.Body, outerCaptured);
         }
 
         foreach (var m in NodeLists.Each(body.Methods))
@@ -1724,7 +1781,7 @@ internal sealed class CaptureAnalysis
                 WalkExpressionInOuter(m.Key, outerCaptured);
             }
 
-            AddFreeNames(m.Params, m.Body.Body, outerCaptured);
+            AddFreeNames(m.Params, m.Body, outerCaptured);
         }
 
         foreach (var f in NodeLists.Each(body.Fields))
@@ -2111,7 +2168,7 @@ internal sealed class CaptureAnalysis
                 // as a free-name source against the SAME outerCaptured (any
                 // identifier it references that isn't shadowed in scopes
                 // or in its own internals belongs to the outermost owner).
-                InnerNestedFunctionFreeNames(fd.Params, fd.Body.Body, scopes, outerCaptured);
+                InnerNestedFunctionFreeNames(fd.Params, fd.Body, scopes, outerCaptured);
                 return;
             case ClassDeclaration cd:
                 scopes.Peek().Add(cd.Name.Name);
@@ -2264,7 +2321,7 @@ internal sealed class CaptureAnalysis
                 return;
             case SpreadElement sp: InnerExpression(sp.Argument, scopes, outerCaptured); return;
             case FunctionExpression fe:
-                InnerNestedFunctionFreeNames(fe.Params, fe.Body.Body, scopes, outerCaptured);
+                InnerNestedFunctionFreeNames(fe.Params, fe.Body, scopes, outerCaptured);
                 return;
             case ArrowFunctionExpression arrow:
                 {
@@ -2273,13 +2330,18 @@ internal sealed class CaptureAnalysis
                     {
                         body = block.Body;
                     }
+                    else if (arrow.Body is PreParsedFunctionBody preParsed)
+                    {
+                        InnerNestedFunctionFreeNames(arrow.Params, preParsed, scopes, outerCaptured);
+                        return;
+                    }
                     else if (arrow.Body is Expression expr)
                     {
                         body = new[] { (Statement)new ReturnStatement(expr, arrow.Start, arrow.End) };
                     }
                     else
                     {
-                        body = Array.Empty<Statement>();
+                        throw UnknownArrowBody(arrow);
                     }
 
                     InnerNestedFunctionFreeNames(arrow.Params, body, scopes, outerCaptured);
@@ -2346,11 +2408,26 @@ internal sealed class CaptureAnalysis
         }
     }
 
+    private void InnerNestedFunctionFreeNames(
+        IReadOnlyList<Expression> parameters,
+        FunctionBody body,
+        Stack<HashSet<string>> scopes,
+        HashSet<string> outerCaptured)
+    {
+        foreach (var name in FreeNames(parameters, body))
+        {
+            if (!IsBoundIn(scopes, name))
+            {
+                outerCaptured.Add(name);
+            }
+        }
+    }
+
     private void InnerClassBody(ClassBody body, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
         if (body.Constructor is not null)
         {
-            InnerNestedFunctionFreeNames(body.Constructor.Params, body.Constructor.Body.Body, scopes, outerCaptured);
+            InnerNestedFunctionFreeNames(body.Constructor.Params, body.Constructor.Body, scopes, outerCaptured);
         }
 
         foreach (var m in NodeLists.Each(body.Methods))
@@ -2360,7 +2437,7 @@ internal sealed class CaptureAnalysis
                 InnerExpression(m.Key, scopes, outerCaptured);
             }
 
-            InnerNestedFunctionFreeNames(m.Params, m.Body.Body, scopes, outerCaptured);
+            InnerNestedFunctionFreeNames(m.Params, m.Body, scopes, outerCaptured);
         }
 
         foreach (var f in NodeLists.Each(body.Fields))
