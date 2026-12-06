@@ -304,6 +304,12 @@ internal sealed class PositionLayout
             // identical geometry.
             _block.NoteRelaid(box);
 
+            // The placement laid the contents out again at their natural positions, after pass 1 shifted them.
+            foreach (var child in box.Children)
+            {
+                ApplyRelativeOffsets(child, parentOriginX: 0, parentOriginY: 0);
+            }
+
             // After placing, the box's frame is in *parent content* coords,
             // and we want to recurse into its children using its NEW
             // padding-box as their containing block. Recompute.
