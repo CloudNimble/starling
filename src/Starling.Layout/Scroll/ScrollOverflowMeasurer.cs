@@ -247,7 +247,7 @@ internal static class ScrollOverflowMeasurer
                 continue;
             }
 
-            var (cr, cb) = SubtreeExtent(child, cacheableInterior, trustCaches);
+            var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheableInterior, trustCaches));
             var r = cdx + child.Frame.X + cr;
             var b = cdy + child.Frame.Y + cb;
             if (r > right)
@@ -335,7 +335,7 @@ internal static class ScrollOverflowMeasurer
                         continue;
                     }
 
-                    var (cr, cb) = SubtreeExtent(child, cacheable, trustCaches);
+                    var (cr, cb) = TransformedExtent(child, SubtreeExtent(child, cacheable, trustCaches));
                     var r = cdx + child.Frame.X + cr;
                     var b = cdy + child.Frame.Y + cb;
                     if (r > right)
@@ -357,6 +357,37 @@ internal static class ScrollOverflowMeasurer
             box.ScrollExtentBottom = bottom;
             box.ScrollExtentValid = true;
         }
+        return (right, bottom);
+    }
+
+    /// <summary>
+    /// CSS Overflow 3 §2.2: a transformed box adds its extent after its
+    /// transform, as the bounding box of the transformed corners. A corner
+    /// behind the viewer has no finite position, so the box then counts
+    /// untransformed.
+    /// </summary>
+    private static (double Right, double Bottom) TransformedExtent(Box.Box box, (double Right, double Bottom) extent)
+    {
+        if (double.IsNegativeInfinity(extent.Right)
+            || Compositor.BoxTransform.TryGetLocalMatrix(box, Compositor.TransformInputs.LayoutStyles) is not { } matrix)
+        {
+            return extent;
+        }
+
+        var right = double.NegativeInfinity;
+        var bottom = double.NegativeInfinity;
+        for (var corner = 0; corner < 4; corner++)
+        {
+            var (x, y, w) = matrix.ProjectPoint((corner & 1) == 0 ? 0 : extent.Right, (corner & 2) == 0 ? 0 : extent.Bottom);
+            if (w <= 0)
+            {
+                return extent;
+            }
+
+            right = Math.Max(right, x / w);
+            bottom = Math.Max(bottom, y / w);
+        }
+
         return (right, bottom);
     }
 

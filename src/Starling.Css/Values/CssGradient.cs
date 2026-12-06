@@ -1,30 +1,22 @@
 namespace Starling.Css.Values;
 
 /// <summary>
-/// Typed value for the CSS Images 3 <c>&lt;gradient&gt;</c> functions
-/// (<see href="https://www.w3.org/TR/css-images-3/#gradients">§3</see>).
-/// <see cref="CssGradientParser"/> builds it from a generic
-/// <see cref="CssFunctionValue"/>. It carries what the paint backend needs to build a
-/// gradient brush.
-/// <para>
-/// Covers <c>linear-gradient</c>, <c>radial-gradient</c>, and
-/// <c>conic-gradient</c> plus their <c>repeating-</c> variants. Linear and
-/// radial map to a gradient brush. Conic gradients have no brush, so the
-/// paint backend rasterizes them per pixel into an offscreen layer.
-/// </para>
+/// Typed value for the CSS Images 3 and 4 <c>&lt;gradient&gt;</c> functions
+/// (<see href="https://www.w3.org/TR/css-images-3/#gradients">§3</see>):
+/// <c>linear-gradient</c>, <c>radial-gradient</c> and <c>conic-gradient</c>
+/// and their <c>repeating-</c> variants. <see cref="CssGradientParser"/>
+/// builds it from a generic <see cref="CssFunctionValue"/>.
 /// <para>
 /// For a conic gradient, <see cref="Line"/> holds the <c>from &lt;angle&gt;</c>
-/// in <see cref="CssGradientLine.AngleDegrees"/> (clockwise from straight up,
-/// default 0deg). <see cref="Position"/> holds the <c>at &lt;position&gt;</c>
-/// center (default center). Color-stop positions are angles around the turn.
-/// A percentage is a fraction of one full turn. An angle stop is normalized
-/// to <c>deg / 360</c>.
+/// in <see cref="CssGradientLine.AngleDegrees"/>, clockwise from straight up.
+/// Color-stop positions are fractions of a turn: an angle stop is stored as
+/// <c>deg / 360</c> of 100%.
 /// </para>
 /// <para>
-/// <see cref="Interpolation"/> stores the CSS Color 4 <c>in &lt;colorspace&gt;</c>
-/// choice. The conic per-pixel path honors it. The linear/radial brush path
-/// pre-bakes the stops into sRGB instead. Null means the default. CSS Color 4
-/// says the default is Oklab, but we use sRGB for compatibility.
+/// <see cref="Position"/> is the <c>at &lt;position&gt;</c> centre of a radial
+/// or conic gradient; null means <c>center</c>. <see cref="Interpolation"/> is
+/// the CSS Color 4 <c>in &lt;colorspace&gt;</c> choice; null interpolates in
+/// sRGB.
 /// </para>
 /// </summary>
 public sealed record CssGradient(
@@ -32,14 +24,13 @@ public sealed record CssGradient(
     bool Repeating,
     IReadOnlyList<CssColorStop> Stops,
     CssGradientLine? Line = null,
-    CssRadialShape Shape = CssRadialShape.Ellipse,
-    CssRadialSize Size = CssRadialSize.FarthestCorner,
-    CssGradientPosition? Position = null,
+    BackgroundPosition? Position = null,
     GradientInterpolationMethod? Interpolation = null) : CssValue
 {
-    /// <summary>True when the paint backend can rasterize this gradient.
-    /// All three kinds are paintable once they have at least one color
-    /// stop.</summary>
+    /// <summary>The ending shape of a radial gradient; unused by the other kinds.</summary>
+    public CssRadialShape Shape { get; init; } = CssRadialShape.Default;
+
+    /// <summary>True when the gradient has at least one color stop to paint.</summary>
     public bool IsPaintable => Stops.Count >= 1;
 }
 
@@ -53,9 +44,8 @@ public sealed record GradientInterpolationMethod(
     HueInterpolationMethod HueMethod = HueInterpolationMethod.Shorter);
 
 /// <summary>
-/// CSS Color 4 §12.3 — color spaces supported in gradient interpolation.
-/// The conic per-pixel path honors all of these. The linear/radial brush
-/// path pre-bakes the stops to sRGB no matter which space was asked for.
+/// CSS Color 4 §12.3 — color spaces for gradient interpolation. Display-P3,
+/// A98-RGB, ProPhoto, Rec2020 and the XYZ spaces interpolate in sRGB.
 /// </summary>
 public enum GradientColorSpace
 {
@@ -214,16 +204,38 @@ public enum CssGradientSideX { None, Left, Right }
 
 public enum CssGradientSideY { None, Top, Bottom }
 
-/// <summary>A radial gradient's <c>at &lt;position&gt;</c> as fractions of the
-/// box (0..1). Defaults to center.</summary>
-public readonly record struct CssGradientPosition(double FractionX, double FractionY)
+/// <summary>
+/// The ending shape and size of a radial gradient (CSS Images 3 §3.2.1): a
+/// circle or an ellipse, sized by an extent keyword or by explicit radii.
+/// </summary>
+public abstract record CssRadialShape
 {
-    public static CssGradientPosition Center { get; } = new(0.5, 0.5);
+    private CssRadialShape()
+    {
+    }
+
+    /// <summary><c>ellipse farthest-corner</c>, the shape when none is given.</summary>
+    public static CssRadialShape Default { get; } = new EllipseExtent(CssRadialExtent.FarthestCorner);
+
+    /// <summary>A circle whose radius reaches the side or corner <see cref="Extent"/> names.</summary>
+    public sealed record CircleExtent(CssRadialExtent Extent) : CssRadialShape;
+
+    /// <summary>A circle of a fixed radius in CSS px, zero or more.</summary>
+    public sealed record Circle(double Radius) : CssRadialShape;
+
+    /// <summary>An ellipse whose radii reach the side or corner <see cref="Extent"/> names.</summary>
+    public sealed record EllipseExtent(CssRadialExtent Extent) : CssRadialShape;
+
+    /// <summary>
+    /// An ellipse of explicit radii, zero or more. Percentages are of the
+    /// gradient box width for <see cref="RadiusX"/> and of its height for
+    /// <see cref="RadiusY"/>.
+    /// </summary>
+    public sealed record Ellipse(LinearLengthPercentage RadiusX, LinearLengthPercentage RadiusY) : CssRadialShape;
 }
 
-public enum CssRadialShape { Circle, Ellipse }
-
-public enum CssRadialSize
+/// <summary>CSS Images 3 §3.2.2 <c>&lt;radial-extent&gt;</c>.</summary>
+public enum CssRadialExtent
 {
     ClosestSide,
     ClosestCorner,

@@ -547,7 +547,7 @@ public static class Interpolator
             return false;
         }
 
-        if (a.Kind == CssGradientKind.Radial && (a.Shape != b.Shape || a.Size != b.Size))
+        if (!TryLerpRadialShape(a.Shape, b.Shape, p, out var shape))
         {
             return false;
         }
@@ -564,19 +564,11 @@ public static class Interpolator
 
         // `at <position>` center (radial/conic): null means center, so both
         // endpoints always resolve; keep null when both ends used the default.
-        CssGradientPosition? position;
-        if (a.Position is null && b.Position is null)
-        {
-            position = null;
-        }
-        else
-        {
-            var pa = a.Position ?? CssGradientPosition.Center;
-            var pb = b.Position ?? CssGradientPosition.Center;
-            position = new CssGradientPosition(
-                Lerp(pa.FractionX, pb.FractionX, p),
-                Lerp(pa.FractionY, pb.FractionY, p));
-        }
+        BackgroundPosition? position = a.Position is null && b.Position is null
+            ? null
+            : new BackgroundPosition(
+                LerpPositionAxis((a.Position ?? Center).X, (b.Position ?? Center).X, p),
+                LerpPositionAxis((a.Position ?? Center).Y, (b.Position ?? Center).Y, p));
 
         var stops = new CssColorStop[a.Stops.Count];
         for (var i = 0; i < stops.Length; i++)
@@ -610,8 +602,42 @@ public static class Interpolator
             stops[i] = new CssColorStop(color, pos, sa.IsHint);
         }
 
-        result = new CssGradient(a.Kind, a.Repeating, stops, line, a.Shape, a.Size, position, a.Interpolation);
+        result = new CssGradient(a.Kind, a.Repeating, stops, line, position, a.Interpolation) { Shape = shape };
         return true;
+    }
+
+    private static readonly BackgroundPosition Center = new(BackgroundPositionAxis.Center, BackgroundPositionAxis.Center);
+
+    // Both offsets measured from the start edge, so `right 10px` and `20%`
+    // interpolate as `calc(100% - 10px)` and `20%`.
+    private static BackgroundPositionAxis LerpPositionAxis(BackgroundPositionAxis a, BackgroundPositionAxis b, double p)
+    {
+        var from = a.Edge == BackgroundEdge.Start ? a.Offset : a.Offset.FromOppositeEdge();
+        var to = b.Edge == BackgroundEdge.Start ? b.Offset : b.Offset.FromOppositeEdge();
+        return new BackgroundPositionAxis(BackgroundEdge.Start, LerpLengthPercentage(from, to, p));
+    }
+
+    private static LinearLengthPercentage LerpLengthPercentage(LinearLengthPercentage a, LinearLengthPercentage b, double p)
+        => LinearLengthPercentage.Sum(Lerp(a.Px, b.Px, p), Lerp(a.Percent, b.Percent, p));
+
+    // An extent keyword interpolates only with itself; explicit radii of the
+    // same shape interpolate per radius.
+    private static bool TryLerpRadialShape(CssRadialShape a, CssRadialShape b, double p, out CssRadialShape shape)
+    {
+        switch (a, b)
+        {
+            case (CssRadialShape.Circle ca, CssRadialShape.Circle cb):
+                shape = new CssRadialShape.Circle(Lerp(ca.Radius, cb.Radius, p));
+                return true;
+            case (CssRadialShape.Ellipse ea, CssRadialShape.Ellipse eb):
+                shape = new CssRadialShape.Ellipse(
+                    LerpLengthPercentage(ea.RadiusX, eb.RadiusX, p),
+                    LerpLengthPercentage(ea.RadiusY, eb.RadiusY, p));
+                return true;
+            default:
+                shape = a;
+                return a == b;
+        }
     }
 
     private static bool TryLerpGradientLine(CssGradient a, CssGradient b, double p, out CssGradientLine? line)
