@@ -333,6 +333,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
+    public Task WhenFetchesQueued() => FetchBinding.WhenFetchesQueued(_runtime);
+
     /// <summary>The frame windows of this window and of every frame nested in it.</summary>
     public int FrameWindowCount
     {

@@ -234,6 +234,11 @@ public interface IScriptSession : IDisposable
     /// depth, have finished. Each completion is then a task on the page's event loop.</summary>
     Task WhenFrameFetchesSettle();
 
+    /// <summary>Completes once every <c>fetch</c>, XMLHttpRequest and response
+    /// body read in flight now, and any started after it, has queued its
+    /// completion as a task on the page's event loop.</summary>
+    Task WhenFetchesQueued();
+
     /// <summary>The frame windows of this window and of every frame nested in it.</summary>
     int FrameWindowCount { get; }
 

@@ -52,7 +52,7 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 | Read elements, CSS or accessibility | `QueryAsync`, `GetComputedStyleAsync`, `GetAccessibilityTreeAsync` |
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
 | Run timers, scroll events and animation frames | `AdvanceAsync` |
-| Wait for the image, style sheet and script fetches in flight, and for beacons and keepalive fetches | `WaitForResourceFetchesAsync` |
+| Wait for the image, style sheet and script fetches in flight, for `fetch` and XMLHttpRequest completions, and for beacons and keepalive fetches | `WaitForResourceFetchesAsync` |
 | Show or hide the page | `SetVisibilityAsync` |
 | Give or take system focus | `SetFocusAsync` |
 | Get viewport pixels | `RenderAsync` |
