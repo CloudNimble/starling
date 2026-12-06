@@ -1074,7 +1074,8 @@ public sealed partial class StarlingEngine
                             LaidOutPage HandOff(LaidOutPage page)
                             {
                                 var live = new PageScripting(
-                                    session.Session, session.Http, session.Fetcher, session.Links, session.Images, doc, scrollState, progressiveHost);
+                                    session.Session, session.Http, session.Fetcher, session.Links, session.Images, doc, scrollState, progressiveHost,
+                                    new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc));
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
                                 page.AttachScripting(live);

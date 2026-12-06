@@ -222,6 +222,100 @@ public sealed class EngineFontLoadingTests
             + " | Inserted=loaded,StyleRule=loaded,Unused=unloaded,Adopted=loaded | true,true,true");
     }
 
+    /// <summary>
+    /// After load, script adds an <c>@font-face</c> rule and text in its
+    /// family. The live page fetches the face once layout asks for it,
+    /// settles its <c>FontFace</c>, and lays the text out with it.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
+    public async Task A_live_page_loads_a_face_first_needed_after_load()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        var mono = BundledFontBytes("GeistMono-Variable.ttf");
+        server.Raw("/mono.ttf", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Hold("/mono.ttf");
+        server.Page("/page", """
+            <body style='margin:0'>
+            <p id=out>waiting</p>
+            <span id=probe style='display:inline-block; font: 40px Late, sans-serif'>iiiiiiiiii</span>
+            <script>
+              var probe = document.getElementById('probe');
+              var width = () => Math.round(probe.getBoundingClientRect().width);
+              var before = width();
+              document.addEventListener('click', function () {
+                var style = document.createElement('style');
+                style.textContent = '@font-face { font-family: Late; src: url(/mono.ttf) }';
+                document.head.appendChild(style);
+                document.fonts.onloadingdone = function () {
+                  var face = [...document.fonts][0];
+                  document.getElementById('out').textContent = 'done ' + face.status + ' ' + (width() > before + 50);
+                };
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await session.AdvanceAsync();
+        server.Release("/mono.ttf");
+
+        (await AdvanceUntilDoneAsync(session)).Should().Be("done loaded true");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-face-loading", "4.8")]
+    public async Task A_class_change_on_a_live_page_loads_the_weight_it_selects()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        var mono = BundledFontBytes("GeistMono-Variable.ttf");
+        server.Raw("/mono.ttf?w=400", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Raw("/mono.ttf?w=700", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Page("/page", """
+            <style>
+              @font-face { font-family: Probe; font-weight: 400; src: url(/mono.ttf?w=400) }
+              @font-face { font-family: Probe; font-weight: 700; src: url(/mono.ttf?w=700) }
+              .heavy { font-weight: 700 }
+            </style>
+            <body style='font-family: Probe'>
+            <p id=out>waiting</p><p id=text>text</p>
+            <script>
+              var statuses = () => [...document.fonts].map(f => f.weight + ':' + f.status).join(' ');
+              document.addEventListener('click', function () {
+                document.getElementById('out').textContent = 'before ' + statuses();
+                document.getElementById('text').className = 'heavy';
+                document.fonts.onloadingdone = function () {
+                  document.getElementById('out').textContent = 'done ' + statuses();
+                };
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        (await session.QueryAsync("#out")).Single().Text.Should().Be("before 400:loaded 700:unloaded");
+        await session.AdvanceAsync();
+
+        (await AdvanceUntilDoneAsync(session)).Should().Be("done 400:loaded 700:loaded");
+    }
+
+    private static async Task<string> AdvanceUntilDoneAsync(PageSession session)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var text = "";
+        for (var step = 0; step < 20 && !text.StartsWith("done", StringComparison.Ordinal); step++)
+        {
+            await session.WaitForResourceFetchesAsync(deadline.Token);
+            await session.AdvanceAsync(ct: deadline.Token);
+            text = (await session.QueryAsync("#out")).Single().Text;
+        }
+
+        return text;
+    }
+
     private static byte[] WithClearedHeadTable(byte[] font)
     {
         var copy = (byte[])font.Clone();

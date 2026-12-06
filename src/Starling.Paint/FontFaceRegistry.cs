@@ -166,6 +166,19 @@ public sealed class FontFaceRegistry : IDisposable
         }
     }
 
+    /// <summary>How many distinct font requests text layout has made. Safe to
+    /// call from any thread.</summary>
+    public int RequestedCount
+    {
+        get
+        {
+            lock (_requestedLock)
+            {
+                return _requested.Count;
+            }
+        }
+    }
+
     /// <summary>The font requests text layout made since this registry was
     /// created. Safe to call from any thread.</summary>
     public IReadOnlyList<FontSpec> RequestedFonts()

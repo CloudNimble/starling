@@ -248,10 +248,8 @@ internal sealed class FontFaceFetcher : IDisposable
         foreach (var source in face.Sources)
         {
             ct.ThrowIfCancellationRequested();
-            if (source is LocalFontSource local
-                && registry.TryAddLocal(new WebFontFace(face.FamilyName, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display)), local.Name))
+            if (source is LocalFontSource local && TryAddLocal(face, local, registry))
             {
-                face.RecordUserAgentLoad(loaded: true);
                 return true;
             }
 
@@ -265,6 +263,53 @@ internal sealed class FontFaceFetcher : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>Settles a loading <paramref name="face"/> as loaded from the
+    /// first of its <c>local()</c> sources that names an installed font.
+    /// Call on the thread that runs the page's script.</summary>
+    public static bool TryLoadLocal(CssFontFace face, FontFaceRegistry registry)
+    {
+        foreach (var source in face.Sources)
+        {
+            if (source is LocalFontSource local && TryAddLocal(face, local, registry))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryAddLocal(CssFontFace face, LocalFontSource local, FontFaceRegistry registry)
+    {
+        var descriptors = new WebFontFace(face.FamilyName, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
+        if (!registry.TryAddLocal(descriptors, local.Name))
+        {
+            return false;
+        }
+
+        face.RecordUserAgentLoad(loaded: true);
+        return true;
+    }
+
+    /// <summary>The data of the first supported <c>url()</c> source of
+    /// <paramref name="face"/> that <paramref name="accepts"/> takes, or null
+    /// when none does. Safe to call off the script thread.</summary>
+    public async Task<byte[]?> FetchFaceDataAsync(CssFontFace face, StarlingUrl baseUrl, Func<byte[], bool> accepts, CancellationToken ct)
+    {
+        foreach (var source in face.Sources)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (source is UrlFontSource url && IsSupported(url)
+                && await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false) is { } bytes
+                && accepts(bytes))
+            {
+                return bytes;
+            }
+        }
+
+        return null;
     }
 
     private async Task<bool> RegisterAsync(

@@ -39,6 +39,7 @@ public sealed class PageScripting : IDisposable
     private readonly ScriptFetcher _fetcher;
     private readonly LinkResourceLoader _links;
     private readonly ImageFetcher.LiveImages _images;
+    private readonly LiveFontLoads? _fonts;
     private readonly Document _document;
     // The page's shared scroll store. Offset
     // writes only flag it; this host drains the flagged set once per
@@ -53,8 +54,10 @@ public sealed class PageScripting : IDisposable
 
     internal PageScripting(
         IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, LinkResourceLoader links, ImageFetcher.LiveImages images,
-        Document document, Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
+        Document document, Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null,
+        LiveFontLoads? fonts = null)
     {
+        _fonts = fonts;
         _session = session;
         _http = http;
         _fetcher = fetcher;
@@ -138,6 +141,7 @@ public sealed class PageScripting : IDisposable
         var mutated = RunScrollSteps();
         // Image events are tasks; the frame pump then drains their microtasks.
         mutated |= _images.Pump(FireImageEvent, nearViewport: null);
+        mutated |= _fonts?.Pump() ?? false;
         mutated |= _session.PumpFrame(elapsedMs);
         mutated |= _links.CompleteFinished();
         return mutated;
@@ -202,7 +206,8 @@ public sealed class PageScripting : IDisposable
 
     /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
     internal Task WhenFetchesSettle() => _disposed ? Task.CompletedTask
-        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle());
+        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle(),
+            _fonts?.WhenFetchesSettle() ?? Task.CompletedTask);
 
     private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 
@@ -245,6 +250,7 @@ public sealed class PageScripting : IDisposable
         _document.ResourceAttributeChanged = null;
         _images.Detach();
         _links.Stop();
+        _fonts?.Dispose();
         _session.Dispose();
         _http.Dispose();
         _fetcher.Dispose();
