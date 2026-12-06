@@ -446,7 +446,7 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_backgrounds"))
         {
             await images
-                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                 .ConfigureAwait(false);
         }
         if (roz.Checkpoint("post_fetch_backgrounds") is { } bgErr)
@@ -915,7 +915,7 @@ public sealed partial class StarlingEngine
                             fetchSheets ? stylesheets.FetchAllAsync(doc, baseUrl: u, ct) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -1015,7 +1015,7 @@ public sealed partial class StarlingEngine
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
                             await images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
                             await images
-                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
@@ -1088,7 +1088,7 @@ public sealed partial class StarlingEngine
                     {
                         DisposeScripts();
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
                     }
 

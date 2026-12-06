@@ -212,6 +212,19 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
 
+    // The display scale for image-set() when no live page tracks it.
+    private double _cssDeviceScale = 1;
+
+    /// <summary>
+    /// [Spec] CSS Images 4 §2.4: picks the option for the page's device scale
+    /// among those whose <c>type()</c> this host decodes.
+    /// </summary>
+    public Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options)
+        => SelectImageSetOption(options, _live?.DeviceScale ?? _cssDeviceScale);
+
+    private static Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options, double deviceScale)
+        => Starling.Css.Values.CssBackground.SelectImageSetOption(options, deviceScale, static type => ImageTypes.IsSupported(type));
+
     public bool TryResolveUrl(string url, out DecodedImage image)
     {
         // The fetcher's prefetch pass keys the cache by absolute URL string;
@@ -353,9 +366,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         Document? document,
         IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
         StarlingUrl? documentBaseUrl,
+        double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
+        _cssDeviceScale = deviceScale;
 
         // (raw url, base url used to resolve relative references). External
         // stylesheets carry their own base URL so relative paths inside them
@@ -364,7 +379,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         foreach (var (sheet, sheetBase) in stylesheets)
         {
             var perSheet = new HashSet<string>(StringComparer.Ordinal);
-            CollectBackgroundUrls(sheet, perSheet);
+            CollectBackgroundUrls(sheet, perSheet, deviceScale);
             foreach (var raw in perSheet)
             {
                 rawByBase.TryAdd(raw, sheetBase ?? documentBaseUrl);
@@ -387,7 +402,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
                 foreach (var decl in new Starling.Css.Parser.CssParser(inlineStyle).ParseDeclarationList())
                 {
-                    CollectFromDeclaration(decl, inlineUrls);
+                    CollectFromDeclaration(decl, inlineUrls, deviceScale);
                 }
             }
 
@@ -440,21 +455,21 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
     }
 
-    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, HashSet<string> urls)
+    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, HashSet<string> urls, double deviceScale)
     {
         foreach (var rule in sheet.Rules)
         {
-            CollectFromRule(rule, urls);
+            CollectFromRule(rule, urls, deviceScale);
         }
     }
 
-    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, HashSet<string> urls)
+    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, HashSet<string> urls, double deviceScale)
     {
         if (rule is Starling.Css.Parser.StyleRule sr)
         {
             foreach (var decl in sr.Declarations)
             {
-                CollectFromDeclaration(decl, urls);
+                CollectFromDeclaration(decl, urls, deviceScale);
             }
         }
         else if (rule is Starling.Css.Parser.AtRule at)
@@ -463,17 +478,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // declarations carried directly on the at-rule (rare, but harmless).
             foreach (var inner in at.Rules)
             {
-                CollectFromRule(inner, urls);
+                CollectFromRule(inner, urls, deviceScale);
             }
 
             foreach (var decl in at.Declarations)
             {
-                CollectFromDeclaration(decl, urls);
+                CollectFromDeclaration(decl, urls, deviceScale);
             }
         }
     }
 
-    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls)
+    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls, double deviceScale)
     {
         // Prefetch url() images referenced by background-image, mask-image (and
         // the -webkit-mask-* aliases / mask shorthand), and custom properties.
@@ -490,6 +505,18 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             if (v is Starling.Css.Values.CssUrl u && !string.IsNullOrEmpty(u.Value))
             {
                 urls.Add(u.Value);
+            }
+            else if (v is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
+            {
+                // Only the option that paint selects needs fetching.
+                foreach (var image in Starling.Css.Values.CssBackground.ParseImages(v))
+                {
+                    if (image is Starling.Css.Values.BackgroundImage.ImageSet set
+                        && SelectImageSetOption(set.Options, deviceScale) is Starling.Css.Values.BackgroundImage.Url chosen)
+                    {
+                        urls.Add(chosen.Value);
+                    }
+                }
             }
         }
     }

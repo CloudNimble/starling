@@ -36,7 +36,9 @@ public sealed class BackgroundShorthandTests
             .Should().Be(new CssKeyword("no-repeat"));
         decls.Single(d => d.Id == PropertyId.BackgroundAttachment).Value
             .Should().Be(new CssKeyword("fixed"));
-        decls.Single(d => d.Id == PropertyId.BackgroundPosition).Value
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionX).Value
+            .Should().Be(new CssKeyword("center"));
+        decls.Single(d => d.Id == PropertyId.BackgroundPositionY).Value
             .Should().Be(new CssKeyword("center"));
         decls.Single(d => d.Id == PropertyId.BackgroundSize).Value
             .Should().Be(new CssKeyword("cover"));
@@ -57,16 +59,15 @@ public sealed class BackgroundShorthandTests
 
         // background-image is layered as a comma list of three layers.
         var image = decls.Single(d => d.Id == PropertyId.BackgroundImage).Value;
-        image.Should().BeOfType<CssValueList>();
-        ((CssValueList)image).Values.Should().HaveCount(3);
+        var images = CssBackground.SplitLayers(image);
+        images.Should().HaveCount(3);
 
         // background-color is not layered: it is only the final layer's color.
         decls.Single(d => d.Id == PropertyId.BackgroundColor).Value
             .Should().Be(new Starling.Css.Values.CssColor(0xEE, 0xEE, 0xEE));
 
         // The third layer carries only a color (its image resets to none).
-        var images = ((CssValueList)image).Values;
-        images[0].Should().Be(new CssUrl("a.png"));
-        images[2].Should().Be(new CssKeyword("none"));
+        images[0].Should().Equal(new CssUrl("a.png"));
+        images[2].Should().Equal(new CssKeyword("none"));
     }
 }

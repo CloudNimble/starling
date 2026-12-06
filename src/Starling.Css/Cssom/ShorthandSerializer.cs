@@ -51,6 +51,7 @@ internal static class ShorthandSerializer
             "list-style" => $"{v[1]} {v[2]} {v[0]}",
             "font" => Font(v),
             "background" => Background(v),
+            "background-position" => BackgroundPosition(v[0], v[1]),
             "mask" or "-webkit-mask" => Mask(v),
             "transition" => Layers(v, Transition, "all"),
             "animation" => Layers(v, Animation, "none"),
@@ -112,8 +113,8 @@ internal static class ShorthandSerializer
         return string.Join(' ', parts);
     }
 
-    // Longhand order: color, image, position, size, repeat, attachment, origin, clip.
-    // The color belongs to the final layer.
+    // Longhand order: color, image, position-x, position-y, size, repeat,
+    // attachment, origin, clip. The color belongs to the final layer.
     private static string Background(string[] v)
     {
         var lists = v.Skip(1).Select(SplitLayers).ToArray();
@@ -123,8 +124,23 @@ internal static class ShorthandSerializer
         {
             string Layer(int list) => lists[list][i % lists[list].Count];
 
-            var layer = $"{Layer(0)} {Layer(3)} {Layer(4)} {Layer(1)} / {Layer(2)} {Layer(5)} {Layer(6)}";
+            var layer = $"{Layer(0)} {Layer(4)} {Layer(5)} {Layer(1)} {Layer(2)} / {Layer(3)} {Layer(6)} {Layer(7)}";
             layers[i] = i == count - 1 ? $"{v[0]} {layer}" : layer;
+        }
+
+        return string.Join(", ", layers);
+    }
+
+    // One "x y" pair per layer; the longer list sets the number of layers.
+    private static string BackgroundPosition(string x, string y)
+    {
+        var xs = SplitLayers(x);
+        var ys = SplitLayers(y);
+        var count = Math.Max(xs.Count, ys.Count);
+        var layers = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            layers[i] = $"{xs[i % xs.Count]} {ys[i % ys.Count]}";
         }
 
         return string.Join(", ", layers);
