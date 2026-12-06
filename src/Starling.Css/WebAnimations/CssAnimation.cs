@@ -223,7 +223,11 @@ internal sealed class CssAnimationEffect : KeyframeEffect
             var properties = new List<KeyframeProperty>(frame.Declarations.Count);
             foreach (var declaration in frame.Declarations)
             {
-                if (PropertyRegistry.TryGetPropertyId(declaration.Property, out var id))
+                if (declaration.Value is CssCustomPropertyValue && AnimatedProperty.IsCustomName(declaration.Property))
+                {
+                    properties.Add(KeyframeProperty.FromValue(new AnimatedProperty.Custom(declaration.Property), declaration.Value));
+                }
+                else if (PropertyRegistry.TryGetPropertyId(declaration.Property, out var id))
                 {
                     properties.Add(KeyframeProperty.FromValue(id, declaration.Value));
                 }

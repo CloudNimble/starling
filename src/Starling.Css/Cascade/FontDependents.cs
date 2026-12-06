@@ -119,7 +119,7 @@ internal static class FontFrame
         var context = Resolve(style, fontPx, fontSizeContext, parentFrame, animatedLineHeight: null, overrides, root, isRoot: false);
         return overrides.Count == 0 && context.Equals(style.LengthContext)
             ? style
-            : style.WithFrameFont(overrides, context, fontSizeContext);
+            : style.WithFrameFont(overrides, context, fontSizeContext, style.CustomProperties);
     }
 
     /// <summary>
