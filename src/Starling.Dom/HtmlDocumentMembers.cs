@@ -14,14 +14,49 @@ public enum DocumentVisibilityState
 
 public static class HtmlDocumentMembers
 {
+    private static void SetVisibility(Document document, DocumentVisibilityState state)
+    {
+        if (state == DocumentVisibilityState.Hidden)
+        {
+            HiddenDocuments.AddOrUpdate(document, document);
+        }
+        else
+        {
+            HiddenDocuments.Remove(document);
+        }
+    }
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Document, HtmlAllCollection> AllCollections = new();
+
+    // Documents that are hidden. A document starts visible unless its host is hidden when it is created.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Document, object> HiddenDocuments = new();
 
     extension(Document document)
     {
         public Element? ActiveElement => FocusMembers.ActiveElementOf(document);
         public string CompatMode => document.Mode == QuirksMode.Quirks ? "BackCompat" : "CSS1Compat";
-        public DocumentVisibilityState VisibilityState => DocumentVisibilityState.Visible;
-        public bool Hidden => false;
+        public DocumentVisibilityState VisibilityState =>
+            HiddenDocuments.TryGetValue(document, out _) ? DocumentVisibilityState.Hidden : DocumentVisibilityState.Visible;
+
+        public bool Hidden => document.VisibilityState == DocumentVisibilityState.Hidden;
+
+        /// <summary>Sets the visibility state of a document that no script has seen yet, without an event.</summary>
+        public void InitializeVisibilityState(DocumentVisibilityState state) => SetVisibility(document, state);
+
+        /// <summary>HTML "update the visibility state": changes the state and fires a bubbling
+        /// <c>visibilitychange</c> at the document. Does nothing when the state is already
+        /// <paramref name="state"/>.</summary>
+        public void UpdateVisibilityState(DocumentVisibilityState state)
+        {
+            if (document.VisibilityState == state)
+            {
+                return;
+            }
+
+            SetVisibility(document, state);
+            document.DispatchEvent(new Events.Event("visibilitychange", new Events.EventInit(Bubbles: true)) { IsTrusted = true });
+        }
+
         public bool HasFocus() => HtmlFocus.HasFocus(document);
 
         /// <summary>HTML §3.1.5: local time as MM/DD/YYYY hh:mm:ss. No load records the

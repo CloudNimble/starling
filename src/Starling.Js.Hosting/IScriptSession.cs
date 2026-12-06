@@ -184,8 +184,12 @@ public interface IScriptSession : IDisposable
     /// <summary>Fire <c>beforeunload</c> on the window.</summary>
     void FireBeforeUnload();
 
-    /// <summary>Fire <c>unload</c> on the window.</summary>
+    /// <summary>HTML "unload a document": <c>pagehide</c>, the visibility state becomes hidden, then <c>unload</c>.</summary>
     void FireUnload();
+
+    /// <summary>HTML "update the visibility state" of the document and of every frame document in it, after the
+    /// host's own visibility changed. Fires <c>visibilitychange</c> where the state changes.</summary>
+    void UpdateVisibility(DocumentVisibilityState state);
 
     /// <summary>Traverse and dispatch popstate, or return false if the target is outside this document.</summary>
     bool TryTraverseHistory(int delta);

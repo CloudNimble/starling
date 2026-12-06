@@ -1612,11 +1612,44 @@ public sealed class StyleEngine
         PropertyId.Direction, PropertyId.UnicodeBidi,
     ];
 
+    /// <summary>
+    /// Whether an author rule targets <paramref name="pseudo"/> of
+    /// <paramref name="element"/>. A highlight pseudo-element such as
+    /// <c>::selection</c> that no author rule styles keeps the user agent's
+    /// default highlight.
+    /// </summary>
+    public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        var b = InteractionContext ?? SelectorMatchContext.Default;
+        var context = new SelectorMatchContext
+        {
+            HoveredElement = b.HoveredElement,
+            ActiveElement = b.ActiveElement,
+            FocusedElement = b.FocusedElement,
+            TargetElement = b.TargetElement,
+            ScopeElement = b.ScopeElement,
+            DocumentUrl = b.DocumentUrl,
+            VisitedHrefs = b.VisitedHrefs,
+            PseudoElement = pseudo,
+        };
+        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly: true);
+    }
+
     private bool HasMatchingPseudoContentDeclaration(
         Element element,
         PseudoElement pseudo,
         ShadowRoot? tree,
         SelectorMatchContext context)
+        => HasMatchingPseudoRule(element, pseudo, tree, context, contentOnly: true, authorOnly: false);
+
+    private bool HasMatchingPseudoRule(
+        Element element,
+        PseudoElement pseudo,
+        ShadowRoot? tree,
+        SelectorMatchContext context,
+        bool contentOnly,
+        bool authorOnly)
     {
         var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
         var selectorScratchSeen = new HashSet<int>();
@@ -1625,7 +1658,8 @@ public sealed class StyleEngine
         foreach (var sheet in _documentSheets)
         {
             if ((tree is null || sheet.Origin != StyleOrigin.Author)
-                && SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                && (!authorOnly || sheet.Origin == StyleOrigin.Author)
+                && SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
             {
                 return true;
             }
@@ -1635,7 +1669,7 @@ public sealed class StyleEngine
         {
             foreach (var sheet in treeScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, treeContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, treeContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1647,7 +1681,7 @@ public sealed class StyleEngine
             var hostContext = context.WithShadowHost(element);
             foreach (var sheet in hostedScope.Sheets)
             {
-                if (SheetDeclaresPseudoContent(sheet, element, pseudo, hostContext, selectorScratch, selectorScratchSeen))
+                if (SheetMatchesPseudo(sheet, element, pseudo, hostContext, contentOnly, selectorScratch, selectorScratchSeen))
                 {
                     return true;
                 }
@@ -1657,11 +1691,12 @@ public sealed class StyleEngine
         return false;
     }
 
-    private bool SheetDeclaresPseudoContent(
+    private bool SheetMatchesPseudo(
         StyleSheet sheet,
         Element element,
         PseudoElement pseudo,
         SelectorMatchContext context,
+        bool contentOnly,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
         HashSet<int> selectorScratchSeen)
     {
@@ -1670,7 +1705,7 @@ public sealed class StyleEngine
             return false;
         }
 
-        sheetIndex.ContentSelectors.GetCandidates(
+        (contentOnly ? sheetIndex.ContentSelectors : sheetIndex.Selectors).GetCandidates(
             element,
             selectorScratch,
             selectorScratchSeen,
@@ -1844,10 +1879,14 @@ public sealed class StyleEngine
                 }
             }
 
-            if (best is not null)
+            // CSS Cascade 5 §7.3.3, §7.3.4: revert and revert-layer roll back
+            // custom properties like any other property.
+            while (best is not null && RevertKeyword(best.Value) is { } revert)
             {
-                customWinners[kvp.Key] = best.Value;
+                best = RollBack(kvp.Value, best, layerOnly: revert == "revert-layer");
             }
+
+            customWinners[kvp.Key] = best?.Value ?? UnsetTokens;
         }
 
         // Custom properties compute first: every other property may read them.
@@ -1865,8 +1904,8 @@ public sealed class StyleEngine
         // computed `writing-mode` + `direction` (CSS Writing Modes §6), so
         // resolve those first, then copy each logical bucket's candidates into
         // its physical bucket and drop the logical bucket.
-        var writingMode = ResolveKeywordEarly(PropertyId.WritingMode, allCandidates, parentStyle, "horizontal-tb", ref substitution);
-        var direction = ResolveKeywordEarly(PropertyId.Direction, allCandidates, parentStyle, "ltr", ref substitution);
+        var writingMode = ResolveKeywordEarly(PropertyId.WritingMode, allCandidates, parentStyle, "horizontal-tb", element, ref substitution);
+        var direction = ResolveKeywordEarly(PropertyId.Direction, allCandidates, parentStyle, "ltr", element, ref substitution);
         MergeLogicalIntoPhysical(allCandidates, BuildLogicalToPhysical(writingMode, direction));
 
         // Pick winners for each property.
@@ -2692,34 +2731,6 @@ public sealed class StyleEngine
                 continue;
             }
 
-            // `all: <wide-keyword>` — expand to every property.
-            if (declaration.Name.Equals("all", StringComparison.OrdinalIgnoreCase) &&
-                TryParseWideKeyword(declaration.Value, out var allKeyword))
-            {
-                foreach (var p in PropertyRegistry.All)
-                {
-                    var candidate = new CascadedValue(
-                        new CssKeyword(allKeyword),
-                        declaration.Important,
-                        origin,
-                        inline,
-                        specificity,
-                        currentOrder,
-                        layerIndex,
-                        layerPath)
-                    {
-                        ContextRank = contextRank,
-                    };
-                    if (!candidates.TryGetValue(p, out var list))
-                    {
-                        candidates[p] = list = new List<CascadedValue>();
-                    }
-
-                    list.Add(candidate);
-                }
-                continue;
-            }
-
             // A sheet's declarations outlive this compute and parse the same way
             // for every element they match. An inline style is parsed per call.
             var parsedDeclarations = inline
@@ -2754,22 +2765,6 @@ public sealed class StyleEngine
     private static PropertyDeclaration[] ParseDeclaration(CssDeclaration declaration)
         => [.. PropertyRegistry.Parse(declaration)];
 
-    private static bool TryParseWideKeyword(IReadOnlyList<CssComponentValue> values, out string keyword)
-    {
-        keyword = string.Empty;
-        var first = values.FirstOrDefault(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace });
-        if (first is CssTokenValue { Token.Type: CssTokenType.Ident } tok)
-        {
-            var name = tok.Token.Value.ToLowerInvariant();
-            if (name is "initial" or "inherit" or "unset" or "revert" or "revert-layer")
-            {
-                keyword = name;
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static CssValue ResolveSpecialKeywords(
         CascadedValue cascaded,
         PropertyId property,
@@ -2795,9 +2790,9 @@ public sealed class StyleEngine
             case CssKeyword { Name: "inherit" or "unset" }:
                 return DefaultForProperty(property, parentStyle);
             case CssKeyword { Name: "revert" }:
-                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, sameOriginOnly: false, ref substitution);
+                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, layerOnly: false, ref substitution);
             case CssKeyword { Name: "revert-layer" }:
-                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, sameOriginOnly: true, ref substitution);
+                return ResolveRevert(property, cascaded, parentStyle, allCandidates, element, layerOnly: true, ref substitution);
             default:
                 return value;
         }
@@ -2805,60 +2800,90 @@ public sealed class StyleEngine
 
     private static readonly CssKeyword UnsetKeyword = new("unset");
 
+    private static readonly IReadOnlyList<CssComponentValue> UnsetTokens =
+        [new CssTokenValue(new CssToken(CssTokenType.Ident, "unset"))];
+
+    // "revert" or "revert-layer" when the value is only that keyword.
+    private static string? RevertKeyword(IReadOnlyList<CssComponentValue> value)
+    {
+        string? keyword = null;
+        foreach (var component in value)
+        {
+            switch (component)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    continue;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when keyword is null
+                    && (ident.Equals("revert", StringComparison.OrdinalIgnoreCase) || ident.Equals("revert-layer", StringComparison.OrdinalIgnoreCase)):
+                    keyword = ident.ToLowerInvariant();
+                    continue;
+                default:
+                    return null;
+            }
+        }
+
+        return keyword;
+    }
+
     private static CssValue ResolveRevert(
         PropertyId property,
         CascadedValue current,
         ComputedStyle? parentStyle,
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
         Element element,
-        bool sameOriginOnly,
+        bool layerOnly,
         ref ArbitrarySubstitution.Scope substitution)
     {
-        if (!allCandidates.TryGetValue(property, out var list))
+        if (!allCandidates.TryGetValue(property, out var list)
+            || RollBack(list, current, layerOnly) is not { } previous)
         {
             return DefaultForProperty(property, parentStyle);
         }
 
-        CascadedValue? best = null;
-        foreach (var cand in list)
-        {
-            if (sameOriginOnly)
-            {
-                // revert-layer: same origin, earlier layer (or different importance).
-                if (cand.Origin != current.Origin)
-                {
-                    continue;
-                }
+        return ResolveSpecialKeywords(previous, property, parentStyle, allCandidates, element, ref substitution);
+    }
 
-                if (cand.Important != current.Important)
+    /// <summary>
+    /// The declaration that wins once <paramref name="current"/>'s cascade
+    /// origin, or with <paramref name="layerOnly"/> its cascade layer, is
+    /// removed (CSS Cascade 5 §7.3.3, §7.3.4). Null when nothing is left, where
+    /// <c>revert</c> acts as <c>unset</c>. <c>revert-layer</c> with no earlier
+    /// layer in its origin acts as <c>revert</c>.
+    /// </summary>
+    private static T? RollBack<T>(List<T> candidates, T current, bool layerOnly)
+        where T : class, ICascadeCandidate<T>
+    {
+        if (layerOnly)
+        {
+            T? layerBest = null;
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Origin == current.Origin
+                    && candidate.Important == current.Important
+                    && !candidate.SharesLayerWith(current)
+                    && current.IsStrongerThan(candidate)
+                    && (layerBest is null || candidate.IsStrongerThan(layerBest)))
                 {
-                    continue;
-                }
-                // strictly weaker than current in cascade ordering.
-                if (cand.IsStrongerThan(current) || cand.SameAs(current))
-                {
-                    continue;
+                    layerBest = candidate;
                 }
             }
-            else
+
+            if (layerBest is not null)
             {
-                // revert: previous origin (lower origin rank than current).
-                if (OriginRank(cand.Origin, cand.Important) >= OriginRank(current.Origin, current.Important))
-                {
-                    continue;
-                }
-            }
-            if (best is null || cand.IsStrongerThan(best))
-            {
-                best = cand;
+                return layerBest;
             }
         }
-        if (best is null)
+
+        T? best = null;
+        foreach (var candidate in candidates)
         {
-            return DefaultForProperty(property, parentStyle);
+            if (candidate.Origin < current.Origin && (best is null || candidate.IsStrongerThan(best)))
+            {
+                best = candidate;
+            }
         }
 
-        return ResolveSpecialKeywords(best, property, parentStyle, allCandidates, element, ref substitution);
+        return best;
     }
 
     private static CssValue DefaultForProperty(PropertyId property, ComputedStyle? parentStyle)
@@ -2988,6 +3013,7 @@ public sealed class StyleEngine
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
         ComputedStyle? parentStyle,
         string initial,
+        Element element,
         ref ArbitrarySubstitution.Scope substitution)
     {
         if (allCandidates.TryGetValue(id, out var list) && list.Count > 0)
@@ -3001,10 +3027,8 @@ public sealed class StyleEngine
                 }
             }
 
-            var value = best!.Value is CssPendingSubstitution pending
-                ? ArbitrarySubstitution.Resolve(pending, ref substitution)
-                : best.Value;
-            if (value is CssKeyword k && !IsCssWideKeyword(k.Name))
+            if (ResolveSpecialKeywords(best!, id, parentStyle, allCandidates, element, ref substitution) is CssKeyword k
+                && !IsCssWideKeyword(k.Name))
             {
                 return k.Name;
             }
@@ -3049,11 +3073,15 @@ public sealed class StyleEngine
         Specificity Specificity,
         int Order,
         int LayerIndex,
-        string? LayerPath = null)
+        string? LayerPath = null) : ICascadeCandidate<CascadedValue>
     {
         /// <summary>The nesting of the declaration's tree context among the
         /// contexts that style the element: a larger value is further in.</summary>
         public required int ContextRank { get; init; }
+
+        public bool SharesLayerWith(CascadedValue other)
+            => ContextRank == other.ContextRank && Inline == other.Inline
+                && LayerOrder.Compare(LayerPath, LayerIndex, other.LayerPath, other.LayerIndex) == 0;
 
         public bool IsStrongerThan(CascadedValue other)
         {
@@ -3102,9 +3130,13 @@ public sealed class StyleEngine
         Specificity Specificity,
         int Order,
         int LayerIndex,
-        string? LayerPath = null)
+        string? LayerPath = null) : ICascadeCandidate<CustomPropertyValue>
     {
         public required int ContextRank { get; init; }
+
+        public bool SharesLayerWith(CustomPropertyValue other)
+            => ContextRank == other.ContextRank && Inline == other.Inline
+                && LayerOrder.Compare(LayerPath, LayerIndex, other.LayerPath, other.LayerIndex) == 0;
 
         public bool IsStrongerThan(CustomPropertyValue other)
         {
@@ -3138,6 +3170,17 @@ public sealed class StyleEngine
 
             return Order > other.Order;
         }
+    }
+
+    private interface ICascadeCandidate<in T>
+    {
+        StyleOrigin Origin { get; }
+
+        bool Important { get; }
+
+        bool IsStrongerThan(T other);
+
+        bool SharesLayerWith(T other);
     }
 
     // Tree context ranks of the declarations that style one element: its own

@@ -72,10 +72,10 @@ public sealed class ComprehensiveTests
     [SpecFact]
     public void Custom_property_accepts_empty_value()
     {
-        // §2: a custom property may be set to an empty value ("").
-        // The stored token list is empty; GetPropertyValue returns "".
+        // §2: a custom property may be set to an empty value. §4.1: an empty
+        // value serializes as a single space.
         var style = Compute("--empty: ;");
-        style.GetPropertyValue("--empty").Should().BeEmpty();
+        style.GetPropertyValue("--empty").Should().Be(" ");
     }
 
     [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#defining-variables", section: "2")]

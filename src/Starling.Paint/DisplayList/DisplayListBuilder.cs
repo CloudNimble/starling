@@ -676,6 +676,11 @@ public sealed partial class DisplayListBuilder
         {
             EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
         }
+
+        if (Editing is not null && box is not TextBox)
+        {
+            EmitEditingOverlay(box, frameX, frameY, list, state.Current, state.Cull);
+        }
     }
 
     /// <summary>The state for <paramref name="box"/>'s content box, with its overflow clip and scroll offset.</summary>
@@ -958,7 +963,10 @@ public sealed partial class DisplayListBuilder
             // children (the select's option label paints later, to the left
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
-            EmitMarker(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top, activeList, current, cull, styleOverride);
+            if (box is MarkerBox marker)
+            {
+                EmitMarker(marker, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), activeList, current, cull);
+            }
         }
         else if (selfVisible
             && box is InlineBox { Metrics: { } inlineMetrics }
@@ -969,22 +977,14 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    /// <summary>Paints the list marker of <paramref name="box"/>, whose content box starts at (<paramref name="contentX"/>, <paramref name="contentY"/>).</summary>
-    private void EmitMarker(Box box, double contentX, double contentY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    /// <summary>Paints the shape or image of a list marker whose box is
+    /// <paramref name="rect"/>. A text marker paints as its child text.</summary>
+    private static void EmitMarker(MarkerBox marker, Rect rect, DisplayList list, Matrix2D current, Rect? cull)
     {
-        if (box.Marker is not { } marker)
-        {
-            return;
-        }
-
-        var rect = new Rect(contentX + marker.Frame.X, contentY + marker.Frame.Y, marker.Frame.Width, marker.Frame.Height);
-        var color = marker.Style.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var color = marker.Style?.GetColor(PropertyId.Color) ?? CssColor.Black;
         var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
         switch (marker.Content)
         {
-            case MarkerContent.Text when marker.Label is { } label:
-                EmitTextFragments(label, contentX, contentY, list, current, cull, styleOverride);
-                break;
             case MarkerContent.Symbol { Shape: MarkerSymbol.Disc }:
                 Emit(list, new FillRoundedRect(rect, round, color), rect, current, cull);
                 break;
@@ -1080,6 +1080,10 @@ public sealed partial class DisplayListBuilder
         var activeList = clipList ?? innerList;
 
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
+        if (Editing is not null && selfVisible && box is not TextBox and not ImageBox)
+        {
+            EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);
+        }
 
         // Inline content: text fragments live on TextBoxes, positioned in their
         // anonymous-block parent's content box.
@@ -1108,6 +1112,10 @@ public sealed partial class DisplayListBuilder
             if (selfVisible)
             {
                 EmitReplacedImage(imageBox, frameX, frameY, activeList, current, cull, styleOverride);
+                if (Editing is not null)
+                {
+                    EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);
+                }
             }
 
             FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
@@ -1880,7 +1888,7 @@ public sealed partial class DisplayListBuilder
 
     private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
-        if (!TryEmitBorderImage(box, style, new Rect(x, y, box.Frame.Width, box.Frame.Height), list, current, cull, images))
+        if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
         {
             EmitBorders(box, x, y, list, current, cull, style, radii);
         }
@@ -2274,7 +2282,7 @@ public sealed partial class DisplayListBuilder
         var paintsBackground = style.GetColor(PropertyId.BackgroundColor).A > 0;
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
-        if (!paintsBackground && !hasLayers && !hasBorder)
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null)
         {
             return;
         }
@@ -2302,6 +2310,24 @@ public sealed partial class DisplayListBuilder
             EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
 
             offset += local.Width;
+
+            // box-decoration-break: slice. The border image lays out over the
+            // fragments joined into one box, and each fragment shows its part.
+            if (TryLayoutBorderImage(style, slice, border, images) is { } borderImage)
+            {
+                var area = borderImage.Bounds;
+                var left = fragment.HasStartEdge ? rect.X - (slice.X - area.X) : rect.X;
+                var right = fragment.HasEndEdge ? rect.Right + (area.Right - slice.Right) : rect.Right;
+                var clip = new Rect(left, area.Y, right - left, area.Height);
+                if (borderImage.Regions.Count > 0 && clip.Width > 0)
+                {
+                    list.Add(new PushClip(clip));
+                    Emit(list, borderImage, clip, current, cull);
+                    list.Add(PopClip.Instance);
+                }
+
+                continue;
+            }
 
             if (hasBorder)
             {
@@ -2351,14 +2377,17 @@ public sealed partial class DisplayListBuilder
         // text box; both apply uniformly to every fragment in the run.
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
+        var marks = EditingMarks(text);
 
-        foreach (var frag in text.Fragments)
+        for (var index = 0; index < text.Fragments.Count; index++)
         {
+            var frag = text.Fragments[index];
             if (frag.Text.Length == 0)
             {
                 continue;
             }
 
+            var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);
             if (string.IsNullOrWhiteSpace(frag.Text))
             {
                 // CSS Text 3 §4.1.2: a space at the end of a line is removed,
@@ -2369,9 +2398,61 @@ public sealed partial class DisplayListBuilder
                     EmitDecorations(frag);
                 }
 
+                if (marks is not null)
+                {
+                    EmitMarkDecorations(marks, index, frag, x, y, fontSize, spec, color, list, current, cull);
+                }
+
                 continue;
             }
 
+            if (selected is null || !RecolorsSelection(selected, shadow))
+            {
+                EmitGlyphs(frag, color, shadow);
+            }
+            else
+            {
+                // The selected part is drawn again in its own color under a clip, so a glyph
+                // split by the selection edge shows each half in its own color.
+                var band = SelectionClipBand(frag, x, y, fontSize);
+                var left = x + frag.X + selected.Left;
+                var right = x + frag.X + selected.Right;
+                EmitClipped(new Rect(band.X, band.Y, left - band.X, band.Height), color, shadow);
+                EmitClipped(new Rect(right, band.Y, band.Right - right, band.Height), color, shadow);
+                EmitClipped(new Rect(left, band.Y, right - left, band.Height), selected.Style.Foreground ?? color,
+                    selected.Style.Pseudo is { } pseudo ? ResolveTextShadow(pseudo) : shadow);
+            }
+
+            if (frag.Width > 0)
+            {
+                EmitDecorations(frag);
+            }
+
+            if (marks is not null)
+            {
+                EmitMarkDecorations(marks, index, frag, x, y, fontSize, spec, color, list, current, cull);
+            }
+
+            void EmitClipped(Rect clip, CssColor glyphColor, CssTextShadow glyphShadow)
+            {
+                if (clip.Width <= 0)
+                {
+                    return;
+                }
+
+                list.Add(new PushClip(clip));
+                EmitGlyphs(frag, glyphColor, glyphShadow);
+                list.Add(PopClip.Instance);
+            }
+        }
+
+        if (Editing?.Caret is { } caret && ReferenceEquals(caret.Owner, text))
+        {
+            EmitCaret(caret, x, y, list, current, cull);
+        }
+
+        void EmitGlyphs(TextFragment frag, CssColor color, CssTextShadow shadow)
+        {
             var baselineY = y + frag.Y + frag.Baseline;
             // Cull bounds: the glyph run sits on the baseline. Cover ascent
             // (≈ font size above the baseline) and a small descent below so the
@@ -2424,11 +2505,6 @@ public sealed partial class DisplayListBuilder
                 Font = spec,
                 Shaped = frag.Shaped,
             }, glyphBounds, current, cull);
-
-            if (frag.Width > 0)
-            {
-                EmitDecorations(frag);
-            }
         }
 
         void EmitDecorations(TextFragment frag)
