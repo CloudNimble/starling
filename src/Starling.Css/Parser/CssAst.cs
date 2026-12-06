@@ -50,6 +50,26 @@ public sealed record CssDeclaration(
     IReadOnlyList<CssComponentValue> Value,
     bool Important = false);
 
+/// <summary>
+/// A declaration value whose serialization is its source text (CSS Variables 1
+/// §4.1): a custom property value or an <c>@property</c> initial value.
+/// <see cref="Text"/> is the author's text between the colon and the end of the
+/// value, comments included, with leading and trailing white space removed.
+/// </summary>
+public sealed class SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
+    : IReadOnlyList<CssComponentValue>
+{
+    public string Text { get; } = text;
+
+    public int Count => values.Count;
+
+    public CssComponentValue this[int index] => values[index];
+
+    public IEnumerator<CssComponentValue> GetEnumerator() => values.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 public abstract record CssComponentValue;
 
 public sealed record CssTokenValue(CssToken Token) : CssComponentValue;

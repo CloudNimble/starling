@@ -207,16 +207,7 @@ public sealed class ComputedStyle
         // serialize their component-value list back to text per CSSOM §6.7.4.
         if (name.StartsWith("--", StringComparison.Ordinal))
         {
-            if (!CustomProperties.TryGetValue(name, out var tokens))
-            {
-                return string.Empty;
-            }
-            // The computed value has its var() references substituted already.
-            // Serialize with comment insertion for consecutive tokens that would
-            // otherwise re-tokenize differently.
-            var flat = new List<Starling.Css.Tokenizer.CssToken>();
-            Flatten(tokens, flat);
-            return SerializeWithComments(flat).Trim();
+            return CustomProperties.TryGetValue(name, out var tokens) ? SerializeCustomProperty(tokens) : string.Empty;
         }
         if (!PropertyRegistry.TryGetPropertyId(name, out var property))
         {
@@ -227,6 +218,26 @@ public sealed class ComputedStyle
         return property is PropertyId.BackgroundBlendMode && Get(property) is CssValueList modes
             ? string.Join(", ", modes.Values.Select(ToCssText))
             : ToCssText(Get(property));
+    }
+
+    /// <summary>
+    /// CSS Variables 1 §4.1: a custom property value serializes as the author
+    /// wrote it, and an empty one as a single space. A value built by
+    /// substitution serializes its tokens, with a comment between two tokens
+    /// that would otherwise tokenize as one.
+    /// </summary>
+    public static string SerializeCustomProperty(IReadOnlyList<CssComponentValue> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        if (tokens is SourcedComponentValues sourced)
+        {
+            return sourced.Text.Length == 0 ? " " : sourced.Text;
+        }
+
+        var flat = new List<Starling.Css.Tokenizer.CssToken>();
+        Flatten(tokens, flat);
+        var text = SerializeWithComments(flat).Trim();
+        return text.Length == 0 ? " " : text;
     }
 
     /// <summary>
@@ -374,8 +385,8 @@ public sealed class ComputedStyle
 
     /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
     /// consecutive tokens that would re-tokenize differently (CSS Syntax §8.1
-    /// serialization table). Skips whitespace tokens from the flat list since
-    /// the surrounding context manages spacing.</summary>
+    /// serialization table). A run of white space tokens keeps the first
+    /// token's text.</summary>
     private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
     {
         var sb = new System.Text.StringBuilder();
@@ -386,7 +397,12 @@ public sealed class ComputedStyle
             if (t.Type == Starling.Css.Tokenizer.CssTokenType.Whitespace)
             {
                 // Mark that a space was seen so we can insert it if no comment needed.
-                if (prev.HasValue) { sb.Append(' '); prev = null; }
+                if (prev.HasValue)
+                {
+                    sb.Append(t.Value.Length > 0 ? t.Value : " ");
+                    prev = null;
+                }
+
                 continue;
             }
             if (prev.HasValue && NeedsComment(prev.Value, t))
@@ -605,7 +621,7 @@ public sealed class ComputedStyle
         Starling.Css.Tokenizer.CssTokenType.RightSquare => "]",
         Starling.Css.Tokenizer.CssTokenType.LeftBrace => "{",
         Starling.Css.Tokenizer.CssTokenType.RightBrace => "}",
-        Starling.Css.Tokenizer.CssTokenType.Url => "url(" + t.Value + ")",
+        Starling.Css.Tokenizer.CssTokenType.Url => "url(" + Selectors.SelectorSerializer.SerializeString(t.Value) + ")",
         Starling.Css.Tokenizer.CssTokenType.Function => t.Value + "(",
         Starling.Css.Tokenizer.CssTokenType.Cdc => "-->",
         Starling.Css.Tokenizer.CssTokenType.Cdo => "<!--",
