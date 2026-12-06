@@ -570,6 +570,12 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             case ElementStatePseudoClass.Modal:
                 Key(element, SelectorKeyKind.PseudoClass, "modal");
                 break;
+            case ElementStatePseudoClass.Checked:
+                Key(element, SelectorKeyKind.PseudoClass, "checked");
+                break;
+            case ElementStatePseudoClass.Open:
+                Key(element, SelectorKeyKind.PseudoClass, "open");
+                break;
             case ElementStatePseudoClass.Focus:
                 // A focused element that already left the tree no longer names
                 // the ancestors that matched :focus-within through it.

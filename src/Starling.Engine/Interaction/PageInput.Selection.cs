@@ -31,6 +31,12 @@ public sealed partial class PageInput
         public sealed record InControl(Element Control, int Start, int End, SelectUnit Unit) : DragSelection;
 
         public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectUnit Unit) : DragSelection;
+
+        /// <summary>A press in a list box. <see cref="Before"/> holds each option's selectedness before the press.
+        /// The options from <see cref="Anchor"/> to the one under the pointer take <see cref="AnchorState"/>; an
+        /// <see cref="Additive"/> gesture keeps the others as they were. Anchor is -1 when the press was on no
+        /// enabled option, so a drag selects nothing.</summary>
+        public sealed record InListBox(Element Select, bool[] Before, int Anchor, bool AnchorState, bool Additive) : DragSelection;
     }
 
     // A primary press: focuses the editing host it lands in, then selects at the point by the click count, or
@@ -163,6 +169,9 @@ public sealed partial class PageInput
 
         switch (_drag)
         {
+            case DragSelection.InListBox listBox:
+                ExtendListBoxDrag(listBox, x, y);
+                break;
             case DragSelection.InControl control:
                 if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)
                 {

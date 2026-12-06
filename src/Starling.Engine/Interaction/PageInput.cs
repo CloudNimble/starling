@@ -316,7 +316,10 @@ public sealed partial class PageInput
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
             HtmlFocus.FocusFromPointer(document, target, Dispatch);
-            SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
+            if (!PressSelect(target, pointer.Modifiers))
+            {
+                SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
+            }
         }
 
         // The macOS and Linux order: contextmenu after the press.
@@ -340,9 +343,11 @@ public sealed partial class PageInput
         _heldButtons &= (ushort)~ButtonMask(pointer.Button);
         var last = _heldButtons == 0;
         _pressTargets.Remove(pointer.Button, out var pressed);
+        DragSelection.InListBox? listBox = null;
         if (pointer.Button == MouseButton.Primary)
         {
             ActiveElement = null;
+            listBox = _drag as DragSelection.InListBox;
             _drag = null;
         }
 
@@ -378,6 +383,11 @@ public sealed partial class PageInput
             document.PointerCapture.ReleaseImplicitly();
             ProcessPendingPointerCapture();
             _preventMouseEvents = false;
+        }
+
+        if (listBox is not null)
+        {
+            ReleaseListBox(listBox);
         }
 
         if (clickTarget is null)

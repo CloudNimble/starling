@@ -301,7 +301,8 @@ internal sealed class BoxTreeBuilder
             if (display != "contents"
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
-                    || element.LocalName is "audio" or "select" or "textarea"))
+                    || element.LocalName == "audio"
+                    || ShowsControlLabel(element)))
             {
                 continue;
             }
@@ -461,7 +462,7 @@ internal sealed class BoxTreeBuilder
 
         // CSS Content 3 §2 — synthesize ::before before children.
         AppendPseudoElement(element, elementStyle, box, PseudoElement.Before, cache);
-        if (element.LocalName is "select" or "textarea")
+        if (ShowsControlLabel(element))
         {
             AppendFormControlLabel(element, elementStyle, box);
         }
@@ -1683,6 +1684,12 @@ internal sealed class BoxTreeBuilder
         }
     }
 
+    // A textarea and a drop-down select draw a label in place of their children's boxes. A list box select
+    // lays its options out as rows.
+    private static bool ShowsControlLabel(Element element)
+        => element.Namespace == Element.HtmlNamespace
+            && (element.LocalName == "textarea" || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
+
     private void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
     {
         if (element.LocalName == "select")
@@ -2209,7 +2216,7 @@ internal sealed class BoxTreeBuilder
                 return false;
             }
 
-            if (element.LocalName is not ("select" or "textarea") && !RecountChildren(element, live, cache, changed))
+            if (!ShowsControlLabel(element) && !RecountChildren(element, live, cache, changed))
             {
                 return false;
             }

@@ -2349,6 +2349,11 @@ public sealed partial class DisplayListBuilder
 
         if (name == "select")
         {
+            if (HtmlFormControls.IsListBox(element))
+            {
+                return;
+            }
+
             // Chevron-down, right-aligned in the border box and vertically
             // centred: inset 5px from the right border edge, ~8px wide. Skip
             // degenerate boxes where the chevron would not fit.

@@ -148,6 +148,8 @@ public sealed class StyleEngine
         ElementStatePseudoClass.State => Dependencies.PseudoClassChangeReach("state"),
         ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
+        ElementStatePseudoClass.Checked => Dependencies.PseudoClassChangeReach("checked"),
+        ElementStatePseudoClass.Open => Dependencies.PseudoClassChangeReach("open"),
         ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
         ElementStatePseudoClass.Focus => Dependencies.FocusChangeReach(),
         ElementStatePseudoClass.Target => Dependencies.UsesPseudoClass("target-within")

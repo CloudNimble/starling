@@ -266,11 +266,53 @@ public static class UaStyleSheet
         /* HTML §15.5.16 maps wrap=off to white-space: pre. */
         textarea[wrap=off i] { white-space: pre; }
 
-        /* <select>: without JS we can't actually open a dropdown. Approximate
-           the closed state by showing only the first option as its label. */
+        /* A drop-down select shows the label of its selected option, and the
+           engine paints its picker. */
         select { padding: 1px 16px 1px 4px; }
         option { display: none; }
         select > option:first-child { display: inline; }
+
+        /* HTML §15.5.15 and Chrome: a list box shows its options and group
+           labels as rows and scrolls them. The engine decides which selects
+           are list boxes; these selectors match each of them. */
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) {
+          padding: 0;
+          overflow-x: hidden;
+          overflow-y: auto;
+          white-space: nowrap;
+          user-select: none;
+          vertical-align: text-bottom;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option, select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
+          display: block;
+          line-height: normal;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option {
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+          white-space: nowrap;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { font-weight: bolder; }
+        select[multiple] optgroup::before,
+        select[size]:not([size="0"], [size="1"], [size=""]) optgroup::before {
+          content: attr(label);
+          display: block;
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup > option {
+          padding-inline-start: 20px;
+          font-weight: normal;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:checked {
+          background-color: rgb(200, 200, 200);
+          color: black;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):focus option:checked {
+          background-color: rgb(30, 144, 255);
+          color: white;
+        }
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: rgb(109, 109, 109); }
 
         /* Muted disabled state. We don't track focus/active/checked yet, but
            the :disabled selector matches the HTML attribute today. */

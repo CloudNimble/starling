@@ -162,7 +162,12 @@ public class Element : Node
                 document.NoteStatePseudoClassChange(this, pseudoClass);
                 document.BumpLayoutInvalidationVersion();
                 document.BumpRenderInvalidationVersion();
-                document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+
+                // An option's selectedness reaches its boxes only through its style.
+                if (pseudoClass != ElementStatePseudoClass.Checked)
+                {
+                    document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+                }
             }
         }
         finally
