@@ -57,6 +57,83 @@ public sealed class InlineSvgRepaintTests
     }
 
     [SpecFact]
+    [DataRow("#a:hover{transform:translate(40px,40px)}", "#a{transform:translate(40px,40px)}")]
+    [DataRow("#a:hover~g{transform:translate(30px,10px)}", "g{transform:translate(30px,10px)}")]
+    [DataRow("#a:hover~#b{stroke:#00f;stroke-width:20px}", "#b{stroke:#00f;stroke-width:20px}")]
+    public async Task Repeated_hover_changes_paint_as_each_still_page_does(string hover, string changed)
+    {
+        const string Shapes = """
+            <rect id="a" x="5" y="5" width="20" height="20"/><rect id="b" x="60" y="60" width="20" height="20"/>
+            <g><rect id="c" x="30" y="5" width="20" height="20"/><circle id="d" cx="20" cy="70" r="10"/></g>
+            """;
+        using var files = new Pages();
+        using var plain = await StillAsync(files, "plain.html", "", Shapes);
+        using var expected = await StillAsync(files, "expected.html", changed, Shapes);
+        await using var session = await LiveAsync(files, "live.html", hover, Shapes);
+        var frames = new List<Starling.Common.Image.RenderedBitmap>();
+        try
+        {
+            foreach (var (x, y) in new[] { (10, 10), (95, 5), (10, 10), (95, 5), (10, 10) })
+            {
+                await session.MoveAsync(x, y);
+                frames.Add(await session.RenderAsync());
+            }
+
+            frames.Select((frame, i) => Differences(frame, i % 2 == 0 ? expected : plain))
+                .Should().AllSatisfy(count => count.Should().Be(0));
+        }
+        finally
+        {
+            frames.ForEach(frame => frame.Dispose());
+        }
+    }
+
+    [SpecFact]
+    public async Task A_shape_a_group_moved_repaints_where_it_now_is()
+    {
+        const string Shapes = """
+            <rect id="b" x="5" y="80" width="10" height="10"/>
+            <g id="g"><rect id="c" x="30" y="5" width="20" height="20"/></g>
+            """;
+        using var files = new Pages();
+        using var expected = await StillAsync(files, "expected.html", "#b{fill:#0a0}#g{transform:translate(40px,55px)}#c{fill:#00f}", Shapes);
+        await using var session = await LiveAsync(files, "live.html", "", Shapes + """
+            <script>
+              var steps = [
+                function () { document.getElementById('b').style.fill = '#0a0'; },
+                function () { document.getElementById('g').style.transform = 'translate(40px,55px)'; },
+                function () { document.getElementById('c').style.fill = '#00f'; }];
+              document.addEventListener('keydown', function () { steps.shift()(); });
+            </script>
+            """);
+        using var first = await session.RenderAsync();
+        for (var i = 0; i < 3; i++)
+        {
+            await session.PressKeyAsync("a");
+            using var frame = await session.RenderAsync();
+        }
+
+        using var after = await session.RenderAsync();
+
+        Differences(after, expected).Should().Be(0);
+    }
+
+    private static async Task<PageSession> LiveAsync(Pages files, string name, string css, string shapes)
+    {
+        var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
+            + "<svg width=\"100\" height=\"100\" fill=\"#c33\">" + shapes + "</svg>");
+        var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        return session;
+    }
+
+    private static async Task<Starling.Common.Image.RenderedBitmap> StillAsync(Pages files, string name, string css, string shapes)
+    {
+        await using var session = await LiveAsync(files, name, css, shapes);
+        return await session.RenderAsync();
+    }
+
+    [SpecFact]
     [Spec("svg2", "https://www.w3.org/TR/SVG2/linking.html#URLReference", "16.1.6")]
     public async Task A_hover_with_a_change_to_another_svgs_gradient_paints_the_new_gradient()
     {

@@ -524,7 +524,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         public ViewportRect BoundingBox => new(geometry.BoundingBox.X, geometry.BoundingBox.Y, geometry.BoundingBox.Width, geometry.BoundingBox.Height);
 
-        public AffineMatrix Ctm => ToAffine(geometry.UserToSvg);
+        public AffineMatrix Ctm => ToAffine(geometry.UserToNearestViewport);
 
         public AffineMatrix ScreenCtm => ToAffine(geometry.UserToSvg * svgToViewport);
 
@@ -1296,6 +1296,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 {
                     if (seen.Add(element))
                     {
+                        foreach (var shape in InlineSvgHitTest.Shapes(box, x, y, static b => b.Style, _scrollState))
+                        {
+                            if (seen.Add(shape))
+                            {
+                                elements.Add(shape);
+                            }
+                        }
+
                         elements.Add(element);
                     }
 
