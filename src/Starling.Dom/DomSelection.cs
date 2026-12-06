@@ -22,6 +22,10 @@ public sealed class DomSelection
     private DomRange? _range;
     private SelectionDirection _direction = SelectionDirection.Directionless;
 
+    /// <summary>Advances whenever a selection method replaces or clears the range, so that
+    /// editor state tied to one caret, such as its affinity, can tell that it moved.</summary>
+    internal int Version { get; private set; }
+
     public DomSelection(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -128,6 +132,7 @@ public sealed class DomSelection
         }
 
         _range = range;
+        Version++;
         _direction = SelectionDirection.Directionless;
     }
 
@@ -142,12 +147,14 @@ public sealed class DomSelection
         }
 
         _range = null;
+        Version++;
         _direction = SelectionDirection.Directionless;
     }
 
     public void RemoveAllRanges()
     {
         _range = null;
+        Version++;
         _direction = SelectionDirection.Directionless;
     }
 
@@ -171,7 +178,11 @@ public sealed class DomSelection
     /// new collapsed Range at (node, offset).</summary>
     public void Collapse(Node? node, int offset)
     {
-        if (node is null) { RemoveAllRanges(); return; }
+        if (node is null)
+        {
+            RemoveAllRanges();
+            return;
+        }
         if (node is DocumentType)
         {
             throw DomRangeException.Create("InvalidNodeTypeError", "collapse: doctype nodes cannot be boundary points");
@@ -184,6 +195,7 @@ public sealed class DomSelection
         }
 
         _range = new DomRange(Document);
+        Version++;
         _range.SetStart(node, offset);
         _range.SetEnd(node, offset);
         _direction = SelectionDirection.Directionless;
@@ -193,8 +205,8 @@ public sealed class DomSelection
     public void SetPosition(Node? node, int offset) => Collapse(node, offset);
 
     /// <summary>Selection API §3 modify. An unknown <paramref name="alter"/>,
-    /// <paramref name="direction"/> or <paramref name="granularity"/> does nothing, and so do
-    /// the sentence granularities. <c>left</c> and <c>right</c> mean backward and forward.
+    /// <paramref name="direction"/> or <paramref name="granularity"/> does nothing.
+    /// <c>left</c> and <c>right</c> mean backward and forward.
     /// <paramref name="layout"/> answers line moves; without it a line is the text between
     /// line breaks and blocks.</summary>
     public void Modify(string? alter, string? direction, string? granularity, Editing.ICaretLayout? layout)
@@ -225,6 +237,8 @@ public sealed class DomSelection
             "word" => Editing.CaretGranularity.Word,
             "line" => Editing.CaretGranularity.Line,
             "lineboundary" => Editing.CaretGranularity.LineBoundary,
+            "sentence" => Editing.CaretGranularity.Sentence,
+            "sentenceboundary" => Editing.CaretGranularity.SentenceBoundary,
             "paragraph" => Editing.CaretGranularity.Paragraph,
             "paragraphboundary" => Editing.CaretGranularity.ParagraphBoundary,
             "documentboundary" => Editing.CaretGranularity.DocumentBoundary,
@@ -247,6 +261,7 @@ public sealed class DomSelection
         var n = _range.StartContainer;
         var o = _range.StartOffset;
         _range = new DomRange(Document);
+        Version++;
         _range.SetStart(n, o);
         _range.SetEnd(n, o);
         _direction = SelectionDirection.Directionless;
@@ -263,6 +278,7 @@ public sealed class DomSelection
         var n = _range.EndContainer;
         var o = _range.EndOffset;
         _range = new DomRange(Document);
+        Version++;
         _range.SetStart(n, o);
         _range.SetEnd(n, o);
         _direction = SelectionDirection.Directionless;
@@ -324,6 +340,7 @@ public sealed class DomSelection
             }
         }
         _range = newRange;
+        Version++;
     }
 
     /// <summary>Selection API §3.2 setBaseAndExtent(anchorNode, anchorOffset,
@@ -354,6 +371,7 @@ public sealed class DomSelection
             _direction = SelectionDirection.Backwards;
         }
         _range = newRange;
+        Version++;
     }
 
     /// <summary>Selection API §3.2 selectAllChildren. Replaces selection with
@@ -376,6 +394,7 @@ public sealed class DomSelection
         newRange.SetStart(node, 0);
         newRange.SetEnd(node, len);
         _range = newRange;
+        Version++;
         _direction = SelectionDirection.Directionless;
     }
 

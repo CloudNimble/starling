@@ -11,7 +11,7 @@ namespace Starling.Engine;
 internal sealed class CaretGeometry : ICaretLayout
 {
     private readonly List<Placed> _fragments = [];
-    private readonly List<(Element Block, BoxHitTester.PlacedFragment Rect)> _emptyBlocks = [];
+    private readonly List<EmptyLine> _emptyBlocks = [];
     private readonly Dictionary<Text, (int First, int Last)> _byText = new(ReferenceEqualityComparer.Instance);
 
     public CaretGeometry(BlockBox root)
@@ -21,10 +21,32 @@ internal sealed class CaretGeometry : ICaretLayout
         Collect(root, 0, 0, cursors);
     }
 
-    public CaretRect? GetCaretRect(DomPoint point)
+    /// <summary>The text fragments in tree order, each matched to its DOM offsets.</summary>
+    internal IReadOnlyList<Placed> Fragments => _fragments;
+
+    public CaretRect? GetCaretRect(DomPoint point, CaretAffinity affinity) => Locate(point, affinity)?.Rect;
+
+    /// <summary>The caret at <paramref name="point"/> with the box it is drawn in: the text run
+    /// that holds it, or the block of an empty line.</summary>
+    internal LocatedCaret? Locate(DomPoint point, CaretAffinity affinity)
     {
         if (point.Node is Text text && _byText.TryGetValue(text, out var range))
         {
+            // Upstream, a position at the start of a wrapped line draws at the end of the line before.
+            if (affinity == CaretAffinity.Upstream)
+            {
+                for (var i = range.First; i < range.Last; i++)
+                {
+                    var line = _fragments[i];
+                    var wrapped = _fragments[i + 1];
+                    if (line.DomEnd <= point.Offset && wrapped.DomStart >= point.Offset && wrapped.Fragment.Y > line.Fragment.Y)
+                    {
+                        var end = line.Fragment;
+                        return line.Caret(new CaretRect(end.X + end.Width, end.Y, end.Height));
+                    }
+                }
+            }
+
             for (var i = range.First; i <= range.Last; i++)
             {
                 var placed = _fragments[i];
@@ -32,34 +54,36 @@ internal sealed class CaretGeometry : ICaretLayout
                 {
                     var offset = placed.CharOffset(Math.Max(point.Offset, placed.DomStart));
                     var fragment = placed.Fragment;
-                    return new CaretRect(fragment.X + SelectionModel.XAt(fragment, offset), fragment.Y, fragment.Height);
+                    return placed.Caret(new CaretRect(fragment.X + SelectionModel.XAt(fragment, offset), fragment.Y, fragment.Height));
                 }
             }
 
-            var last = _fragments[range.Last].Fragment;
-            return new CaretRect(last.X + last.Width, last.Y, last.Height);
+            var lastPlaced = _fragments[range.Last];
+            var last = lastPlaced.Fragment;
+            return lastPlaced.Caret(new CaretRect(last.X + last.Width, last.Y, last.Height));
         }
 
         var children = point.Node.ChildNodes.ToList();
         if (point.Offset > 0 && point.Offset <= children.Count && children[point.Offset - 1] is Text before
-            && GetCaretRect(new DomPoint(before, before.Length)) is { } after)
+            && Locate(new DomPoint(before, before.Length), affinity) is { } after)
         {
             return after;
         }
 
         if (point.Offset < children.Count && children[point.Offset] is Text next
-            && GetCaretRect(new DomPoint(next, 0)) is { } ahead)
+            && Locate(new DomPoint(next, 0), affinity) is { } ahead)
         {
             return ahead;
         }
 
         for (Node? node = point.Node; node is not null; node = node.ParentNode)
         {
-            foreach (var (block, rect) in _emptyBlocks)
+            foreach (var line in _emptyBlocks)
             {
-                if (ReferenceEquals(block, node))
+                if (ReferenceEquals(line.Block, node))
                 {
-                    return new CaretRect(rect.X, rect.Y, rect.Height);
+                    var rect = line.Rect;
+                    return new LocatedCaret(line.Box, line.OriginX, line.OriginY, new CaretRect(rect.X, rect.Y, rect.Height));
                 }
             }
         }
@@ -67,7 +91,7 @@ internal sealed class CaretGeometry : ICaretLayout
         return null;
     }
 
-    public DomPoint? GetPositionFromPoint(Element root, double x, double y)
+    public CaretPosition? GetPositionFromPoint(Element root, double x, double y)
     {
         var candidates = new List<BoxHitTester.PlacedFragment>();
         var targets = new List<object>();
@@ -80,12 +104,12 @@ internal sealed class CaretGeometry : ICaretLayout
             }
         }
 
-        foreach (var (block, rect) in _emptyBlocks)
+        foreach (var line in _emptyBlocks)
         {
-            if (root.Contains(block))
+            if (root.Contains(line.Block))
             {
-                candidates.Add(rect);
-                targets.Add(block);
+                candidates.Add(line.Rect);
+                targets.Add(line.Block);
             }
         }
 
@@ -95,12 +119,21 @@ internal sealed class CaretGeometry : ICaretLayout
             return null;
         }
 
-        return targets[caret.FragmentIndex] switch
+        switch (targets[caret.FragmentIndex])
         {
-            Placed placed => new DomPoint(placed.Text, placed.DomOffset(caret.CharOffset)),
-            Element block => new DomPoint(block, 0),
-            _ => null,
-        };
+            case Placed placed:
+                {
+                    var point = new DomPoint(placed.Text, placed.DomOffset(caret.CharOffset));
+                    var drawn = GetCaretRect(point, CaretAffinity.Downstream);
+                    var affinity = drawn is { } rect && rect.Y > placed.Fragment.Y + 0.5 ? CaretAffinity.Upstream : CaretAffinity.Downstream;
+                    return new CaretPosition(point, affinity);
+                }
+
+            case Element block:
+                return new CaretPosition(new DomPoint(block, 0), CaretAffinity.Downstream);
+            default:
+                return null;
+        }
     }
 
     private void Collect(Box box, double originX, double originY, Dictionary<Text, int> cursors)
@@ -110,12 +143,13 @@ internal sealed class CaretGeometry : ICaretLayout
         if (box is TextBox { TextNode: { } text } textBox)
         {
             var cursor = cursors.GetValueOrDefault(text);
-            foreach (var fragment in textBox.Fragments)
+            for (var i = 0; i < textBox.Fragments.Count; i++)
             {
+                var fragment = textBox.Fragments[i];
                 var (start, end) = Align(text.Data, fragment.Text, ref cursor);
                 var placed = new BoxHitTester.PlacedFragment(frameX + fragment.X, frameY + fragment.Y, fragment.Width, fragment.Height,
                     fragment.Text, fragment.Shaped);
-                _fragments.Add(new Placed(text, start, end, placed));
+                _fragments.Add(new Placed(text, start, end, placed, new RunFragment(textBox, i, frameX, frameY)));
                 var index = _fragments.Count - 1;
                 _byText[text] = _byText.TryGetValue(text, out var range) ? (range.First, index) : (index, index);
             }
@@ -143,7 +177,8 @@ internal sealed class CaretGeometry : ICaretLayout
             && !HasBlockChild(box))
         {
             var height = box.Frame.Height - box.Border.Vertical - box.Padding.Vertical;
-            _emptyBlocks.Add((element, new BoxHitTester.PlacedFragment(contentX, contentY, 0, Math.Max(height, 1), string.Empty)));
+            _emptyBlocks.Add(new EmptyLine(element, new BoxHitTester.PlacedFragment(contentX, contentY, 0, Math.Max(height, 1), string.Empty),
+                box, frameX, frameY));
         }
     }
 
@@ -196,8 +231,22 @@ internal sealed class CaretGeometry : ICaretLayout
         return (begin, cursor);
     }
 
-    private sealed record Placed(Text Text, int DomStart, int DomEnd, BoxHitTester.PlacedFragment Fragment)
+    private sealed record EmptyLine(Element Block, BoxHitTester.PlacedFragment Rect, Box Box, double OriginX, double OriginY);
+
+    /// <summary>A caret rectangle in document coordinates with the box it is drawn in and that
+    /// box's border-box origin.</summary>
+    internal readonly record struct LocatedCaret(Box Owner, double OwnerX, double OwnerY, CaretRect Rect);
+
+    /// <summary>Fragment <see cref="Index"/> of the text run <see cref="Box"/>, whose border-box
+    /// origin is (<see cref="OriginX"/>, <see cref="OriginY"/>) in document coordinates.</summary>
+    internal readonly record struct RunFragment(TextBox Box, int Index, double OriginX, double OriginY);
+
+    /// <summary>A fragment that covers the DOM offsets [<see cref="DomStart"/>,
+    /// <see cref="DomEnd"/>) of <see cref="Text"/>.</summary>
+    internal sealed record Placed(Text Text, int DomStart, int DomEnd, BoxHitTester.PlacedFragment Fragment, RunFragment Run)
     {
+        public LocatedCaret Caret(CaretRect rect) => new(Run.Box, Run.OriginX, Run.OriginY, rect);
+
         // Text transforms can change the length; offsets then scale across the fragment.
         public int DomOffset(int charOffset)
         {

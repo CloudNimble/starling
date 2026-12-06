@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
-using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -558,7 +557,7 @@ public static partial class IFrameBinding
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
-        var document = FrameDocumentParser.Parse(HtmlEncodingSniffer.Decode(body.ContentType, body.Bytes), body.ContentType, sandboxingFlags);
+        var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
         EnsureRuntime(ctx, parent);
@@ -718,7 +717,7 @@ public static partial class IFrameBinding
                 {
                     // An inline module registers under the document URL; the session checks its CSP.
                     var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    session.RunModuleScriptAsync(moduleUrl, source, sc, ct).GetAwaiter().GetResult();
+                    session.RunModuleScriptNow(moduleUrl, source, sc);
                 }
                 else
                 {

@@ -9,8 +9,8 @@ public sealed class NavigationHistoryTests
     {
         var history = new Js.Hosting.SessionHistory();
 
-        history.Navigate("https://example.test/one");
-        history.Navigate("https://example.test/two");
+        history.Navigate("https://example.test/one", new Js.Hosting.DocumentRequest.Host());
+        history.Navigate("https://example.test/two", new Js.Hosting.DocumentRequest.Host());
 
         history.Current.Should().Be("https://example.test/two");
         history.CanGoBack.Should().BeTrue();
@@ -25,10 +25,10 @@ public sealed class NavigationHistoryTests
     {
         var history = new Js.Hosting.SessionHistory();
 
-        history.Navigate("https://example.test/one");
-        history.Navigate("https://example.test/two");
+        history.Navigate("https://example.test/one", new Js.Hosting.DocumentRequest.Host());
+        history.Navigate("https://example.test/two", new Js.Hosting.DocumentRequest.Host());
         history.Back();
-        history.Navigate("https://example.test/three");
+        history.Navigate("https://example.test/three", new Js.Hosting.DocumentRequest.Host());
 
         history.Entries.Should().Equal("https://example.test/one", "https://example.test/three");
         history.CanGoForward.Should().BeFalse();

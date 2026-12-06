@@ -130,7 +130,7 @@ internal sealed class InlineLayout
         // CSS Text 3 §9.1 — `text-indent` offsets the start edge of the first
         // line of a block container. Percentages resolve against the available
         // inline-axis width. We apply it as the initial pen-X.
-        var indent = ResolveTextIndent(container.Style, fontSize, availableWidth);
+        var indent = ResolveTextIndent(container.Style, fontSize, availableWidth) + container.MarkerInset;
         cursorX = line.Left + indent;
 
         var firstLine = true;
@@ -2438,6 +2438,99 @@ internal sealed class InlineLayout
 
         baseline = 0;
         return false;
+    }
+
+    // Chrome's marker geometry (LayoutNG list_marker.cc): the padding between
+    // an outside marker and the content edge, and a symbol's size from the
+    // marker font's rounded ascent.
+    private const double MarkerPadding = 7;
+
+    private (double Ascent, double Offset, double Bullet) SymbolMetrics(double fontSize, FontSpec spec)
+    {
+        var ascent = Math.Round(_measurer.Baseline(fontSize, spec), MidpointRounding.AwayFromZero);
+        var offset = Math.Floor(ascent * 2 / 3);
+        return (ascent, offset, Math.Floor((offset + 1) / 2));
+    }
+
+    /// <summary>The inline space an inside marker takes at the start of its
+    /// item's first line, including the gap after it.</summary>
+    internal double InsideMarkerInset(MarkerBox marker)
+    {
+        var fontSize = ResolveFontSize(marker.Style);
+        var spec = ResolveFontSpec(marker.Style);
+        return marker.Content switch
+        {
+            // The symbol box starts 1px before the line and a 1em gap follows it.
+            MarkerContent.Symbol => -1 + SymbolMetrics(fontSize, spec).Bullet + 2 + fontSize,
+            MarkerContent.Text text => _measurer.MeasureWidth(text.Value, fontSize, spec),
+            MarkerContent.Image image => image.Width + MarkerPadding,
+            MarkerContent.Gradient gradient => gradient.Size + MarkerPadding,
+            _ => 0,
+        };
+    }
+
+    /// <summary>
+    /// Places <paramref name="marker"/> on the baseline of
+    /// <paramref name="item"/>'s first line, in the item's content-box
+    /// coordinates: an outside marker ends before the content edge and an
+    /// inside one starts at it. Returns the content height the marker needs
+    /// when the item has no line of its own, else 0.
+    /// </summary>
+    internal double PlaceMarker(Box.Box item, MarkerBox marker)
+    {
+        var fontSize = ResolveFontSize(marker.Style);
+        var spec = ResolveFontSpec(marker.Style);
+        var ascent = _measurer.Baseline(fontSize, spec);
+        var hasLine = TryFindBaseline(item, 0, last: false, out var baseline);
+        double minHeight = 0;
+        if (!hasLine)
+        {
+            var lineHeight = ResolveLineHeight(marker.Style, fontSize, spec);
+            baseline = HalfLeading(lineHeight, fontSize, spec) + ascent;
+            minHeight = lineHeight;
+        }
+
+        var outside = marker.Position == MarkerPosition.Outside;
+        switch (marker.Content)
+        {
+            case MarkerContent.Symbol:
+                {
+                    var (roundedAscent, offset, bullet) = SymbolMetrics(fontSize, spec);
+                    var boxX = outside ? -(offset + MarkerPadding + 1) : -1;
+                    var top = baseline - roundedAscent + Math.Floor(3 * (roundedAscent - offset) / 2);
+                    marker.Frame = new Rect(boxX + 1, top, bullet, bullet);
+                    break;
+                }
+
+            case MarkerContent.Text text:
+                {
+                    var shaped = _measurer.Shape(text.Value, fontSize, spec);
+                    var width = _measurer.MeasureWidth(text.Value, fontSize, spec);
+                    var height = _measurer.NormalLineHeight(fontSize, spec);
+                    var x = outside ? -width : 0;
+                    var label = marker.Label!;
+                    label.Fragments.Clear();
+                    label.Fragments.Add(new TextFragment(text.Value, x, baseline - ascent, width, height, ascent, shaped));
+                    marker.Frame = new Rect(x, baseline - ascent, width, height);
+                    break;
+                }
+
+            case MarkerContent.Image image:
+                {
+                    var x = outside ? -(image.Width + MarkerPadding) : 0;
+                    marker.Frame = new Rect(x, baseline - image.Height, image.Width, image.Height);
+                    break;
+                }
+
+            case MarkerContent.Gradient gradient:
+                {
+                    var x = outside ? -(gradient.Size + MarkerPadding) : 0;
+                    marker.Frame = new Rect(x, baseline - gradient.Size, gradient.Size, gradient.Size);
+                    break;
+                }
+        }
+
+        return minHeight;
     }
 
     private static bool ClipsOverflow(ComputedStyle? style)

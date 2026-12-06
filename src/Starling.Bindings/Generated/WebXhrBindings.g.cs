@@ -97,8 +97,7 @@ internal static partial class WebXhrBindings
             var self = IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "overrideMimeType");
             IdlMarshal.RequireArguments(realm, args, 1, "XMLHttpRequest", "overrideMimeType");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            self.OverrideMimeType(arg0);
-            return JsValue.Undefined;
+            return XMLHttpRequestOverrideMimeType(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Accessor(realm, prototype, "responseType", thisValue =>
             GetXMLHttpRequestResponseType(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseType"), thisValue.AsObject), (thisValue, value) =>
@@ -106,7 +105,7 @@ internal static partial class WebXhrBindings
         IdlInterfaces.Getter(realm, prototype, "response", thisValue =>
             XMLHttpRequestResponse(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "response"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "responseText", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseText").ResponseText));
+            XMLHttpRequestResponseText(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseText"), thisValue.AsObject));
         if (!IdlInterfaces.IsWorker(realm))
         {
             IdlInterfaces.Getter(realm, prototype, "responseXML", thisValue =>
@@ -130,11 +129,15 @@ internal static partial class WebXhrBindings
 
     private static partial JsValue XMLHttpRequestAbort(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 
+    private static partial JsValue XMLHttpRequestOverrideMimeType(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, string @mime);
+
     private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 
     private static partial void SetXMLHttpRequestResponseType(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, JsValue value);
 
     private static partial JsValue XMLHttpRequestResponse(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
+
+    private static partial JsValue XMLHttpRequestResponseText(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 
     private static partial JsValue XMLHttpRequestResponseXML(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 }

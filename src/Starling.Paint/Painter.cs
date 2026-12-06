@@ -153,16 +153,17 @@ public sealed class Painter
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
-        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null);
+        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null);
 
-    /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.</summary>
+    /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.
+    /// A null <paramref name="editing"/> draws no selection, composition or caret.</summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
-        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride)
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var list = new DisplayListBuilder().Build(
+        var list = new DisplayListBuilder { Editing = editing }.Build(
             root, viewport, styleOverride, images,
             scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
             canvasRect: viewport,

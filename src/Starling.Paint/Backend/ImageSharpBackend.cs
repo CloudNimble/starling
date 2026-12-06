@@ -362,7 +362,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         if (item is PushPlane pushPlane)
         {
-            var end = MatchingPopPlane(items, idx);
+            var end = DisplayItemBounds.MatchingPopPlane(items, idx);
             ApplyPlaneGroup(canvas, items, idx + 1, end - 1, pushPlane, scale, pendingImageSources, transforms, target);
             return end;
         }
@@ -393,28 +393,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return idx + 1;
     }
 
-    /// <summary>The index past the <see cref="PopPlane"/> that closes the plane opened at <paramref name="start"/>.</summary>
-    private static int MatchingPopPlane(IReadOnlyList<DisplayItem> items, int start)
-    {
-        var depth = 1;
-        var end = start + 1;
-        while (end < items.Count && depth > 0)
-        {
-            if (items[end] is PushPlane)
-            {
-                depth++;
-            }
-            else if (items[end] is PopPlane)
-            {
-                depth--;
-            }
-
-            end++;
-        }
-
-        return end;
-    }
-
     /// <summary>
     /// Renders the items of a <see cref="PushPlane"/> group upright into a
     /// layer, then warps the layer onto the canvas through the plane's
@@ -425,7 +403,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
         PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
-        var bounds = UnionGroupBounds(items, start, end, pushPlane.Bounds);
+        var bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushPlane.Bounds);
+        if (pushPlane.Clip is { } clip)
+        {
+            bounds = Intersection(bounds, clip.Bounds);
+        }
+
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
             return;
@@ -462,7 +445,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
         }
 
-        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible);
+        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible, pushPlane.Clip);
         pendingImageSources.Add(warped);
         canvas.Save(new DrawingOptions());
         try
@@ -502,9 +485,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// sample is bilinear. Where it shrinks the layer, the sample is
     /// trilinear over a box-filtered mip chain, with up to
     /// <see cref="PlaneSampler.MaxAnisotropy"/> taps along the longer axis of
-    /// the pixel's footprint.
+    /// the pixel's footprint. Pixels whose plane point falls outside
+    /// <paramref name="clip"/> stay transparent.
     /// </summary>
-    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible)
+    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
     {
         var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
         if (!PlaneInverse.TryCreate(toDevice, out var inverse))
@@ -537,6 +521,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
                     var lx = nu / nw;
                     var ly = nv / nw;
+                    if (clip is not null && !clip.Contains(lx, ly))
+                    {
+                        continue;
+                    }
                     // Layer pixel centres sit at half-pixel offsets.
                     var u = ((lx - originX) * layerScale) - 0.5;
                     var v = ((ly - originY) * layerScale) - 0.5;
@@ -2208,6 +2196,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return new LayoutRect(minX, minY, maxX - minX, maxY - minY);
     }
 
+    private static LayoutRect Intersection(LayoutRect a, LayoutRect b)
+    {
+        var left = Math.Max(a.X, b.X);
+        var top = Math.Max(a.Y, b.Y);
+        return new LayoutRect(left, top, Math.Max(0, Math.Min(a.Right, b.Right) - left), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - top));
+    }
+
     private static bool Intersects(LayoutRect a, LayoutRect b)
         => a.X < b.Right && b.X < a.Right && a.Y < b.Bottom && b.Y < a.Bottom;
 
@@ -2503,7 +2498,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             // Union the bracket's painted extents with the border box
             // (descendants may overflow it, even an empty one), then add the
             // halo padding.
-            bounds = UnionGroupBounds(items, start, end, pushFilter.Bounds);
+            bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushFilter.Bounds);
             var pad = FilterFunction.HaloPadding(filters);
             bounds = new LayoutRect(bounds.X - pad, bounds.Y - pad, bounds.Width + 2 * pad, bounds.Height + 2 * pad);
 
@@ -2562,68 +2557,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         BlitLayerWindow(canvas, filtered, bounds, px, py, window, current, target, scale, pendingImageSources);
-    }
-
-    /// <summary>
-    /// Page-space AABB union of the items in [start, end) seeded with the
-    /// filter group's border box, tracking nested transform brackets.
-    /// </summary>
-    private static LayoutRect UnionGroupBounds(IReadOnlyList<DisplayItem> items, int start, int end, LayoutRect seed)
-    {
-        var minX = seed.X;
-        var minY = seed.Y;
-        var maxX = seed.Right;
-        var maxY = seed.Bottom;
-        var transform = Matrix2D.Identity;
-        Stack<Matrix2D>? stack = null;
-        for (var i = start; i < end; i++)
-        {
-            var item = items[i];
-            switch (item)
-            {
-                case PushTransform p:
-                    stack ??= new Stack<Matrix2D>();
-                    stack.Push(transform);
-                    transform = transform.Multiply(p.Matrix);
-                    continue;
-                case PushPlane plane:
-                    {
-                        // A plane's items are in its own coordinates; its
-                        // extent is the projection of their union.
-                        var close = MatchingPopPlane(items, i);
-                        var inner = UnionGroupBounds(items, i + 1, close - 1, plane.Bounds);
-                        if (DisplayItemBounds.TryProjectBounds(inner, plane.Matrix, out var projected))
-                        {
-                            var planeAabb = TransformedAabb(projected, transform);
-                            minX = Math.Min(minX, planeAabb.X);
-                            minY = Math.Min(minY, planeAabb.Y);
-                            maxX = Math.Max(maxX, planeAabb.Right);
-                            maxY = Math.Max(maxY, planeAabb.Bottom);
-                        }
-
-                        i = close - 1;
-                        continue;
-                    }
-                case DisplayList.PopTransform:
-                    if (stack is { Count: > 0 })
-                    {
-                        transform = stack.Pop();
-                    }
-
-                    continue;
-            }
-            if (!DisplayItemBounds.TryGet(item, out var local))
-            {
-                continue;
-            }
-
-            var aabb = TransformedAabb(local, transform);
-            minX = Math.Min(minX, aabb.X);
-            minY = Math.Min(minY, aabb.Y);
-            maxX = Math.Max(maxX, aabb.Right);
-            maxY = Math.Max(maxY, aabb.Bottom);
-        }
-        return new LayoutRect(minX, minY, maxX - minX, maxY - minY);
     }
 
     /// <summary>

@@ -377,9 +377,23 @@ internal static partial class HtmlDomBindings
 
     // execCommand draft §"Methods to query and execute commands". The editor runs the command;
     // insertHTML markup is parsed here because Starling.Dom cannot reach the HTML parser. Script
-    // listeners run inside this call, so events dispatch directly.
-    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) =>
-        JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
+    // listeners run inside this call, so events dispatch directly. [Trusted Types] the insertHTML
+    // value is a TrustedHTML sink, so it is read before the string conversion.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsValue[] args)
+    {
+        var commandId = IdlMarshal.RequireString(realm, args, 0, "execCommand", 1);
+        _ = JsValue.ToBoolean(IdlMarshal.Argument(args, 1));
+        var rawValue = IdlMarshal.Argument(args, 2);
+        if (rawValue.IsUndefined)
+        {
+            rawValue = JsValue.String("");
+        }
+
+        var value = string.Equals(commandId, "insertHTML", StringComparison.OrdinalIgnoreCase)
+            ? TrustedTypeSinks.Html(realm, rawValue, "Document execCommand")
+            : IdlMarshal.ToDomString(realm, rawValue);
+        return JsValue.Boolean(self.Editor.ExecCommand(commandId, value, ParseEditingFragment, static (target, @event) => target.DispatchEvent(@event)));
+    }
 
     private static DocumentFragment ParseEditingFragment(Element context, string markup) =>
         HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument!);

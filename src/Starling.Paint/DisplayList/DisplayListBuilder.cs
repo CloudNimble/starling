@@ -95,6 +95,11 @@ public sealed partial class DisplayListBuilder
     // isolate so those groups blend only with its own content.
     private int _unisolatedBlendGroups;
 
+    // The 3D rendering context whose planes are being painted, if any. A
+    // box that takes part in it is queued as its own plane, not painted into
+    // its parent's.
+    private ThreeDContext? _threeD;
+
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
     private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
@@ -301,6 +306,19 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
+        if (_threeD is { } context && BoxTransform.ThreeDContextParent(box, transformInputs) is { } contextParent
+            && context.Members.TryGetValue(contextParent, out var parentMatrix))
+        {
+            context.Pending.Add(new PendingPlane(box, frameX, frameY, parentMatrix));
+            return;
+        }
+
+        if (BoxTransform.EstablishesThreeDContext(box, transformInputs))
+        {
+            PaintThreeDContext(box, list, frameX, frameY, styleOverride, images);
+            return;
+        }
+
         Matrix2D? transformMatrix = null;
         TransformMatrix? planeMatrix = null;
         if (BoxTransform.TryGetMatrix(box, transformInputs, frameX, frameY) is { } effective)
@@ -475,6 +493,115 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>
+    /// CSS Transforms 2 §6: paints a 3D rendering context rooted at
+    /// <paramref name="root"/>. The root and each box that takes part paint
+    /// flat into their own plane, whose matrix accumulates from the root.
+    /// The planes then paint back to front by depth, split where they cross.
+    /// </summary>
+    private void PaintThreeDContext(Box root, DisplayList list, double frameX, double frameY, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var inputs = _transformInputs;
+        var context = new ThreeDContext();
+        var planes = new List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)>();
+        var outer = _threeD;
+        _threeD = context;
+        try
+        {
+            var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
+            context.Members[root] = rootMatrix;
+            PaintPlane(root, frameX, frameY, rootMatrix, planes, styleOverride, images);
+
+            // Queued in paint order, so coplanar planes keep it.
+            for (var i = 0; i < context.Pending.Count; i++)
+            {
+                var (box, x, y, parentMatrix) = context.Pending[i];
+                var matrix = BoxTransform.TryGetMatrix(box, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+                if (inputs.StyleOf(box) is { } style && BoxTransform.UsesPreserveThreeD(style))
+                {
+                    context.Members[box] = matrix;
+                }
+
+                PaintPlane(box, x, y, matrix, planes, styleOverride, images);
+            }
+        }
+        finally
+        {
+            _threeD = outer;
+        }
+
+        var depthPlanes = new DepthPlane[planes.Count];
+        for (var i = 0; i < planes.Count; i++)
+        {
+            var (matrix, borderBox, items) = planes[i];
+            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
+        }
+
+        foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
+        {
+            var (matrix, borderBox, items) = planes[index];
+            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            foreach (var item in items)
+            {
+                list.Add(item);
+            }
+
+            list.Add(PopPlane.Instance);
+        }
+    }
+
+    /// <summary>
+    /// Paints <paramref name="box"/> and the descendants flattened into it as
+    /// one plane of a 3D rendering context. A box that takes part in the
+    /// context but uses flat keeps its own filter and opacity group.
+    /// </summary>
+    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix,
+        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var opacity = EffectiveOpacity(box, styleOverride);
+        if (opacity <= 0)
+        {
+            return;
+        }
+
+        var filterFns = TryGetFilterFunctions(box, styleOverride);
+        if (opacity < 1)
+        {
+            var opacityFn = new FilterFunction(FilterFunctionKind.Opacity, opacity);
+            filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
+        }
+
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        var plane = new DisplayList();
+        if (filterFns is not null)
+        {
+            plane.Add(new PushFilter(borderBox, filterFns));
+        }
+
+        var blendsBefore = _unisolatedBlendGroups;
+        PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
+        _unisolatedBlendGroups = blendsBefore;
+        if (filterFns is not null)
+        {
+            plane.Add(PopFilter.Instance);
+        }
+
+        if (plane.Items.Count > 0)
+        {
+            planes.Add((matrix, borderBox, plane.Items));
+        }
+    }
+
+    private sealed class ThreeDContext
+    {
+        /// <summary>The boxes that use preserve-3d, so their children join the context, with their accumulated matrices.</summary>
+        public Dictionary<Box, TransformMatrix> Members { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public List<PendingPlane> Pending { get; } = [];
+    }
+
+    private readonly record struct PendingPlane(Box Box, double FrameX, double FrameY, TransformMatrix ParentMatrix);
+
+    /// <summary>
     /// Paints the descendants of the stacking context <paramref name="box"/>
     /// in CSS 2.2 Appendix E order. A descendant paints inside the clip and
     /// scroll offset of each ancestor in its containing block chain, including
@@ -548,6 +675,11 @@ public sealed partial class DisplayListBuilder
         else if (box is ImageBox imageBox)
         {
             EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
+        }
+
+        if (Editing is not null && box is not TextBox)
+        {
+            EmitEditingOverlay(box, frameX, frameY, list, state.Current, state.Cull);
         }
     }
 
@@ -831,6 +963,7 @@ public sealed partial class DisplayListBuilder
             // children (the select's option label paints later, to the left
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
+            EmitMarker(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top, activeList, current, cull, styleOverride);
         }
         else if (selfVisible
             && box is InlineBox { Metrics: { } inlineMetrics }
@@ -838,6 +971,41 @@ public sealed partial class DisplayListBuilder
             && inlineStyle.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
         {
             EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle, images);
+        }
+    }
+
+    /// <summary>Paints the list marker of <paramref name="box"/>, whose content box starts at (<paramref name="contentX"/>, <paramref name="contentY"/>).</summary>
+    private void EmitMarker(Box box, double contentX, double contentY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        if (box.Marker is not { } marker)
+        {
+            return;
+        }
+
+        var rect = new Rect(contentX + marker.Frame.X, contentY + marker.Frame.Y, marker.Frame.Width, marker.Frame.Height);
+        var color = marker.Style.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
+        switch (marker.Content)
+        {
+            case MarkerContent.Text when marker.Label is { } label:
+                EmitTextFragments(label, contentX, contentY, list, current, cull, styleOverride);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Disc }:
+                Emit(list, new FillRoundedRect(rect, round, color), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Circle }:
+                Emit(list, new StrokeRoundedRect(rect, round, color, 1), rect, current, cull);
+                break;
+            case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
+                Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
+                break;
+            case MarkerContent.Image image:
+                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+                break;
+            case MarkerContent.Gradient gradient:
+                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
+                Emit(list, new DrawBackgroundLayer(rect, CornerRadii.None, new BackgroundTileImage.Gradient(gradient.Value), tiling), rect, current, cull);
+                break;
         }
     }
 
@@ -917,6 +1085,10 @@ public sealed partial class DisplayListBuilder
         var activeList = clipList ?? innerList;
 
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
+        if (Editing is not null && selfVisible && box is not TextBox and not ImageBox)
+        {
+            EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);
+        }
 
         // Inline content: text fragments live on TextBoxes, positioned in their
         // anonymous-block parent's content box.
@@ -945,6 +1117,10 @@ public sealed partial class DisplayListBuilder
             if (selfVisible)
             {
                 EmitReplacedImage(imageBox, frameX, frameY, activeList, current, cull, styleOverride);
+                if (Editing is not null)
+                {
+                    EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);
+                }
             }
 
             FlushClipPathBracket(innerList, activeList, clipPathValue, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height));
@@ -2200,14 +2376,17 @@ public sealed partial class DisplayListBuilder
         // text box; both apply uniformly to every fragment in the run.
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
+        var marks = EditingMarks(text);
 
-        foreach (var frag in text.Fragments)
+        for (var index = 0; index < text.Fragments.Count; index++)
         {
+            var frag = text.Fragments[index];
             if (frag.Text.Length == 0)
             {
                 continue;
             }
 
+            var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);
             if (string.IsNullOrWhiteSpace(frag.Text))
             {
                 // CSS Text 3 §4.1.2: a space at the end of a line is removed,
@@ -2218,9 +2397,61 @@ public sealed partial class DisplayListBuilder
                     EmitDecorations(frag);
                 }
 
+                if (marks is not null)
+                {
+                    EmitMarkDecorations(marks, index, frag, x, y, fontSize, spec, color, list, current, cull);
+                }
+
                 continue;
             }
 
+            if (selected is null || !RecolorsSelection(selected, shadow))
+            {
+                EmitGlyphs(frag, color, shadow);
+            }
+            else
+            {
+                // The selected part is drawn again in its own color under a clip, so a glyph
+                // split by the selection edge shows each half in its own color.
+                var band = SelectionClipBand(frag, x, y, fontSize);
+                var left = x + frag.X + selected.Left;
+                var right = x + frag.X + selected.Right;
+                EmitClipped(new Rect(band.X, band.Y, left - band.X, band.Height), color, shadow);
+                EmitClipped(new Rect(right, band.Y, band.Right - right, band.Height), color, shadow);
+                EmitClipped(new Rect(left, band.Y, right - left, band.Height), selected.Style.Foreground ?? color,
+                    selected.Style.Pseudo is { } pseudo ? ResolveTextShadow(pseudo) : shadow);
+            }
+
+            if (frag.Width > 0)
+            {
+                EmitDecorations(frag);
+            }
+
+            if (marks is not null)
+            {
+                EmitMarkDecorations(marks, index, frag, x, y, fontSize, spec, color, list, current, cull);
+            }
+
+            void EmitClipped(Rect clip, CssColor glyphColor, CssTextShadow glyphShadow)
+            {
+                if (clip.Width <= 0)
+                {
+                    return;
+                }
+
+                list.Add(new PushClip(clip));
+                EmitGlyphs(frag, glyphColor, glyphShadow);
+                list.Add(PopClip.Instance);
+            }
+        }
+
+        if (Editing?.Caret is { } caret && ReferenceEquals(caret.Owner, text))
+        {
+            EmitCaret(caret, x, y, list, current, cull);
+        }
+
+        void EmitGlyphs(TextFragment frag, CssColor color, CssTextShadow shadow)
+        {
             var baselineY = y + frag.Y + frag.Baseline;
             // Cull bounds: the glyph run sits on the baseline. Cover ascent
             // (≈ font size above the baseline) and a small descent below so the
@@ -2273,11 +2504,6 @@ public sealed partial class DisplayListBuilder
                 Font = spec,
                 Shaped = frag.Shaped,
             }, glyphBounds, current, cull);
-
-            if (frag.Width > 0)
-            {
-                EmitDecorations(frag);
-            }
         }
 
         void EmitDecorations(TextFragment frag)

@@ -72,7 +72,7 @@ public static partial class HtmlFormControls
             "textarea" => true,
             _ => false,
         };
-        return applies && Value(element).Length == 0;
+        return applies && EditText(element).Length == 0;
     }
 
     /// <summary>Sets the user validity of each of <paramref name="form"/>'s
