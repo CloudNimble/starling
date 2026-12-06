@@ -19,13 +19,13 @@ namespace Starling.Bindings.Backend;
 /// <remarks>
 /// Inline <c>&lt;script type="module"&gt;</c> bodies have no URL of their own,
 /// so they register under a synthetic <c>about:inline-N</c> key whose import
-/// base is the document URL. The entry module's source is primed (so the
+/// base is the script's base URL. The entry module's source is primed (so the
 /// loader does not re-fetch it). Inline and primed sources complete at once;
 /// every other fetch runs on the session's fetch delegate or HTTP client.
 /// </remarks>
 internal sealed class StarlingModuleHost : IModuleHost
 {
-    private readonly StarlingUrl _documentUrl;
+    private readonly Func<StarlingUrl> _documentBaseUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
     private readonly Func<FetchClient> _client;
@@ -37,23 +37,24 @@ internal sealed class StarlingModuleHost : IModuleHost
     private int _inlineCounter;
 
     public StarlingModuleHost(
-        StarlingUrl documentUrl,
+        Func<StarlingUrl> documentBaseUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
         StarlingHttpClient http,
         Func<FetchClient> client)
     {
-        _documentUrl = documentUrl;
+        _documentBaseUrl = documentBaseUrl;
         _fetch = fetch;
         _http = http;
         _client = client;
     }
 
-    /// <summary>Register an inline module body, returning its synthetic key.</summary>
-    public string RegisterInlineModule(string source)
+    /// <summary>Register an inline module body whose imports resolve against
+    /// <paramref name="baseUrl"/>, returning its synthetic key.</summary>
+    public string RegisterInlineModule(string source, StarlingUrl baseUrl)
     {
         var key = $"about:inline-{_inlineCounter++}";
         _inlineSources[key] = source;
-        _inlineBases[key] = _documentUrl;
+        _inlineBases[key] = baseUrl;
         return key;
     }
 
@@ -69,7 +70,7 @@ internal sealed class StarlingModuleHost : IModuleHost
     /// <summary>Merge the JSON of one <c>&lt;script type="importmap"&gt;</c>
     /// into the document's import map. Throws a <see cref="JsThrow"/> for an
     /// invalid map, which then adds no rules.</summary>
-    public void RegisterImportMap(JsRealm realm, string text) => _importMap.Register(realm, text, _documentUrl);
+    public void RegisterImportMap(JsRealm realm, string text) => _importMap.Register(realm, text, _documentBaseUrl());
 
     public string? Resolve(string specifier, string? referrer)
     {
@@ -83,11 +84,11 @@ internal sealed class StarlingModuleHost : IModuleHost
                 return specifier;
             }
 
-            var entry = UrlParser.Parse(specifier, _documentUrl);
+            var entry = UrlParser.Parse(specifier, _documentBaseUrl());
             return entry.IsOk ? entry.Value.ToString() : null;
         }
 
-        StarlingUrl baseUrl = _documentUrl;
+        StarlingUrl baseUrl;
         if (_inlineBases.TryGetValue(referrer, out var inlineBase))
         {
             baseUrl = inlineBase;
@@ -95,10 +96,7 @@ internal sealed class StarlingModuleHost : IModuleHost
         else
         {
             var parsedReferrer = UrlParser.Parse(referrer);
-            if (parsedReferrer.IsOk)
-            {
-                baseUrl = parsedReferrer.Value;
-            }
+            baseUrl = parsedReferrer.IsOk ? parsedReferrer.Value : _documentBaseUrl();
         }
 
         return _importMap.Resolve(specifier, baseUrl)?.ToString();
