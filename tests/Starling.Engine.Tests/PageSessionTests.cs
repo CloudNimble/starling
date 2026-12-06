@@ -1247,6 +1247,82 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#hide-popover-algorithm", "6.12")]
+    [DataRow("popovertarget=p")]
+    [DataRow("commandfor=p command=toggle-popover")]
+    public async Task Closing_a_popover_returns_focus_to_the_invoker_that_opened_it(string invoker)
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-focus.html", $"""
+            <button id=open {invoker}>open</button>
+            <div id=p popover><input id=field autofocus></div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        var focusedWhileOpen = (await session.QueryAsync("#field:focus")).Count;
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+
+        focusedWhileOpen.Should().Be(1);
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+        (await session.QueryAsync("#open:focus")).Should().HaveCount(1);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#topmost-clicked-popover", "6.12.4")]
+    public async Task Clicking_the_command_invoker_of_an_open_popover_toggles_it_closed()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-command.html", """
+            <button id=open commandfor=p command=toggle-popover>open</button>
+            <div id=p popover>p</div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        var openedByFirstClick = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+
+        openedByFirstClick.Should().Be(1);
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#topmost-popover-ancestor", "6.12")]
+    public async Task A_popover_opened_by_an_invoker_inside_another_nests_under_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover-nested.html", """
+            <button id=open popovertarget=a>open</button>
+            <div id=a popover><button id=inner commandfor=b command=show-popover>inner</button></div>
+            <div id=b popover><span id=inside>inside</span></div>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inner");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inside");
+        await session.AdvanceAsync();
+        var openAfterInsideClick = (await session.QueryAsync("[popover]:popover-open")).Select(e => e.Id).ToArray();
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var openAfterEscape = (await session.QueryAsync("[popover]:popover-open")).Select(e => e.Id).ToArray();
+
+        openAfterInsideClick.Should().Equal("a", "b");
+        openAfterEscape.Should().Equal("a");
+        (await session.QueryAsync("#inner:focus")).Should().HaveCount(1);
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss", "6.12.4")]
     public async Task Escape_and_clicks_outside_dismiss_an_auto_popover()
     {
