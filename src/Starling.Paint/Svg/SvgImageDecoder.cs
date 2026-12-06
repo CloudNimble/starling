@@ -1516,28 +1516,42 @@ public static partial class SvgImageDecoder
             MiterLimit = style.StrokeMiterLimit,
         };
 
-        // stroke-dasharray: encode the dash/gap sequence via PatternPen.
-        // SVG dash values are in user units; PenOptions.StrokePattern stores
-        // unit-relative ratios (pattern / strokeWidth). SVG 1.1 §11.4.
-        if (style.StrokeDashArray is { Length: > 0 } dashes)
+        // ImageSharp reads a pen pattern in multiples of the stroke width.
+        if (style.StrokeDashArray is { Length: > 0 } dashes && DashPattern(dashes, style.StrokeDashOffset) is var (pattern, offset))
         {
-            float w = style.StrokeWidth;
-            if (w <= 0)
+            float w = style.StrokeWidth > 0 ? style.StrokeWidth : 1f;
+            for (int i = 0; i < pattern.Length; i++)
             {
-                w = 1f;
-            }
-            // PenOptions(Color, width, pattern[]) — pattern values are absolute pixel lengths.
-            float[] pattern = new float[dashes.Length];
-            for (int i = 0; i < dashes.Length; i++)
-            {
-                pattern[i] = Math.Max(0.001f, dashes[i]); // avoid zero-length segments
+                pattern[i] = Math.Max(0.001f, pattern[i]) / w;
             }
 
-            var opts = new PenOptions(color, w, pattern) { StrokeOptions = strokeOpts };
-            return new PatternPen(opts);
+            return new PatternPen(new PenOptions(color, style.StrokeWidth, pattern, offset / w) { StrokeOptions = strokeOpts });
         }
 
         return new SolidPen(new PenOptions(color, style.StrokeWidth) { StrokeOptions = strokeOpts });
+    }
+
+    /// <summary>
+    /// [Spec] SVG 2 §13.5.6: the dash lengths in user units, repeated once when
+    /// odd in count, and the offset into them, wrapped into one period. Null
+    /// when every length is zero, which strokes solid.
+    /// </summary>
+    internal static (float[] Lengths, float Offset)? DashPattern(float[] dashes, float offset)
+    {
+        var lengths = dashes.Length % 2 == 0 ? dashes.ToArray() : [.. dashes, .. dashes];
+        var total = 0f;
+        foreach (var d in lengths)
+        {
+            total += d;
+        }
+
+        if (!(total > 0))
+        {
+            return null;
+        }
+
+        var into = float.IsFinite(offset) ? offset % total : 0;
+        return (lengths, into < 0 ? into + total : into);
     }
 
     /// <summary>
