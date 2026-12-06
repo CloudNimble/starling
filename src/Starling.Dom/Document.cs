@@ -600,6 +600,13 @@ public sealed class Document : Node
     /// <c>createAttribute</c> (HTML lower-cases, XML preserves).</summary>
     public bool IsHtml { get; set; } = true;
 
+    /// <summary>HTML "allow declarative shadow roots": whether the HTML parser turns a
+    /// <c>template</c> with <c>shadowrootmode</c> into a shadow root while parsing this
+    /// document, including markup that <c>document.write</c> adds. True for a document
+    /// that navigation creates; false for <c>DOMParser</c>, <c>createHTMLDocument</c>
+    /// and fragment parsing.</summary>
+    public bool AllowDeclarativeShadowRoots { get; init; }
+
     /// <summary>HTML §3.1.4 current document readiness. A document that no loader
     /// drives is complete.</summary>
     public DocumentReadyState ReadyState { get; private set; } = DocumentReadyState.Complete;

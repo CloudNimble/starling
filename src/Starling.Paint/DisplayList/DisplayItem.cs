@@ -687,6 +687,22 @@ public sealed record PopFilter : DisplayItem
 }
 
 /// <summary>
+/// Opens an isolated group (Compositing and Blending 1): the items up to
+/// the matching <see cref="PopBlendGroup"/> render into a transparent surface,
+/// which is then blended with <see cref="Mode"/> and composited source-over onto
+/// the content painted before it in the enclosing group. <see cref="Bounds"/>
+/// is the group's border box in local coordinates; the backend grows it by the
+/// painted extents of the bracketed items.
+/// </summary>
+public sealed record PushBlendGroup(Rect Bounds, BlendMode Mode) : DisplayItem;
+
+/// <summary>Closes the most recent <see cref="PushBlendGroup"/>.</summary>
+public sealed record PopBlendGroup : DisplayItem
+{
+    public static PopBlendGroup Instance { get; } = new();
+}
+
+/// <summary>
 /// Applies `backdrop-filter` (Filter Effects 2 §6) at the element's paint
 /// position: the backend snapshots the CURRENT canvas content under the
 /// element's border box <see cref="Bounds"/> (expanded by the chain's blur

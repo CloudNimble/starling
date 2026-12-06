@@ -19,12 +19,13 @@ internal sealed class ParsedScriptTextBackend(IHtmlParserBackend inner) : IHtmlP
     public DocumentFragment ParseFragment(string markup, Element context, Document ownerDocument) =>
         Marked(inner.ParseFragment(markup, context, ownerDocument));
 
-    public Document ParseWithDeclarativeShadowRoots(string html) => Marked(inner.ParseWithDeclarativeShadowRoots(html));
+    public Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled) =>
+        Marked(inner.ParseWithDeclarativeShadowRoots(html, scriptingEnabled));
 
     public DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument) =>
         Marked(inner.ParseFragmentWithDeclarativeShadowRoots(markup, context, ownerDocument));
 
-    // Template contents are separate trees, so each one joins the roots to walk.
+    // Template contents and declarative shadow roots are separate trees, so each one joins the roots to walk.
     private static T Marked<T>(T parsed)
         where T : Node
     {
@@ -34,6 +35,11 @@ internal sealed class ParsedScriptTextBackend(IHtmlParserBackend inner) : IHtmlP
         {
             foreach (var node in root.Descendants())
             {
+                if (node is Element { ShadowRoot: { } shadow })
+                {
+                    roots.Enqueue(shadow);
+                }
+
                 if (node is HtmlTemplateElement template)
                 {
                     roots.Enqueue(template.Content);

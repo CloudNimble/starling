@@ -138,6 +138,25 @@ public sealed class BackgroundLayerPaintTests
     }
 
     [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#layering", section: "3.1")]
+    public void Short_position_list_repeats_for_extra_image_layers()
+    {
+        // Three images, two positions: the third layer takes the first
+        // position again, not the last.
+        using var bmp = Render($"""
+            <div style="width:100px; height:40px; background-repeat:no-repeat;
+                        background-image:{Solid}, linear-gradient(blue, blue), linear-gradient(lime, lime);
+                        background-size:10px 10px, 10px 10px, 30px 30px;
+                        background-position:0 0, 100% 0"></div>
+            """, 100, 40);
+
+        bmp.GetPixel(5, 5).Should().Be(Red);
+        bmp.GetPixel(95, 5).Should().Be(Blue);
+        bmp.GetPixel(20, 20).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        bmp.GetPixel(80, 25).Should().Be(White);
+    }
+
+    [TestMethod]
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#corner-clipping", section: "4.3")]
     public void Rounded_corners_clip_a_tiled_image_layer()
     {

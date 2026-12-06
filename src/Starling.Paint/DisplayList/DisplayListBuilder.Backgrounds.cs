@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Box;
@@ -59,9 +60,17 @@ public sealed partial class DisplayListBuilder
     private void EmitBackgroundLayers(Box box, ComputedStyle style, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
         var layers = style.BackgroundLayers;
+
+        // Compositing 1 §3.4.3: one blend mode per layer, the list repeated
+        // like the background longhands. This is where a layer composites
+        // onto the layers below it.
+        var blendModes = style.Get(PropertyId.BackgroundBlendMode);
         for (var i = layers.Count - 1; i >= 0; i--)
         {
+            var start = list.Items.Count;
             EmitBackgroundLayer(box, style, layers[i], boxes, fragment, canvas, list, current, cull, images);
+            var mode = blendModes is CssValueList { Values.Count: > 0 } modes ? modes.Values[i % modes.Values.Count] : blendModes;
+            BlendLayer(list, start, boxes.BorderBox, mode);
         }
     }
 

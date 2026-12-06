@@ -24,4 +24,13 @@ public static class HtmlParser
     /// </param>
     public static Document Parse(string html, bool scriptingEnabled = false)
         => HtmlParsing.Backend.Parse(html, scriptingEnabled);
+
+    /// <summary>Parses the document that a navigation creates. Its "allow
+    /// declarative shadow roots" is true (HTML §7.5.1), so a <c>template</c> with
+    /// <c>shadowrootmode</c> attaches a shadow root, in the source and in markup
+    /// that <c>document.write</c> adds later.</summary>
+    /// <param name="html">The HTML source to parse.</param>
+    /// <param name="scriptingEnabled">The scripting flag, as for <see cref="Parse"/>.</param>
+    public static Document ParseNavigatedDocument(string html, bool scriptingEnabled)
+        => HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html, scriptingEnabled);
 }

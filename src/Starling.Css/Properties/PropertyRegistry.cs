@@ -1142,14 +1142,41 @@ public static class PropertyRegistry
                     }
                 }
                 break;
-            // CSS Compositing 1 §5.2: `background-blend-mode` is a comma-separated
-            // list of blend keywords (one per background layer). Split on the
-            // top-level comma artifacts so the value is one clean entry per layer.
+            // Compositing 1 §3.4.1 and §3.4.2: one keyword each.
+            case "mix-blend-mode" or "isolation":
+                {
+                    var compositingId = name == "isolation" ? PropertyId.Isolation : PropertyId.MixBlendMode;
+                    if (values.Count == 1 && IsValidLonghandValue(compositingId, values[0]))
+                    {
+                        yield return new PropertyDeclaration(compositingId, values[0], important);
+                    }
+                }
+                break;
+
+            // Compositing 1 §3.4.3: `background-blend-mode` is <blend-mode>#,
+            // one entry per background layer. The comma artifacts are dropped
+            // so the value is one clean entry per layer.
             case "background-blend-mode":
                 {
-                    var modes = values.Where(v => v is not CssKeyword { Name: "" or "," }).ToList();
-                    yield return new PropertyDeclaration(PropertyId.BackgroundBlendMode,
-                        modes.Count == 1 ? modes[0] : new CssValueList(modes), important);
+                    var modes = new List<CssValue>();
+                    var valid = values.Count % 2 == 1;
+                    for (var i = 0; valid && i < values.Count; i++)
+                    {
+                        var separator = values[i] is CssKeyword { Name: "" or "," };
+                        valid = separator == (i % 2 == 1)
+                            && (separator || IsValidLonghandValue(PropertyId.BackgroundBlendMode, values[i])
+                                && (values.Count == 1 || !IsCssWideKeyword(values[i])));
+                        if (valid && !separator)
+                        {
+                            modes.Add(values[i]);
+                        }
+                    }
+
+                    if (valid)
+                    {
+                        yield return new PropertyDeclaration(PropertyId.BackgroundBlendMode,
+                            modes.Count == 1 ? modes[0] : new CssValueList(modes), important);
+                    }
                 }
                 break;
 
@@ -1192,13 +1219,21 @@ public static class PropertyRegistry
     // changes behavior for any other property. CSS-wide keywords always pass.
     internal static bool IsValidLonghandValue(PropertyId id, CssValue value)
     {
-        if (value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" })
+        if (IsCssWideKeyword(value))
         {
             return true;
         }
 
         return id switch
         {
+            // Compositing 1 §3.4.1 and §3.4.3: <blend-mode>, and plus-lighter
+            // for mix-blend-mode. A substitution resolves later.
+            PropertyId.MixBlendMode => value is CssKeyword { Name: "plus-lighter" } or CssVarReference or CssEnvReference or CssAttrReference
+                || IsBlendModeKeyword(value),
+            PropertyId.BackgroundBlendMode => value is CssVarReference or CssEnvReference or CssAttrReference
+                || IsBlendModeKeyword(value),
+            // Compositing 1 §3.4.2: auto | isolate.
+            PropertyId.Isolation => value is CssKeyword { Name: "auto" or "isolate" } or CssVarReference or CssEnvReference or CssAttrReference,
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.
@@ -1212,6 +1247,16 @@ public static class PropertyRegistry
             _ => true,
         };
     }
+
+    private static bool IsCssWideKeyword(CssValue value)
+        => value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" };
+
+    private static bool IsBlendModeKeyword(CssValue value) => value is CssKeyword
+    {
+        Name: "normal" or "multiply" or "screen" or "overlay" or "darken" or "lighten" or "color-dodge"
+            or "color-burn" or "hard-light" or "soft-light" or "difference" or "exclusion" or "hue"
+            or "saturation" or "color" or "luminosity",
+    };
 
     // True when the value is a statically-negative length / number / percentage.
     // calc() and keywords are not statically negative, so they pass.

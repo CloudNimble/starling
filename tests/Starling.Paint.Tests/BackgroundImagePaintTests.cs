@@ -6,6 +6,8 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
+
 namespace Starling.Paint.Tests;
 
 /// <summary>
@@ -148,5 +150,117 @@ public sealed class BackgroundImagePaintTests
     {
         using var backend = new Starling.Paint.Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new Size(width, height));
+    }
+
+    // ---- background-blend-mode (Compositing and Blending 1 §3.4.3) ----
+    //
+    // Expected pixels come from the spec's blend functions for a top layer of
+    // rgb(200, 100, 50) over rgb(100, 150, 200), rounded to bytes.
+
+    private const string BackgroundBlendModeUrl = "https://www.w3.org/TR/compositing-1/#background-blend-mode";
+    private const string TopLayer = "linear-gradient(#c86432,#c86432)";
+    private const string BottomLayer = "linear-gradient(#6496c8,#6496c8)";
+
+    private static RenderedBitmap PaintPage(string html)
+    {
+        var document = HtmlParser.Parse(html);
+        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+            .LayoutDocument(document, new Size(200, 100));
+        return new Painter().PaintCpuViewport(root, new Rect(0, 0, 200, 100), 1f);
+    }
+
+    private static void PixelShouldBeNear(RenderedBitmap bmp, int x, int y, int r, int g, int b, string because)
+    {
+        var i = ((y * bmp.Width) + x) * 4;
+        ((int)bmp.Rgba[i]).Should().BeInRange(r - 2, r + 2, because);
+        ((int)bmp.Rgba[i + 1]).Should().BeInRange(g - 2, g + 2, because);
+        ((int)bmp.Rgba[i + 2]).Should().BeInRange(b - 2, b + 2, because);
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    [DataRow("normal", 200, 100, 50)]
+    [DataRow("multiply", 78, 59, 39)]
+    [DataRow("screen", 222, 191, 211)]
+    [DataRow("overlay", 157, 127, 167)]
+    [DataRow("darken", 100, 100, 50)]
+    [DataRow("lighten", 200, 150, 200)]
+    [DataRow("color-dodge", 255, 247, 249)]
+    [DataRow("color-burn", 57, 0, 0)]
+    [DataRow("hard-light", 188, 118, 78)]
+    [DataRow("soft-light", 134, 137, 174)]
+    [DataRow("difference", 100, 50, 150)]
+    [DataRow("exclusion", 143, 132, 172)]
+    [DataRow("hue", 191, 124, 91)]
+    [DataRow("saturation", 80, 155, 230)]
+    [DataRow("color", 216, 116, 66)]
+    [DataRow("luminosity", 84, 134, 184)]
+    public void Background_blend_mode_blends_a_layer_with_the_layer_below(string mode, int r, int g, int b)
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0'><div style='width:40px;height:20px;background:{TopLayer},{BottomLayer};background-blend-mode:{mode}'></div></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, r, g, b, $"background-blend-mode:{mode} blends the top layer with the bottom layer");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    [DataRow("multiply", 78, 59, 39)]
+    [DataRow("screen", 222, 191, 211)]
+    [DataRow("difference", 100, 50, 150)]
+    public void Background_blend_mode_blends_the_bottom_layer_with_the_background_color(string mode, int r, int g, int b)
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0'><div style='width:40px;height:20px;background-image:{TopLayer};background-color:#6496c8;background-blend-mode:{mode}'></div></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, r, g, b, $"the {mode} layer blends with the background color");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    public void The_body_background_color_promoted_to_the_canvas_still_blends()
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0;height:20px;background:{TopLayer} #6496c8;background-blend-mode:multiply'></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, 78, 59, 39, "the body's layer multiplies with the body's color");
+        PixelShouldBeNear(bmp, 20, 50, 78, 59, 39, "the canvas paints the body's whole background, its image tiled below the body");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    public void Background_blend_mode_from_a_custom_property_paints()
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0'><div style='--m:multiply;width:40px;height:20px;background:{TopLayer},{BottomLayer};background-blend-mode:var(--m)'></div></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, 78, 59, 39, "the var() value multiplies the layers");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    public void Background_layers_do_not_blend_with_content_behind_the_element()
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0;background:#6496c8'><div style='width:40px;height:20px;background-image:{TopLayer};background-blend-mode:multiply'></div></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, 200, 100, 50, "the background is an isolated group, so the page does not show through the blend");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#layering", section: "2.2")]
+    public void A_short_blend_mode_list_repeats_across_the_layers()
+    {
+        // Three layers, two modes: the list repeats, so the bottom layer is
+        // normal and the middle white layer takes the difference with it.
+        // Clamping to the last mode would also take the bottom layer's
+        // difference with the color, giving rgb(155, 205, 105).
+        using var bmp = PaintPage(
+            "<body style='margin:0'><div style='width:40px;height:20px;"
+            + $"background-image:linear-gradient(transparent,transparent),linear-gradient(#fff,#fff),{TopLayer};"
+            + "background-color:#6496c8;background-blend-mode:normal,difference'></div></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, 55, 155, 205, "white minus the bottom layer");
     }
 }

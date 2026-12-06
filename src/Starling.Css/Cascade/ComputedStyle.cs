@@ -207,9 +207,15 @@ public sealed class ComputedStyle
             var flat = SubstituteVars(tokens, CustomProperties, depth: 0);
             return SerializeWithComments(flat).Trim();
         }
-        return PropertyRegistry.TryGetPropertyId(name, out var property)
-            ? ToCssText(Get(property))
-            : string.Empty;
+        if (!PropertyRegistry.TryGetPropertyId(name, out var property))
+        {
+            return string.Empty;
+        }
+
+        // Compositing 1 §3.4.3: one comma-separated entry per layer.
+        return property is PropertyId.BackgroundBlendMode && Get(property) is CssValueList modes
+            ? string.Join(", ", modes.Values.Select(ToCssText))
+            : ToCssText(Get(property));
     }
 
     /// <summary>

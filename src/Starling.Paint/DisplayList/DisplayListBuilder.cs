@@ -79,6 +79,15 @@ public sealed partial class DisplayListBuilder
     // blended twice. Null when no canvas rect was supplied or no box donates.
     private Box? _canvasDonor;
 
+    // The root of this Build pass. Its group is the output surface, which is
+    // already isolated (Compositing 1).
+    private Box? _root;
+
+    // Blended groups emitted since the nearest enclosing isolated group
+    // opened. A stacking context that sees this rise across its subtree must
+    // isolate so those groups blend only with its own content.
+    private int _unisolatedBlendGroups;
+
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
     private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
@@ -118,6 +127,8 @@ public sealed partial class DisplayListBuilder
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
+        _root = root;
+        _unisolatedBlendGroups = 0;
         _lineInkEnds.Clear();
         _fixedBackgroundArea = canvasRect ?? viewport ?? new Rect(0, 0, root.Frame.Width, root.Frame.Height);
         Rect? cull = viewport is { } v
@@ -288,7 +299,17 @@ public sealed partial class DisplayListBuilder
             filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
         }
 
-        if (transformed || filterFns is not null)
+        // Compositing 1, "Behavior specific to HTML": every stacking context
+        // is an isolated group, and a blended element blends with the content
+        // of its parent stacking context painted before it. A group costs an
+        // offscreen surface, so a context isolates only when a blended
+        // descendant would otherwise see past it. A filter group and the root
+        // are already isolated surfaces.
+        var blendMode = BlendModes.FromCss(EffectiveStyle(box, styleOverride)?.Get(PropertyId.MixBlendMode));
+        var blendsBefore = _unisolatedBlendGroups;
+        var borderBox = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+
+        if (transformed || filterFns is not null || blendMode != BlendMode.Normal)
         {
             // Items inside the transform must be culled using their
             // post-transform AABB, so compose the matrix onto the active one
@@ -298,6 +319,9 @@ public sealed partial class DisplayListBuilder
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
             PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, styleOverride, images);
+            var group = blendMode != BlendMode.Normal
+                || (filterFns is null && _unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root));
+            _unisolatedBlendGroups = blendsBefore;
             if (scratch.Items.Count > 0)
             {
                 if (transformed)
@@ -305,9 +329,14 @@ public sealed partial class DisplayListBuilder
                     list.Add(new PushTransform(transformMatrix!.Value));
                 }
 
+                if (group)
+                {
+                    list.Add(new PushBlendGroup(borderBox, blendMode));
+                }
+
                 if (filterFns is not null)
                 {
-                    list.Add(new PushFilter(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), filterFns));
+                    list.Add(new PushFilter(borderBox, filterFns));
                 }
 
                 foreach (var item in scratch.Items)
@@ -320,15 +349,32 @@ public sealed partial class DisplayListBuilder
                     list.Add(PopFilter.Instance);
                 }
 
+                if (group)
+                {
+                    list.Add(PopBlendGroup.Instance);
+                }
+
                 if (transformed)
                 {
                     list.Add(PopTransform.Instance);
+                }
+
+                if (blendMode != BlendMode.Normal)
+                {
+                    _unisolatedBlendGroups++;
                 }
             }
             return;
         }
 
+        var start = list.Items.Count;
         PaintBoxAndChildren(box, list, frameX, frameY, current, cull, styleOverride, images);
+        if (_unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root))
+        {
+            WrapInBlendGroup(list, start, borderBox, BlendMode.Normal);
+        }
+
+        _unisolatedBlendGroups = blendsBefore;
     }
 
     /// <summary>
@@ -606,8 +652,14 @@ public sealed partial class DisplayListBuilder
             }
             else
             {
+                // Compositing 1 §3.4.3 — blended background layers blend only
+                // with the layers and color below them, as an isolated group.
+                // A canvas donor repaints its color inside that group, since
+                // the canvas copy lies outside it.
+                var backgroundStart = activeList.Items.Count;
+                var blendsBackground = HasBlendedLayer(style.Get(PropertyId.BackgroundBlendMode));
                 var bg = style.GetColor(PropertyId.BackgroundColor);
-                if (bg is { A: > 0 } && !ReferenceEquals(box, _canvasDonor))
+                if (bg is { A: > 0 } && (blendsBackground || !ReferenceEquals(box, _canvasDonor)))
                 {
                     // CSS Backgrounds 3 §2.4 — background-color is clipped by the
                     // bottom (last) layer's background-clip box, with the corner
@@ -627,9 +679,15 @@ public sealed partial class DisplayListBuilder
                     }
                 }
 
-                if (!ReferenceEquals(box, _canvasDonor))
+                // A blended donor repaints its layers inside the group too.
+                if (blendsBackground || !ReferenceEquals(box, _canvasDonor))
                 {
                     EmitBackgroundLayers(box, style, BackgroundBoxes.Of(box, bounds, radii), bounds, canvas: null, activeList, current, cull, images);
+                }
+
+                if (blendsBackground)
+                {
+                    WrapInBlendGroup(activeList, backgroundStart, bounds, BlendMode.Normal);
                 }
 
                 // CSS Backgrounds 3 §6 — inset box-shadow layers paint ABOVE
@@ -1108,6 +1166,50 @@ public sealed partial class DisplayListBuilder
         {
             CollectClipGlyphRuns(child, contentX, contentY, styleOverride, glyphs);
         }
+    }
+
+    /// <summary>Compositing 1 §3.4.3 — composites the background layer emitted
+    /// since <paramref name="start"/> onto the layers below it with its
+    /// <c>background-blend-mode</c> entry. A normal layer stays inline.</summary>
+    private static void BlendLayer(DisplayList list, int start, Rect borderBox, CssValue? mode)
+    {
+        var blendMode = BlendModes.FromCss(mode);
+        if (blendMode != BlendMode.Normal)
+        {
+            WrapInBlendGroup(list, start, borderBox, blendMode);
+        }
+    }
+
+    /// <summary>Brackets the items added since <paramref name="start"/>, if
+    /// any, in an isolated group blended with <paramref name="mode"/>.</summary>
+    private static void WrapInBlendGroup(DisplayList list, int start, Rect bounds, BlendMode mode)
+    {
+        if (list.Items.Count == start)
+        {
+            return;
+        }
+
+        list.Insert(start, new PushBlendGroup(bounds, mode));
+        list.Add(PopBlendGroup.Instance);
+    }
+
+    /// <summary>Whether a computed <c>background-blend-mode</c> blends any layer.</summary>
+    private static bool HasBlendedLayer(CssValue? modes)
+    {
+        if (modes is CssValueList list)
+        {
+            foreach (var mode in list.Values)
+            {
+                if (BlendModes.FromCss(mode) != BlendMode.Normal)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return BlendModes.FromCss(modes) != BlendMode.Normal;
     }
 
     private static (double Width, double Height) ResolveBackgroundSize(CssValue? value, double boxW, double boxH, double nativeW, double nativeH)

@@ -43,9 +43,6 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly StarlingDynamicScriptRunner _dynamicRunner;
-
-    // The drain a frame pump started last. Its fetch and run continue off the pump.
-    private Task _insertedScripts = Task.CompletedTask;
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
     private readonly Func<int, bool> _traverseHistory;
@@ -175,7 +172,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, cors, metadata, csp, localFiles, token) => _fetcher(url, cors, metadata, csp, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
-            RunModuleScriptAsync);
+            RunModuleScript,
+            _lifetime.Token);
         ScriptSrcHook.Register(_runtime.Realm, script =>
         {
             if (!_scriptingDisabled)
@@ -585,6 +583,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
+        RunModuleScript(url, source, element);
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private void RunModuleScript(StarlingUrl url, string source, Element element)
+    {
         if (_scriptingDisabled)
         {
             return;
@@ -673,8 +677,6 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             throw captured;
         }
-
-        await Task.CompletedTask.ConfigureAwait(false);
     }
 
     public bool PreloadModule(StarlingUrl url)
@@ -766,6 +768,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             return false;
         }
 
+        // The pump can wait on other threads for a script fetch. None of them may enter meanwhile.
+        using var scriptThread = _runtime.EnterScriptThread();
         if (_runtime.Realm.Microtasks.PendingCount > 0)
         {
             _runtime.WithActiveVm(() => { });
@@ -814,10 +818,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         // executes, and every chunk load "times out").
         if (_dynamicRunner.HasPending)
         {
-            // Synchronous drain of the queued dynamic scripts. Each fetch+run
-            // can enqueue more work (chained loaders) or kick more microtasks,
-            // observed on the next PumpOnce iteration.
-            _dynamicRunner.DrainAsync(CancellationToken.None).GetAwaiter().GetResult();
+            // This thread waits for the network and then runs the script
+            // itself. A script can prepare more scripts or queue microtasks,
+            // which the next iteration picks up.
+            _dynamicRunner.WaitUntilReady(_abortToken);
+            _dynamicRunner.RunReady();
             return true;
         }
 
@@ -917,7 +922,8 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         if (_dynamicRunner.HasPending)
         {
-            _dynamicRunner.DrainAsync(CancellationToken.None).GetAwaiter().GetResult();
+            _dynamicRunner.WaitUntilReady(_abortToken);
+            _dynamicRunner.RunReady();
             return true;
         }
 
@@ -961,13 +967,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
+        _dynamicRunner.RunReady();
         RunFrameAt(now);
         MessagingBinding.RunPendingTasks(_runtime);
         Observers.ResizeObserverBinding.Update(_runtime, now, settling: false);
-        if (_dynamicRunner.HasPending)
-        {
-            _ = _dynamicRunner.DrainAsync(CancellationToken.None);
-        }
 
         foreach (var frame in _frames.ToArray())
         {
@@ -995,8 +998,21 @@ internal sealed class StarlingScriptSession : IScriptSession
             || essence.Equals("text/ecmascript", StringComparison.OrdinalIgnoreCase);
     }
 
-    public Task WhenInsertedScriptsSettle() => _insertedScripts.ContinueWith(
-        static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    public Task WhenInsertedScriptsSettle()
+    {
+        if (_frames.Count == 0)
+        {
+            return _dynamicRunner.WhenFetchesSettle();
+        }
+
+        var settles = new List<Task> { _dynamicRunner.WhenFetchesSettle() };
+        foreach (var frame in _frames)
+        {
+            settles.Add(frame.WhenInsertedScriptsSettle());
+        }
+
+        return Task.WhenAll(settles);
+    }
 
     public void OnScriptElementConnected(Node scriptEl)
     {
@@ -1206,6 +1222,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _livePrevElapsedMs = 0;
         }
 
+        using var scriptThread = _runtime.EnterScriptThread();
         var before = _document.MutationVersion;
 
         // Microtasks left by a checkpoint that hit its job limit run before
@@ -1218,6 +1235,10 @@ internal sealed class StarlingScriptSession : IScriptSession
                 return _document.MutationVersion != before;
             }
         }
+
+        // Scripts whose fetch finished since the last frame run before the
+        // clock advances, so a loader's watchdog timer cannot beat its script.
+        _dynamicRunner.RunReady();
 
         // Clamp the per-tick clock advance. When the UI thread stalls (a heavy
         // relayout on a script-busy page), the next tick would otherwise
@@ -1246,14 +1267,6 @@ internal sealed class StarlingScriptSession : IScriptSession
         foreach (var frame in _frames.ToArray())
         {
             frame.PumpLiveFrameWindow(_loop.NowMilliseconds);
-        }
-
-        // A script that set `src` on a <script> queues an off-thread fetch+run;
-        // kick the drain (fire-and-forget — its completion re-enters via jobs the
-        // next pump catches).
-        if (_dynamicRunner.HasPending)
-        {
-            _insertedScripts = _dynamicRunner.DrainAsync(CancellationToken.None);
         }
 
         return _document.MutationVersion != before;

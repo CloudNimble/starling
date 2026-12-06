@@ -36,6 +36,20 @@ public sealed class EventLoopTests
         page.Log.Skip(3).Should().Equal("first", "second", "end", "micro");
     }
 
+    [TestMethod]
+    public void A_canceled_host_stops_an_event_listener_without_reporting_an_error()
+    {
+        using var abort = new CancellationTokenSource();
+        using var page = new SessionPage(abort.Token);
+        page.Run("document.body.addEventListener('ping', function () { while (true) {} });");
+        abort.Cancel();
+
+        var dispatch = () => page.Session.DispatchEvent(page.Document.Body!, new Event("ping"));
+
+        dispatch.Should().Throw<OperationCanceledException>();
+        page.Errors.Should().BeEmpty();
+    }
+
     [SpecFact]
     [Spec("html", TimerSteps, "8.6")]
     public void An_endless_zero_delay_timer_chain_returns_control_after_each_pump()
