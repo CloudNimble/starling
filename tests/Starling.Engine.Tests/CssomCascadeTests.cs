@@ -516,7 +516,7 @@ public sealed class CssomCascadeTests
             </script></body></html>
             """);
 
-        page.Document.GetElementById("out")!.TextContent.Should().Be("10px 20px 30px 40px 50px auto 45px auto");
+        page.Document.GetElementById("out")!.TextContent.Should().Be("10px 20px 30px 40px 50px 284px 45px 284px", "an auto width resolves to the used width of the block");
     }
 
     [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#the-csscounterstylerule-interface", section: "9")]
