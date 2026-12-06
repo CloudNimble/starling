@@ -85,7 +85,7 @@ internal static class BackgroundGeometry
 
     // [Spec] CSS Images 3 §5.3: the default sizing algorithm, with the
     // positioning area as the default object size.
-    private static (double Width, double Height) DefaultSize(NaturalSize natural, double areaWidth, double areaHeight)
+    public static (double Width, double Height) DefaultSize(NaturalSize natural, double areaWidth, double areaHeight)
         => (natural.Width, natural.Height, natural.Ratio) switch
         {
             ({ } w, { } h, _) => (w, h),

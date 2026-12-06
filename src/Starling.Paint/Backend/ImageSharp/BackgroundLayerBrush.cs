@@ -296,17 +296,19 @@ internal sealed class BackgroundTileCache
             }
         }
 
-        // A vector image draws afresh at the tile's device size.
-        if (image.Vector is { } vector && (width != image.Width || height != image.Height))
+        // A whole vector image draws afresh at the tile's device size; a
+        // slice of one is cut from its pixels.
+        var whole = crop.X == 0 && crop.Y == 0 && crop.Width == image.Width && crop.Height == image.Height;
+        if (whole && image.Vector is { } vector && (width != image.Width || height != image.Height))
         {
             using var drawn = vector.Rasterize(width, height);
-            return Remember(_rasters, key, Resample(drawn, width, height, resampler));
+            return Remember(_rasters, key, Resample(drawn, width, height, resampler, new Rectangle(0, 0, drawn.Width, drawn.Height)));
         }
 
-        return Remember(_rasters, key, Resample(image, width, height, resampler));
+        return Remember(_rasters, key, Resample(image, width, height, resampler, crop));
     }
 
-    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
     {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
