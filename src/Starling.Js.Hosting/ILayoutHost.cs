@@ -73,6 +73,41 @@ public interface ILayoutHost
     }
 
     /// <summary>
+    /// The bounding box of <paramref name="element"/>'s border-box fragments
+    /// in the border-box space of its ancestor <paramref name="ancestor"/>,
+    /// after every transform between them and the ancestor's own scroll
+    /// offset. The ancestor's transforms do not apply, so the box is in the
+    /// units the ancestor scrolls in. Returns <c>false</c> when either has no
+    /// box. Default: the offset between their client rects.
+    /// </summary>
+    bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
+    {
+        if (TryGetBoundingClientRect(element, out var target) && TryGetBoundingClientRect(ancestor, out var box))
+        {
+            bounds = new ViewportRect(target.X - box.X, target.Y - box.Y, target.Width, target.Height);
+            return true;
+        }
+
+        bounds = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Geometry Interfaces <c>convertPointFromNode</c>: maps the point
+    /// (<paramref name="x"/>, <paramref name="y"/>), relative to the
+    /// <paramref name="fromBox"/> edge of <paramref name="from"/>'s first box
+    /// fragment, to the same point relative to the <paramref name="toBox"/>
+    /// edge of <paramref name="to"/>'s first box fragment, through every
+    /// transform. A document stands for the viewport. Returns <c>false</c>
+    /// when an element or text node has no box. Default: <c>false</c>.
+    /// </summary>
+    bool TryConvertPoint(Node from, QuadBox fromBox, Node to, QuadBox toBox, double x, double y, out GeometryPoint point)
+    {
+        point = default;
+        return false;
+    }
+
+    /// <summary>
     /// Maps the viewport point (<paramref name="x"/>, <paramref name="y"/>)
     /// into the border-box space of <paramref name="element"/>'s first box,
     /// undoing every transform. Returns <c>false</c> when the element has no

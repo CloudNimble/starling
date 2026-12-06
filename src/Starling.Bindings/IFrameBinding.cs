@@ -373,7 +373,7 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame))
+        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
         {
             return;
         }
@@ -773,7 +773,7 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame))
+        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
         {
             return;
         }
@@ -852,6 +852,35 @@ public static partial class IFrameBinding
             FireLoad(parentRealm, frame);
         }
     }
+
+    // HTML "process the iframe attributes": an iframe with a srcdoc attribute
+    // shows about:srcdoc, whose body is the attribute's value, whatever its src.
+    private static bool TryLoadSrcdoc(JsRealm parentRealm, Element frame)
+    {
+        if (frame.LocalName != "iframe" || frame.GetAttribute("srcdoc") is not { } srcdoc)
+        {
+            return false;
+        }
+
+        AbortFrameFetch(frame);
+        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
+        var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(srcdoc), "text/html; charset=utf-8", [], AboutSrcdoc, []);
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        using var deadline = BlockingDeadline(session?.Lifetime ?? default);
+        try
+        {
+            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame), deadline.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
+        }
+
+        FireLoad(parentRealm, frame);
+        return true;
+    }
+
+    private static readonly Url.Url AboutSrcdoc = Url.UrlParser.Parse("about:srcdoc").Value;
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {

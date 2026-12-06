@@ -27,6 +27,7 @@ public static class InlineBoxFragments
     /// only the first fragment has the start edge and only the last has the
     /// end edge; with <c>clone</c> every fragment has both (CSS Break 3 §5.4).
     /// A line that holds only white space before a break contributes nothing.
+    /// A box without text has one fragment where its content sits on its line.
     /// </summary>
     public static void Collect(InlineBox box, InlineBoxMetrics metrics, List<InlineBoxFragment> fragments)
     {
@@ -165,6 +166,14 @@ public static class InlineBoxFragments
                 case InlineBox nested when IsFlowInline(nested):
                     CollectLineExtents(nested, lines);
                     break;
+            }
+        }
+
+        if (box is InlineBox { EmptyAnchor: { } anchor })
+        {
+            foreach (var fragment in anchor.Fragments)
+            {
+                AddToLine(lines, fragment);
             }
         }
     }
