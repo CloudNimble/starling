@@ -18,6 +18,7 @@ public sealed class PageInput
     private readonly Func<double, double, Element?> _hitTest;
     private readonly Func<LaidOutPage> _laidOut;
     private readonly Action<Element?> _hoverChanged;
+    private readonly Func<Element, double> _controlScrollX;
     private readonly Dictionary<MouseButton, Element> _pressTargets = [];
     private ushort _heldButtons;
 
@@ -31,17 +32,21 @@ public sealed class PageInput
     /// <param name="laidOut">The page laid out to match its document now, for caret geometry.</param>
     /// <param name="hoverChanged">Called with the element the pointer entered, after its boundary events and
     /// before the move that entered it.</param>
+    /// <param name="controlScrollX">How far the last frame scrolled a text control's value to the left, in CSS
+    /// pixels.</param>
     public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<LaidOutPage> laidOut,
-        Action<Element?> hoverChanged)
+        Action<Element?> hoverChanged, Func<Element, double> controlScrollX)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
         ArgumentNullException.ThrowIfNull(laidOut);
         ArgumentNullException.ThrowIfNull(hoverChanged);
+        ArgumentNullException.ThrowIfNull(controlScrollX);
         _page = page;
         _hitTest = hitTest;
         _laidOut = laidOut;
         _hoverChanged = hoverChanged;
+        _controlScrollX = controlScrollX;
     }
 
     /// <summary>Dispatches <paramref name="evt"/> as trusted user input through the page's script session, or
@@ -301,6 +306,12 @@ public sealed class PageInput
     // focus placed.
     private void PlaceCaretFromPointer(Document document, Element target, double x, double y)
     {
+        if (HtmlFormControls.IsTextControl(target))
+        {
+            PlaceControlCaretFromPointer(document, target, x);
+            return;
+        }
+
         if (EditingHost.Of(target) is not { } host)
         {
             return;
@@ -320,6 +331,30 @@ public sealed class PageInput
         if (CaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } position)
         {
             document.Editor.CollapseTo(host, position);
+        }
+    }
+
+    // A press in a focused text control collapses its selection at the character boundary nearest
+    // the pointer, measured on the value as the last frame scrolled it.
+    private void PlaceControlCaretFromPointer(Document document, Element control, double x)
+    {
+        if (!ReferenceEquals(document.FocusedElement, control))
+        {
+            return;
+        }
+
+        var page = _laidOut();
+        var scroll = page.ScrollState.Root;
+        if (CaretGeometry.FindControl(page.Root, control) is not { } found
+            || found.PlacedValue(_controlScrollX(control)) is not { } value)
+        {
+            return;
+        }
+
+        var caret = SelectionModel.CaretFromPoint([value], x + scroll.OffsetX, value.Y + value.Height / 2);
+        if (caret.IsValid)
+        {
+            HtmlFormControls.SetSelectionRange(control, caret.CharOffset, caret.CharOffset, "none");
         }
     }
 

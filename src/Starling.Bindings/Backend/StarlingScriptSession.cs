@@ -819,6 +819,15 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void FireUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireUnload(_runtime));
 
+    public void UpdateVisibility(DocumentVisibilityState state)
+    {
+        _runtime.WithActiveVm(() => _document.UpdateVisibilityState(state));
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.UpdateVisibility(state);
+        }
+    }
+
     public bool TryTraverseHistory(int delta)
     {
         var traversed = false;
@@ -1457,6 +1466,9 @@ public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) :
 
     public PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct)
         => new StarlingPreparedClassicScript(BackgroundCompile.Script(sourceCache, source, label, ct), label);
+
+    public void PrepareModuleScript(string source, CancellationToken ct)
+        => BackgroundCompile.ParseModule(sourceCache, source, ct);
 }
 
 /// <summary>A classic script with its <see cref="PendingCompile{T}"/>.</summary>

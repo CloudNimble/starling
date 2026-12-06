@@ -401,7 +401,7 @@ internal sealed class PageDriver : IDisposable
         {
             _inputDocument = open.Page.Document;
             _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
-                hovered => _open = _open is { } current ? current with { Hovered = hovered } : null);
+                hovered => _open = _open is { } current ? current with { Hovered = hovered } : null, static _ => 0);
         }
 
         return _input;

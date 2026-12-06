@@ -43,28 +43,43 @@ public abstract record MarkerContent
 
 /// <summary>
 /// The <c>::marker</c> box of a <c>display: list-item</c> box (CSS Lists 3
-/// §3). It sits outside the item's child list, so block and inline layout
-/// never see it; layout places it against the item's first line.
+/// §3), its first child. An inside marker is an inline box at the start of
+/// the first line. An outside marker takes no part in inline flow; block
+/// layout places it before the item's content edge on the first baseline.
+/// A text marker holds its text as a child text box.
 /// </summary>
-public sealed class MarkerBox
+public sealed class MarkerBox : InlineBox
 {
     public MarkerBox(ComputedStyle style, MarkerPosition position, MarkerContent content)
+        : base(style, element: null)
     {
-        Style = style;
         Position = position;
         Content = content;
-        Label = content is MarkerContent.Text text ? new TextBox(text.Value, style) : null;
+        if (content is MarkerContent.Text text)
+        {
+            AppendChild(new TextBox(text.Value, style));
+        }
     }
-
-    public ComputedStyle Style { get; }
 
     public MarkerPosition Position { get; }
 
-    public MarkerContent Content { get; }
+    /// <summary>What the marker shows. Counter changes update a text marker in place.</summary>
+    public MarkerContent Content { get; private set; }
 
-    /// <summary>The painted rectangle of the marker, in the item's content-box coordinates.</summary>
-    public Rect Frame { get; internal set; }
+    /// <summary>The text of a text marker.</summary>
+    public TextBox? Label => Children.Count > 0 ? Children[0] as TextBox : null;
 
-    /// <summary>The text of a text marker. Its fragments are in the item's content-box coordinates.</summary>
-    public TextBox? Label { get; }
+    /// <summary>Replaces a text marker's text. Returns false when it is unchanged.</summary>
+    internal bool UpdateText(string text)
+    {
+        if (Content is not MarkerContent.Text old || old.Value == text || Label is not { } label)
+        {
+            return false;
+        }
+
+        Content = new MarkerContent.Text(text);
+        label.Text = text;
+        label.Fragments.Clear();
+        return true;
+    }
 }

@@ -12,7 +12,7 @@ public sealed class CssParser
     private int _declarationCount;
 
     public CssParser(string source)
-        : this(source, CssTokenizer.Tokenize(source))
+        : this(source, CssTokenizer.TokenizeWithOffsets(source))
     {
     }
 
@@ -338,29 +338,63 @@ public sealed class CssParser
         _position++;
         SkipWhitespace();
         ConsumeIf(CssTokenType.Colon);
-        // CSS Variables L1 §2: a custom property (`--*`) stores its declared
-        // value as a token stream, preserving interior whitespace (only the
-        // leading/trailing whitespace is trimmed). Regular properties collapse
-        // whitespace as before.
-        var isCustomProperty = name.StartsWith("--", StringComparison.Ordinal);
+        // CSS Variables 1 §2, §4.1: a custom property's value is a token
+        // stream that keeps its interior white space and serializes as the
+        // author wrote it. The @property initial-value descriptor is such a
+        // value too. Other declarations drop top-level white space.
+        var keepsSource = name.StartsWith("--", StringComparison.Ordinal)
+            || name.Equals("initial-value", StringComparison.OrdinalIgnoreCase);
+        var valueStart = _position;
         var values = ConsumeComponentValuesUntil(
-            preserveWhitespace: isCustomProperty,
+            preserveWhitespace: keepsSource,
             CssTokenType.Semicolon,
             CssTokenType.RightBrace);
-        if (isCustomProperty)
+        var valueEnd = _position;
+        if (keepsSource)
         {
             TrimEdgeWhitespace(values);
         }
 
         var important = RemoveTrailingImportant(values);
-        if (isCustomProperty)
+        IReadOnlyList<CssComponentValue> value = values;
+        if (keepsSource)
         {
             TrimEdgeWhitespace(values);
+            if (SourceText(valueStart, important ? ImportantStart(valueEnd) : valueEnd) is { } text)
+            {
+                value = new SourcedComponentValues(values, text);
+            }
         }
 
         ConsumeIf(CssTokenType.Semicolon);
         _declarationCount++;
-        return new CssDeclaration(name, values, important);
+        return new CssDeclaration(name, value, important);
+    }
+
+    // The source between two token indexes, white space trimmed, or null when
+    // the tokens carry no offsets.
+    private string? SourceText(int startIndex, int endIndex)
+    {
+        if (_tokens is not CssTokenList list)
+        {
+            return null;
+        }
+
+        return list.Source[list.Start(startIndex)..list.Start(endIndex)].Trim(CssWhitespace);
+    }
+
+    private static readonly char[] CssWhitespace = ['\t', '\n', '\f', '\r', ' '];
+
+    // The index of the `!` of a trailing `!important` that ends before endIndex.
+    private int ImportantStart(int endIndex)
+    {
+        var index = endIndex - 1;
+        while (_tokens[index].Type != CssTokenType.Delim || _tokens[index].Delimiter != '!')
+        {
+            index--;
+        }
+
+        return index;
     }
 
     private void SkipWhitespace()

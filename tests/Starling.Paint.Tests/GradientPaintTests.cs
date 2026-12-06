@@ -125,9 +125,9 @@ public sealed class GradientPaintTests
     {
         var gradient = Linear(
             CssGradientLine.FromAngle(90),
-            new CssColorStop(Red, new CssGradientStopPosition(0, IsPercent: true)),
-            new CssColorStop(new CssColor(0, 255, 0), new CssGradientStopPosition(50, IsPercent: true)),
-            new CssColorStop(Blue, new CssGradientStopPosition(100, IsPercent: true)));
+            new CssColorStop(Red, CssGradientStopPosition.Percent(0)),
+            new CssColorStop(new CssColor(0, 255, 0), CssGradientStopPosition.Percent(50)),
+            new CssColorStop(Blue, CssGradientStopPosition.Percent(100)));
 
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 20), gradient));
@@ -378,9 +378,9 @@ public sealed class GradientPaintTests
             Repeating: false,
             new[]
             {
-                new CssColorStop(Red, new CssGradientStopPosition(0, IsPercent: true)),
-                new CssColorStop(Blue, new CssGradientStopPosition(99, IsPercent: true)),
-                new CssColorStop(Red, new CssGradientStopPosition(100, IsPercent: true)),
+                new CssColorStop(Red, CssGradientStopPosition.Percent(0)),
+                new CssColorStop(Blue, CssGradientStopPosition.Percent(99)),
+                new CssColorStop(Red, CssGradientStopPosition.Percent(100)),
             });
 
         var list = new PaintList();
@@ -594,6 +594,35 @@ public sealed class GradientPaintTests
         bmp.GetPixel((int)(20 * scale), (int)(50 * scale)).Should().Be(BluePixel);
         bmp.GetPixel(edge + (int)(3 * scale), below).Should().Be(RedPixel);
         bmp.GetPixel(edge - (int)(3 * scale), below).Should().Be(BluePixel);
+    }
+
+    /// <summary>
+    /// Relative lengths in background and gradient values compute against the
+    /// element's font size (20px here), not a default of 16px.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths", section: "6.1.1")]
+    [DataRow("linear-gradient(90deg, red 2em, blue 2em)", 38, 42)]
+    [DataRow("linear-gradient(90deg, red calc(10% + 1em), blue calc(10% + 1em))", 28, 32)]
+    [DataRow("radial-gradient(circle 1em at 0 50%, red 99%, blue 99%)", 18, 22)]
+    [DataRow("linear-gradient(red, red) 2em 0 / 10px 100% no-repeat, blue", 45, 38)]
+    [DataRow("linear-gradient(red, red) 0 0 / 2em 100% no-repeat, blue", 38, 42)]
+    public void Em_lengths_in_backgrounds_use_the_element_font_size(string background, int redAt, int blueAt)
+    {
+        using var bmp = RenderDocument($"""<body style="margin:0"><div style="font-size:20px; width:100px; height:20px; background:{background}"></div></body>""", 100, 20);
+
+        bmp.GetPixel(redAt, 10).Should().Be(RedPixel);
+        bmp.GetPixel(blueAt, 10).Should().Be(BluePixel);
+    }
+
+    [TestMethod]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-mask-size", section: "6.7")]
+    public void Em_lengths_in_masks_use_the_element_font_size()
+    {
+        using var bmp = RenderDocument("""<body style="margin:0"><div style="font-size:20px; width:100px; height:20px; background:red; mask-image:linear-gradient(black, black); mask-size:2em 100%; mask-repeat:no-repeat"></div></body>""", 100, 20);
+
+        bmp.GetPixel(38, 10).Should().Be(RedPixel);
+        bmp.GetPixel(42, 10).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
     }
 
     private static Starling.Common.Image.RenderedBitmap RenderDocument(string html, int width, int height)
