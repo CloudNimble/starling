@@ -39,7 +39,7 @@ public static class HtmlTextEditing
             return;
         }
 
-        var value = HtmlFormControls.Value(target);
+        var value = HtmlFormControls.EditText(target);
         HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
         var caret = range.Start + range.Text.Length;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
@@ -79,7 +79,7 @@ public static class HtmlTextEditing
     /// selection moves while the other end stays. Line moves follow line breaks in the value, not wrapped lines.</summary>
     internal static void MoveCaret(Element control, CaretMove move, bool extend)
     {
-        var value = HtmlFormControls.Value(control);
+        var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
         var end = Math.Clamp(control.SelectionEnd, start, value.Length);
         var backward = control.SelectionDirection == "backward";
@@ -120,7 +120,7 @@ public static class HtmlTextEditing
     // The span the edit replaces and its replacement, or null when the edit would change nothing.
     private static EditSpan? EditRange(Element control, TextEdit edit, string text)
     {
-        var value = HtmlFormControls.Value(control);
+        var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
         var end = Math.Clamp(control.SelectionEnd, start, value.Length);
         switch (edit)

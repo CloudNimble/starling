@@ -125,7 +125,7 @@ public static class HtmlKeyboard
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
-            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.Value(control).Length, "none");
+            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.EditText(control).Length, "none");
             return true;
         }
 

@@ -36,7 +36,7 @@ public static partial class HtmlFormControls
     /// editing paths use it.</summary>
     public static void SetSelectionRange(Element element, int start, int end, string direction)
     {
-        var length = Value(element).Length;
+        var length = EditText(element).Length;
         var e = Math.Clamp(end, 0, length);
         var s = Math.Clamp(start, 0, length);
         if (s > e)
@@ -94,7 +94,7 @@ public static partial class HtmlFormControls
     {
         if (SupportsSelectionApi(element))
         {
-            SetSelectionRange(element, 0, Value(element).Length, "none");
+            SetSelectionRange(element, 0, EditText(element).Length, "none");
         }
     }
 
@@ -104,7 +104,7 @@ public static partial class HtmlFormControls
     public static void SetRangeText(Element element, string replacement, uint? start, uint? end, SelectionMode mode)
     {
         RequireSelectionApi(element);
-        var value = Value(element);
+        var value = EditText(element);
         long rangeStart = start ?? (uint)element.SelectionStart;
         long rangeEnd = end ?? (uint)element.SelectionEnd;
         if (rangeStart > rangeEnd)
