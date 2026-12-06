@@ -449,6 +449,33 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task A_click_on_a_select_opens_its_picker_and_a_click_on_an_option_chooses_it()
+    {
+        // The select spans y 0 to 24; the picker's 20px rows start at y 25: a, b, c.
+        var url = Page("a.html", """
+            <!doctype html>
+            <style>html, body { margin: 0 } select { position: absolute; top: 0; left: 0; width: 120px; font: 16px/20px sans-serif }
+            h1 { position: absolute; top: 200px }</style>
+            <select><option>a<option>b<option>c</select><h1>none</h1>
+            <script>
+            var s = document.querySelector('select');
+            s.addEventListener('change', function () { document.querySelector('h1').textContent = 'chose ' + s.value; });
+            </script>
+            """);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(60, 56), CancellationToken.None);
+
+        var at = ((int)(36 * picture!.Scale) * picture.Width + (int)(100 * picture.Scale)) * 4;
+        picture.Rgba.AsSpan(at, 3).ToArray().Should().Equal([30, 144, 255], "the picker shows with the selected option highlighted");
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
+            .Should().Contain(static r => r.Name == "chose b");
+    }
+
+    [TestMethod]
     public async Task A_click_sends_mousedown_and_click_at_the_point()
     {
         var url = Page("a.html", PointerPage);

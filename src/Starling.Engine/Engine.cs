@@ -1389,7 +1389,7 @@ public sealed partial class StarlingEngine
     /// Paints the page's existing layout to CPU pixels: the viewport-sized
     /// region at the root scroll offset, at <paramref name="scale"/> device
     /// pixels per CSS pixel. The bitmap is the viewport size times the scale,
-    /// rounded up. The caller owns the bitmap.
+    /// rounded up. An open select picker paints over the page. The caller owns the bitmap.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive.</exception>
     public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page, float scale)
@@ -1407,7 +1407,11 @@ public sealed partial class StarlingEngine
             scale,
             page.Images,
             page.WebFonts,
-            page.ScrollState);
+            page.ScrollState,
+            styleOverride: null,
+            editing: null,
+            paintOrder: null,
+            overlay: SelectPickerLayout.Of(page)?.Paint(scroll.OffsetX, scroll.OffsetY));
     }
 
     /// <summary>
