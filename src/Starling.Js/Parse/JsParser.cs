@@ -146,9 +146,6 @@ public ref partial struct JsParser
     /// (<see cref="_moduleTopAwait"/>).</summary>
     private bool AwaitIsKeyword => _inAsync || _moduleTopAwait;
 
-    /// <summary>A body shorter than this is kept: parsing it again at its first
-    /// call would cost more than keeping its syntax tree.</summary>
-    private const int MinPreParsedLength = 0;
 
     /// <summary>When true, the parser pre-parses each function body that is
     /// not expected to run during the load. The tree then holds a

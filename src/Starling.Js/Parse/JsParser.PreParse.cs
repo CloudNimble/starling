@@ -170,8 +170,9 @@ public ref partial struct JsParser
             return parsed.Body;
         }
 
-        var length = body.End.Offset - function.Offset;
-        if (entry.Context.RunsNow || length < MinPreParsedLength || length >= JsCompiler.DeferredSourceLimit
+        // A short body is pre-parsed too: keeping its tree costs the load more
+        // in allocation and collection than parsing it again at a call.
+        if (entry.Context.RunsNow || body.End.Offset - function.Offset >= JsCompiler.DeferredSourceLimit
             || (expression && IsCalledAtOnce()))
         {
             return body;
