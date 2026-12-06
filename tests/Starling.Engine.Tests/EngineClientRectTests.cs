@@ -482,6 +482,51 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-3", "https://drafts.csswg.org/css-overflow-3/#scrollable", "2.2")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollleft", "7")]
+    public async Task Reverse_flex_scrollers_reach_start_side_overflow_with_negative_offsets()
+    {
+        using var files = new Pages();
+        var url = files.Write("reverse.html", """
+            <style>body{margin:0} .i{flex:none;width:100px;height:20px}</style>
+            <div id=row style="display:flex;flex-direction:row-reverse;overflow:auto;width:100px;height:50px">
+              <div id=r1 class=i></div><div id=r2 class=i></div><div id=r3 class=i></div>
+            </div>
+            <div id=col style="display:flex;flex-direction:column-reverse;overflow:auto;width:50px;height:100px">
+              <div style="flex:none;height:300px"></div>
+            </div>
+            <script>
+            function $(id) { return document.getElementById(id); }
+            var row = $('row'), col = $('col'), events = 0;
+            row.addEventListener('scroll', function () { events++; });
+            function left(id) { return Math.round($(id).getBoundingClientRect().left); }
+            var out = ['row=' + row.scrollWidth + ',' + row.scrollLeft + ',' + left('r3')];
+            row.scrollLeft = -1000;
+            out.push('min=' + row.scrollLeft + ',' + left('r3') + ',' + document.elementFromPoint(50, 10).id);
+            row.scrollLeft = 50;
+            out.push('max=' + row.scrollLeft);
+            row.scrollBy(-30, 0);
+            out.push('by=' + row.scrollLeft);
+            $('r2').scrollIntoView({ inline: 'start' });
+            out.push('into=' + row.scrollLeft);
+            col.scrollTop = -1000;
+            out.push('col=' + col.scrollHeight + ',' + col.scrollTop);
+            document.title = out.join(' ');
+            document.addEventListener('click', function () { document.title = 'events=' + events; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+
+        (await session.GetStateAsync()).Title.Should().Be(
+            "row=300,0,-200 min=-200,0,r3 max=0 by=-30 into=-100 col=300,-200");
+
+        var clicked = await session.ClickAsync(10, 10);
+        clicked.Value.Title.Should().Be("events=1");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {

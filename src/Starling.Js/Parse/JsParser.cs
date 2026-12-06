@@ -2247,8 +2247,15 @@ public sealed class JsParseException(string message, JsPosition position)
 {
     public JsPosition Position { get; } = position;
 
+    /// <summary>The error without its position.</summary>
+    public string Reason { get; } = message;
+
     /// <summary>True when the native stack ran out while the source was
     /// walked. The same source can pass when more stack is free.</summary>
     public bool IsNestingLimit { get; init; }
+
+    /// <summary>The URL of the module that failed to parse, when a module
+    /// graph names it; null otherwise.</summary>
+    public string? SourceUrl { get; init; }
 }
 #pragma warning restore RCS1194

@@ -4,26 +4,66 @@ using Starling.Dom;
 namespace Starling.Layout.Scroll;
 
 /// <summary>
+/// The legal scroll offsets on one axis, in CSS px. The offset 0 shows the
+/// scroll origin, so the range always contains it: <see cref="Min"/> is
+/// negative when overflow on the side past the origin is reachable, as in a
+/// reverse flex container, and <see cref="Max"/> is positive when the other
+/// side overflows.
+/// </summary>
+public readonly record struct ScrollRange
+{
+    private ScrollRange(double min, double max)
+    {
+        Min = min;
+        Max = max;
+    }
+
+    /// <summary>No scrolling on the axis.</summary>
+    public static ScrollRange None => default;
+
+    public double Min { get; }
+
+    public double Max { get; }
+
+    /// <summary>The range from <paramref name="min"/> to <paramref name="max"/>,
+    /// widened to contain 0.</summary>
+    public static ScrollRange Of(double min, double max) => new(Math.Min(0, min), Math.Max(0, max));
+
+    /// <summary>The distance the offset can travel.</summary>
+    public double Length => Max - Min;
+
+    public double Clamp(double offset) => Math.Clamp(offset, Min, Max);
+}
+
+/// <summary>
 /// Read-side snapshot of one scroll container's state. Offsets are CSS px,
 /// already clamped to the legal range. The scrollport is the padding-box size
-/// from the last layout (the <c>clientWidth</c>/<c>clientHeight</c> source);
-/// the overflow size is the scrollable overflow from the last layout (the
-/// <c>scrollWidth</c>/<c>scrollHeight</c> source and the clamp bound).
+/// from the last layout (the <c>clientWidth</c>/<c>clientHeight</c> source),
+/// and the ranges hold the legal offsets for the scrollable overflow of the
+/// last layout.
 /// </summary>
 public readonly record struct ScrollState(
     double OffsetX,
     double OffsetY,
     double ScrollportWidth,
     double ScrollportHeight,
-    double OverflowWidth,
-    double OverflowHeight,
+    ScrollRange RangeX,
+    ScrollRange RangeY,
     bool PendingEvent)
 {
-    /// <summary>Largest legal <see cref="OffsetX"/> for the recorded geometry.</summary>
-    public double MaxOffsetX => Math.Max(0, OverflowWidth - ScrollportWidth);
+    /// <summary>The scrollable overflow width: the <c>scrollWidth</c> source.</summary>
+    public double OverflowWidth => ScrollportWidth + RangeX.Length;
 
-    /// <summary>Largest legal <see cref="OffsetY"/> for the recorded geometry.</summary>
-    public double MaxOffsetY => Math.Max(0, OverflowHeight - ScrollportHeight);
+    /// <summary>The scrollable overflow height: the <c>scrollHeight</c> source.</summary>
+    public double OverflowHeight => ScrollportHeight + RangeY.Length;
+
+    public double MinOffsetX => RangeX.Min;
+
+    public double MinOffsetY => RangeY.Min;
+
+    public double MaxOffsetX => RangeX.Max;
+
+    public double MaxOffsetY => RangeY.Max;
 }
 
 /// <summary>
@@ -58,7 +98,7 @@ public sealed class ScrollStateStore
     {
         public double X, Y;             // clamped offset
         public double PortW, PortH;     // scrollport = padding box
-        public double OverW, OverH;     // scrollable overflow
+        public ScrollRange RangeX, RangeY;
         public bool Pending;            // scroll event owed to this target
         public int Generation;          // last layout pass that measured this entry
     }
@@ -328,14 +368,14 @@ public sealed class ScrollStateStore
     /// <summary>Record a scroll container's fresh geometry. Offsets and the
     /// pending flag are preserved; clamping waits for
     /// <see cref="ReconcileAfterLayout"/> so one pass clamps everything once.</summary>
-    internal void RecordGeometry(Element element, double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight)
+    internal void RecordGeometry(Element element, double scrollportWidth, double scrollportHeight, ScrollRange rangeX, ScrollRange rangeY)
     {
         _geometryRecords++;
         _entries.TryGetValue(element, out var e);
         e.PortW = scrollportWidth;
         e.PortH = scrollportHeight;
-        e.OverW = overflowWidth;
-        e.OverH = overflowHeight;
+        e.RangeX = rangeX;
+        e.RangeY = rangeY;
         e.Generation = _generation;
         _entries[element] = e;
     }
@@ -346,8 +386,8 @@ public sealed class ScrollStateStore
     {
         _root.PortW = scrollportWidth;
         _root.PortH = scrollportHeight;
-        _root.OverW = overflowWidth;
-        _root.OverH = overflowHeight;
+        _root.RangeX = ScrollRange.Of(0, overflowWidth - scrollportWidth);
+        _root.RangeY = ScrollRange.Of(0, overflowHeight - scrollportHeight);
         _root.Generation = _generation;
     }
 
@@ -508,7 +548,7 @@ public sealed class ScrollStateStore
     // ---- Internals -----------------------------------------------------------
 
     private static ScrollState Snapshot(ref readonly Entry e)
-        => new(e.X, e.Y, e.PortW, e.PortH, e.OverW, e.OverH, e.Pending);
+        => new(e.X, e.Y, e.PortW, e.PortH, e.RangeX, e.RangeY, e.Pending);
 
     /// <summary>Clamp-and-store an offset write into <paramref name="e"/>.
     /// Returns true when the offset moved (flag set).</summary>
@@ -524,8 +564,8 @@ public sealed class ScrollStateStore
             y = 0;
         }
 
-        var nx = Math.Clamp(x, 0, Math.Max(0, e.OverW - e.PortW));
-        var ny = Math.Clamp(y, 0, Math.Max(0, e.OverH - e.PortH));
+        var nx = e.RangeX.Clamp(x);
+        var ny = e.RangeY.Clamp(y);
         if (nx == e.X && ny == e.Y)
         {
             return false;
@@ -541,8 +581,8 @@ public sealed class ScrollStateStore
     /// geometry. Returns true when the offset moved (flag set).</summary>
     private static bool ClampEntry(ref Entry e)
     {
-        var nx = Math.Clamp(e.X, 0, Math.Max(0, e.OverW - e.PortW));
-        var ny = Math.Clamp(e.Y, 0, Math.Max(0, e.OverH - e.PortH));
+        var nx = e.RangeX.Clamp(e.X);
+        var ny = e.RangeY.Clamp(e.Y);
         if (nx == e.X && ny == e.Y)
         {
             return false;
