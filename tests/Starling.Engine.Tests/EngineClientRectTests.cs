@@ -138,6 +138,101 @@ public sealed class EngineClientRectTests
         title.Should().Be("whole.n=3 aa.n=1 aa.left=8 aa.narrower=true bb.after=true bb.top=true height<20=true wholeBox.height<60=true");
     }
 
+    // As in Chrome: one zero-width rect at the boundary, on the next line when
+    // the boundary follows the space that wraps a line, and no rect when the
+    // boundary is between element children.
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_in_text_returns_one_zero_width_rect_at_the_offset()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:8px}#d{width:100px;font:16px/20px sans-serif}</style>
+            <div id=d>aaaa bbbb cccc dddd eeee ffff</div>
+            <div id=sp style="font:16px/20px sans-serif">a   b</div>
+            <div id=g><b>x</b><i>y</i></div><div id=e></div>
+            <script>
+            var t = $('d').firstChild;
+            function eq(a, b) { return Math.abs(a - b) < 0.01; }
+            function span(node, s, e) { var g = document.createRange(); g.setStart(node, s); g.setEnd(node, e); return g; }
+            function at(node, o) {
+                var g = span(node, o, o), l = g.getClientRects();
+                return l.length === 1 && l[0].width === 0 && r(l[0]) === r(g.getBoundingClientRect()) ? l[0] : { left: NaN, top: NaN, height: NaN };
+            }
+            function on(c, x, line) { return eq(c.left, x) && eq(c.top, line.top) && eq(c.height, line.height); }
+            var lines = span(t, 0, t.data.length).getClientRects(), aa = span(t, 0, 2).getBoundingClientRect();
+            var sp = $('sp').firstChild, a = span(sp, 0, 1).getBoundingClientRect(), b = span(sp, 4, 5).getBoundingClientRect();
+            var sel = getSelection();
+            sel.collapse(t, 2);
+            var selected = sel.getRangeAt(0).getClientRects();
+            function none(node, o) { var g = span(node, o, o); return g.getClientRects().length + '/' + r(g.getBoundingClientRect()); }
+            document.title = [
+                'lines=' + lines.length,
+                'c0=' + on(at(t, 0), lines[0].left, aa), 'c2=' + on(at(t, 2), aa.right, aa),
+                'c9=' + on(at(t, 9), lines[0].right, lines[0]), 'c10=' + on(at(t, 10), lines[1].left, lines[1]),
+                'end=' + on(at(t, t.data.length), lines[2].right, lines[2]),
+                'sp1=' + eq(at(sp, 1).left, a.right), 'sp2=' + eq(at(sp, 2).left, b.left), 'sp3=' + eq(at(sp, 3).left, b.left),
+                'sel=' + (selected.length === 1 && r(selected[0]) === r(at(t, 2))),
+                'elem=' + none($('g'), 1), 'empty=' + none($('e'), 0),
+            ].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("lines=3 c0=true c2=true c9=true c10=true end=true sp1=true sp2=true sp3=true sel=true elem=0/0,0,0,0 empty=0/0,0,0,0");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_in_right_to_left_text_sits_on_the_edge_between_its_characters()
+    {
+        // Each boundary is located against the engine's own character rects,
+        // so the check holds for either visual order of the characters.
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:8px}</style>
+            <div id=d dir=rtl style="width:200px;font:16px/20px sans-serif">&#x05D0;&#x05D1;&#x05D2;</div>
+            <script>
+            var t = $('d').firstChild;
+            function eq(a, b) { return Math.abs(a - b) < 0.01; }
+            function span(s, e) { var g = document.createRange(); g.setStart(t, s); g.setEnd(t, e); return g.getBoundingClientRect(); }
+            function shared(x, y) { return eq(x.right, y.left) ? x.right : eq(x.left, y.right) ? x.left : NaN; }
+            function outer(x, y) { return eq(x.right, y.left) ? x.left : eq(x.left, y.right) ? x.right : NaN; }
+            var a = span(0, 1), b = span(1, 2), c = span(2, 3), c1 = span(1, 1);
+            document.title = [
+                'c0=' + eq(span(0, 0).left, outer(a, b)), 'c1=' + eq(c1.left, shared(a, b)),
+                'c2=' + eq(span(2, 2).left, shared(b, c)), 'c3=' + eq(span(3, 3).left, outer(c, b)),
+                'width=' + c1.width, 'top=' + (c1.top === a.top && c1.height === a.height),
+            ].join(' ');
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("c0=true c1=true c2=true c3=true width=0 top=true");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Collapsed_range_rect_follows_transformed_and_scrolled_ancestors()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:16px/20px sans-serif}</style>
+            <div id=sc style="overflow:auto;width:200px;height:50px;margin-top:10px">
+              <div style="height:100px"></div>
+              <div style="transform:translate(30px,5px) scale(2);transform-origin:0 0"><span id=s>abcd</span></div>
+            </div>
+            <script>
+            $('sc').scrollTop = 60;
+            var t = $('s').firstChild;
+            function span(s, e) { var g = document.createRange(); g.setStart(t, s); g.setEnd(t, e); return g.getBoundingClientRect(); }
+            var ab = span(0, 2), c = span(2, 2), c0 = span(0, 0);
+            document.title = [
+                'x=' + (f(c.left) === f(ab.right)), 'top=' + f(c.top) + '/' + f(ab.top), 'height=' + (f(c.height) === f(ab.height)),
+                'scaled=' + (ab.height > 30), 'c0=' + f(c0.left), 'width=' + c.width,
+            ].join(' ');
+            </script>
+            """, width: 400, height: 300);
+
+        // The line box starts at 10 + 100 - 60 + 5 = 55; the content area sits inside it.
+        title.Should().MatchRegex(@"^x=true top=(?<t>5\d(\.\d+)?)/\k<t> height=true scaled=true c0=30 width=0$");
+    }
+
     [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx", "10")]
     public async Task MouseEvent_offsetX_and_offsetY_use_the_scrolled_target_position()

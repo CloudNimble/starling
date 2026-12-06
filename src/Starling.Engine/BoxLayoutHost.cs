@@ -840,8 +840,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
     {
         EnsureFresh("getClientRects");
-        if (start >= end || !BoxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
+        if (start > end || !BoxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
         {
+            return;
+        }
+
+        if (start == end)
+        {
+            AddCaretRect(text, box, start, rects);
             return;
         }
 
@@ -880,10 +886,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
             var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
             var (left, right) = SelectionModel.SubFragmentBounds(placed, first, last);
-            var local = box.ContentAreaHeight > 0
-                ? new Rect(fragment.X + left, fragment.Y + fragment.Baseline - box.ContentAreaAscent, right - left, box.ContentAreaHeight)
-                : new Rect(fragment.X + left, fragment.Y, right - left, fragment.Height);
-            var rect = BoxGeometry.ToViewportRect(map.MapBounds(local));
+            var rect = BoxGeometry.ToViewportRect(map.MapBounds(ContentArea(box, fragment, left, right - left)));
             if (lineIndex >= 0 && lineY.Equals(fragment.Y))
             {
                 var line = rects[lineIndex];
@@ -897,6 +900,57 @@ internal sealed class BoxLayoutHost : ILayoutHost
             rects.Add(rect);
         }
     }
+
+    // CSSOM View §9 includes a text node "when the boundary-points are identical": a collapsed
+    // range gets one zero-width rect at the leading edge of the first rendered character at or
+    // after the offset. A collapsed character resolves to the next rendered one, so, as in Chrome,
+    // a boundary after the space that wraps a line sits at the start of the next line. Past the last rendered
+    // character the rect sits at its trailing edge.
+    private void AddCaretRect(Text text, TextBox box, int offset, List<ViewportRect> rects)
+    {
+        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
+        var cursor = 0;
+        var fragments = box.Fragments;
+        var lastFragment = -1;
+        var lastEnd = 0;
+        for (var i = 0; i < fragments.Count; i++)
+        {
+            var fragment = fragments[i];
+            var (shownStart, shownEnd) = CaretGeometry.Align(data, fragment.Text, ref cursor);
+            for (var k = 0; k < fragment.Text.Length && shownStart < shownEnd; k++)
+            {
+                var shown = Math.Min(shownStart + k, shownEnd - 1);
+                var at = shown < _sourceIndexScratch.Count ? _sourceIndexScratch[shown] : text.Data.Length;
+                if (at >= offset)
+                {
+                    rects.Add(CaretRect(box, fragment, k));
+                    return;
+                }
+
+                lastFragment = i;
+                lastEnd = k + 1;
+            }
+        }
+
+        if (lastFragment >= 0)
+        {
+            rects.Add(CaretRect(box, fragments[lastFragment], lastEnd));
+        }
+    }
+
+    // A zero-width rect at the boundary before the fragment's code unit charOffset.
+    private ViewportRect CaretRect(TextBox box, TextFragment fragment, int charOffset)
+    {
+        var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+        var local = ContentArea(box, fragment, SelectionModel.XAt(placed, charOffset), 0);
+        return BoxGeometry.ToViewportRect(_geometry.ToViewport(box).MapBounds(local));
+    }
+
+    // The font's content area around the fragment's baseline, or the fragment when the box has none.
+    private static Rect ContentArea(TextBox box, TextFragment fragment, double x, double width) =>
+        box.ContentAreaHeight > 0
+            ? new Rect(fragment.X + x, fragment.Y + fragment.Baseline - box.ContentAreaAscent, width, box.ContentAreaHeight)
+            : new Rect(fragment.X + x, fragment.Y, width, fragment.Height);
 
     // A stale layout counts as moved geometry until a read lays it out again.
     public GeometryVersion GeometryVersion =>

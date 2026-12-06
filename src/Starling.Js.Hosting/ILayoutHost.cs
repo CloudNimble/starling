@@ -43,7 +43,9 @@ public interface ILayoutHost
     /// <paramref name="text"/> in the UTF-16 range
     /// [<paramref name="start"/>, <paramref name="end"/>), in content order.
     /// Each spans the selected glyphs' advance and the font's content area.
-    /// Appends nothing when none of those characters is rendered. Default:
+    /// When <paramref name="start"/> equals <paramref name="end"/>, appends one
+    /// zero-width rect at that boundary. Appends nothing when none of those
+    /// characters is rendered. Default:
     /// nothing rendered.</summary>
     void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
     {
