@@ -87,6 +87,24 @@ public sealed class LayoutSession
     // The elements whose boxes hold styles composed at the last frame's time.
     private HashSet<Element> _frameAnimated = [];
 
+    // The boxes the last restyled frame changed in paint alone, or null when
+    // it changed other boxes.
+    private List<PaintDamage>? _framePaintOnly;
+
+    // The paint-only changes since TakePaintDamage, or null when a layout since
+    // changed anything else.
+    private List<PaintDamage>? _paintDamage;
+
+    /// <summary>The boxes whose style changed in paint alone since the last call, each with the style
+    /// it was painted with before. Null when a layout since then built, moved or resized any box, or
+    /// on the first call. A box's subtree paints only where it painted before or paints now.</summary>
+    public IReadOnlyList<PaintDamage>? TakePaintDamage()
+    {
+        var damage = _paintDamage;
+        _paintDamage = [];
+        return damage;
+    }
+
     public LayoutSession(StyleEngine style, IImageResolver? images = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(style);
@@ -171,6 +189,7 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(measurer);
 
         var batch = document.DrainLayoutMutations();
+        _paintDamage = null;
 
         var scroll = ScrollState;
         scroll?.BeginLayoutPass();
@@ -253,6 +272,7 @@ public sealed class LayoutSession
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(measurer);
 
+        _paintDamage = null;
         var missedChanges = document.StyleChangeDrains != _scriptBuild?.Drains;
         var logComplete = QueryContainers.DrainStyleChanges(document, out var changes) && !missedChanges;
         var built = _scriptBuild;
@@ -395,6 +415,15 @@ public sealed class LayoutSession
 
             _frameDrains = document.StyleChangeDrains;
             _frameImages = _images.Version;
+            if (restyledOnly && _framePaintOnly is { } paintOnly)
+            {
+                _paintDamage?.AddRange(paintOnly);
+            }
+            else
+            {
+                _paintDamage = null;
+            }
+
             _frameAnimated = nowMs is null
                 ? []
                 : [.. _style.AnimationEngine.ActiveElements, .. _style.TransitionEngine.ActiveElements];
@@ -458,6 +487,9 @@ public sealed class LayoutSession
 
         var roots = new HashSet<Element>();
         var spliceParents = new HashSet<Element>();
+        var paintOnly = new List<PaintDamage>();
+        var moved = false;
+        _framePaintOnly = null;
 
         // Attributes the boxes read, control values, form state and custom
         // element state reach the boxes without a restyle.
@@ -528,10 +560,27 @@ public sealed class LayoutSession
 
         foreach (var (element, (before, change)) in restyled)
         {
-            if (!roots.Contains(element) && !HasAncestorIn(element, roots)
-                && !(styles.TryGet(element, out var after) && TrySwapStyle(element, before, after, change, nowMs)))
+            if (roots.Contains(element) || HasAncestorIn(element, roots))
+            {
+                continue;
+            }
+
+            if (styles.TryGet(element, out var kept) && ReferenceEquals(before, kept))
+            {
+                continue;
+            }
+
+            if (!(styles.TryGet(element, out var after) && TrySwapStyle(element, before, after, change, nowMs)))
             {
                 roots.Add(element);
+            }
+            else if (change == PropertyChange.Layout)
+            {
+                moved = true;
+            }
+            else if (change == PropertyChange.Paint)
+            {
+                paintOnly.Add(new PaintDamage(_elementMap[element], before));
             }
         }
 
@@ -556,6 +605,7 @@ public sealed class LayoutSession
                 continue;
             }
 
+            moved = true;
             if (MappedAncestorOrSelf(root) is not { } element || !RebuildWithin(element, styles, restyle: false, nowMs))
             {
                 return false;
@@ -569,6 +619,7 @@ public sealed class LayoutSession
                 continue;
             }
 
+            moved = true;
             if (!_elementMap.ContainsKey(parent))
             {
                 if (MappedAncestorOrSelf(parent) is not { } holder || !RebuildWithin(holder, styles, restyle: false, nowMs))
@@ -585,6 +636,8 @@ public sealed class LayoutSession
             }
         }
 
+        moved |= _needsRecount && _countersInUse;
+        _framePaintOnly = moved ? null : paintOnly;
         return RecountIfNeeded(nowMs);
     }
 
@@ -630,6 +683,16 @@ public sealed class LayoutSession
                 if (child.Element is not null || child.Style is not { } held)
                 {
                     continue;
+                }
+
+                if (child is MarkerBox marker)
+                {
+                    if (MarkerStyleAfter(element, marker, after, change) is not { } markerStyle)
+                    {
+                        return false;
+                    }
+
+                    replacements[held] = markerStyle;
                 }
 
                 if (!replacements.TryGetValue(held, out var replacement))
@@ -702,6 +765,30 @@ public sealed class LayoutSession
         }
 
         return false;
+    }
+
+    // The list item's marker style for its new style, as a build computes it,
+    // or null when it changes the marker more than the item's change allows.
+    private ComputedStyle? MarkerStyleAfter(Element element, MarkerBox marker, ComputedStyle after, PropertyChange change)
+    {
+        if (marker.Style is not { } before
+            || (marker.Position == MarkerPosition.Inside && marker.Content is not MarkerContent.Text))
+        {
+            return null;
+        }
+
+        var markerStyle = StyleEngine.LimitToMarkerProperties(
+            _style.Compositor.SamplePseudoElement(element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after)),
+            after);
+        foreach (var property in PropertyRegistry.All)
+        {
+            if (!Equals(before.Get(property), markerStyle.Get(property)) && PropertyRegistry.ChangeOf(property) > change)
+            {
+                return null;
+            }
+        }
+
+        return markerStyle;
     }
 
     // Whether the style declares an animation or a timed transition, which a
