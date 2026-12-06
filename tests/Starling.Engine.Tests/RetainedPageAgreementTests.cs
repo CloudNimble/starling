@@ -92,7 +92,16 @@ public sealed class RetainedPageAgreementTests
               default: host.classList.toggle('wide'); return 'host class ' + host.className;
             }
           },
-          s: function () { var span = pick(all('div.box > span')); span.classList.toggle('a'); return 'light class ' + span.className; }
+          s: function () { var span = pick(all('div.box > span')); span.classList.toggle('a'); return 'light class ' + span.className; },
+          t: function () {
+            var table = document.querySelector('table');
+            switch (next(3)) {
+              case 0: return toggle(table, 'cellpadding', ['0', '6']);
+              case 1: return toggle(table, 'border', ['0', '2']);
+              default: return toggle(table, 'cellspacing', ['1', '5']);
+            }
+          },
+          u: function () { return next(2) ? toggle(document.body, 'text', ['#0000c0', 'green']) : toggle(pick(all('font')), pick(['color', 'size', 'face']), ['3', '+1', 'red', 'monospace']); }
         };
         document.addEventListener('keydown', function (e) { document.title = steps[e.key](); });
         </script>
@@ -111,7 +120,7 @@ public sealed class RetainedPageAgreementTests
         <ul><li>one</li><li class="a">two</li><li>three</li><li class="b">four</li><li>five</li></ul>
         <table width="200"><tr><td bgcolor="#00ff00">a</td><td align="right">b</td></tr></table>
         <p align="center"><input type="checkbox" id="c"><label for="c">check</label> <input placeholder="type"></p>
-        <img width="30" height="10" alt="">
+        <img width="30" height="10" alt=""> <font color="red">old</font>
         <div class="box"><span>light one</span><span>light two</span></div>
         <div class="box"><span>light three</span></div>
         """;
@@ -144,7 +153,7 @@ public sealed class RetainedPageAgreementTests
 
         var painter = new Painter();
 
-        const string Keys = "abcdefghijklmnopqrs";
+        const string Keys = "abcdefghijklmnopqrstu";
         for (var round = 0; round < Rounds; round++)
         {
             string change;

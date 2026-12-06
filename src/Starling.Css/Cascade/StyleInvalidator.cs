@@ -433,6 +433,16 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             Mark(element);
         }
 
+        var (self, descendants) = PresentationalHints.Reach(element, name);
+        if (descendants)
+        {
+            Subtree(element);
+        }
+        else if (self)
+        {
+            Mark(element);
+        }
+
         switch (name)
         {
             case "class":
