@@ -192,10 +192,48 @@ public sealed class DomSelection
     /// <summary>Selection API §3 setPosition: the legacy name of <see cref="Collapse"/>.</summary>
     public void SetPosition(Node? node, int offset) => Collapse(node, offset);
 
-    /// <summary>Selection API §3 modify. Does nothing: a move by character, word
-    /// or line needs layout, which the DOM does not have.</summary>
-    public void Modify(string? alter, string? direction, string? granularity)
+    /// <summary>Selection API §3 modify. An unknown <paramref name="alter"/>,
+    /// <paramref name="direction"/> or <paramref name="granularity"/> does nothing, and so do
+    /// the sentence granularities. <c>left</c> and <c>right</c> mean backward and forward.
+    /// <paramref name="layout"/> answers line moves; without it a line is the text between
+    /// line breaks and blocks.</summary>
+    public void Modify(string? alter, string? direction, string? granularity, Editing.ICaretLayout? layout)
     {
+        bool extend;
+        if (string.Equals(alter, "extend", StringComparison.OrdinalIgnoreCase))
+        {
+            extend = true;
+        }
+        else if (string.Equals(alter, "move", StringComparison.OrdinalIgnoreCase))
+        {
+            extend = false;
+        }
+        else
+        {
+            return;
+        }
+
+        Editing.EditDirection? way = direction?.ToLowerInvariant() switch
+        {
+            "forward" or "right" => Editing.EditDirection.Forward,
+            "backward" or "left" => Editing.EditDirection.Backward,
+            _ => null,
+        };
+        Editing.CaretGranularity? unit = granularity?.ToLowerInvariant() switch
+        {
+            "character" => Editing.CaretGranularity.Character,
+            "word" => Editing.CaretGranularity.Word,
+            "line" => Editing.CaretGranularity.Line,
+            "lineboundary" => Editing.CaretGranularity.LineBoundary,
+            "paragraph" => Editing.CaretGranularity.Paragraph,
+            "paragraphboundary" => Editing.CaretGranularity.ParagraphBoundary,
+            "documentboundary" => Editing.CaretGranularity.DocumentBoundary,
+            _ => null,
+        };
+        if (way is { } forward && unit is { } step && _range is not null)
+        {
+            Document.Editor.ModifySelection(extend, forward, step, layout);
+        }
     }
 
     /// <summary>Selection API §3.2 collapseToStart.</summary>
