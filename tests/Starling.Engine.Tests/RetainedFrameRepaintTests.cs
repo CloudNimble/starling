@@ -102,10 +102,13 @@ public sealed class RetainedFrameRepaintTests
 
     [TestMethod]
     [DataRow("li:hover { background-color: rgb(230, 230, 250) }")]
+    [DataRow("li { position: relative; margin-top: -6px; background-color: rgb(240, 240, 200) } li:nth-child(odd) { z-index: 1 } li:hover { background-color: rgb(0, 160, 0) }")]
+    [DataRow("ul { position: relative; z-index: 0 } li:nth-child(3n) { position: relative; z-index: -1; background-color: rgb(250, 0, 250); margin: -4px 0 } li:hover { color: rgb(255, 0, 0) }")]
     [DataRow("ul { border-radius: 30px; overflow: hidden; background-color: rgb(220, 220, 255) } li:hover { background-color: rgb(250, 200, 0) }")]
     [DataRow("ul { height: 120px; overflow: auto } li:hover { background-color: rgb(250, 200, 0) }", "scroll")]
     [DataRow("li:nth-child(2n) { transform: rotate(3deg) translateX(10px) } li:hover { background-color: rgb(0, 200, 200) }")]
     [DataRow("li:nth-child(4) { position: fixed; top: 100px; left: 120px; background-color: rgb(0, 0, 200) } li:hover { color: rgb(255, 0, 0) }", "page")]
+    [DataRow("li:nth-child(4) { position: sticky; top: 0; background-color: rgb(0, 0, 200) } li:hover { color: rgb(255, 0, 0) }", "page")]
     [DataRow("li:hover { z-index: 3; position: relative; opacity: 0.5; background-color: rgb(250, 0, 0) }")]
     [DataRow("li { -webkit-background-clip: text; background-clip: text; background-image: linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)); color: transparent } li:hover { color: rgb(0, 0, 0) }")]
     [DataRow("li:nth-child(5) { mask-image: linear-gradient(black, transparent); background-color: rgb(0, 100, 0) } li:hover { background-color: rgb(250, 200, 0) }")]

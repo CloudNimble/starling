@@ -51,6 +51,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
 
+    // The text cache of every CPU paint scope. It is cleared before each text run because a cached
+    // glyph run serves every later run of the same glyphs whose spacing rounds alike, so without the
+    // clear a run's pixels would depend on which run of those glyphs the list drew first, and a list
+    // culled to a region would shade text differently from the whole list.
+    private readonly DrawingTextCache _textCache = new();
+
     // Largest offscreen layer (or visible part of one) a single item may
     // rasterize: 64M px, 256 MB of RGBA.
     private const long MaxLayerPixels = 64L * 1024 * 1024;
@@ -749,7 +755,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(maskLayer);
         var toLayer = PageToLayer(bounds, px, py, window);
-        maskLayer.Mutate(ctx => ctx.Paint(c =>
+        maskLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             switch (pushMask.Source)
@@ -812,6 +818,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
                 ? shaped.TextBlock
                 : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
+            _textCache.Clear();
             canvas.DrawText(textBlock, new PointF((float)run.X, (float)run.BaselineY), -1, brush, null);
         }
     }
@@ -1149,7 +1156,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
             * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
-        layer.Mutate(ctx => ctx.Paint(c =>
+        layer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             c.Fill(brush, path);
@@ -1294,6 +1301,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             textBlock = new TextBlock(text.Text, ImageSharpFontLookup.BaselineTextOptions(font));
         }
+
+        _textCache.Clear();
 
         canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
     }
@@ -1446,6 +1455,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         if (s.Blur <= 0)
         {
             // Sharp shadow: just an offset copy of the text in the shadow color.
+            _textCache.Clear();
             canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
             return;
         }
@@ -1483,9 +1493,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         pendingImageSources.Add(glyphLayer);
 
         // The layer's top is the ascent above the baseline, plus the padding.
-        glyphLayer.Mutate(ctx => ctx.Paint(c =>
+        glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = Matrix4x4.CreateScale(1f / reduction) });
+            _textCache.Clear();
             c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null);
             c.Restore();
         }));
@@ -2068,7 +2079,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 geometry.SilhouetteWidth / (double)down, geometry.SilhouetteHeight / (double)down);
             var shapeSmall = BuildRoundedRectPath(silhouetteSmall, ScaleRadii(grown, 1f / down));
             var small = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
-            small.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
+            small.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
             small.Mutate(ctx => ctx.GaussianBlur(sigma / down));
             small.Mutate(ctx => ctx.Resize(geometry.ImageWidth, geometry.ImageHeight));
             return small;
@@ -2078,7 +2089,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var shape = BuildRoundedRectPath(silhouette, grown);
 
         var shadowImage = new Image<Rgba32>(geometry.ImageWidth, geometry.ImageHeight, new Rgba32(0, 0, 0, 0));
-        shadowImage.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
+        shadowImage.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
         if (shadow.Blur > 0)
         {
             shadowImage.Mutate(ctx => ctx.GaussianBlur(sigma));
