@@ -393,17 +393,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// layer, then warps the layer onto the canvas through the plane's
     /// perspective map in one pass over premultiplied pixels. Each
     /// device pixel maps back onto the plane; pixels whose point lies behind
-    /// the viewer or off the layer stay untouched. The active clip still applies.
+    /// the viewer or off the layer stay untouched. The active clip still
+    /// applies. The pieces of a split plane share one layer per render.
     /// </summary>
     private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
         PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushPlane.Bounds);
-        if (pushPlane.Clip is { } clip)
-        {
-            bounds = Intersection(bounds, clip.Bounds);
-        }
-
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
             return;
@@ -416,13 +412,50 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             .Multiply(TransformMatrix.FromAffine(current))
             .Multiply(pushPlane.Matrix);
         var deviceTarget = ToDeviceTarget(target, scale);
-        if (!TryPlaneDeviceWindow(bounds, toDevice, deviceTarget, out var visible))
+        var pieceBounds = pushPlane.Clip is { } clip ? Intersection(bounds, clip.Bounds) : bounds;
+        if (!TryPlaneDeviceWindow(pieceBounds, toDevice, deviceTarget, out var visible))
         {
             return;
         }
 
-        // The layer resolution follows the device scale, reduced when the
-        // layer would exceed the pixel budget; a smaller layer still paints.
+        PlaneRaster raster;
+        if (pushPlane.Layer is { } shared)
+        {
+            pendingImageSources.PlaneLayers ??= new Dictionary<PlaneLayer, PlaneRaster>(ReferenceEqualityComparer.Instance);
+            if (!pendingImageSources.PlaneLayers.TryGetValue(shared, out raster!))
+            {
+                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+                pendingImageSources.Add(raster.Sampler);
+                pendingImageSources.PlaneLayers[shared] = raster;
+            }
+        }
+        else
+        {
+            raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+            pendingImageSources.Add(raster.Sampler);
+        }
+
+        var warped = WarpPlane(raster, toDevice, visible, pushPlane.Clip);
+        pendingImageSources.Add(warped);
+        canvas.Save(new DrawingOptions());
+        try
+        {
+            canvas.DrawImage(warped, warped.Bounds, visible);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
+    }
+
+    /// <summary>
+    /// Renders a plane's items flat into a layer over <paramref name="bounds"/>.
+    /// The layer resolution follows the device scale, reduced when the layer
+    /// would exceed the pixel budget; a smaller layer still paints.
+    /// </summary>
+    private PlaneRaster RasterizePlane(IReadOnlyList<DisplayItem> items, int start, int end, PushPlane pushPlane,
+        LayoutRect bounds, float s, float scale, DisposableBag pendingImageSources)
+    {
         var layerScale = (double)s;
         var area = bounds.Width * bounds.Height * layerScale * layerScale;
         if (area > MaxLayerPixels)
@@ -440,17 +473,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
         }
 
-        var warped = WarpPlane(layer, bounds, layerScale, toDevice, visible, pushPlane.Clip);
-        pendingImageSources.Add(warped);
-        canvas.Save(new DrawingOptions());
-        try
-        {
-            canvas.DrawImage(warped, warped.Bounds, visible);
-        }
-        finally
-        {
-            canvas.Restore();
-        }
+        return new PlaneRaster(new PlaneSampler(layer), bounds, layerScale);
     }
 
     /// <summary>
@@ -475,15 +498,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     /// <summary>
     /// Inverse-maps each pixel centre of <paramref name="visible"/> onto the
-    /// plane and resamples <paramref name="layer"/> in premultiplied alpha, so
-    /// edges fade without dark fringes. Where the projection magnifies, the
-    /// sample is bilinear. Where it shrinks the layer, the sample is
-    /// trilinear over a box-filtered mip chain, with up to
-    /// <see cref="PlaneSampler.MaxAnisotropy"/> taps along the longer axis of
-    /// the pixel's footprint. Pixels whose plane point falls outside
-    /// <paramref name="clip"/> stay transparent.
+    /// plane and resamples the layer in premultiplied alpha, so edges fade
+    /// without dark fringes. Where the projection magnifies, the sample is
+    /// bilinear. Where it shrinks the layer, the sample is trilinear over a
+    /// box-filtered mip chain, with up to <see cref="PlaneSampler.MaxAnisotropy"/>
+    /// taps along the longer axis of the pixel's footprint. Pixels whose
+    /// plane point falls outside a boundary edge of <paramref name="clip"/>
+    /// stay transparent; split edges antialias by device distance.
     /// </summary>
-    private static Image<Rgba32> WarpPlane(Image<Rgba32> layer, LayoutRect bounds, double layerScale, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
+    private static Image<Rgba32> WarpPlane(PlaneRaster raster, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
     {
         var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
         if (!PlaneInverse.TryCreate(toDevice, out var inverse))
@@ -491,9 +514,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return result;
         }
 
-        using var sampler = new PlaneSampler(layer);
-        var originX = bounds.X;
-        var originY = bounds.Y;
+        var sampler = raster.Sampler;
+        var originX = raster.Bounds.X;
+        var originY = raster.Bounds.Y;
+        var layerScale = raster.LayerScale;
+        var splits = clip is null ? [] : SplitEdgeLines(clip, toDevice);
         result.ProcessPixelRows(target =>
         {
             for (var y = 0; y < target.Height; y++)
@@ -516,10 +541,17 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
                     var lx = nu / nw;
                     var ly = nv / nw;
-                    if (clip is not null && !clip.Contains(lx, ly))
+                    if (clip is not null && !clip.ContainsWithinBoundaries(lx, ly))
                     {
                         continue;
                     }
+
+                    var coverage = SplitCoverage(splits, deviceX + x, deviceY);
+                    if (coverage <= 0)
+                    {
+                        continue;
+                    }
+
                     // Layer pixel centres sit at half-pixel offsets.
                     var u = ((lx - originX) * layerScale) - 0.5;
                     var v = ((ly - originY) * layerScale) - 0.5;
@@ -535,7 +567,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     var dvx = (inverse.D - (ly * inverse.G)) * scale;
                     var duy = (inverse.B - (lx * inverse.H)) * scale;
                     var dvy = (inverse.E - (ly * inverse.H)) * scale;
-                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
+                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy) * coverage;
                     if (sample.W <= 0.5f / 255f)
                     {
                         continue;
@@ -552,6 +584,93 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         });
         return result;
     }
+
+    /// <summary>
+    /// The coverage of the device pixel centred at (<paramref name="x"/>,
+    /// <paramref name="y"/>) by the split edges. A piece that paints first
+    /// covers every pixel its edge touches; the piece that paints later
+    /// blends its edge over it by the pixel's distance, so together they
+    /// leave no seam.
+    /// </summary>
+    private static float SplitCoverage(SplitEdgeLine[] splits, double x, double y)
+    {
+        var coverage = 1f;
+        foreach (var line in splits)
+        {
+            var distance = (line.A * x) + (line.B * y) + line.C;
+            if (distance < -0.5)
+            {
+                return 0;
+            }
+
+            if (!line.PaintedFirst)
+            {
+                coverage *= (float)Math.Min(1, distance + 0.5);
+            }
+        }
+
+        return coverage;
+    }
+
+    /// <summary>
+    /// The split edges of <paramref name="clip"/> as device-space lines whose
+    /// distance is positive inside the piece. A projective map keeps lines
+    /// straight, so the projected end points define them exactly.
+    /// </summary>
+    private static SplitEdgeLine[] SplitEdgeLines(PlaneClip clip, in TransformMatrix toDevice)
+    {
+        var vertices = clip.Vertices;
+        var count = 0;
+        foreach (var vertex in vertices)
+        {
+            count += vertex.EdgeToNext is PlaneEdge.SplitPaintedFirst or PlaneEdge.SplitPaintedLater ? 1 : 0;
+        }
+
+        if (count == 0)
+        {
+            return [];
+        }
+
+        double centreX = 0, centreY = 0;
+        foreach (var vertex in vertices)
+        {
+            var (px, py, _) = toDevice.ProjectPoint(vertex.X, vertex.Y);
+            centreX += px / vertices.Count;
+            centreY += py / vertices.Count;
+        }
+
+        var lines = new SplitEdgeLine[count];
+        var next = 0;
+        for (var i = 0; i < vertices.Count; i++)
+        {
+            var edge = vertices[i].EdgeToNext;
+            if (edge is not (PlaneEdge.SplitPaintedFirst or PlaneEdge.SplitPaintedLater))
+            {
+                continue;
+            }
+
+            var to = vertices[(i + 1) % vertices.Count];
+            var (x0, y0, _) = toDevice.ProjectPoint(vertices[i].X, vertices[i].Y);
+            var (x1, y1, _) = toDevice.ProjectPoint(to.X, to.Y);
+            var length = Math.Sqrt(((x1 - x0) * (x1 - x0)) + ((y1 - y0) * (y1 - y0)));
+            var (a, b) = length > 0 ? (-(y1 - y0) / length, (x1 - x0) / length) : (0d, 0d);
+            var c = -((a * x0) + (b * y0));
+            if ((a * centreX) + (b * centreY) + c < 0)
+            {
+                (a, b, c) = (-a, -b, -c);
+            }
+
+            lines[next++] = new SplitEdgeLine(a, b, c, edge is PlaneEdge.SplitPaintedFirst);
+        }
+
+        return lines;
+    }
+
+    /// <summary>a·x + b·y + c is a device pixel's signed distance from a split edge.</summary>
+    private readonly record struct SplitEdgeLine(double A, double B, double C, bool PaintedFirst);
+
+    /// <summary>A plane's layer, ready to warp: its sampler, extent in plane coordinates, and resolution.</summary>
+    private sealed record PlaneRaster(PlaneSampler Sampler, LayoutRect Bounds, double LayerScale);
 
     /// <summary>
     /// Renders display-list items from <paramref name="start"/> to

@@ -523,10 +523,15 @@ public sealed partial class DisplayListBuilder
             depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
         }
 
+        var layers = new PlaneLayer?[planes.Count];
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
-            var (matrix, borderBox, items) = planes[index];
-            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            var (matrix, _, items) = planes[index];
+
+            // Every piece carries the plane's items, so each is complete on
+            // its own; the shared layer lets a render rasterize them once.
+            var layer = clip is null ? null : layers[index] ??= new PlaneLayer();
+            list.Add(new PushPlane(matrix, depthPlanes[index].Bounds) { Clip = clip, Layer = layer });
             foreach (var item in items)
             {
                 list.Add(item);
