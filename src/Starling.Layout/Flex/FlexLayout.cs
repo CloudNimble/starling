@@ -277,7 +277,7 @@ internal sealed class FlexLayout
                 free = 0;
             }
             (leadingCross, betweenCross) = ResolveCrossAxisSpacing(
-                props.ContentAlign, free, lines.Count, props.CrossGap);
+                props.ContentAlign, free, lines.Count, props.CrossGap, props.Wrap == FlexWrap.WrapReverse);
         }
 
         // ---- step 6: position each line's items at the line's final cross
@@ -491,7 +491,15 @@ internal sealed class FlexLayout
                 }
 
                 // Measured from the margin-box top, which is what aligns.
+                // Under wrap-reverse the line is laid out from its bottom
+                // edge and mirrored, so the distance from the margin-box
+                // bottom aligns instead.
                 items[i].Ascent = items[i].Box.Margin.Top + ItemFirstBaseline(ref items[i]);
+                if (props.Wrap == FlexWrap.WrapReverse)
+                {
+                    items[i].Ascent = items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin - items[i].Ascent;
+                }
+
                 if (items[i].Ascent > maxAscent)
                 {
                     maxAscent = items[i].Ascent;
@@ -562,7 +570,7 @@ internal sealed class FlexLayout
             {
                 crossInLine = props.IsRow && align == AlignItems.Baseline
                     ? maxAscent - item.Ascent
-                    : ResolveCrossOffset(align, lineCrossSize, crossOuter);
+                    : ResolveCrossOffset(align, lineCrossSize, crossOuter, reverseCross);
             }
 
             var cross = crossOffset + crossInLine + crossStartMargin;
@@ -1398,12 +1406,14 @@ internal sealed class FlexLayout
         };
     }
 
-    private static double ResolveCrossOffset(AlignItems align, double lineCross, double itemCross)
+    private static double ResolveCrossOffset(AlignItems align, double lineCross, double itemCross, bool reverseCross)
     {
         var free = lineCross - itemCross;
         return align switch
         {
             AlignItems.FlexEnd => free,
+            AlignItems.Start => reverseCross ? free : 0,
+            AlignItems.End => reverseCross ? 0 : free,
             AlignItems.Center => free / 2d,
             AlignItems.Stretch => 0, // already resized to lineCross above
             // Row baseline items are positioned by the baseline pass in
@@ -1421,8 +1431,15 @@ internal sealed class FlexLayout
     /// the space-* distributions add on top. <c>stretch</c> consumed its free
     /// space growing the lines, so any remainder packs like flex-start.
     /// </summary>
-    private static (double Leading, double Between) ResolveCrossAxisSpacing(AlignContent align, double free, int lineCount, double gap)
+    private static (double Leading, double Between) ResolveCrossAxisSpacing(AlignContent align, double free, int lineCount, double gap, bool reverseCross)
     {
+        align = align switch
+        {
+            AlignContent.Start => reverseCross ? AlignContent.FlexEnd : AlignContent.FlexStart,
+            AlignContent.End => reverseCross ? AlignContent.FlexStart : AlignContent.FlexEnd,
+            _ => align,
+        };
+
         if (free < 0)
         {
             free = 0;
