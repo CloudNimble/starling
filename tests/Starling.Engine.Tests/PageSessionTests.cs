@@ -345,27 +345,38 @@ public sealed class PageSessionTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
 
+        await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary, shift: true);
         await session.MoveAsync(60, 20);
+        await session.MoveAsync(10, 60);
         await session.MouseDownAsync(10, 60, MouseButton.Secondary);
         await session.MoveAsync(70, 30);
         await session.MouseUpAsync(70, 30, MouseButton.Secondary);
+        await session.MoveAsync(80, 40);
         (await session.MouseUpAsync(80, 40, MouseButton.Primary, ctrl: true)).IsOk.Should().BeTrue();
+        await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.MoveAsync(10, 60);
         await session.MouseUpAsync(10, 60, MouseButton.Primary);
         await session.MouseDownAsync(10, 60, MouseButton.Auxiliary, alt: true, meta: true);
         await session.MouseUpAsync(10, 60, MouseButton.Auxiliary);
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "mousemove@one:0/0/0000",
             "mousedown@one:0/1/1000",
             "mousemove@one:0/1/0000",
+            "mousemove@two:0/1/0000",
             "mousedown@two:2/3/0000",
             "mousemove@one:0/3/0000",
             "mouseup@one:2/1/0000",
+            "mousemove@one:0/1/0000",
             "mouseup@one:0/0/0100",
             "click@one:0/0/0100",
+            "mousemove@one:0/0/0000",
             "mousedown@one:0/1/0000",
+            "mousemove@two:0/1/0000",
             "mouseup@two:0/0/0000",
+            "click@:0/0/0000",
             "mousedown@two:1/4/0011",
             "mouseup@two:1/0/0000"));
     }
@@ -494,12 +505,15 @@ public sealed class PageSessionTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
 
+        await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
         await session.MoveAsync(10, 60);
         await session.MouseUpAsync(10, 60, MouseButton.Primary);
         await session.MoveAsync(10, 61);
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "pointermove@one",
+            "mousemove@one",
             "gotpointercapture@one",
             "pointermove@one",
             "mousemove@one",
@@ -532,12 +546,13 @@ public sealed class PageSessionTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
 
+        await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
         await session.MoveAsync(12, 12);
         await session.MouseUpAsync(12, 12, MouseButton.Primary);
         await session.MoveAsync(14, 14);
 
-        (await session.QueryAsync("#log")).Single().Text.Should().Be("pointerdown pointerup click mousemove");
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("mousemove pointerdown pointerup click mousemove");
     }
 
     [SpecFact]
@@ -1205,6 +1220,7 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("popover.html", """
+            <style>[popover]{margin:0;inset:auto 0 0 auto}#m{inset:auto auto 0 0}</style>
             <button id=open popovertarget=p>open</button>
             <div id=outside>outside</div>
             <div id=p popover><span id=inside>inside</span></div>
@@ -1289,6 +1305,7 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("dialog.html", """
+            <style>dialog{margin:0;inset:auto 0 0 auto}</style>
             <button id=outside>outside</button>
             <button id=openany>open any</button>
             <dialog id=d><button id=inside>inside</button></dialog>
