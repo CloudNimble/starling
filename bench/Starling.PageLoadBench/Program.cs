@@ -17,8 +17,8 @@ namespace Starling.PageLoadBench;
 /// script text that no earlier pass loaded, so no pass finds its syntax tree
 /// in the process's parsed-source cache. <c>small</c> loads a script of about
 /// 5 KB and ignores the size argument. <c>typing</c> runs <see cref="TypingBench"/>,
-/// <c>interaction</c> runs <see cref="InteractionFrameBench"/> and <c>pageopen</c> runs
-/// <see cref="PageOpenBench"/> instead.
+/// <c>interaction</c> runs <see cref="InteractionFrameBench"/>, <c>relayout</c> runs
+/// <see cref="RelayoutBench"/> and <c>pageopen</c> runs <see cref="PageOpenBench"/> instead.
 /// </summary>
 internal static class Program
 {
@@ -39,6 +39,21 @@ internal static class Program
             finally
             {
                 openDir.Delete(recursive: true);
+            }
+
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "relayout")
+        {
+            var relayoutDir = Directory.CreateTempSubdirectory("starling-relayout-");
+            try
+            {
+                await RelayoutBench.RunAsync(relayoutDir.FullName).ConfigureAwait(false);
+            }
+            finally
+            {
+                relayoutDir.Delete(recursive: true);
             }
 
             return 0;

@@ -79,6 +79,16 @@ toggle on `<body>`, and a frame with no input, which is the paint share.
 dotnet run -c Release --project bench/Starling.PageLoadBench -- interaction
 ```
 
+`relayout` relays out a page of 250, 500, 1,000 and 2,000 direct `<body>`
+children through `BrowserSession.RelayoutCurrent`. It prints the mean time per
+relayout at a new viewport width, after removing or inserting one child, and
+after replacing half the children, which shows whether many changes under one
+parent cost time in proportion to the children.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageLoadBench -- relayout
+```
+
 `pageopen` opens a small page through one `PageSession` again and again after
 50 warm-up opens. It prints the median, 10th and 90th percentile time per open,
 and the median and 10th percentile time to create the page's script session.
