@@ -811,7 +811,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         var scroll = _scrollState?.Root ?? default;
         var boxes = BoxHitTester.HitTestAll(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
-            _scrollState is null ? null : _scrollState.GetOffset, _scrollState is null ? null : _scrollState.GetStickyShift);
+            _scrollState is null ? null : _scrollState.GetOffset, _scrollState is null ? null : _scrollState.GetStickyShift,
+            static box => box.Style);
         var elements = new List<Element>();
         var seen = new HashSet<Element>(ReferenceEqualityComparer.Instance);
         foreach (var hit in boxes)
@@ -846,7 +847,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var hit = _scrollState is null
             ? BoxHitTester.HitTest(_root, x, y)
             : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
-                _scrollState.GetOffset, _scrollState.GetStickyShift);
+                _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style);
         for (var box = hit.Box; box is not null; box = box.Parent)
         {
             if (box.Element is { } element)

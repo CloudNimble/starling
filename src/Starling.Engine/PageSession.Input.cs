@@ -198,6 +198,10 @@ public sealed partial class PageSession
     private ComputedStyle? HoverPaintStyle(Box box)
         => _hoverPaintStyles.GetValueOrDefault(box is TextBox { Parent: { } parent } ? parent : box);
 
+    // The style PaintFrame paints a box with: a relayout bakes animations
+    // into the tree, and a hover repaint overrides it.
+    private ComputedStyle? PaintStyle(Box box) => HoverPaintStyle(box) ?? box.Style;
+
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
         => NavigatingAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);
 
@@ -528,7 +532,7 @@ public sealed partial class PageSession
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
         return BoxHitTester.HitTest(page.Root, x + scroll.OffsetX, y + scroll.OffsetY,
-            scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup);
+            scroll.OffsetX, scroll.OffsetY, page.ScrollOffsetLookup, page.StickyShiftLookup, PaintStyle);
     }
 
     private static Element? Target(Box? box)

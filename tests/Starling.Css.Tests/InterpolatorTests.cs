@@ -111,7 +111,7 @@ public sealed class InterpolatorTests
         var list = TransformParser.AsList(mid)!;
 
         list.NeedsContext.Should().BeTrue();
-        var m = list.ToMatrix(new TransformContext(100, 100, 16, 16));
+        var m = list.ToMatrix(new TransformContext(100, 100));
         m.M41.Should().BeApproximately(25, 1e-9);
         m.M11.Should().BeApproximately(1.5, 1e-9);
     }
@@ -132,7 +132,7 @@ public sealed class InterpolatorTests
 
         if (expected.StartsWith("calc", StringComparison.Ordinal))
         {
-            TransformParser.AsTranslate(mid)!.ToMatrix(new TransformContext(200, 0, 16, 16)).M41.Should().BeApproximately(50, 1e-9);
+            TransformParser.AsTranslate(mid)!.ToMatrix(new TransformContext(200, 0)).M41.Should().BeApproximately(50, 1e-9);
             return;
         }
 
