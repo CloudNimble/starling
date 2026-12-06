@@ -562,7 +562,7 @@ public sealed class PageSessionTests
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(
-            "inline:loading change:interactive dcl:interactive module:interactive change:complete load:complete");
+            "inline:loading change:interactive module:interactive dcl:interactive change:complete load:complete");
     }
 
     [TestMethod]
