@@ -33,18 +33,22 @@ public readonly record struct NaturalSize
     }
 
     /// <summary>
-    /// Dimensions any of which may be missing. Non-positive and non-finite
-    /// values count as missing. When both <paramref name="width"/> and
-    /// <paramref name="height"/> are present they decide the ratio and
-    /// <paramref name="ratio"/> is ignored.
+    /// Dimensions any of which may be missing. A negative or non-finite size
+    /// and a ratio that is not positive count as missing; a zero size is a
+    /// natural size. When both <paramref name="width"/> and
+    /// <paramref name="height"/> are present they decide the ratio, which is
+    /// missing when either is zero, and <paramref name="ratio"/> is ignored.
     /// </summary>
     public static NaturalSize Partial(double? width, double? height, double? ratio)
     {
-        var w = Valid(width);
-        var h = Valid(height);
-        return w is { } both && h is { } other
-            ? Of(both, other)
-            : new NaturalSize(w, h, Valid(ratio));
+        var w = ValidSize(width);
+        var h = ValidSize(height);
+        if (w is { } both && h is { } other)
+        {
+            return new NaturalSize(both, other, both > 0 && other > 0 ? both / other : null);
+        }
+
+        return new NaturalSize(w, h, ValidRatio(ratio));
     }
 
     /// <summary>
@@ -81,6 +85,9 @@ public readonly record struct NaturalSize
         return (defaultWidth, defaultHeight);
     }
 
-    private static double? Valid(double? value)
+    private static double? ValidSize(double? value)
+        => value is { } v && double.IsFinite(v) && v >= 0 ? v : null;
+
+    private static double? ValidRatio(double? value)
         => value is { } v && double.IsFinite(v) && v > 0 ? v : null;
 }

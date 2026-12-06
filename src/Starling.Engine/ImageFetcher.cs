@@ -180,7 +180,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return true;
             }
 
-            var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color));
+            var parsed = SvgImage.ParseText(doc, styleOf(svg).GetColor(PropertyId.Color), Pixels);
             image = new ResolvedImage(parsed.Natural, parsed);
             _byElement[svg] = image;
             _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
@@ -568,7 +568,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // Starling.Paint (ImageSharp.Drawing); everything else goes through
             // NativeImageDecoder, which sniffs PNG/JPEG/WebP/GIF/BMP and decodes
             // via the OS-native codec.
-            var decoded = Decode(body.Bytes);
+            var decoded = Decode(body.Bytes, Pixels);
             if (decoded is DecodedImage raster)
             {
                 Activity.Current?.SetTag("image.w", raster.Width);
@@ -711,12 +711,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         return (response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url);
     }
 
-    /// <summary>Decodes an SVG with the managed rasterizer and any other
-    /// format with the native codecs.</summary>
+    /// <summary>Parses an SVG, whose rasters <paramref name="budget"/> charges,
+    /// and decodes any other format with the native codecs.</summary>
     /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
     /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
-    internal static ImageSource Decode(ReadOnlySpan<byte> bytes) =>
-        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes) : NativeImageDecoder.Decode(bytes);
+    internal static ImageSource Decode(ReadOnlySpan<byte> bytes, PixelBudget? budget) =>
+        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes, currentColor: null, budget) : NativeImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {

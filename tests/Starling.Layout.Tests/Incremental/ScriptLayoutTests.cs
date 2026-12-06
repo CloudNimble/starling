@@ -1131,6 +1131,12 @@ public sealed class ScriptLayoutTests
 
     private sealed class LoadingImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly DecodedImage _image = DecodedImage.CreatePooled(1, 1, span => span.Fill(0xff));
         private (double Width, double Height)? _size;
 

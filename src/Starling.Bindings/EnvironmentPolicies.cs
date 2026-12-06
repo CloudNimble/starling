@@ -59,6 +59,16 @@ public static class EnvironmentPolicies
         InlineCsp.Enforce(document);
     }
 
+    /// <summary>HTML "determine navigation params policy container": a document at
+    /// an about:, blob: or data: URL has a copy of <paramref name="creator"/>, its
+    /// creator's policies, and the policies of its parsed meta elements.</summary>
+    internal static void OpenInherited(Document document, CspList creator)
+    {
+        DocumentCsp.Set(document, creator.Clone());
+        DocumentCsp.ApplyParsedMetaPolicies(document);
+        InlineCsp.Enforce(document);
+    }
+
     private static CspList Create(Document document, string url, Func<Origin> origin)
     {
         lock (CreateLock)
