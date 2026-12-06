@@ -24,6 +24,10 @@ internal sealed class FormControlState
     /// apply only then.</summary>
     public bool UserEditedValue { get; set; }
 
+    /// <summary>A text control's value before the first user edit since the user last committed it, or null when
+    /// no user edit is uncommitted. A commit fires <c>change</c> only when the value now differs.</summary>
+    public string? UncommittedEditBaseline { get; set; }
+
     /// <summary>The user validity flag: true once the user committed a value or
     /// tried to submit the form, false again after a reset.</summary>
     public bool UserValidity { get; set; }
