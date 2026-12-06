@@ -6,17 +6,24 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Dom;
 
 /// <summary>A fetched and decoded image.</summary>
-/// <param name="Image">The pixels. The host that fetched them owns them.</param>
+/// <param name="Image">The raster or vector image. The host that fetched it owns it.</param>
 /// <param name="Density">The pixel density of the selected source.</param>
 /// <param name="CorsSameOrigin">False when the response was opaque, which makes
 /// a canvas that draws the image unreadable.</param>
-public sealed record LoadedImage(DecodedImage Image, double Density, bool CorsSameOrigin)
+public sealed record LoadedImage(ImageSource Image, double Density, bool CorsSameOrigin)
 {
-    /// <summary>The density-corrected natural width in CSS pixels.</summary>
-    public double NaturalWidth => Image.IntrinsicWidth / Density;
+    /// <summary>The density-corrected natural dimensions in CSS pixels.</summary>
+    public NaturalSize Natural => Image.Natural is var n
+        ? NaturalSize.Partial(n.Width / Density, n.Height / Density, n.Ratio)
+        : default;
 
-    /// <summary>The density-corrected natural height in CSS pixels.</summary>
-    public double NaturalHeight => Image.IntrinsicHeight / Density;
+    /// <summary>The density-corrected natural width in CSS pixels. An image
+    /// without one reports its width in the 300 x 150 default object size.</summary>
+    public double NaturalWidth => Natural.Concrete(300, 150).Width;
+
+    /// <summary>The density-corrected natural height in CSS pixels, or the
+    /// height in the 300 x 150 default object size.</summary>
+    public double NaturalHeight => Natural.Concrete(300, 150).Height;
 }
 
 /// <summary>The state of an image request (HTML §4.8.4.3.1). This engine

@@ -1,3 +1,4 @@
+using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
@@ -592,14 +593,14 @@ public sealed partial class DisplayListBuilder
     {
         var inputs = _transformInputs;
         var context = new ThreeDContext();
-        var planes = new List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)>();
+        var planes = new List<ContextPlane>();
         var outer = _threeD;
         _threeD = context;
         try
         {
             var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
             context.Members[root] = rootMatrix;
-            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, planes, styleOverride, images);
+            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, clips: [], planes, styleOverride, images);
         }
         finally
         {
@@ -609,14 +610,20 @@ public sealed partial class DisplayListBuilder
         var depthPlanes = new DepthPlane[planes.Count];
         for (var i = 0; i < planes.Count; i++)
         {
-            var (matrix, borderBox, items) = planes[i];
-            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
+            var (matrix, borderBox, items, clips) = planes[i];
+            List<PlaneHalfSpace> halfSpaces = [];
+            foreach (var clip in clips)
+            {
+                clip.AddHalfSpaces(matrix, halfSpaces);
+            }
+
+            depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox), halfSpaces);
         }
 
         var layers = new PlaneLayer?[planes.Count];
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
-            var (matrix, _, items) = planes[index];
+            var (matrix, _, items, _) = planes[index];
 
             // Every piece carries the plane's items, so each is complete on
             // its own; the shared layer lets a render rasterize them once.
@@ -634,36 +641,51 @@ public sealed partial class DisplayListBuilder
     /// <summary>
     /// Paints the plane of <paramref name="box"/>, then the plane of each box
     /// that takes part through it, depth first, so the planes come out in
-    /// painting order and coplanar planes keep it.
+    /// painting order and coplanar planes keep it. <paramref name="clips"/>
+    /// are the overflow clips of the boxes <paramref name="box"/> takes part
+    /// through, and a box with <c>overflow: clip</c> adds its own for the
+    /// planes that take part through it.
     /// </summary>
     private void PaintPlaneTree(ThreeDContext context, Box box, double frameX, double frameY, TransformMatrix matrix,
-        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+        IReadOnlyList<ThreeDOverflowClip> clips, List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var first = context.Pending.Count;
-        PaintPlane(box, frameX, frameY, matrix, planes, styleOverride, images);
+        PaintPlane(box, frameX, frameY, matrix, clips, planes, styleOverride, images);
         var queued = context.Pending.GetRange(first, context.Pending.Count - first);
         context.Pending.RemoveRange(first, queued.Count);
+        if (queued.Count == 0)
+        {
+            return;
+        }
 
         var inputs = _transformInputs;
+        if (inputs.StyleOf(box) is { } boxStyle && ThreeDOverflowClip.Of(box, boxStyle, frameX, frameY, matrix) is { } own)
+        {
+            clips = [.. clips, own];
+        }
+
         foreach (var (child, x, y, parentMatrix) in queued)
         {
-            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } local ? parentMatrix.Multiply(local) : parentMatrix;
             if (inputs.StyleOf(child) is { } style && BoxTransform.UsesPreserveThreeD(style))
             {
                 context.Members[child] = childMatrix;
             }
 
-            PaintPlaneTree(context, child, x, y, childMatrix, planes, styleOverride, images);
+            PaintPlaneTree(context, child, x, y, childMatrix, clips, planes, styleOverride, images);
         }
     }
+
+    /// <summary>A plane of a 3D rendering context and the overflow clips of the boxes it takes part through.</summary>
+    private readonly record struct ContextPlane(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items, IReadOnlyList<ThreeDOverflowClip> Clips);
 
     /// <summary>
     /// Paints <paramref name="box"/> and the descendants flattened into it as
     /// one plane of a 3D rendering context. A box that takes part in the
     /// context but uses flat keeps its own filter and opacity group.
     /// </summary>
-    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix,
-        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix, IReadOnlyList<ThreeDOverflowClip> clips,
+        List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var opacity = EffectiveOpacity(box, styleOverride);
         if (opacity <= 0)
@@ -695,7 +717,7 @@ public sealed partial class DisplayListBuilder
 
         if (plane.Items.Count > 0)
         {
-            planes.Add((matrix, borderBox, plane.Items));
+            planes.Add(new ContextPlane(matrix, borderBox, plane.Items, clips));
         }
     }
 
@@ -1109,8 +1131,11 @@ public sealed partial class DisplayListBuilder
             case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
                 Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
                 break;
-            case MarkerContent.Image image:
-                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+            case MarkerContent.Image { Source: DecodedImage raster }:
+                Emit(list, new DrawImage(rect, raster), rect, current, cull);
+                break;
+            case MarkerContent.Image { Source: VectorImage vector }:
+                Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
                 break;
             case MarkerContent.Gradient gradient:
                 var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
@@ -1514,7 +1539,7 @@ public sealed partial class DisplayListBuilder
             { LocalName: "iframe" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
             _ => null,
         };
-        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
+        if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
         {
             return;
         }
@@ -1533,7 +1558,7 @@ public sealed partial class DisplayListBuilder
                 imageBox.Border.Right + imageBox.Padding.Right,
                 imageBox.Border.Bottom + imageBox.Padding.Bottom,
                 imageBox.Border.Left + imageBox.Padding.Left);
-        void Draw(DrawImage image, Rect dest)
+        void Draw(DisplayItem image, Rect dest)
         {
             if (clipRadii.IsZero)
             {
@@ -1602,6 +1627,18 @@ public sealed partial class DisplayListBuilder
         // Fast path — the fitted image covers the content box exactly (the
         // `fill` default): one whole-source blit, the same item this arm
         // emitted before object-fit existed.
+        if (source is VectorImage vector)
+        {
+            var visible = Intersect(new Rect(imgX, imgY, fitW, fitH), contentRect);
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                Draw(new DrawVectorImage(visible, vector, new Rect(imgX, imgY, fitW, fitH)), visible);
+            }
+
+            return;
+        }
+
+        var decoded = (DecodedImage)source;
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
             Draw(new DrawImage(contentRect, decoded), contentRect);

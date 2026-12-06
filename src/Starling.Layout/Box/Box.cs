@@ -371,8 +371,8 @@ public sealed class TextBox : Box
 
 /// <summary>
 /// A replaced element: <c>&lt;img&gt;</c>, inline <c>&lt;svg&gt;</c> or
-/// <c>&lt;video&gt;</c>. The <see cref="Source"/> is the backend-neutral decoded
-/// pixel buffer; the paint backend blits from it. <see cref="Box.Frame"/> is set
+/// <c>&lt;video&gt;</c>. The <see cref="Source"/> is the raster or vector
+/// image to paint. <see cref="Box.Frame"/> is set
 /// by the inline formatting context (for inline images) or block layout (for
 /// block images) to the box's position within its parent's content-box.
 /// </summary>
@@ -383,7 +383,7 @@ public sealed class ImageBox : Box
         Element? element,
         double intrinsicWidth,
         double intrinsicHeight,
-        DecodedImage? source,
+        ImageSource? source,
         NaturalDimensions natural = NaturalDimensions.Size)
         : base(BoxKind.Replaced, style, element)
     {
@@ -397,7 +397,7 @@ public sealed class ImageBox : Box
     public double IntrinsicHeight { get; }
 
     /// <summary>The picture to paint, or null when the box paints only its background and border.</summary>
-    public DecodedImage? Source { get; }
+    public ImageSource? Source { get; }
 
     /// <summary>What <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/> mean for sizing.</summary>
     public NaturalDimensions Natural { get; }

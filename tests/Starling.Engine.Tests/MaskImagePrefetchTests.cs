@@ -47,7 +47,7 @@ public sealed class MaskImagePrefetchTests
 
         fetcher.TryResolveUrl(uri, out var image).Should().BeTrue(
             "a mask-image url() must be prefetched so paint can resolve it");
-        image.Width.Should().Be(4);
+        image.Natural.Width.Should().Be(4);
     }
 
     [TestMethod]
@@ -117,7 +117,7 @@ public sealed class MaskImagePrefetchTests
         await fetcher.FetchBackgroundsAsync(document: null, [(sheet, (StarlingUrl?)null)], deviceScale: 3, CancellationToken.None);
 
         fetcher.TryResolveUrl(twoX, out var image).Should().BeTrue();
-        image.Width.Should().Be(8);
+        image.Natural.Width.Should().Be(8);
         fetcher.TryResolveUrl(oneX, out _).Should().BeFalse();
     }
 }
