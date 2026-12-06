@@ -233,14 +233,13 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name,
             e =>
             {
-                string documentUrl = DocumentUrl(e);
-                if (e.GetAttribute(attr) is not { } value)
+                var value = e.GetAttribute(attr) ?? "";
+                if (e.OwnerDocument is not { } document)
                 {
-                    return JsValue.String(documentUrl);
+                    return JsValue.String(value);
                 }
 
-                var fallback = Starling.Url.UrlParser.Parse(documentUrl);
-                var parsed = Starling.Url.UrlParser.Parse(value, fallback.IsOk ? fallback.Value : null);
+                var parsed = Starling.Url.UrlParser.Parse(value, document.FallbackBaseUrl);
                 return JsValue.String(parsed.IsOk ? parsed.Value.ToString() : value);
             },
             (e, v) => Write(e, attr, ToUsvString(v)));
@@ -639,37 +638,21 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         return true;
     }
 
-    // The URL depends on the base URL of the document, which the realm holds.
-    private string ResolveUrl(Element e, string attr)
+    // HTML §2.6.1 reflecting a URL: the attribute parsed against the document base URL.
+    private static string ResolveUrl(Element e, string attr)
     {
         if (e.GetAttribute(attr) is not { } value)
         {
             return "";
         }
 
-        var baseUrl = Starling.Url.UrlParser.Parse(e.OwnerDocument is { } doc ? NodeBindings.DocumentBaseUri(realm, doc) : "");
-        if (!baseUrl.IsOk)
-        {
-            return value;
-        }
-
-        var parsed = Starling.Url.UrlParser.Parse(value, baseUrl.Value);
-        return parsed.IsOk ? parsed.Value.ToString() : value;
+        return e.OwnerDocument?.ResolveUrl(value)?.ToString() ?? value;
     }
 
     // HTML §4.6.6 "reinitialize url": href parsed against the document base URL,
     // or null when href is missing or does not parse.
-    private UrlRecord? HyperlinkUrl(Element e)
-    {
-        if (e.GetAttribute("href") is not { } value
-            || Starling.Url.UrlParser.Parse(e.OwnerDocument is { } doc ? NodeBindings.DocumentBaseUri(realm, doc) : "") is not { IsOk: true } baseUrl)
-        {
-            return null;
-        }
-
-        var parsed = Starling.Url.UrlParser.Parse(value, baseUrl.Value);
-        return parsed.IsOk ? parsed.Value : null;
-    }
+    private static UrlRecord? HyperlinkUrl(Element e) =>
+        e.GetAttribute("href") is { } value ? e.OwnerDocument?.ResolveUrl(value) : null;
 
     private string DocumentUrl(Element e) => e.OwnerDocument is { } doc ? WindowBinding.UrlFor(realm, doc) : "about:blank";
 
