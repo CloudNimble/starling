@@ -200,8 +200,29 @@ public sealed class InlineSvgScene
         var box = SvgImageDecoder.BoundingBox(image, node.Xml, (float)width, (float)height) ?? default;
         var path = SvgImageDecoder.ShapePath(image, node.Xml, (float)width, (float)height);
         var style = HitStyle(node.Xml);
-        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport, path,
+        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport,
+            ToNearestViewport(image, node.Xml, toViewport, (float)width, (float)height), path,
             style?.EvenOdd == true, style?.StrokeWidth ?? 1f);
+    }
+
+    // [Spec] SVG 2 §8.2: the CTM ends in the space the nearest viewport
+    // element is placed in, so it includes that element's own placement.
+    private static Matrix3x2 ToNearestViewport(SvgImage image, XElement xml, Matrix3x2 toViewport, float width, float height)
+    {
+        var viewport = xml.Parent;
+        while (viewport is not null && !viewport.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
+        {
+            viewport = viewport.Parent;
+        }
+
+        if (viewport?.Parent is not { } placedIn
+            || SvgImageDecoder.UserToViewport(image, placedIn, width, height) is not { } outer
+            || !Matrix3x2.Invert(outer, out var inverse))
+        {
+            return toViewport;
+        }
+
+        return toViewport * inverse;
     }
 
     /// <summary>The outermost svg element at or above <paramref name="element"/>, or null outside svg.</summary>
@@ -652,12 +673,14 @@ public sealed class InlineSvgScene
 /// <summary>
 /// The geometry of an element inside an inline svg. <see cref="BoundingBox"/>
 /// is in the element's user space (SVG 2 §8.10); <see cref="UserToSvg"/> maps
-/// that space to the content box of <see cref="Svg"/>, in CSS px.
+/// that space to the content box of <see cref="Svg"/>, in CSS px, and
+/// <see cref="UserToNearestViewport"/> to the space the nearest ancestor
+/// svg is placed in.
 /// <see cref="Path"/> is null for an element that is not a shape.
 /// <see cref="StrokeWidth"/> is in user units.
 /// </summary>
 public sealed record SvgElementGeometry(
-    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
+    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, Matrix3x2 UserToNearestViewport, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
 {
     /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
     public double TotalLength => Path is null ? 0 : SvgImageDecoder.OutlineLength(Path);

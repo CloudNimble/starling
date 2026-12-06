@@ -524,7 +524,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         public ViewportRect BoundingBox => new(geometry.BoundingBox.X, geometry.BoundingBox.Y, geometry.BoundingBox.Width, geometry.BoundingBox.Height);
 
-        public AffineMatrix Ctm => ToAffine(geometry.UserToSvg);
+        public AffineMatrix Ctm => ToAffine(geometry.UserToNearestViewport);
 
         public AffineMatrix ScreenCtm => ToAffine(geometry.UserToSvg * svgToViewport);
 
