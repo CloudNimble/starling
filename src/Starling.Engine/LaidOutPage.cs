@@ -139,12 +139,9 @@ public sealed class LaidOutPage : IDisposable
     public Func<Box, ComputedStyle?> FrameStyleLookup { get; }
 
     /// <summary>
-    /// The live JS context for this page, or null for pages without scripts (or
-    /// non-interactive renders). The shell uses it to dispatch DOM events into
-    /// page listeners and to pump timers/rAF/fetch after first paint. Owned by
-    /// the page: disposed in <see cref="Dispose"/> and transferred to a relayout
-    /// successor so the realm survives reflows. Attached once, post-load, by the
-    /// engine's interactive path.
+    /// The live context of an interactive page, with or without a script realm yet; null only for a
+    /// one-shot render. Owned by the page: disposed in <see cref="Dispose"/> and transferred to a
+    /// relayout successor.
     /// </summary>
     public PageScripting? Scripting => _scripting;
 

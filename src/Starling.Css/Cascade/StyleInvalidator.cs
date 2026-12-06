@@ -474,6 +474,17 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
 
                 Focus(element);
                 break;
+            case ElementStatePseudoClass.Target:
+                Key(element, SelectorKeyKind.PseudoClass, "target");
+                for (Node? n = element; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
+                {
+                    if (n is Element ancestor)
+                    {
+                        Key(ancestor, SelectorKeyKind.PseudoClass, "target-within");
+                    }
+                }
+
+                break;
             case ElementStatePseudoClass.FormValue:
                 // A form or fieldset is valid only while the controls it holds are.
                 if (dependencies.UsesFormValidity)

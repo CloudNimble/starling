@@ -59,6 +59,9 @@ public enum ElementStatePseudoClass
 
     /// <summary><c>:focus</c>, <c>:focus-visible</c> and <c>:focus-within</c>.</summary>
     Focus,
+
+    /// <summary><c>:target</c> and <c>:target-within</c>.</summary>
+    Target,
 }
 
 /// <summary>The element may have started or stopped matching

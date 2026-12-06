@@ -811,7 +811,7 @@ public static class WindowBinding
         if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
         {
             navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
-            navigation.StartDeclarativeRefresh();
+            navigation.StartDeclarativeRefresh(delayMs: null);
         }
         else
         {

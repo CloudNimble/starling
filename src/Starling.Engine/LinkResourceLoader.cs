@@ -107,6 +107,10 @@ internal sealed class LinkResourceLoader
         }
     }
 
+    /// <summary>Takes over the links of a document that has completely loaded. Their sheets have loaded and
+    /// fired their events, so only later changes start loads.</summary>
+    public void AdoptLoadedDocument(Document document) => _document = document;
+
     public void OnConnected(Node node)
     {
         if (node is Element { LocalName: "link" } link)

@@ -1,3 +1,4 @@
+using Starling.Bindings;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
@@ -6,26 +7,24 @@ using Starling.Net;
 namespace Starling.Engine;
 
 /// <summary>
-/// The live JavaScript context retained for an interactively-loaded page so the
-/// shell can keep driving it <em>after</em> first paint. It lets the shell:
+/// The live context of an interactively loaded page, which the shell keeps driving after first paint. It lets the
+/// shell:
 /// <list type="bullet">
 /// <item>dispatch DOM events (input/change/focus/keydown/…) into page listeners
 /// via <see cref="DispatchEvent"/>, so forms and search-as-you-type handlers
 /// run; and</item>
-/// <item>pump the page's event loop — microtasks, <c>setTimeout</c>/<c>setInterval</c>,
-/// <c>requestAnimationFrame</c>, and <c>fetch</c>/XHR completions — against real
-/// wall-clock time via <see cref="PumpFrame"/>.</item>
+/// <item>pump the page's event loop — image loads, microtasks, <c>setTimeout</c>/<c>setInterval</c>,
+/// <c>requestAnimationFrame</c>, and <c>fetch</c>/XHR completions — via <see cref="PumpFrame"/>.</item>
 /// </list>
-/// Owned by the <see cref="LaidOutPage"/> and disposed with it (tearing down the
-/// JS HTTP client, the script fetcher, and the realm's DOM hooks). On a relayout
-/// (resize / form edit) the owning page transfers this object to its successor,
-/// so the same live realm survives reflows.
+/// Owned by the <see cref="LaidOutPage"/> and disposed with it. On a relayout the owning page transfers this object
+/// to its successor, so the same live document survives reflows.
 /// </summary>
 /// <remarks>
-/// The live realm is reached only through the <see cref="IScriptSession"/> seam
-/// to the Starling JS engine, which owns the realm, the simulated loop, and the
-/// dynamic-script runner; this host just routes the shell's post-load events and
-/// pump ticks into it.
+/// A page that loaded without script has no script realm. Its realm starts the first time the page needs one: a
+/// host <c>javascript:</c> navigation, a <c>javascript:</c> link or form that is activated, or a script, event
+/// handler attribute, frame or <c>link</c> element the host inserts. The realm takes the document as it is, with its
+/// history entry, focus, scroll offsets, form values and pending refresh. The document has completely loaded, so
+/// <c>DOMContentLoaded</c> and <c>load</c> do not fire again.
 /// </remarks>
 /// <remarks>
 /// Calls must be serialized after loading settles. No UI thread is required.
@@ -34,10 +33,6 @@ namespace Starling.Engine;
 /// </remarks>
 public sealed class PageScripting : IDisposable
 {
-    private readonly IScriptSession _session;
-    private readonly StarlingHttpClient _http;
-    private readonly ScriptFetcher _fetcher;
-    private readonly LinkResourceLoader _links;
     private readonly ImageFetcher.LiveImages _images;
     private readonly Document _document;
     // The page's shared scroll store. Offset
@@ -47,48 +42,170 @@ public sealed class PageScripting : IDisposable
     private readonly Starling.Layout.Scroll.ScrollStateStore? _scrollState;
     // Reused per frame so the steady-state no-scroll tick allocates nothing.
     private readonly List<Element> _scrollEventTargets = [];
+    private Realm _realm;
     private bool _inScrollSteps;
     private bool _beforeUnloadFired;
     private bool _disposed;
 
     internal PageScripting(
-        IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, LinkResourceLoader links, ImageFetcher.LiveImages images,
+        ScriptRealm realm, ImageFetcher.LiveImages images,
         Document document, Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
     {
-        _session = session;
-        _http = http;
-        _fetcher = fetcher;
-        _links = links;
+        _realm = new Realm.Started(realm);
         _images = images;
         _document = document;
         _scrollState = scrollState;
         LayoutHost = layoutHost;
     }
 
+    private PageScripting(
+        Realm.Unstarted realm, ImageFetcher.LiveImages images, Document document, Starling.Layout.Scroll.ScrollStateStore scrollState,
+        BoxLayoutHost layoutHost)
+    {
+        _realm = realm;
+        _images = images;
+        _document = document;
+        _scrollState = scrollState;
+        LayoutHost = layoutHost;
+    }
+
+    /// <summary>The live context of a page that loaded without script. <paramref name="start"/> starts its realm
+    /// in the environment the page has at that moment. <paramref name="history"/> is the history the realm will
+    /// read. <paramref name="requestNavigation"/> receives the page's refresh while it has no realm.</summary>
+    internal static PageScripting WithoutRealm(
+        Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, ImageFetcher.LiveImages images,
+        Document document, Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost, SessionHistory history,
+        PendingRefresh? refresh, Action<DocumentNavigationRequest>? requestNavigation)
+    {
+        var scripting = new PageScripting(
+            new Realm.Unstarted(start, environment, history, refresh, requestNavigation), images, document, scrollState, layoutHost);
+        scripting.WatchForScript();
+        scripting.RunDueRefresh();
+        return scripting;
+    }
+
     internal BoxLayoutHost? LayoutHost { get; }
 
-    internal bool TryTraverseHistory(int delta) => _session.TryTraverseHistory(delta);
+    /// <summary>True once the page has a script realm.</summary>
+    internal bool HasRealm => _realm is Realm.Started;
 
-    internal bool TryNavigateToFragment(string url) => !_disposed && _session.TryNavigateToFragment(url);
+    private IScriptSession? Session => _disposed ? null : (_realm as Realm.Started)?.Parts.Session;
 
-    internal bool TryNavigateToJavaScriptUrl(string url) => !_disposed && _session.TryNavigateToJavaScriptUrl(url);
+    /// <summary>A host traversal by <paramref name="delta"/> entries. True when it stayed in this document.</summary>
+    internal bool TryTraverseHistory(int delta) => !_disposed && _realm switch
+    {
+        Realm.Started started => started.Parts.Session.TryTraverseHistory(delta),
+        Realm.Unstarted unstarted => TryTraverseWithoutRealm(unstarted.History, delta),
+        _ => false,
+    };
+
+    // HTML "update document for history step application" for a same-document entry: the target element follows
+    // the entry's fragment. Starling keeps no scroll positions to restore.
+    private bool TryTraverseWithoutRealm(SessionHistory history, int delta)
+    {
+        if (!history.TryTraverseSameDocument(delta))
+        {
+            return false;
+        }
+
+        _document.TargetElement = NavigationTargets.SelectIndicatedPart(_document, history.Reload()) is IndicatedPart.Target { Element: var target }
+            ? target
+            : null;
+        return true;
+    }
+
+    /// <summary>HTML "navigate" from browser UI to <paramref name="url"/>. True when it differs from the current URL
+    /// only in its fragment and so stayed in this document.</summary>
+    internal bool TryNavigateToFragment(string url) => !_disposed && _realm switch
+    {
+        Realm.Started started => started.Parts.Session.TryNavigateToFragment(url),
+        Realm.Unstarted unstarted => TryNavigateToFragmentWithoutRealm(unstarted.History, url),
+        _ => false,
+    };
+
+    // HTML "navigate to a fragment" in a document no script can observe: a new or replaced entry for the same
+    // document, then "scroll to the fragment".
+    private bool TryNavigateToFragmentWithoutRealm(SessionHistory history, string url)
+    {
+        if (Url.UrlParser.Parse(url) is not { IsOk: true } parsed || !NavigationTargets.IsFragmentNavigation(url, history.Reload())
+            || LayoutHost is not { } layout)
+        {
+            return false;
+        }
+
+        url = parsed.Value.ToString();
+        history.Commit(url, new SerializedValue.Null(), history.CurrentEntry.NavigationState, replace: url == history.Reload());
+        NavigationTargets.ScrollToFragment(_document, url, layout);
+        return true;
+    }
+
+    /// <summary>HTML "navigate to a javascript: URL" from browser UI. A page without a realm starts one first.</summary>
+    internal bool TryNavigateToJavaScriptUrl(string url) => !_disposed && Start().Session.TryNavigateToJavaScriptUrl(url);
+
+    /// <summary>Follows <paramref name="href"/> when it is a <c>javascript:</c> URL, starting the realm the URL runs
+    /// in. False for any other URL.</summary>
+    internal bool FollowJavaScriptHyperlink(Element anchor, string href, bool userInvolved)
+    {
+        if (_disposed || !NavigationTargets.IsJavaScriptUrl(_document, href))
+        {
+            return false;
+        }
+
+        Start();
+        return HtmlActivation.GetHyperlinkHandler(_document)?.Invoke(anchor, href, userInvolved) ?? false;
+    }
+
+    /// <summary>Submits <paramref name="form"/> when its action is a <c>javascript:</c> URL, starting the realm the
+    /// URL runs in. False for any other action.</summary>
+    internal bool SubmitToJavaScriptUrl(Element form, Element submitter, bool userInvolved)
+    {
+        if (_disposed || !NavigationTargets.SubmitsToJavaScriptUrl(form, submitter))
+        {
+            return false;
+        }
+
+        Start();
+        return HtmlActivation.GetFormSubmissionHandler(_document)?.Invoke(form, submitter, userInvolved) ?? false;
+    }
 
     // The page stays after its navigation failed: a later navigation fires beforeunload again.
     internal void NavigationFailed()
     {
-        if (!_disposed)
+        if (Session is { } session)
         {
             _beforeUnloadFired = false;
-            _session.AbortOngoingNavigation();
+            session.AbortOngoingNavigation();
         }
     }
 
     /// <summary>The document whose realm this drives — equals the owning page's.</summary>
     public Document Document => _document;
 
-    public void Resize(int width, int height) => _session.Resize(width, height);
+    public void Resize(int width, int height)
+    {
+        switch (_realm)
+        {
+            case Realm.Started started:
+                started.Parts.Session.Resize(width, height);
+                break;
+            case Realm.Unstarted unstarted:
+                unstarted.Environment = unstarted.Environment with { ViewportWidth = width, ViewportHeight = height };
+                break;
+        }
+    }
 
-    internal void SetDevicePixelRatio(double ratio) => _session.SetDevicePixelRatio(ratio);
+    internal void SetDevicePixelRatio(double ratio)
+    {
+        switch (_realm)
+        {
+            case Realm.Started started:
+                started.Parts.Session.SetDevicePixelRatio(ratio);
+                break;
+            case Realm.Unstarted unstarted:
+                unstarted.Environment = unstarted.Environment with { DevicePixelRatio = ratio };
+                break;
+        }
+    }
 
     /// <summary>Lets images pick their sources again for a new viewport, scale or media.</summary>
     internal void EnvironmentChanged(ImageSourceContext context)
@@ -115,7 +232,14 @@ public sealed class PageScripting : IDisposable
             return false;
         }
 
-        return _session.DispatchEvent(target, evt);
+        if (Session is { } session)
+        {
+            return session.DispatchEvent(target, evt);
+        }
+
+        var before = _document.MutationVersion;
+        target.DispatchEvent(evt);
+        return _document.MutationVersion != before;
     }
 
     /// <summary>
@@ -131,6 +255,7 @@ public sealed class PageScripting : IDisposable
         {
             return false;
         }
+
         // HTML event loop ordering: the scroll steps run before this frame's
         // requestAnimationFrame callbacks (which fire inside the session's
         // pump below). A rAF scheduled by a scroll listener still lands in
@@ -138,8 +263,20 @@ public sealed class PageScripting : IDisposable
         var mutated = RunScrollSteps();
         // Image events are tasks; the frame pump then drains their microtasks.
         mutated |= _images.Pump(FireImageEvent, nearViewport: null);
-        mutated |= _session.PumpFrame(elapsedMs);
-        mutated |= _links.CompleteFinished();
+        switch (_realm)
+        {
+            case Realm.Started started:
+                mutated |= started.Parts.Session.PumpFrame(elapsedMs);
+                mutated |= started.Parts.Links.CompleteFinished();
+                break;
+            case Realm.Unstarted unstarted:
+                // Without a realm, no event loop moves the animation clock, so the frame time does.
+                unstarted.Environment = unstarted.Environment with { FrameMs = Math.Max(unstarted.Environment.FrameMs, elapsedMs) };
+                Css.Animations.AnimationTimeline.For(_document).Document.AdvanceClock(Css.WebAnimations.FrameClockSource.Host, elapsedMs);
+                RunDueRefresh();
+                break;
+        }
+
         return mutated;
     }
 
@@ -165,7 +302,7 @@ public sealed class PageScripting : IDisposable
         try
         {
             store.DrainPendingEventTargets(_scrollEventTargets, out var documentScrolled);
-            var mutated = _session.DispatchScrollEvents(_scrollEventTargets, documentScrolled);
+            var mutated = Session?.DispatchScrollEvents(_scrollEventTargets, documentScrolled) ?? false;
             _scrollEventTargets.Clear();
             return mutated;
         }
@@ -195,24 +332,55 @@ public sealed class PageScripting : IDisposable
                 && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, viewportHeight));
         }
 
-        return _session.UpdateIntersectionObservations() | mutated;
+        return (Session?.UpdateIntersectionObservations() ?? false) | mutated;
     }
 
-    internal int FrameWindowCount => _disposed ? 0 : _session.FrameWindowCount;
+    internal int FrameWindowCount => Session?.FrameWindowCount ?? 0;
 
     /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
-    internal Task WhenFetchesSettle() => _disposed ? Task.CompletedTask
-        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle(),
-            _session.WhenFetchesQueued());
+    internal Task WhenFetchesSettle()
+    {
+        if (_disposed)
+        {
+            return Task.CompletedTask;
+        }
 
-    private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
+        if (_realm is not Realm.Started { Parts: var parts })
+        {
+            return _images.WhenFetchesSettle();
+        }
+
+        return Task.WhenAll(_images.WhenFetchesSettle(), parts.Links.WhenFetchesSettle(), parts.Session.WhenInsertedScriptsSettle(),
+            parts.Session.WhenFrameFetchesSettle(), parts.Session.WhenFetchesQueued());
+    }
+
+    private void FireImageEvent(Element image, string type)
+    {
+        if (Session is { } session)
+        {
+            session.DispatchEvent(image, new Event(type));
+        }
+        else
+        {
+            image.DispatchEvent(new Event(type));
+        }
+    }
 
     /// <summary>HTML "update the visibility state" for the page and its frames.</summary>
     internal void UpdateVisibility(DocumentVisibilityState state)
     {
-        if (!_disposed)
+        if (_disposed)
         {
-            _session.UpdateVisibility(state);
+            return;
+        }
+
+        if (Session is { } session)
+        {
+            session.UpdateVisibility(state);
+        }
+        else
+        {
+            _document.UpdateVisibilityState(state);
         }
     }
 
@@ -225,7 +393,7 @@ public sealed class PageScripting : IDisposable
         }
 
         _beforeUnloadFired = true;
-        _session.FireBeforeUnload();
+        Session?.FireBeforeUnload();
     }
 
     /// <summary>Unload the document: <c>beforeunload</c> if it has not fired, then <c>pagehide</c> and
@@ -238,16 +406,143 @@ public sealed class PageScripting : IDisposable
         }
 
         FireBeforeUnload();
+        var started = _realm as Realm.Started;
+        started?.Parts.Session.FireUnload();
         _disposed = true;
-        _session.FireUnload();
         // Make the document inert again and release the JS-owned resources. The
         // session's own Dispose unregisters the realm's src/inject hooks.
+        StopWatchingForScript();
+        _images.Detach();
+        if (started is not null)
+        {
+            started.Parts.Links.Stop();
+            started.Parts.Session.Dispose();
+            started.Parts.Http.Dispose();
+            started.Parts.Fetcher.Dispose();
+        }
+    }
+
+    // A page without a realm starts one when the host inserts what needs it. Scripts, frames and link resources load
+    // through the realm's session, and an event handler attribute compiles in the realm.
+    private void WatchForScript()
+    {
+        _document.NodeConnected = node =>
+        {
+            if (NeedsRealm(node))
+            {
+                Start();
+                _document.NodeConnected?.Invoke(node);
+                return;
+            }
+
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+                DocumentReferrers.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
+            }
+        };
+        _document.ResourceAttributeChanged = (element, name) =>
+        {
+            if (element is { LocalName: "link", Namespace: Element.HtmlNamespace, IsConnected: true })
+            {
+                Start();
+                _document.ResourceAttributeChanged?.Invoke(element, name);
+                return;
+            }
+
+            DocumentReferrers.MetaAttributeChanged(element, name);
+        };
+        _document.AttachEventHandlerAttributes((element, name) =>
+        {
+            Start();
+            _document.NoteEventHandlerAttribute(element, name);
+        });
+        HtmlActivation.SetHyperlinkHandler(_document, FollowJavaScriptHyperlink);
+        HtmlActivation.SetFormSubmissionHandler(_document, SubmitToJavaScriptUrl);
+    }
+
+    private static bool NeedsRealm(Node node) => node is Element element
+        && ((element.LocalName == "script" && element.Namespace is Element.HtmlNamespace or Starling.Dom.Svg.SvgElement.SvgNamespace)
+            || (element.Namespace == Element.HtmlNamespace && element.LocalName is "iframe" or "frame" or "link"));
+
+    private void StopWatchingForScript()
+    {
         _document.NodeConnected = null;
         _document.ResourceAttributeChanged = null;
-        _images.Detach();
-        _links.Stop();
-        _session.Dispose();
-        _http.Dispose();
-        _fetcher.Dispose();
+        _document.AttachEventHandlerAttributes(null);
+    }
+
+    // The one transition from no realm to a running one.
+    private ScriptRealm Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        switch (_realm)
+        {
+            case Realm.Started started:
+                return started.Parts;
+            case Realm.Unstarted unstarted:
+                StopWatchingForScript();
+                var parts = unstarted.Start(unstarted.Environment);
+                _realm = new Realm.Started(parts);
+                if (unstarted.Refresh is { } refresh)
+                {
+                    parts.Session.StartDeclarativeRefresh(refresh.DueMs - Math.Min(refresh.DueMs, unstarted.Environment.FrameMs));
+                }
+
+                return parts;
+            default:
+                throw new InvalidOperationException($"Unknown realm state {_realm}.");
+        }
+    }
+
+    // HTML "shared declarative refresh steps" for a page without a realm: the refresh replaces the entry once its
+    // delay has passed on the host's frame clock.
+    private void RunDueRefresh()
+    {
+        if (_realm is Realm.Unstarted { Refresh: { } refresh } unstarted && unstarted.Environment.FrameMs >= refresh.DueMs)
+        {
+            unstarted.Refresh = null;
+            unstarted.RequestNavigation?.Invoke(refresh.Request);
+        }
+    }
+
+    // The page's script realm: not started yet, or running.
+    private abstract class Realm
+    {
+        private Realm()
+        {
+        }
+
+        public sealed class Unstarted(
+            Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, SessionHistory history, PendingRefresh? refresh,
+            Action<DocumentNavigationRequest>? requestNavigation) : Realm
+        {
+            public Func<LateRealmEnvironment, ScriptRealm> Start { get; } = start;
+
+            public SessionHistory History { get; } = history;
+
+            public LateRealmEnvironment Environment { get; set; } = environment;
+
+            public PendingRefresh? Refresh { get; set; } = refresh;
+
+            public Action<DocumentNavigationRequest>? RequestNavigation { get; } = requestNavigation;
+        }
+
+        public sealed class Started(ScriptRealm parts) : Realm
+        {
+            public ScriptRealm Parts { get; } = parts;
+        }
     }
 }
+
+/// <summary>A running script realm of a page and the resources its session owns.</summary>
+internal sealed record ScriptRealm(IScriptSession Session, StarlingHttpClient Http, ScriptFetcher Fetcher, LinkResourceLoader Links);
+
+/// <summary>The page's environment when its realm starts late: the viewport in CSS pixels, the device scale and the
+/// host's frame time in milliseconds.</summary>
+internal sealed record LateRealmEnvironment(int ViewportWidth, int ViewportHeight, double DevicePixelRatio, long FrameMs);
+
+/// <summary>A meta refresh that replaces the entry with <paramref name="Request"/> at <paramref name="DueMs"/> on the
+/// host's frame clock.</summary>
+internal sealed record PendingRefresh(long DueMs, DocumentNavigationRequest.Load Request);

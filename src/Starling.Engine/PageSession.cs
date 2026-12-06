@@ -174,12 +174,13 @@ public sealed partial class PageSession : IAsyncDisposable
             }
             _frameTimeMs = time;
             var page = RequirePage();
-            page.Scripting?.PumpFrame(_frameTimeMs);
-            RunDueRefresh();
+            var scripting = Live(page);
+            scripting.PumpFrame(_frameTimeMs);
             var scrollState = page.ScrollState;
-            page.Scripting?.UpdateIntersectionObservations(page.Viewport.Height);
-            // Animation and transition listeners run here and may change the page, so tick before comparing.
-            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
+            scripting.UpdateIntersectionObservations(page.Viewport.Height);
+            // Animation and transition listeners run here and may change the page, so tick before comparing. The
+            // page's event loop moved the animation clock.
+            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: false);
             RelayoutIfNeeded();
             FixUpFocus();
             RelayoutIfNeeded();
@@ -234,7 +235,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
         }
-        if (RequirePage().Scripting?.TryTraverseHistory(delta) ?? _history.TryTraverseSameDocument(delta))
+        if (Live(RequirePage()).TryTraverseHistory(delta))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -248,7 +249,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
         // document, even from browser UI, and fires navigate there.
-        if (_page?.Scripting is { } scripting ? scripting.TryNavigateToFragment(url) : TryNavigateToFragmentWithoutScript(url))
+        if (_page is { } page && Live(page).TryNavigateToFragment(url))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -257,9 +258,9 @@ public sealed partial class PageSession : IAsyncDisposable
         // HTML "navigate to a javascript: URL": the script runs in the current document's next task, never fetched.
         if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(_page?.Scripting is { } current && current.TryNavigateToJavaScriptUrl(url)
+            return Task.FromResult(_page is { } current && Live(current).TryNavigateToJavaScriptUrl(url)
                 ? Result<PageState, RenderError>.Ok(State())
-                : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page that runs script.")));
+                : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page.")));
         }
 
         var pending = _history.Fork();
@@ -358,7 +359,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _frameTimeMs = 0;
             StartScriptlessNavigation();
             ResetPointer();
-            _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
+            _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
             AdoptScriptLayout();
             old?.Dispose();
             // The load's layout samples no focus styles. A page that focuses an element while it loads,
@@ -412,6 +413,10 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
 
+    // Every page a session loads stays live.
+    private static PageScripting Live(LaidOutPage page) =>
+        page.Scripting ?? throw new InvalidOperationException("A page session page has no live context.");
+
     private void RelayoutIfNeeded()
     {
         var page = RequirePage();
@@ -456,7 +461,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
-        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
+        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: false);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);

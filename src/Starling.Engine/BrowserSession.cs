@@ -254,7 +254,7 @@ public sealed class BrowserSession : IDisposable
         ArgumentNullException.ThrowIfNull(current);
         Result<LaidOutPage, RenderError>? outcome = null;
         var shown = current;
-        for (var count = 0; (TakeScriptNavigation() ?? ScriptlessRefresh(shown)) is { } request; count++)
+        for (var count = 0; TakeScriptNavigation() is { } request; count++)
         {
             if (count == PageNavigations.MaxPerCall)
             {
@@ -291,23 +291,6 @@ public sealed class BrowserSession : IDisposable
         // A later failure keeps the last page that loaded.
         return ReferenceEquals(shown, current) ? outcome : Result<LaidOutPage, RenderError>.Ok(shown);
     }
-
-    // A page without a script session runs no refresh timer, so its zero-delay refresh
-    // loads here and replaces the entry. A longer delay does not refresh.
-    private static Js.Hosting.DocumentNavigationRequest.Load? ScriptlessRefresh(LaidOutPage page)
-    {
-        if (page.Scripting is not null || Js.Hosting.DeclarativeRefresh.Of(page.Document) is not { Seconds: 0 } refresh
-            || (refresh.Url is null ? page.Url : ResolvedOrNull(refresh.Url, page)) is not { } url
-            || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return new Js.Hosting.DocumentNavigationRequest.Load(url, Replace: true) { Initiator = page.InitiatorFor(null) with { UserActivation = false } };
-    }
-
-    private static string? ResolvedOrNull(string url, LaidOutPage page) =>
-        Starling.Url.UrlParser.Parse(url, page.Document.BaseUrl) is { IsOk: true } parsed ? parsed.Value.ToString() : null;
 
     // HTML "navigate" to a planned document: beforeunload first, and the outgoing page unloads when the new
     // document's response arrives.
