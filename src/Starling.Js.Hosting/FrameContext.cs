@@ -35,6 +35,13 @@ public sealed class FrameContext
         get; private set;
     }
 
+    /// <summary>The opaque origin the shown document has whatever its URL, such as an error document's, or null
+    /// when its URL, or its container for about:blank and about:srcdoc, gives its origin.</summary>
+    public Url.Origin? OpaqueOrigin
+    {
+        get; private set;
+    }
+
     /// <summary>True until the frame shows a document other than its initial about:blank.</summary>
     public bool ShowsInitialDocument
     {
@@ -45,11 +52,20 @@ public sealed class FrameContext
         || element.LocalName.Equals("frame", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Shows <paramref name="document"/>, created for <paramref name="url"/>
-    /// and restricted by <paramref name="sandboxingFlags"/>, in the frame.</summary>
-    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags)
+    /// and restricted by <paramref name="sandboxingFlags"/>, in the frame. <paramref name="opaqueOrigin"/>
+    /// is the document's origin when it is opaque whatever the URL, as for an error document; null when
+    /// the URL, or the container for about:blank and about:srcdoc, gives the origin.</summary>
+    /// <exception cref="ArgumentException"><paramref name="opaqueOrigin"/> is not opaque.</exception>
+    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        if (opaqueOrigin is { IsOpaque: false })
+        {
+            throw new ArgumentException("The origin is not opaque.", nameof(opaqueOrigin));
+        }
+
+        OpaqueOrigin = opaqueOrigin;
         document.ApplySandboxingFlags(sandboxingFlags);
         // An about:blank or about:srcdoc document takes the container's base URL as its about base URL.
         document.SetUrl(Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlank, Frame.OwnerDocument?.BaseUrl);
