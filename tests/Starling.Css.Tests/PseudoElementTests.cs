@@ -136,4 +136,94 @@ public sealed class PseudoElementTests
         var selector = SelectorParser.ParseSelectorList($"div{source}").Selectors.Single();
         selector.TargetPseudoElement.Should().Be(expected);
     }
+
+    // CSS Pseudo 4 §2: a pseudo-element rule applies when its originating element matches the selector, whatever
+    // functional pseudo-classes or nesting the compounds use. Their arguments match elements, not pseudo-elements.
+    [TestMethod]
+    [DataRow(":is(.a, [b]) span::before")]
+    [DataRow(":is([b]:not([c=\"x\"], [c=\"\"])) span::before")]
+    [DataRow(":where(.a) > span::before")]
+    [DataRow(":not(.z) span::before")]
+    [DataRow(".a:is(div) span::before")]
+    [DataRow(":is(div, section) > :is(span)::before")]
+    [DataRow(".a { & span::before")]
+    [DataRow("span { .a &::before")]
+    [DataRow(":is(.a) { & > span::before")]
+    [DataRow(":is(.a, [b]) span::after")]
+    [DataRow(":where([b]) span::after")]
+    [DataRow("span:not(.z)::after")]
+    [DataRow("span:is(:first-child)::before")]
+    [DataRow("div:has(> span) span::before")]
+    [DataRow("span:nth-child(1 of :is(span))::before")]
+    public void A_content_rule_after_a_functional_or_nested_ancestor_generates_its_pseudo_element(string selector)
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        doc.AppendChild(html);
+        var div = doc.CreateElement("div");
+        div.SetAttribute("class", "a");
+        div.SetAttribute("b", "");
+        var span = doc.CreateElement("span");
+        div.AppendChild(span);
+        html.AppendChild(div);
+        var pseudo = selector.EndsWith("::after", StringComparison.Ordinal) ? PseudoElement.After : PseudoElement.Before;
+        var sheet = selector.Contains('{', StringComparison.Ordinal)
+            ? selector + " { content: 'x'; width: 7px } }"
+            : selector + " { content: 'x'; width: 7px }";
+
+        foreach (var origin in new[] { StyleOrigin.Author, StyleOrigin.UserAgent })
+        {
+            var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+            engine.AddStyleSheet(CssParser.ParseStyleSheet(sheet, origin));
+
+            var style = engine.Compute(span);
+            engine.ComputeGeneratedPseudoElement(span, pseudo, style)?.GetPropertyValue("width")
+                .Should().Be("7px", $"the {origin} rule generates the pseudo-element");
+            engine.ComputePseudoElement(span, pseudo, style)!.GetPropertyValue("width").Should().Be("7px");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("div:not(.a) span::before")]
+    [DataRow("span:not(span)::before")]
+    [DataRow(":is(section) span::before")]
+    [DataRow("div:has(> p) span::before")]
+    public void A_content_rule_whose_functional_argument_fails_generates_nothing(string selector)
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        doc.AppendChild(html);
+        var div = doc.CreateElement("div");
+        div.SetAttribute("class", "a");
+        var span = doc.CreateElement("span");
+        div.AppendChild(span);
+        html.AppendChild(div);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(selector + " { content: 'x' }"));
+
+        engine.ComputeGeneratedPseudoElement(span, PseudoElement.Before, engine.Compute(span)).Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow("::marker", PseudoElement.Marker)]
+    [DataRow("::placeholder", PseudoElement.Placeholder)]
+    [DataRow("::selection", PseudoElement.Selection)]
+    [DataRow("::first-line", PseudoElement.FirstLine)]
+    [DataRow("::first-letter", PseudoElement.FirstLetter)]
+    public void A_pseudo_element_rule_after_a_functional_ancestor_styles_its_pseudo_element(string pseudoSource, PseudoElement pseudo)
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        doc.AppendChild(html);
+        var div = doc.CreateElement("div");
+        div.SetAttribute("class", "a");
+        var span = doc.CreateElement("span");
+        div.AppendChild(span);
+        html.AppendChild(div);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            $":is(.a) span{pseudoSource} {{ color: rgb(1, 2, 3) }} :not(.a) > span{pseudoSource} {{ color: rgb(9, 9, 9) }}"));
+
+        engine.ComputePseudoElement(span, pseudo, engine.Compute(span))!.GetPropertyValue("color").Should().Be("rgb(1, 2, 3)");
+    }
 }

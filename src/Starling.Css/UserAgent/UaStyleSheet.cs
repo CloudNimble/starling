@@ -293,8 +293,7 @@ public static class UaStyleSheet
           white-space: nowrap;
         }
         select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { font-weight: bolder; }
-        select[multiple] optgroup::before,
-        select[size]:not([size="0"], [size="1"], [size=""]) optgroup::before {
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup::before {
           content: attr(label);
           display: block;
           padding: 0 2px 1px;

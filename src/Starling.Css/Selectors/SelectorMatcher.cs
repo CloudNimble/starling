@@ -84,6 +84,22 @@ public sealed class SelectorMatchContext
         _hasMatchCache = _hasMatchCache,
     };
 
+    /// <summary>A copy that matches elements, for a selector whose pseudo-element target already matched.</summary>
+    internal SelectorMatchContext ForOriginatingElement() => new()
+    {
+        HoveredElement = HoveredElement,
+        ActiveElement = ActiveElement,
+        FocusedElement = FocusedElement,
+        FocusVisible = FocusVisible,
+        TargetElement = TargetElement,
+        ScopeElement = ScopeElement,
+        DocumentUrl = DocumentUrl,
+        VisitedHrefs = VisitedHrefs,
+        ShadowHost = ShadowHost,
+        HasDepth = HasDepth,
+        _hasMatchCache = _hasMatchCache,
+    };
+
     /// <summary>A copy for one pass over an unchanged tree, with its own
     /// <c>:has()</c> memo.</summary>
     internal SelectorMatchContext ForPass() => new()
@@ -212,6 +228,10 @@ public static class SelectorMatcher
             {
                 return SelectorMatchResult.NoMatch;
             }
+
+            // [CSS Pseudo 4] 2: past the pseudo-element itself, every compound and every functional argument such as
+            // :is(), :not() or :has() selects elements, the originating element and its relatives.
+            context = context.ForOriginatingElement();
         }
         else
         {
