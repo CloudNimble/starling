@@ -131,16 +131,6 @@ public sealed partial class ModuleLoader
         return graph;
     }
 
-    /// <summary>Takes up this graph's fetches on this thread, waiting for the
-    /// network, until the graph has loaded. For a host that cannot return to
-    /// its event loop before the script runs.</summary>
-    /// <exception cref="OperationCanceledException">The runtime's abort token was cancelled.</exception>
-    public void DriveScriptGraph(ModuleScriptGraph graph)
-    {
-        ArgumentNullException.ThrowIfNull(graph);
-        DriveUntil(() => graph.IsLoaded);
-    }
-
     /// <summary>HTML "run a module script" for a loaded graph that
     /// <see cref="ModuleScriptGraph.Fetched"/>: links and evaluates it, then
     /// performs a microtask checkpoint. Throws a module's parse failure, a link
@@ -476,7 +466,7 @@ public sealed partial class ModuleLoader
         }
 
         var cache = _runtime.SourceCache;
-        var source = await _host.FetchSourceAsync(key.Url, cancellationToken).ConfigureAwait(false);
+        var source = await _host.FetchSourceAsync(key.Url, key.Type, cancellationToken).ConfigureAwait(false);
         if (source is null)
         {
             return new ModuleContent.Unavailable();

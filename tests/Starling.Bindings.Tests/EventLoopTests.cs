@@ -50,6 +50,25 @@ public sealed class EventLoopTests
         page.Errors.Should().BeEmpty();
     }
 
+    [TestMethod]
+    public void A_canceled_host_stops_an_inserted_script_event_handler_without_reporting_an_error()
+    {
+        using var abort = new CancellationTokenSource();
+        using var page = new SessionPage(abort.Token);
+        page.Run("""
+            var s = document.createElement('script');
+            s.onerror = function () { while (true) {} };
+            s.src = 'missing.js';
+            document.head.appendChild(s);
+            """);
+        abort.Cancel();
+
+        var pump = () => page.Session.PumpOnce();
+
+        pump.Should().Throw<OperationCanceledException>();
+        page.Errors.Should().BeEmpty();
+    }
+
     [SpecFact]
     [Spec("html", TimerSteps, "8.6")]
     public void An_endless_zero_delay_timer_chain_returns_control_after_each_pump()

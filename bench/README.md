@@ -39,6 +39,11 @@ cache a live page keeps. The changes are a hover move, a class toggle on one
 item and on `<body>`, an attribute write that an attribute selector reads, one
 inserted item, and a class change that a `:has()` argument reads.
 `FirstCascade` styles the page from an empty cache.
+`CustomPropertyAnimationBench` times one frame of 1,000 elements: tick, layout
+and a display list built from each box's sampled style. `Angle` animates a
+registered `<angle>` that each element's `transform` reads, `InheritedColor`
+animates a root `<color>` that every element reads through `color`, and
+`Transform` animates `transform` itself as the reference.
 `WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
 declared, inherited and named globals, `typeof` of a missing name, and the
 unforgeable `window`, `document`, `location` and `top`. The HTML suite

@@ -17,6 +17,7 @@ public sealed class InlineSvgRepaintTests
         <rect id="b" x="35" y="20" width="30" height="30" fill-opacity="0.5"/>
         <circle id="c" cx="80" cy="80" r="15" stroke="#123" stroke-width="6"/>
         <rect id="d" x="60" y="5" width="30" height="20" stroke="#000" stroke-width="3" stroke-linejoin="miter"/>
+        <path id="e" d="M5 95 L50 92 L5 89" fill="none" stroke="#06c" stroke-width="2" stroke-miterlimit="40"/>
         """;
 
     [SpecFact]
@@ -24,6 +25,7 @@ public sealed class InlineSvgRepaintTests
     [DataRow("#b{transform:translate(20px,30px)}", "#b:hover{transform:translate(20px,30px)}")]
     [DataRow("#b{stroke:#f0f;stroke-width:12px}", "#b:hover{stroke:#f0f;stroke-width:12px}")]
     [DataRow("#b{display:none}", "#b:hover{opacity:0}")]
+    [DataRow("#e{transform:translate(30px,0px)}", "#b:hover~#e{transform:translate(30px,0px)}")]
     public async Task A_hover_change_paints_as_the_changed_page_does(string changed, string hover)
     {
         using var files = new Pages();
@@ -52,6 +54,28 @@ public sealed class InlineSvgRepaintTests
 
         Differences(half, expected).Should().Be(0);
         Differences(first, expected).Should().BeGreaterThan(0);
+    }
+
+    [SpecFact]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/linking.html#URLReference", "16.1.6")]
+    public async Task A_hover_with_a_change_to_another_svgs_gradient_paints_the_new_gradient()
+    {
+        using var files = new Pages();
+        var url = files.Write("cross.html", """
+            <style>body{margin:0;background:#fff}svg{display:block}#h:hover{fill:#00f}</style>
+            <svg style="display:none"><linearGradient id="g"><stop id="s" offset="0" stop-color="#f00"/></linearGradient></svg>
+            <svg width="100" height="100"><rect width="50" height="100" fill="url(#g)"/><rect id="h" x="50" width="50" height="100"/></svg>
+            <script>document.addEventListener('click', function () { document.getElementById('s').style.stopColor = '#0f0'; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        using var before = await session.RenderAsync();
+        await session.ClickAsync(75, 50);
+        using var after = await session.RenderAsync();
+
+        before.GetPixel(25, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        after.GetPixel(25, 50).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        after.GetPixel(75, 50).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
     }
 
     private static async Task<PageSession> OpenAsync(Pages files, string name, string css)
