@@ -70,12 +70,13 @@ public sealed class TransitionMidValuePaintTests
         shadow.Blur.Should().BeApproximately(4, 1e-6);
         shadow.Inset.Should().BeFalse();
 
-        var fill = list.Items.OfType<FillGradient>().Should().ContainSingle().Subject;
-        fill.Gradient.Kind.Should().Be(CssGradientKind.Linear);
-        fill.Gradient.Line!.AngleDegrees.Should().BeApproximately(45, 1e-6);
+        var layer = list.Items.OfType<DrawBackgroundLayer>().Should().ContainSingle().Subject;
+        var fill = layer.Image.Should().BeOfType<BackgroundTileImage.Gradient>().Subject.Value;
+        fill.Kind.Should().Be(CssGradientKind.Linear);
+        fill.Line!.AngleDegrees.Should().BeApproximately(45, 1e-6);
         // Premultiplied sRGB midpoint of red → blue keeps both channels live.
-        fill.Gradient.Stops[0].Color.R.Should().BeInRange(110, 145);
-        fill.Gradient.Stops[0].Color.B.Should().BeInRange(110, 145);
+        fill.Stops[0].Color.R.Should().BeInRange(110, 145);
+        fill.Stops[0].Color.B.Should().BeInRange(110, 145);
     }
 
     private static Element? FindFirstDiv(Document document)

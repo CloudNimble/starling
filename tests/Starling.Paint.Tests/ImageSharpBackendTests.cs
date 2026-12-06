@@ -558,7 +558,7 @@ public sealed class ImageSharpBackendTests
         switch (kind)
         {
             case "conic":
-                list.Add(new FillGradient(box, conic, radii));
+                list.Add(BackgroundLayerItems.Gradient(box, conic, radii));
                 break;
             case "text-clip":
                 list.Add(new FillBackgroundTextClip(box, null, green,

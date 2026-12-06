@@ -289,7 +289,8 @@ public sealed partial class StarlingEngine
                 // The frame document's own fetches are made by its origin.
                 var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
                 var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, baseUrl),
-                    Js.Hosting.DocumentLocalFiles.For(document) ?? new LocalFileGuard(LocalFileReads.None.Instance, engine.ReportConsoleError));
+                    Js.Hosting.DocumentLocalFiles.For(document) ?? new LocalFileGuard(LocalFileReads.None.Instance, engine.ReportConsoleError),
+                    Js.Hosting.DocumentReferrers.LivePolicyOf(document));
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
@@ -339,7 +340,7 @@ public sealed partial class StarlingEngine
                         _images.FetchAllAsync(Document, baseUrl: _baseUrl, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                         FetchSheetsThenFontsAsync()).ConfigureAwait(false);
                     await _images
-                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, ct)
+                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, options.DeviceScaleFactor, ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

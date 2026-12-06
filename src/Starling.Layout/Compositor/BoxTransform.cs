@@ -21,22 +21,22 @@ public static class BoxTransform
     /// transform × T(-origin)</c>. Null when nothing transforms the box: no
     /// transform property is set, the box has no area, or the product is the identity.
     /// </summary>
-    public static TransformMatrix? TryGetLocalMatrix(Box.Box box, Func<Box.Box, ComputedStyle?> styleOf)
+    public static TransformMatrix? TryGetLocalMatrix(Box.Box box, TransformInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(box);
-        ArgumentNullException.ThrowIfNull(styleOf);
+        ArgumentNullException.ThrowIfNull(inputs);
         if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
         {
             return null;
         }
 
-        if (styleOf(box) is not { } style || !HasTransformProperty(style))
+        if (inputs.StyleOf(box) is not { } style || !HasTransformProperty(style))
         {
             return null;
         }
 
         var matrix = OwnMatrix(box, style);
-        if (ParentPerspective(box, styleOf) is { } perspective)
+        if (ParentPerspective(box, inputs) is { } perspective)
         {
             matrix = perspective.Multiply(matrix);
         }
@@ -49,8 +49,8 @@ public static class BoxTransform
     /// parent space, for a box whose border box starts at
     /// (<paramref name="frameX"/>, <paramref name="frameY"/>).
     /// </summary>
-    public static TransformMatrix? TryGetMatrix(Box.Box box, Func<Box.Box, ComputedStyle?> styleOf, double frameX, double frameY)
-        => TryGetLocalMatrix(box, styleOf) is { } local ? local.About(frameX, frameY) : null;
+    public static TransformMatrix? TryGetMatrix(Box.Box box, TransformInputs inputs, double frameX, double frameY)
+        => TryGetLocalMatrix(box, inputs) is { } local ? local.About(frameX, frameY) : null;
 
     /// <summary>
     /// True when any of <c>transform</c>, <c>translate</c>, <c>rotate</c> or
@@ -78,22 +78,22 @@ public static class BoxTransform
     /// accumulated 3D matrix turns its back to the viewer. The matrix
     /// accumulates through ancestors with <c>transform-style: preserve-3d</c>.
     /// </summary>
-    public static bool IsBackFaceHidden(Box.Box box, Func<Box.Box, ComputedStyle?> styleOf)
+    public static bool IsBackFaceHidden(Box.Box box, TransformInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(box);
-        ArgumentNullException.ThrowIfNull(styleOf);
-        if (styleOf(box) is not { } style || !HidesBackface(style))
+        ArgumentNullException.ThrowIfNull(inputs);
+        if (inputs.StyleOf(box) is not { } style || !HidesBackface(style))
         {
             return false;
         }
 
-        var accumulated = TryGetLocalMatrix(box, styleOf) ?? TransformMatrix.Identity;
+        var accumulated = TryGetLocalMatrix(box, inputs) ?? TransformMatrix.Identity;
         var current = box;
         while (ElementParent(current, out var offsetX, out var offsetY) is { } parent
-            && styleOf(parent) is { } parentStyle && PreservesThreeD(parentStyle))
+            && inputs.StyleOf(parent) is { } parentStyle && PreservesThreeD(parentStyle))
         {
             accumulated = accumulated.About(offsetX, offsetY);
-            if (TryGetLocalMatrix(parent, styleOf) is { } parentMatrix)
+            if (TryGetLocalMatrix(parent, inputs) is { } parentMatrix)
             {
                 accumulated = parentMatrix.Multiply(accumulated);
             }
@@ -138,8 +138,7 @@ public static class BoxTransform
     public static TransformContext Context(Box.Box box, ComputedStyle style)
     {
         var (_, _, width, height) = ReferenceBox(box, style);
-        var fontSize = style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px } font ? font.Value : 16;
-        return new TransformContext(width, height, fontSize, 16);
+        return new TransformContext(width, height);
     }
 
     private static TransformMatrix OwnMatrix(Box.Box box, ComputedStyle style)
@@ -177,26 +176,41 @@ public static class BoxTransform
     /// <summary>
     /// CSS Transforms 2 §6: the containing element's <c>perspective</c> about
     /// its <c>perspective-origin</c>, in the child's coordinates. Anonymous
-    /// boxes between the two pass the offset through.
+    /// boxes between the two pass the offset through. A scroll container
+    /// moves its children by its scroll offset but keeps the origin on its
+    /// own border box.
     /// </summary>
-    private static TransformMatrix? ParentPerspective(Box.Box box, Func<Box.Box, ComputedStyle?> styleOf)
+    private static TransformMatrix? ParentPerspective(Box.Box box, TransformInputs inputs)
     {
         var parent = ElementParent(box, out var offsetX, out var offsetY);
-        if (parent is null || styleOf(parent) is not { } style || style.Get(PropertyId.Perspective) is not CssLength depth)
+        if (parent is null || inputs.StyleOf(parent) is not { } style || style.Get(PropertyId.Perspective) is not CssLength depth)
         {
             return null;
         }
 
-        var context = Context(parent, style);
-        var px = context.ToPx(depth);
+        var px = TransformContext.ToPx(depth);
         if (px < 0)
         {
             return null;
         }
 
+        if (inputs.ScrollOffsets is { } scrollOffsets && parent.Element is { } scroller && ScrollsOverflow(style))
+        {
+            var (scrollX, scrollY) = scrollOffsets(scroller);
+            offsetX -= scrollX;
+            offsetY -= scrollY;
+        }
+
         var (originX, originY, _) = ResolveOrigin(style.Get(PropertyId.PerspectiveOrigin), parent.Frame.Width, parent.Frame.Height);
         return TransformMatrix.Perspective(px).About(originX - offsetX, originY - offsetY);
     }
+
+    private static bool ScrollsOverflow(ComputedStyle style)
+        => IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsScrollKeyword(style.Get(PropertyId.OverflowY));
+
+    private static bool IsScrollKeyword(CssValue? value)
+        => value is CssKeyword { Name: var name }
+            && (name.Equals("scroll", StringComparison.OrdinalIgnoreCase) || name.Equals("auto", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The nearest ancestor box with an element, and the offset of
