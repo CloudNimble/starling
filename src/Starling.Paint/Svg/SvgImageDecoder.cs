@@ -291,7 +291,11 @@ public static partial class SvgImageDecoder
                     // blend at the group opacity. Otherwise overlapping children
                     // double-blend through the inherited per-child Opacity.
                     // SVG 1.1 §14.6 / Compositing and Blending §7.
-                    if (style.GroupOpacity < 1f - float.Epsilon && name == "g")
+                    if (style.GroupOpacity < 1f - float.Epsilon && name == "g" && ctx.Cull is not null)
+                    {
+                        ctx.NeedsFullDraw = true;
+                    }
+                    else if (style.GroupOpacity < 1f - float.Epsilon && name == "g")
                     {
                         RenderGroupWithOpacity(canvas, el, style, transform, ctx);
                     }
@@ -799,6 +803,12 @@ public static partial class SvgImageDecoder
             return false;
         }
 
+        if (ctx.Cull is not null)
+        {
+            ctx.NeedsFullDraw = true;
+            return true;
+        }
+
         if (ctx.DeviceWidth <= 0 || ctx.DeviceHeight <= 0)
         {
             return false;
@@ -1260,6 +1270,12 @@ public static partial class SvgImageDecoder
             return;
         }
 
+        if (ctx.Cull is not null)
+        {
+            ctx.NeedsFullDraw = true;
+            return;
+        }
+
         try
         {
             var pts = new List<PointF>();
@@ -1348,6 +1364,13 @@ public static partial class SvgImageDecoder
 
         // visibility:hidden suppresses this element's own geometry.
         if (!style.Visible)
+        {
+            return;
+        }
+
+        // A miter join reaches at most miterlimit half stroke widths from the outline.
+        if (ctx.Cull is { } cull
+            && !Pad(TransformBounds(path.Bounds, transform), (float)Math.Max(4, style.StrokeMiterLimit) * style.StrokeWidth * DeviceScale(transform) / 2f + 2f).IntersectsWith(cull))
         {
             return;
         }
@@ -2347,6 +2370,15 @@ public static partial class SvgImageDecoder
         /// layers used by <c>filter</c> and <c>mask</c>.</summary>
         public int DeviceWidth { get; init; }
         public int DeviceHeight { get; init; }
+
+        /// <summary>In a partial redraw, the device rect outside which a
+        /// shape draws nothing; null for a full draw.</summary>
+        public RectangleF? Cull { get; init; }
+
+        /// <summary>Set when a partial redraw met content that draws outside
+        /// its shape's bounds, such as a filter, mask, blend, group opacity or
+        /// marker, so the redraw must be a full one.</summary>
+        public bool NeedsFullDraw { get; set; }
 
         /// <summary>Elements whose <c>filter</c>/<c>mask</c> is mid-application,
         /// so re-entering the same element renders its raw content (no infinite
