@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
@@ -76,9 +77,10 @@ public sealed partial class StarlingHttpClient
     }
 
     /// <summary>
-    /// Fetches a document for a frame as a navigation request: redirects
-    /// follow with their per-hop rules, every hop must be HTTP(S), and the
+    /// Fetches a document as a navigation request: redirects follow with their
+    /// per-hop rules, every hop must be HTTP(S) or <c>blob:</c>, and the
     /// response is basic, so its headers stay readable. The body is buffered.
+    /// A response of any status is a result; only a network error fails.
     /// </summary>
     /// <param name="request">A request whose mode is <see cref="RequestMode.Navigate"/>.</param>
     /// <param name="maxBodyBytes">The largest body to buffer. A longer body is a network error.</param>
@@ -105,7 +107,12 @@ public sealed partial class StarlingHttpClient
         var body = await BufferBodyAsync(response, maxBodyBytes, ct).ConfigureAwait(false);
         return body.IsErr
             ? Result<DocumentResponse, FetchFailure>.Err(body.Error)
-            : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl));
+            : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl)
+            {
+                Referrer = run.Referrer,
+                Timing = run.Timing(Stopwatch.GetTimestamp()),
+                Security = run.Security,
+            });
     }
 
     private async Task<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, int maxBodyBytes, CancellationToken ct)
@@ -160,6 +167,32 @@ public sealed partial class StarlingHttpClient
         private ReferrerPolicy _referrerPolicy = request.ReferrerPolicy == ReferrerPolicy.Unset ? Referrers.DefaultPolicy : request.ReferrerPolicy;
         private Tainting _tainting = Tainting.Basic;
         private bool _taintedOrigin;
+        private readonly long _firstFetchStart = Stopwatch.GetTimestamp();
+        private long _hopStart;
+        private long _redirectEnd;
+        private bool _crossOriginRedirect;
+        private long _requestStart;
+        private long _responseStart;
+        private ConnectionTiming? _connection;
+
+        /// <summary>The <c>Referer</c> value of the last request, or null when it sent none.</summary>
+        public string? Referrer { get; private set; }
+
+        /// <summary>The security of the final response's connection; null when no network carried it.</summary>
+        public ConnectionSecurity? Security { get; private set; }
+
+        /// <summary>The timing of the fetch, whose response ended at <paramref name="responseEnd"/>.</summary>
+        public DocumentFetchTiming Timing(long responseEnd)
+        {
+            var requestStart = _requestStart == 0 ? _hopStart : _requestStart;
+            var responseStart = _responseStart == 0 ? responseEnd : _responseStart;
+            var redirects = _urlList.Count - 1;
+            return new DocumentFetchTiming(_hopStart, new ResponseTiming(requestStart, responseStart, responseEnd) { Connection = _connection })
+            {
+                // Navigation Timing 2 §4: redirects through another origin are hidden.
+                Redirects = redirects > 0 && !_crossOriginRedirect ? new RedirectTiming(_firstFetchStart, _redirectEnd, redirects) : null,
+            };
+        }
 
         private StarlingUrl Current => _urlList[^1];
 
@@ -187,6 +220,8 @@ public sealed partial class StarlingHttpClient
 
             while (true)
             {
+                _hopStart = Stopwatch.GetTimestamp();
+
                 // [Fetch] main fetch step 7 runs the CSP request check for the first URL and after each redirect.
                 if (request.Csp.BlocksRequest(request, Current, _urlList.Count - 1))
                 {
@@ -257,6 +292,7 @@ public sealed partial class StarlingHttpClient
 
                 var redirectRefusal = Redirect(response.StatusCode, locationUrl, response.Headers);
                 await response.DisposeAsync().ConfigureAwait(false);
+                _redirectEnd = Stopwatch.GetTimestamp();
                 if (redirectRefusal is not null)
                 {
                     return Blocked(redirectRefusal);
@@ -315,9 +351,28 @@ public sealed partial class StarlingHttpClient
         private HttpHeaders HopHeaders()
         {
             var headers = _headers.Clone();
-            if (Referrers.Determine(_referrerPolicy, request.Referrer, Current) is { } referer)
+            Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
+            if (Referrer is { } referer)
             {
                 headers.Set("Referer", referer);
+            }
+
+            // [Fetch Metadata] §5.1: the headers go only to a potentially trustworthy URL.
+            if (Current.IsPotentiallyTrustworthy)
+            {
+                headers.Set("Sec-Fetch-Dest", DestinationKeyword(request.Metadata.Destination));
+                headers.Set("Sec-Fetch-Mode", FetchKeywords.Of(request.Mode));
+                headers.Set("Sec-Fetch-Site", FetchSite());
+                if (request.Mode == RequestMode.Navigate && request.Trigger is RequestTrigger.PageUserActivation or RequestTrigger.Host)
+                {
+                    headers.Set("Sec-Fetch-User", "?1");
+                }
+            }
+
+            // [Upgrade Insecure Requests] §3.2.1: a navigation states the preference for secure content.
+            if (request.Mode == RequestMode.Navigate)
+            {
+                headers.Set("Upgrade-Insecure-Requests", "1");
             }
 
             if (OriginHeader() is { } origin)
@@ -345,6 +400,66 @@ public sealed partial class StarlingHttpClient
 
             return headers;
         }
+
+        /// <summary>[Fetch Metadata] §5.4 "set Sec-Fetch-Site": how the request's
+        /// origin relates to every URL the request has visited.</summary>
+        private string FetchSite()
+        {
+            if (request.Trigger == RequestTrigger.Host)
+            {
+                return "none";
+            }
+
+            var site = "same-origin";
+            foreach (var url in _urlList)
+            {
+                if (Origin.Of(url) == request.Origin)
+                {
+                    continue;
+                }
+
+                if (!SameSite(url))
+                {
+                    return "cross-site";
+                }
+
+                site = "same-site";
+            }
+
+            return site;
+        }
+
+        // [HTML] "same site", schemeful: the same scheme and the same registrable
+        // domain, or the same host when a host has no registrable domain.
+        private bool SameSite(StarlingUrl url)
+        {
+            if (request.Origin.IsOpaque || UrlParser.Parse(request.Origin.Serialize()) is not { IsOk: true } parsed)
+            {
+                return false;
+            }
+
+            var origin = parsed.Value;
+            if (origin.Scheme != url.Scheme || origin.Host is not { } originHost || url.Host is not { } host)
+            {
+                return false;
+            }
+
+            if (string.Equals(originHost, host, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var psl = Http.Cookies.PublicSuffixList.Default;
+            return psl.RegistrableDomain(originHost) is { } domain && string.Equals(domain, psl.RegistrableDomain(host), StringComparison.Ordinal);
+        }
+
+        private static string DestinationKeyword(Csp.RequestDestination destination) => destination switch
+        {
+            Csp.RequestDestination.Empty => "empty",
+            Csp.RequestDestination.IFrame => "iframe",
+            Csp.RequestDestination.SharedWorker => "sharedworker",
+            _ => destination.ToString().ToLowerInvariant(),
+        };
 
         /// <summary>"Append a request Origin header": the value, or null for none.</summary>
         private string? OriginHeader()
@@ -530,6 +645,8 @@ public sealed partial class StarlingHttpClient
                 _taintedOrigin = true;
             }
 
+            _crossOriginRedirect |= locationOrigin != currentOrigin;
+
             if ((status is 301 or 302 && _method == "POST") || (status == 303 && _method is not ("GET" or "HEAD")))
             {
                 _method = "GET";
@@ -556,6 +673,10 @@ public sealed partial class StarlingHttpClient
 
         private async Task<Result<NetworkResponse, FetchFailure>> FinalAsync(HttpStreamResponse response, ResponseType type, CancellationToken ct)
         {
+            Security = response.Security;
+            _requestStart = response.RequestStart;
+            _responseStart = response.ResponseStart;
+            _connection = response.Connection;
             var opaque = type is ResponseType.Opaque or ResponseType.OpaqueRedirect;
             if (request.Integrity.Length > 0 && opaque)
             {

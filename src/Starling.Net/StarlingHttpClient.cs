@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -45,6 +46,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     public StarlingHttpClient(StarlingHttpClientOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        AcceptLanguage = AcceptLanguageValue(options.Languages);
         var loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
         _connector = new SecureConnector(options.AlpnProtocols);
@@ -77,6 +79,14 @@ public sealed partial class StarlingHttpClient : IDisposable
 
     /// <summary>The jar this client reads and fills, or null when it sends no cookies.</summary>
     public CookieJar? CookieJar => _options.CookieJar;
+
+    /// <summary>The user's preferred languages, most preferred first. <c>navigator.languages</c>
+    /// reports them, and every request names them in <see cref="AcceptLanguage"/>.</summary>
+    public IReadOnlyList<string> Languages => _options.Languages;
+
+    /// <summary>The <c>Accept-Language</c> value of every request: <see cref="Languages"/> in
+    /// order, each after the first with a quality value 0.1 lower, down to 0.1.</summary>
+    public string AcceptLanguage { get; }
 
     /// <summary>The blob URL store this client resolves <c>blob:</c> URLs from.</summary>
     public BlobUrlStore BlobUrls => _options.BlobUrls;
@@ -142,10 +152,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             RootCertificates.PreloadSystemTrust();
         }
 
-        if (!request.Headers.Contains("User-Agent"))
-        {
-            request.Headers.Set("User-Agent", _options.UserAgent);
-        }
+        AddUserAgentHeaders(request);
         ApplyRequestCookies(request, url);
 
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -294,6 +301,56 @@ public sealed partial class StarlingHttpClient : IDisposable
         return response;
     }
 
+    // [Fetch] "HTTP-network-or-cache fetch" step 8.17: the user agent adds its
+    // default User-Agent and Accept-Language when the request has none.
+    private void AddUserAgentHeaders(HttpRequest request)
+    {
+        if (!request.Headers.Contains("User-Agent"))
+        {
+            request.Headers.Set("User-Agent", _options.UserAgent);
+        }
+
+        if (!request.Headers.Contains("Accept-Language"))
+        {
+            request.Headers.Set("Accept-Language", AcceptLanguage);
+        }
+    }
+
+    private static string AcceptLanguageValue(IReadOnlyList<string> languages)
+    {
+        ArgumentNullException.ThrowIfNull(languages);
+        if (languages.Count == 0)
+        {
+            throw new ArgumentException("At least one language is required.", nameof(languages));
+        }
+
+        var value = new System.Text.StringBuilder();
+        for (var i = 0; i < languages.Count; i++)
+        {
+            var tag = languages[i];
+            if (string.IsNullOrWhiteSpace(tag) || tag.AsSpan().IndexOfAny(LanguageTagDelimiters) >= 0)
+            {
+                throw new ArgumentException($"'{tag}' is not a language tag.", nameof(languages));
+            }
+
+            if (i > 0)
+            {
+                value.Append(',');
+            }
+
+            value.Append(tag);
+            if (i > 0)
+            {
+                var quality = Math.Max(1, 10 - i);
+                value.Append(";q=0.").Append(quality.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return value.ToString();
+    }
+
+    private static readonly System.Buffers.SearchValues<char> LanguageTagDelimiters = System.Buffers.SearchValues.Create(",; \t\r\n");
+
     private static HttpHeaders ReadHeaders(HttpResponseMessage message)
     {
         var headers = new HttpHeaders();
@@ -425,6 +482,12 @@ public sealed class StarlingHttpClientOptions
     public string UserAgent { get; init; } = DefaultUserAgent;
     public IReadOnlyList<string> AlpnProtocols { get; init; } = ["h2", "http/1.1"];
     public CookieJar? CookieJar { get; init; }
+
+    /// <summary>The user's preferred languages as BCP 47 tags, most preferred first. At least one.</summary>
+    public IReadOnlyList<string> Languages { get; init; } = DefaultLanguages;
+
+    /// <summary>The languages of <see cref="Languages"/> unless a host sets its own.</summary>
+    public static IReadOnlyList<string> DefaultLanguages { get; } = ["en-US", "en"];
 
     /// <summary>The clock of the CORS-preflight cache.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;

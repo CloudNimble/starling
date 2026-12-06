@@ -28,6 +28,9 @@ public enum RequestDestination
     Track,
     Video,
     Worker,
+
+    /// <summary>A top-level document. No fetch directive governs it.</summary>
+    Document,
 }
 
 /// <summary>A request's parser metadata (Fetch §2.2.5).</summary>
@@ -189,7 +192,8 @@ public sealed class CspList
         ArgumentNullException.ThrowIfNull(requestUrl);
         ArgumentNullException.ThrowIfNull(current);
         var policies = _policies;
-        if (policies.IsEmpty)
+        // CSP §6.8.1: a document request has no effective directive.
+        if (policies.IsEmpty || metadata.Destination == RequestDestination.Document)
         {
             return false;
         }

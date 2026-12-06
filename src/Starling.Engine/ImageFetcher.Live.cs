@@ -208,7 +208,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _documentUrl : _documentUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._lifetime.Token)));
+                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._lifetime.Token)));
                     }
                 }
             }
@@ -317,7 +317,7 @@ internal sealed partial class ImageFetcher
         }
 
         private void Start(ImageUpdate.Fetch fetch) =>
-            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, _owner._lifetime.Token), fetch.Density));
+            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._lifetime.Token), fetch.Density));
 
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()
