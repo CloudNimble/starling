@@ -110,6 +110,8 @@ public enum CaretGranularity
     Paragraph = 5,
     ParagraphBoundary = 6,
     DocumentBoundary = 7,
+    Sentence = 8,
+    SentenceBoundary = 9,
 }
 
 /// <summary>Who asked for an edit. Input from the user fires a cancelable <c>beforeinput</c>

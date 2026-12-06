@@ -1,5 +1,6 @@
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Box;
@@ -159,6 +160,13 @@ public static class BoxHitTester
             return null;
         }
 
+        // A 3D rendering context root contains its descendants as a
+        // transformed box does, so only the clips around it apply.
+        if (BoxTransform.EstablishesThreeDContext(box, query.Frame))
+        {
+            return clips is not null && !Contains(clips.Clip, query.X, query.Y) ? null : HitThreeDContext(box, query, frameX, frameY);
+        }
+
         if (BoxTransform.TryGetMatrix(box, query.Frame, frameX, frameY) is { } transform)
         {
             // A transformed box contains every descendant, so no descendant
@@ -173,6 +181,116 @@ public static class BoxHitTester
             clips = null;
         }
 
+        return HitContents(box, query, frameX, frameY, clips, planes: null);
+    }
+
+    /// <summary>
+    /// CSS Transforms 2 §6: the painter draws each plane of a 3D rendering
+    /// context back to front by depth, so the plane nearest the viewer at the
+    /// point wins. Planes are the root and every box that takes part, each
+    /// with its matrix accumulated from the root.
+    /// </summary>
+    private static Box? HitThreeDContext(Box root, HitQuery query, double frameX, double frameY)
+    {
+        var frame = query.Frame;
+        var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix)>
+        {
+            (root, frameX, frameY, BoxTransform.TryGetMatrix(root, frame, frameX, frameY) ?? TransformMatrix.Identity),
+        };
+        var steps = new List<PaintStep<HitState>>();
+        for (var i = 0; i < planes.Count; i++)
+        {
+            var (box, x, y, matrix) = planes[i];
+            if (frame.StyleOf(box) is not { } style || !BoxTransform.UsesPreserveThreeD(style))
+            {
+                continue;
+            }
+
+            steps.Clear();
+            StackingOrder.Collect(
+                box,
+                ContentState(box, x, y, clips: null, frame),
+                frame.StyleOf,
+                (b, state) => EnterChildren(b, state, frame),
+                steps);
+            foreach (var (kind, stepBox, received) in steps)
+            {
+                if (kind is not PaintStepKind.StackingContext || !ReferenceEquals(BoxTransform.ThreeDContextParent(stepBox, frame), box))
+                {
+                    continue;
+                }
+
+                var state = Escape(stepBox, received);
+                var stepX = state.OriginX + stepBox.Frame.X;
+                var stepY = state.OriginY + stepBox.Frame.Y;
+                var own = BoxTransform.TryGetMatrix(stepBox, frame, stepX, stepY);
+                planes.Add((stepBox, stepX, stepY, own is { } m ? matrix.Multiply(m) : matrix));
+            }
+        }
+
+        var participants = new HashSet<Box>(ReferenceEqualityComparer.Instance);
+        foreach (var plane in planes)
+        {
+            participants.Add(plane.Box);
+        }
+
+        var candidates = new List<(int Plane, double Depth, double X, double Y)>();
+        for (var i = 0; i < planes.Count; i++)
+        {
+            var (box, _, _, matrix) = planes[i];
+            if (BoxTransform.IsBackFaceHidden(box, frame) || !matrix.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY))
+            {
+                continue;
+            }
+
+            var w = (matrix.M14 * localX) + (matrix.M24 * localY) + matrix.M44;
+            var z = (matrix.M13 * localX) + (matrix.M23 * localY) + matrix.M43;
+            candidates.Add((i, z / w, localX, localY));
+        }
+
+        // Nearest first. Planes within the painter's coplanar tolerance of
+        // the nearest keep paint order, so the one painted later wins.
+        candidates.Sort(static (a, b) => b.Depth.CompareTo(a.Depth));
+        var start = 0;
+        while (start < candidates.Count)
+        {
+            var end = start + 1;
+            while (end < candidates.Count && candidates[start].Depth - candidates[end].Depth <= CoplanarDepth)
+            {
+                end++;
+            }
+
+            candidates.Sort(start, end - start, PaintedLaterFirst);
+            for (var i = start; i < end; i++)
+            {
+                var (index, _, localX, localY) = candidates[i];
+                var (box, x, y, _) = planes[index];
+                var hit = HitContents(box, query with { X = localX, Y = localY }, x, y, clips: null, participants);
+                if (hit is not null && query.AllHits is null)
+                {
+                    return hit;
+                }
+            }
+
+            start = end;
+        }
+
+        return null;
+    }
+
+    // Matches the distance under which the painter treats planes as coplanar.
+    private const double CoplanarDepth = 0.01;
+
+    private static readonly Comparer<(int Plane, double Depth, double X, double Y)> PaintedLaterFirst =
+        Comparer<(int Plane, double Depth, double X, double Y)>.Create(static (a, b) => b.Plane.CompareTo(a.Plane));
+
+    /// <summary>
+    /// Tests the paint steps of <paramref name="box"/>'s stacking context
+    /// from the topmost down, then its own content. Steps for boxes in
+    /// <paramref name="planes"/> paint as separate planes and are skipped.
+    /// </summary>
+    private static Box? HitContents(Box box, HitQuery query, double frameX, double frameY, HitFrame? clips, HashSet<Box>? planes)
+    {
         if (box.Children.Count > 0)
         {
             var steps = new List<PaintStep<HitState>>();
@@ -185,6 +303,11 @@ public static class BoxHitTester
             for (var i = steps.Count - 1; i >= 0; i--)
             {
                 var (kind, stepBox, received) = steps[i];
+                if (planes is not null && kind is PaintStepKind.StackingContext && planes.Contains(stepBox))
+                {
+                    continue;
+                }
+
                 var state = Escape(stepBox, received);
                 Box? hit;
                 if (kind is PaintStepKind.StackingContext)

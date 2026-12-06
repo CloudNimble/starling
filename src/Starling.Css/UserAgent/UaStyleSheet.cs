@@ -172,6 +172,8 @@ public static class UaStyleSheet
         center { display: block; text-align: center; }
         font { display: inline; }
         nobr { white-space: nowrap; }
+        /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
+        [contenteditable="plaintext-only" i] { white-space: pre-wrap; }
         tt, code, kbd, samp { font-family: monospace; }
 
         /* Form controls. Real browsers render these as platform-native widgets;
