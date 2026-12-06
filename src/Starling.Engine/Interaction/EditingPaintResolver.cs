@@ -31,6 +31,12 @@ internal sealed class EditingPaintResolver
     /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.</summary>
     public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, bool caretVisible)
     {
+        if (document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+            && TextControlGeometry.Find(root, focused, scroll: null) is { } control)
+        {
+            return new EditingPaintResolver(style).ResolveTextControl(control, caretVisible);
+        }
+
         var selection = document.Selection;
         if (selection.RangeCount == 0)
         {
@@ -73,6 +79,56 @@ internal sealed class EditingPaintResolver
         return text.Count == 0 && replaced.Count == 0 && caret is null
             ? null
             : new EditingPaint { Text = text, Replaced = replaced, Caret = caret };
+    }
+
+    /// <summary>A focused text control draws its own selection and caret on the lines of its value.</summary>
+    private EditingPaint? ResolveTextControl(TextControlGeometry control, bool caretVisible)
+    {
+        var element = control.Control;
+        var layout = control.Layout;
+        var lines = control.Lines;
+        var run = layout.Text;
+        var length = HtmlFormControls.EditText(element).Length;
+        var start = Math.Clamp(element.SelectionStart, 0, length);
+        var end = Math.Clamp(element.SelectionEnd, start, length);
+        var text = new Dictionary<TextBox, IReadOnlyList<TextMark>>(ReferenceEqualityComparer.Instance);
+        if (start < end && !layout.ShowsPlaceholder)
+        {
+            var selected = new List<TextMark>();
+            var style = StyleFor(element);
+            for (var i = 0; i < run.Fragments.Count; i++)
+            {
+                var (fragmentStart, fragmentEnd) = layout.FragmentRange(i);
+                var from = Math.Max(start, fragmentStart);
+                var to = Math.Min(end, fragmentEnd);
+                if (from >= to)
+                {
+                    continue;
+                }
+
+                var fragment = run.Fragments[i];
+                var line = lines.Lines[lines.LineIndexAt(fragment.Y)];
+                var right = to == fragmentEnd ? fragment.Width : line.XOf(to) - fragment.X;
+                selected.Add(new TextMark.Selected(i, line.XOf(from) - fragment.X, right, style));
+            }
+
+            if (selected.Count > 0)
+            {
+                text.Add(run, selected);
+            }
+        }
+
+        CaretPaint? caret = null;
+        if (start == end && caretVisible)
+        {
+            var rect = lines.CaretRect(start, HtmlFormControls.SelectionAffinity(element));
+            caret = new CaretPaint(run, new PaintRect(rect.X - run.Frame.X, rect.Y - run.Frame.Y, CaretWidth, rect.Height),
+                CaretColor(control.Box.Style));
+        }
+
+        return text.Count == 0 && caret is null
+            ? null
+            : new EditingPaint { Text = text, Replaced = new Dictionary<Box, SelectionStyle>(), Caret = caret };
     }
 
     /// <summary>[Spec] CSS UI 4 §6.2: <c>caret-color: auto</c> is <c>currentcolor</c>.</summary>

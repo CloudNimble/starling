@@ -295,7 +295,9 @@ public sealed partial class PageSession
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
+        var caret = TextControlCaretState(document);
         HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
+        RevealTextControlCaretAfter(caret);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);

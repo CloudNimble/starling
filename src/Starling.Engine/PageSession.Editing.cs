@@ -13,6 +13,12 @@ public sealed partial class PageSession
     // point and keeps the caret that focus placed.
     private void PlaceCaretFromPointer(Element target, double x, double y)
     {
+        if (HtmlFormControls.IsTextControl(target))
+        {
+            PlaceTextControlCaret(target, x, y);
+            return;
+        }
+
         var document = RequirePage().Document;
         if (EditingHost.Of(target) is not { } host)
         {

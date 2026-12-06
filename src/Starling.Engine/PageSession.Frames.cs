@@ -77,8 +77,11 @@ public sealed partial class PageSession
     private bool? CaretPhase(LaidOutPage page)
     {
         var document = page.Document;
-        var selection = SelectionInputs.Of(document.Selection);
-        if (!selection.Collapsed || EditingHost.ForInput(document) is null || document.Editor.IsComposing)
+        var selection = SelectionInputs.Of(document);
+        var takesInput = selection.Start is Element control && HtmlFormControls.IsTextControl(control)
+            ? control.LocalName == "textarea" && !control.HasAttribute("readonly") && !HtmlFormControls.IsActuallyDisabled(control)
+            : EditingHost.ForInput(document) is not null;
+        if (!selection.Collapsed || !takesInput || document.Editor.IsComposing)
         {
             _caretBlink = null;
             return null;
@@ -105,7 +108,7 @@ public sealed partial class PageSession
             ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
-                Editing = new EditingInputs(SelectionInputs.Of(page.Document.Selection), page.Document.Editor.CompositionRange is { } composition
+                Editing = new EditingInputs(SelectionInputs.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page)),
             }
             : null;
@@ -152,9 +155,20 @@ public sealed partial class PageSession
     private readonly record struct EditingInputs(SelectionInputs Selection, (int Start, int End)? Composition, bool? CaretShown);
 
     // Live range edits move the selection without a selection method, so the boundaries are compared too.
+    // A focused text control's selection stands in for the document's, with the control as both boundaries.
     private readonly record struct SelectionInputs(int Version, Node? Start, int StartOffset, Node? End, int EndOffset)
     {
+        public CaretAffinity Affinity { get; init; }
+
         public bool Collapsed => ReferenceEquals(Start, End) && StartOffset == EndOffset;
+
+        public static SelectionInputs Of(Document document)
+            => document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+                ? new SelectionInputs(0, focused, focused.SelectionStart, focused, focused.SelectionEnd)
+                {
+                    Affinity = HtmlFormControls.SelectionAffinity(focused),
+                }
+                : Of(document.Selection);
 
         public static SelectionInputs Of(DomSelection selection)
         {
