@@ -106,7 +106,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         }
     }
 
-    public async Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    public async Task FetchAllAsync(Document document, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -124,7 +124,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         {
             ct.ThrowIfCancellationRequested();
 
-            if (TryGetSheetUrl(link, baseUrl) is not { } absolute)
+            if (TryGetSheetUrl(link) is not { } absolute)
             {
                 continue;
             }
@@ -153,14 +153,15 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
             }
         }
 
-        await LoadImportsAsync(document, baseUrl, responseUrls, ct).ConfigureAwait(false);
+        await LoadImportsAsync(document, responseUrls, ct).ConfigureAwait(false);
     }
 
     /// <summary>The absolute URL to fetch for <paramref name="link"/>, or null
     /// when the link has no sheet to fetch: it is not a stylesheet link, it is
     /// disabled, or its <c>href</c> is empty or does not parse (HTML §4.2.4
-    /// "create a link request" returns null, so no event fires).</summary>
-    internal StarlingUrl? TryGetSheetUrl(Element link, StarlingUrl? baseUrl)
+    /// "create a link request" returns null, so no event fires). The href
+    /// resolves against the link's document base URL.</summary>
+    internal StarlingUrl? TryGetSheetUrl(Element link)
     {
         if (!IsStylesheetLink(link) || link.HasAttribute("disabled"))
         {
@@ -173,7 +174,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
             return null;
         }
 
-        var absolute = ResolveAbsolute(href, baseUrl);
+        var absolute = link.OwnerDocument?.ResolveUrl(href);
         if (absolute is null)
         {
             StylesheetFetcherLog.CannotResolveStylesheetHref(_log, href);
@@ -222,8 +223,9 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     // sheet's imports resolve against its response URL, an inline sheet's
     // against the document base.
     private async Task LoadImportsAsync(
-        Document document, StarlingUrl? baseUrl, Dictionary<CssomStyleSheet, StarlingUrl> responseUrls, CancellationToken ct)
+        Document document, Dictionary<CssomStyleSheet, StarlingUrl> responseUrls, CancellationToken ct)
     {
+        var baseUrl = document.BaseUrl;
         var loads = new List<(CssomStyleSheet Sheet, Task<LoadedImports> Imports)>();
         foreach (var sheet in document.StyleSheets)
         {
@@ -352,14 +354,6 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     {
         try { return Encoding.GetEncoding(name); }
         catch (ArgumentException) { return null; }
-    }
-
-    private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)
-    {
-        var parsed = baseUrl is null
-            ? UrlParser.Parse(href)
-            : UrlParser.Parse(href, baseUrl);
-        return parsed.IsOk ? parsed.Value : null;
     }
 
     public void Dispose()

@@ -385,7 +385,7 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         // A new src ends the load in flight, whether or not the new load may start.
         AbortFrameFetch(frame);
@@ -618,7 +618,7 @@ public static partial class IFrameBinding
     {
         for (; index < scripts.Count; index++)
         {
-            FrameModule? module;
+            Js.Hosting.ModuleScriptBody? module;
             using (var deadline = BlockingDeadline(lifetime))
             {
                 module = RunFrameScript(ctx, parent, url, session, scripts[index], deadline.Token);
@@ -627,7 +627,7 @@ public static partial class IFrameBinding
             if (module is { } waiting)
             {
                 var next = index + 1;
-                session.RunModuleScriptThen(waiting.Url, waiting.Source, scripts[index],
+                session.RunModuleScriptThen(waiting, scripts[index],
                     () => RunFrameScriptsInOrder(ctx, parent, url, session, scripts, next, lifetime, then));
                 return;
             }
@@ -715,11 +715,8 @@ public static partial class IFrameBinding
         }
     }
 
-    // A frame module script whose source is in hand, for the session to run once its graph loads.
-    private sealed record FrameModule(global::Starling.Url.Url Url, string Source);
-
     // Runs a classic script, or returns the module script for the caller to run on the session.
-    private static FrameModule? RunFrameScript(
+    private static Js.Hosting.ModuleScriptBody? RunFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
         CancellationToken ct)
     {
@@ -730,7 +727,7 @@ public static partial class IFrameBinding
         string? resolved = null;
         if (src is not null)
         {
-            resolved = src.Length == 0 ? null : FrameResources.ResolveUrl(frameUrl, src);
+            resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
             if (resolved is not null && !MayEmbed(ctx.Runtime!.Realm, sc, resolved))
             {
                 IFrameBindingLog.SubframeRefused(parent.Log, resolved);
@@ -767,9 +764,10 @@ public static partial class IFrameBinding
             {
                 if (isModule)
                 {
-                    // An inline module registers under the document URL; the session checks its CSP.
-                    var moduleUrl = ParseUrl(resolved ?? frameUrl) ?? throw new IOException($"'{frameUrl}' is not a URL.");
-                    return new FrameModule(moduleUrl, source);
+                    // The session checks an inline module's CSP.
+                    return src is not null
+                        ? new Js.Hosting.ModuleScriptBody.External(ParseUrl(resolved ?? "") ?? throw new IOException($"'{src}' is not a URL."), source)
+                        : new Js.Hosting.ModuleScriptBody.Inline(sc.OwnerDocument?.BaseUrl ?? throw new IOException("The frame script has no document."), source);
                 }
                 else
                 {
@@ -842,7 +840,7 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = ResolveAgainstDocument(frame, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayEmbed(parentRealm, frame, resolved))
@@ -953,6 +951,10 @@ public static partial class IFrameBinding
     }
 
     public static Document BuildBlankDocument() => FrameContext.BuildBlankDocument();
+
+    // A URL that does not parse stays as written, and the fetch refuses it.
+    private static string ResolveAgainstDocument(Element element, string url) =>
+        element.OwnerDocument?.ResolveUrl(url)?.ToString() ?? url;
 }
 
 internal static partial class IFrameBindingLog

@@ -1735,6 +1735,11 @@ public abstract class Node : EventTarget
             {
                 var previous = node.OwnerDocument;
                 node.OwnerDocument = document;
+                if (node is Element owned)
+                {
+                    document?.NoteElementOwned(owned);
+                }
+
                 if (node is Element { CustomElementState: CustomElementState.Custom } element
                     && previous is not null && document is not null && !ReferenceEquals(previous, document)
                     && (document.CustomElementHost ?? previous.CustomElementHost) is { } host)

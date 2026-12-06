@@ -82,7 +82,7 @@ internal sealed class DedicatedWorkerScope
         _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
         DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http,
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http,
             () => new FetchClient(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset)));
         _modules = new ModuleLoader(_runtime, _moduleHost)
         {

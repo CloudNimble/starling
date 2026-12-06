@@ -170,7 +170,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
-        _moduleHost = new StarlingModuleHost(_baseUrl,
+        _moduleHost = new StarlingModuleHost(() => _document.BaseUrl,
             (url, type, token) => FetchModuleText(url, type, _moduleLoader!.StartingFetchFor as ModuleFetchOptions, token),
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
@@ -188,7 +188,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // the NodeConnected hook so the hook can route script-inserted async /
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
-            _loggerFactory, _runtime, _baseUrl,
+            _loggerFactory, _runtime,
             (url, cors, metadata, csp, referrerPolicy, localFiles, token) => _fetcher(url, cors, metadata, csp, referrerPolicy, localFiles, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
@@ -618,13 +618,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
+    public async Task RunModuleScriptAsync(ModuleScriptBody body, Element element, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
-        if (StartModuleScript(element, EntryOf(url, source)) is not { } pending)
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
             return;
         }
@@ -645,9 +644,9 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// <summary>Runs a module script, then <paramref name="then"/>. A graph
     /// that loads at once runs before this returns. Otherwise the event loop
     /// runs the script and <paramref name="then"/> once the graph has loaded.</summary>
-    internal void RunModuleScriptThen(StarlingUrl url, string source, Element element, Action then)
+    internal void RunModuleScriptThen(ModuleScriptBody body, Element element, Action then)
     {
-        if (StartModuleScript(element, EntryOf(url, source)) is not { } pending)
+        if (StartModuleScript(element, EntryOf(body)) is not { } pending)
         {
             then();
             return;
@@ -664,11 +663,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         then();
     }
 
-    // An inline module comes with the document base URL as its URL.
-    private ModuleEntry EntryOf(StarlingUrl url, string source) =>
-        string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal)
-            ? new ModuleEntry.Inline(source)
-            : new ModuleEntry.External(url, Task.FromResult<string?>(source));
+    private static ModuleEntry EntryOf(ModuleScriptBody body) => body switch
+    {
+        ModuleScriptBody.Inline inline => new ModuleEntry.Inline(inline.BaseUrl, inline.Source),
+        ModuleScriptBody.External external => new ModuleEntry.External(external.Url, Task.FromResult<string?>(external.Source)),
+        _ => throw new System.Diagnostics.UnreachableException(),
+    };
 
     /// <summary>HTML "fetch an inline module script graph" or "fetch an
     /// external module script graph" for <paramref name="element"/>. Returns
@@ -690,7 +690,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                     return null;
                 }
 
-                key = _moduleHost.RegisterInlineModule(prepared);
+                key = _moduleHost.RegisterInlineModule(prepared, inline.BaseUrl);
                 break;
             case ModuleEntry.External external:
                 key = external.Url.ToString();

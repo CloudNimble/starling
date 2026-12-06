@@ -158,11 +158,8 @@ internal static partial class WebXhrBindings
         }
 
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
-        var baseUrl = WindowBinding.UrlForDocumentOrNull(wrapper.Document) is { } documentUrl && UrlParser.Parse(documentUrl) is { IsOk: true } b
-            ? b.Value
-            : null;
-        var parsed = UrlParser.Parse(url, baseUrl) is { IsOk: true } p
-            ? p.Value
+        var parsed = wrapper.Document.ResolveUrl(url) is { } p
+            ? p
             : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to parse URL from {url}.");
 
         wrapper.Cancel();
