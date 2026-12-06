@@ -518,7 +518,7 @@ public static partial class IFrameBinding
                 {
                     Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, token, Loaded);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
                 {
                     IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
                     Loaded();
@@ -1264,7 +1264,10 @@ public static partial class IFrameBinding
         var ev = new Event("load", new EventInit(Bubbles: false, Cancelable: false));
         // fail-soft: load event dispatch must not throw up into the caller
         try { frame.DispatchEvent(ev); }
-        catch (Exception ex) { IFrameBindingLog.LoadEventDispatchFailed(NullLogger.Instance, ex); }
+        catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
+        {
+            IFrameBindingLog.LoadEventDispatchFailed(NullLogger.Instance, ex);
+        }
 
         // on{event} handler attached via `iframe.onload = fn` lives on the
         // JS wrapper, not the host EventTarget. Invoke it explicitly.

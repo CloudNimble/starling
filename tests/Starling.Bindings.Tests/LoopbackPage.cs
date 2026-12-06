@@ -24,7 +24,8 @@ internal sealed class LoopbackPage : IDisposable
     /// <param name="url">The document URL.</param>
     /// <param name="sharedHttp">A client that other pages also use, as tabs of one browser
     /// share a blob URL store. The page does not dispose it. Null gives the page its own client.</param>
-    public LoopbackPage(string url, StarlingHttpClient? sharedHttp = null)
+    /// <param name="abortToken">Stops the page's scripts when canceled.</param>
+    public LoopbackPage(string url, StarlingHttpClient? sharedHttp = null, CancellationToken abortToken = default)
     {
         _ownsHttp = sharedHttp is null;
         Http = sharedHttp ?? new StarlingHttpClient(new StarlingHttpClientOptions { CookieJar = new CookieJar() });
@@ -45,6 +46,7 @@ internal sealed class LoopbackPage : IDisposable
             CanvasHost = null,
             WindowState = WindowState.Create(url),
             DevicePixelRatio = 1,
+            AbortToken = abortToken,
         });
         Session.ConsoleSink = (level, message) =>
         {
