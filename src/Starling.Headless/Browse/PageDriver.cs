@@ -417,7 +417,7 @@ internal sealed class PageDriver : IDisposable
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
         }
 
-        if (LinkResolver.Resolve(href, open.Page.Url) is not { } resolved)
+        if (open.Page.Document.ResolveUrl(href)?.ToString() is not { } resolved)
         {
             return new DriveResult.Failed($"Cannot resolve link \"{href}\".");
         }
@@ -461,7 +461,7 @@ internal sealed class PageDriver : IDisposable
     }
 
     private async Task<DriveResult> SubmitAsync(LaidOutPage page, Element form, Element submitter, CancellationToken ct) =>
-        FormSubmission.Build(form, submitter, page.Url) switch
+        FormSubmission.Build(form, submitter) switch
         {
             FormSubmission.Navigate navigate => await FollowLinkAsync(navigate.Url, page.InitiatorFor(form), ct).ConfigureAwait(false),
             FormSubmission.Post post => await PostAsync(post.Url, post.Body, page.InitiatorFor(form), ct).ConfigureAwait(false),
