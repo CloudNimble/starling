@@ -293,6 +293,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// host cannot load another document for the window. A frame's window never has one.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
+    /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
+    /// browsing session hosts the window, so keepalive requests end with the document.</summary>
+    public KeepaliveGroup? Keepalive { get; init; }
+
     /// <summary>The timing of the navigation that created the document.</summary>
     public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));
 
@@ -310,12 +314,14 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         var history = new SessionHistory();
         history.Navigate(url, new DocumentRequest.Host());
         var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
+        var keepalive = Keepalive?.Session.NewGroup();
         if (frame.Document.SandboxedOrigin is { } sandboxed)
         {
             return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
             {
                 Identity = new DocumentIdentity(sandboxed, null),
                 IsNested = true,
+                Keepalive = keepalive,
             };
         }
 
@@ -326,8 +332,9 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 LocalStorageArea = LocalStorageArea,
                 SessionStorageArea = SessionStorageArea,
                 IsNested = true,
+                Keepalive = keepalive,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, Keepalive = keepalive };
     }
 
     public static WindowState Create(string url)

@@ -115,8 +115,9 @@ public static partial class HtmlFormControls
         var value = Value(input);
         var (tooLong, tooShort) = HtmlInputTypes.SupportsLength(type) ? LengthMismatch(input, value) : (false, false);
         var (underflow, overflow, stepMismatch) = RangeAndStep(input, type, value);
+        var badInput = HasBadInput(input, type, value);
         return new FormValidityState(
-            ValueMissing: InputValueMissing(input, type, value),
+            ValueMissing: !badInput && InputValueMissing(input, type, value),
             TypeMismatch: TypeMismatch(input, type, value),
             PatternMismatch: HtmlInputTypes.SupportsPattern(type) && PatternMismatch(input, type, value),
             TooLong: tooLong,
@@ -124,9 +125,15 @@ public static partial class HtmlFormControls
             RangeUnderflow: underflow,
             RangeOverflow: overflow,
             StepMismatch: stepMismatch,
-            BadInput: false,
+            BadInput: badInput,
             CustomError: customError);
     }
+
+    // [HTML] §4.10.20.3 badInput: the user agent cannot convert the typed text to a value. Only the types whose
+    // sanitization empties unparseable text can hold such text; Chrome and Firefox report no valueMissing for it.
+    private static bool HasBadInput(Element input, string type, string value)
+        => value.Length == 0 && input.UserText is { Length: > 0 }
+            && type is "number" or "date" or "time" or "datetime-local" or "month" or "week";
 
     private static bool InputValueMissing(Element input, string type, string value)
     {

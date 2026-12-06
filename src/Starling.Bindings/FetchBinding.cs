@@ -25,6 +25,17 @@ public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
     private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
+    private static readonly ConditionalWeakTable<JsRealm, KeepaliveGroup> KeepaliveGroups = new();
+
+    /// <summary>Runs the realm's keepalive fetches in <paramref name="group"/>, so they outlive its document.
+    /// With a null group, a keepalive fetch ends with the document like any other.</summary>
+    internal static void UseKeepaliveGroup(JsRealm realm, KeepaliveGroup? group)
+    {
+        if (group is not null)
+        {
+            KeepaliveGroups.AddOrUpdate(realm, group);
+        }
+    }
 
     /// <summary>Install fetch, Headers, Request and Response. Idempotent per realm.</summary>
     public static void Install(JsRuntime runtime, StarlingHttpClient client, Document document)
@@ -144,7 +155,11 @@ public static class FetchBinding
             LocalFiles = EnvironmentLocalFiles.Of(realm, document),
         };
 
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));
+        // Fetch §2.2.5: a keepalive request is not aborted when its document unloads.
+        var keepalive = request.Keepalive && KeepaliveGroups.TryGetValue(realm, out var group) ? group : null;
+        var lifetime = WebSocketBinding.Lifetime(runtime);
+        var cts = keepalive is null ? CancellationTokenSource.CreateLinkedTokenSource(lifetime) : new CancellationTokenSource();
+        var fetchClient = keepalive?.Client ?? client;
         var settled = false;
         FetchBodies.NetworkBody? responseBody = null;
         var abortAlgorithm = signal.Add(reason =>
@@ -160,16 +175,28 @@ public static class FetchBinding
         });
 
         var pending = TrackFetch(runtime);
-        _ = Task.Run(async () =>
+        async Task RunAsync()
         {
             Result<NetworkResponse, FetchFailure> result;
             try
             {
-                result = await client.FetchAsync(networkRequest, cts.Token).ConfigureAwait(false);
+                result = await fetchClient.FetchAsync(networkRequest, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, "The fetch was aborted."));
+            }
+
+            if (lifetime.IsCancellationRequested)
+            {
+                // The document unloaded while a keepalive request ran: nobody reads the response.
+                if (result.IsOk)
+                {
+                    await result.Value.DisposeAsync().ConfigureAwait(false);
+                }
+
+                pending.Dispose();
+                return;
             }
 
             realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
@@ -221,7 +248,21 @@ public static class FetchBinding
                 StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response));
             }));
             pending.Dispose();
-        }, CancellationToken.None);
+        }
+
+        if (keepalive is null)
+        {
+            _ = Task.Run(RunAsync, CancellationToken.None);
+        }
+        else if (!keepalive.TryStart(requestBody?.Source?.Length ?? 0, RunAsync))
+        {
+            // Fetch §4.5 step 8.10.5: past the fetch group's keepalive quota the request is a network error.
+            abortAlgorithm?.Remove();
+            pending.Dispose();
+            settled = true;
+            StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch: the keepalive requests in flight exceed 64 KiB."));
+        }
+
         return promise;
     }
 

@@ -819,6 +819,15 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void FireUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireUnload(_runtime));
 
+    public void UpdateVisibility(DocumentVisibilityState state)
+    {
+        _runtime.WithActiveVm(() => _document.UpdateVisibilityState(state));
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.UpdateVisibility(state);
+        }
+    }
+
     public bool TryTraverseHistory(int delta)
     {
         var traversed = false;

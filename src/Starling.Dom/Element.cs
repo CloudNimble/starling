@@ -303,7 +303,9 @@ public class Element : Node
         get => _inputValue;
         set
         {
-            if (string.Equals(_inputValue, value, StringComparison.Ordinal))
+            var hadUserText = _userText is not null;
+            _userText = null;
+            if (string.Equals(_inputValue, value, StringComparison.Ordinal) && !hadUserText)
             {
                 return;
             }
@@ -311,6 +313,24 @@ public class Element : Node
             _inputValue = value;
             // Not a DOM mutation, but the value restyles value pseudo-classes and
             // the synthesized label box reads it.
+            NoteStatePseudoClassChange(ElementStatePseudoClass.FormValue);
+        }
+    }
+
+    private string? _userText;
+
+    /// <summary>The text the user typed into an input when it differs from <see cref="InputValue"/>, its
+    /// sanitized value, such as "1." in a number input; otherwise null. Any other write of the value discards
+    /// it.</summary>
+    public string? UserText => _userText;
+
+    /// <summary>Stores a user edit: <paramref name="value"/> is the sanitized value of <paramref name="text"/>.</summary>
+    internal void SetUserInput(string value, string text)
+    {
+        InputValue = value;
+        if (!string.Equals(text, value, StringComparison.Ordinal))
+        {
+            _userText = text;
             NoteStatePseudoClassChange(ElementStatePseudoClass.FormValue);
         }
     }
