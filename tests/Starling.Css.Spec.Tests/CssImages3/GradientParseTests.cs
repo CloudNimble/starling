@@ -56,9 +56,9 @@ public sealed class GradientParseTests
     {
         var g = Parse("linear-gradient(red 0%, lime 50%, blue 100%)");
         g.Stops.Should().HaveCount(3);
-        g.Stops[0].Position!.Value.Value.Should().Be(0);
-        g.Stops[1].Position!.Value.Value.Should().Be(50);
-        g.Stops[2].Position!.Value.Value.Should().Be(100);
+        g.Stops[0].Position.Should().Be(CssGradientStopPosition.Percent(0));
+        g.Stops[1].Position.Should().Be(CssGradientStopPosition.Percent(50));
+        g.Stops[2].Position.Should().Be(CssGradientStopPosition.Percent(100));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-images-3/#radial-gradients"/>

@@ -109,6 +109,31 @@ public sealed class CssTokenizer
         return tokens;
     }
 
+    /// <summary>Tokenizes <paramref name="source"/> and records where each
+    /// token starts in the preprocessed text.</summary>
+    public static CssTokenList TokenizeWithOffsets(string source)
+    {
+        var tokenizer = new CssTokenizer(source);
+        var tokens = new List<CssToken>();
+        var starts = new List<int>();
+        CssToken token;
+        do
+        {
+            // A comment belongs to the gap before the next token.
+            while (tokenizer.StartsWith("/*"))
+            {
+                tokenizer.ConsumeComment();
+            }
+
+            starts.Add(tokenizer._position);
+            token = tokenizer.NextToken();
+            tokens.Add(token);
+        }
+        while (token.Type != CssTokenType.Eof);
+
+        return new CssTokenList(tokenizer._source, tokens, starts);
+    }
+
     public CssToken NextToken()
     {
         while (StartsWith("/*"))

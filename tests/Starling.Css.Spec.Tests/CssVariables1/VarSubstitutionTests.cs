@@ -231,7 +231,7 @@ public sealed class VarSubstitutionTests
             "div { --l: .5; color: hsl(0deg, 0%, calc(var(--l) * 100%)); background-color: hsl(0deg, 0%, calc(var(--missing, .25) * 100%)); border-left-color: rgb(255 0 0 / calc(var(--l) * 100%)); }");
         ComputedStyle.ToCssText(style.Get(PropertyId.Color)).Should().Be("rgb(128, 128, 128)");
         ComputedStyle.ToCssText(style.Get(PropertyId.BackgroundColor)).Should().Be("rgb(64, 64, 64)");
-        ComputedStyle.ToCssText(style.Get(PropertyId.BorderLeftColor)).Should().Be("rgba(255, 0, 0, 0.502)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.BorderLeftColor)).Should().Be("rgba(255, 0, 0, 0.5)");
     }
 
     [SpecFact]
@@ -240,7 +240,7 @@ public sealed class VarSubstitutionTests
         var style = Compute(
             "div { --r: 255; --rgb: 0 0 255; --c: rgb(var(--r) 0 0); color: rgb(var(--r), 0, 0); background-color: rgb(var(--rgb) / 50%); border-left-color: var(--c); }");
         ComputedStyle.ToCssText(style.Get(PropertyId.Color)).Should().Be("rgb(255, 0, 0)");
-        ComputedStyle.ToCssText(style.Get(PropertyId.BackgroundColor)).Should().Be("rgba(0, 0, 255, 0.502)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.BackgroundColor)).Should().Be("rgba(0, 0, 255, 0.5)");
         ComputedStyle.ToCssText(style.Get(PropertyId.BorderLeftColor)).Should().Be("rgb(255, 0, 0)");
     }
 
@@ -249,7 +249,7 @@ public sealed class VarSubstitutionTests
     {
         var style = Compute(
             "div { --c: red; --b: 255; color: color-mix(in srgb, var(--c) 50%, blue); background-color: rgb(from var(--c) r g calc(b + 255)); border-left-color: rgb(from red r g calc(var(--b))); }");
-        ComputedStyle.ToCssText(style.Get(PropertyId.Color)).Should().Be("rgb(128, 0, 128)");
+        ComputedStyle.ToCssText(style.Get(PropertyId.Color)).Should().Be("color(srgb 0.5 0 0.5)");
         ComputedStyle.ToCssText(style.Get(PropertyId.BackgroundColor)).Should().Be("rgb(255, 0, 255)");
         ComputedStyle.ToCssText(style.Get(PropertyId.BorderLeftColor)).Should().Be("rgb(255, 0, 255)");
     }

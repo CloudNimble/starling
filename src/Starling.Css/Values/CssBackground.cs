@@ -547,7 +547,7 @@ public static class CssBackground
                         return true;
                     }
 
-                    if (TryLength(c, out _) || name is "left" or "right" or "center")
+                    if (IsLengthPercentage(c) || name is "left" or "right" or "center")
                     {
                         (x, y) = ([c], [center]);
                         return true;
@@ -573,8 +573,8 @@ public static class CssBackground
                         (a, b, aName, bName) = (b, a, bName, aName);
                     }
 
-                    if (!(TryLength(a, out _) || aName is "left" or "right" or "center")
-                        || !(TryLength(b, out _) || bName is "top" or "bottom" or "center"))
+                    if (!(IsLengthPercentage(a) || aName is "left" or "right" or "center")
+                        || !(IsLengthPercentage(b) || bName is "top" or "bottom" or "center"))
                     {
                         return false;
                     }
@@ -604,7 +604,7 @@ public static class CssBackground
         while (i < components.Count)
         {
             var name = KeywordName(components[i]);
-            var hasOffset = i + 1 < components.Count && TryLength(components[i + 1], out _);
+            var hasOffset = i + 1 < components.Count && IsLengthPercentage(components[i + 1]);
             var axis = hasOffset ? new List<CssValue> { components[i], components[i + 1] } : [components[i]];
             switch (name)
             {
@@ -776,10 +776,25 @@ public static class CssBackground
         }
     }
 
+    // Resolves absolute units only: a relative unit comes out NaN. Computed
+    // values reach paint with relative units already resolved against the
+    // element's own length context, so none are guessed here.
+    private static readonly CssResolutionContext AbsoluteOnly = new(
+        double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN,
+        double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN,
+        double.NaN, double.NaN, double.NaN);
+
+    /// <summary>
+    /// True when <paramref name="value"/> is a <c>&lt;length-percentage&gt;</c>
+    /// in any unit. It checks a specified value's syntax and resolves nothing.
+    /// </summary>
+    public static bool IsLengthPercentage(CssValue value)
+        => TryLength(CssCalcResolver.Resolve(value, CssResolutionContext.Default), out _);
+
     /// <summary>
     /// Reduces a length, percentage, unitless zero or linear <c>calc()</c> to
-    /// its px and percentage parts. Lengths in relative units resolve against
-    /// the default context; computed values hold px already.
+    /// its px and percentage parts. Fails for a length in a relative unit,
+    /// which only the element's computed style can resolve.
     /// </summary>
     public static bool TryLength(CssValue value, out LinearLengthPercentage length)
     {
@@ -791,17 +806,16 @@ public static class CssBackground
             case CssNumber { Value: 0 }:
                 length = LinearLengthPercentage.Zero;
                 return true;
-            case CssLength l:
-                length = LinearLengthPercentage.Length(Px(l));
+            case CssLength l when Px(l) is { } px:
+                length = LinearLengthPercentage.Length(px);
                 return true;
             case CssCalc calc:
                 {
-                    var at0 = CssCalcResolver.Resolve(calc, CssResolutionContext.Default with { PercentageBasisPx = 0 });
-                    var at100 = CssCalcResolver.Resolve(calc, CssResolutionContext.Default with { PercentageBasisPx = 100 });
-                    if (at0 is CssLength l0 && at100 is CssLength l100)
+                    var at0 = CssCalcResolver.Resolve(calc, AbsoluteOnly with { PercentageBasisPx = 0 });
+                    var at100 = CssCalcResolver.Resolve(calc, AbsoluteOnly with { PercentageBasisPx = 100 });
+                    if (at0 is CssLength l0 && at100 is CssLength l100 && Px(l0) is { } px0 && Px(l100) is { } px100)
                     {
-                        var px0 = Px(l0);
-                        length = LinearLengthPercentage.Sum(px0, Px(l100) - px0);
+                        length = LinearLengthPercentage.Sum(px0, px100 - px0);
                         return true;
                     }
 
@@ -812,10 +826,8 @@ public static class CssBackground
         length = default;
         return false;
 
-        static double Px(CssLength l)
-            => l.Unit == CssLengthUnit.Px
-                ? l.Value
-                : CssCalcResolver.Resolve(l, CssResolutionContext.Default) is CssLength { Unit: CssLengthUnit.Px } px ? px.Value : 0;
+        static double? Px(CssLength l)
+            => CssCalcResolver.Resolve(l, AbsoluteOnly) is CssLength { Unit: CssLengthUnit.Px, Value: var px } && double.IsFinite(px) ? px : null;
     }
 
     private static string? KeywordName(CssValue value) => value is CssKeyword k ? k.Name.ToLowerInvariant() : null;
