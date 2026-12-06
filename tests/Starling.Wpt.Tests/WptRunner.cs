@@ -99,7 +99,7 @@ public sealed class WptRunner
         var idleStreak = 0;
         while (json is null && sw.ElapsedMilliseconds < _timeoutMs && page.Scripting is not null)
         {
-            var didWork = page.Scripting.PumpFrame(50);
+            var didWork = page.Scripting.PumpFrame(50, page.Viewport.Height);
             json = ReadResults(page);
             idleStreak = didWork ? 0 : idleStreak + 1;
             if (idleStreak > 120)
