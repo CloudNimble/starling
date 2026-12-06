@@ -122,18 +122,19 @@ public sealed partial class PageSession
 
         // A region the painter cannot repaint alone leaves the pixels partly repainted, and the full
         // paint that follows replaces them all.
+        // Each repaint walks the whole box tree, so the regions repaint as their bounding rect.
         bool RepaintRegions(byte[] target)
         {
-            foreach (var region in regions)
+            if (regions.Count == 0)
             {
-                if (!_painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                    paintStyle, editing, target, region))
-                {
-                    return false;
-                }
+                return true;
             }
 
-            return true;
+            var left = regions.Min(r => r.X);
+            var top = regions.Min(r => r.Y);
+            var bounds = new Starling.Layout.Rect(left, top, regions.Max(r => r.X + r.Width) - left, regions.Max(r => r.Y + r.Height) - top);
+            return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                paintStyle, editing, target, bounds);
         }
     }
 
