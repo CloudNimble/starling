@@ -15,7 +15,10 @@ public sealed class FormPostNavigationTests
     private static Js.Hosting.NavigationInitiator From(string url)
     {
         var parsed = Url.UrlParser.Parse(url).Value;
-        return new Js.Hosting.NavigationInitiator(Url.Origin.Of(parsed), parsed, Net.Fetch.ReferrerPolicy.Unset, UserActivation: true);
+        return new Js.Hosting.NavigationInitiator(Url.Origin.Of(parsed), parsed, Net.Fetch.ReferrerPolicy.Unset, UserActivation: true)
+        {
+            Creator = new Js.Hosting.CreatorEnvironment(Url.Origin.Of(parsed), parsed, parsed),
+        };
     }
 
     [TestMethod]
