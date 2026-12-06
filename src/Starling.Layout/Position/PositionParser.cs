@@ -20,14 +20,7 @@ internal static class PositionParser
             return PositionedProps.Static;
         }
 
-        var kind = (style.Get(PropertyId.Position) is CssKeyword k ? k.Name : "static").ToLowerInvariant() switch
-        {
-            "relative" => PositionKind.Relative,
-            "absolute" => PositionKind.Absolute,
-            "fixed" => PositionKind.Fixed,
-            "sticky" => PositionKind.Sticky,
-            _ => PositionKind.Static,
-        };
+        var kind = Kind(style.PositionScheme);
 
         var top = ParseInset(style.Get(PropertyId.Top));
         var right = ParseInset(style.Get(PropertyId.Right));
@@ -66,13 +59,15 @@ internal static class PositionParser
             return PositionKind.Static;
         }
 
-        return (style.Get(PropertyId.Position) is CssKeyword k ? k.Name : "static").ToLowerInvariant() switch
-        {
-            "relative" => PositionKind.Relative,
-            "absolute" => PositionKind.Absolute,
-            "fixed" => PositionKind.Fixed,
-            "sticky" => PositionKind.Sticky,
-            _ => PositionKind.Static,
-        };
+        return Kind(style.PositionScheme);
     }
+
+    private static PositionKind Kind(PositionScheme scheme) => scheme switch
+    {
+        PositionScheme.Relative => PositionKind.Relative,
+        PositionScheme.Absolute => PositionKind.Absolute,
+        PositionScheme.Fixed => PositionKind.Fixed,
+        PositionScheme.Sticky => PositionKind.Sticky,
+        _ => PositionKind.Static,
+    };
 }

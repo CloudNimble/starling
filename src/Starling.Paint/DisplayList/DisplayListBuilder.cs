@@ -2843,49 +2843,7 @@ public sealed partial class DisplayListBuilder
                 && style.Get(PropertyId.Display) is CssKeyword { Name: not "inline" });
 
     private static TextDecorationLines ResolveDecorationLines(ComputedStyle? style)
-    {
-        if (style is null)
-        {
-            return TextDecorationLines.None;
-        }
-        // The `text-decoration` shorthand expands to text-decoration-line; keep
-        // the legacy `text-decoration` carrier as a fallback for authors that
-        // set the longhand-less shorthand value directly.
-        var lines = LinesFromValue(style.Get(PropertyId.TextDecorationLine));
-        if (lines == TextDecorationLines.None)
-        {
-            lines = LinesFromValue(style.Get(PropertyId.TextDecoration));
-        }
-
-        return lines;
-    }
-
-    private static TextDecorationLines LinesFromValue(CssValue? value)
-    {
-        var result = TextDecorationLines.None;
-        switch (value)
-        {
-            case CssKeyword k:
-                result |= LineFromKeyword(k.Name);
-                break;
-            case CssValueList list:
-                foreach (var item in list.Values.OfType<CssKeyword>())
-                {
-                    result |= LineFromKeyword(item.Name);
-                }
-
-                break;
-        }
-        return result;
-    }
-
-    private static TextDecorationLines LineFromKeyword(string name) => name.ToLowerInvariant() switch
-    {
-        "underline" => TextDecorationLines.Underline,
-        "overline" => TextDecorationLines.Overline,
-        "line-through" => TextDecorationLines.LineThrough,
-        _ => TextDecorationLines.None,
-    };
+        => style is null ? TextDecorationLines.None : (TextDecorationLines)style.DecorationLines;
 
     private static TextDecorationStyleKind ResolveDecorationStyle(ComputedStyle? style)
         => (style?.Get(PropertyId.TextDecorationStyle) as CssKeyword)?.Name.ToLowerInvariant() switch

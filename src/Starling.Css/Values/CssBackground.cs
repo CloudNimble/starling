@@ -460,6 +460,19 @@ public static class CssBackground
             _ => BackgroundClip.BorderBox,
         })];
 
+    /// <summary>The bottom layer's clip: the clip list repeated to the number of
+    /// <paramref name="images"/> entries, counting <c>none</c> entries too.</summary>
+    public static BackgroundClip BottomClip(CssValue? images, CssValue? clips)
+    {
+        var parsed = ParseClips(clips);
+        if (parsed.Length == 0)
+        {
+            return BackgroundClip.BorderBox;
+        }
+
+        return parsed[(Math.Max(SplitLayers(images).Count, 1) - 1) % parsed.Length];
+    }
+
     /// <summary>
     /// The painted layers, top layer first. The number of layers is the number
     /// of <c>background-image</c> values; the other lists repeat to match

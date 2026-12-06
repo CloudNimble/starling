@@ -584,7 +584,9 @@ internal sealed class PositionLayout
     /// box is positioned itself, so the text box is never positioned again.
     /// </summary>
     private static PositionedProps PropsOf(Box.Box box)
-        => box is Box.TextBox ? PositionedProps.Static : PositionParser.Parse(box.Style);
+        => box is Box.TextBox || box.Style is not { PositionScheme: not Css.Values.PositionScheme.Static } style
+            ? PositionedProps.Static
+            : PositionParser.Parse(style);
 
     /// <summary>
     /// CSS 2.1 §10.3.7: the content width of a non-replaced box with an auto

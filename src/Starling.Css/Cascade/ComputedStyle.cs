@@ -28,6 +28,11 @@ public sealed class ComputedStyle
     // image keeps the sentinel so the check stays one reference compare.
     private object? _borderImage;
 
+    // Parsed once per style: paint reads them for every box and text run each frame.
+    private BackgroundClip? _bottomBackgroundClip;
+    private TextDecorationLine? _decorationLines;
+    private PositionScheme? _positionScheme;
+
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
@@ -607,6 +612,28 @@ public sealed class ComputedStyle
             Get(PropertyId.BackgroundAttachment),
             Get(PropertyId.BackgroundOrigin),
             Get(PropertyId.BackgroundClip));
+
+    /// <summary>The <c>background-clip</c> of the bottom layer, which also clips the background
+    /// color (CSS Backgrounds 3 §3.10): the clip list repeated to the number of
+    /// <c>background-image</c> entries, <c>none</c> entries included.</summary>
+    public BackgroundClip BottomBackgroundClip => _bottomBackgroundClip ??= CssBackground.BottomClip(
+        Get(PropertyId.BackgroundImage), Get(PropertyId.BackgroundClip));
+
+    /// <summary>The positioning scheme of <c>position</c>; a value it does not name is <c>static</c>.</summary>
+    public PositionScheme PositionScheme => _positionScheme ??= Get(PropertyId.Position) is CssKeyword { Name: var name }
+        ? name.Equals("relative", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Relative
+            : name.Equals("absolute", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Absolute
+            : name.Equals("fixed", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Fixed
+            : name.Equals("sticky", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Sticky
+            : PositionScheme.Static
+        : PositionScheme.Static;
+
+    /// <summary>The lines of <c>text-decoration-line</c>, or of the legacy <c>text-decoration</c>
+    /// value when the longhand names none.</summary>
+    public TextDecorationLine DecorationLines => _decorationLines ??= CssTextDecoration.Lines(Get(PropertyId.TextDecorationLine))
+        is var lines && lines != TextDecorationLine.None
+        ? lines
+        : CssTextDecoration.Lines(Get(PropertyId.TextDecoration));
 
     /// <summary>The border image (CSS Backgrounds 3 §6), or null when
     /// <c>border-image-source</c> is <c>none</c>.</summary>
