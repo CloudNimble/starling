@@ -165,6 +165,24 @@ public class ErrorTests
         r.AsString.Should().Be("false,true,function,string");
     }
 
+    [TestMethod]
+    public void Assigning_stack_in_strict_code_creates_an_own_property_on_the_receiver()
+    {
+        var r = Eval(@"
+            'use strict';
+            class Parsed extends Error {}
+            Parsed.prototype.stack = '';
+            var e = new Error('m');
+            e.stack = 'mine';
+            var onHome = 'ok';
+            try { Error.prototype.stack = 'x'; } catch (err) { onHome = err.name; }
+            [Parsed.prototype.hasOwnProperty('stack'), new Parsed().stack === '', e.stack,
+             Object.getOwnPropertyDescriptor(e, 'stack').writable, typeof new RangeError('r').stack, onHome].join(',');
+        ");
+
+        r.AsString.Should().Be("true,true,mine,true,string,TypeError");
+    }
+
     // ---------------------------------------------------------- cause
 
     [TestMethod]

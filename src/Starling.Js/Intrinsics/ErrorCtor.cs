@@ -200,8 +200,30 @@ public static class ErrorCtor
             proto.DefineOwnProperty("toString", PropertyDescriptor.BuiltinMethod(JsValue.Object(toStringFn)));
             var stackGetter = new JsNativeFunction(realm, "get stack", 0,
                 (thisV, _) => thisV.IsObject ? ToStringImpl(realm, thisV) : JsValue.Undefined, isConstructor: false);
+            // A getter alone would make every strict-mode assignment to an error's stack throw.
+            // The assignment creates a data property on the receiver and leaves Error.prototype as it is.
+            var stackSetter = new JsNativeFunction(realm, "set stack", 1, (thisV, args) =>
+            {
+                if (!thisV.IsObject || ReferenceEquals(thisV.AsObject, proto))
+                {
+                    throw new JsThrow(realm.NewTypeError("Error.prototype.stack setter called on an incompatible receiver"));
+                }
+
+                var receiver = thisV.AsObject;
+                var value = args.Length > 0 ? args[0] : JsValue.Undefined;
+                var stored = receiver.HasOwn("stack")
+                    ? AbstractOperations.Set(realm.ActiveVm, receiver, "stack", value)
+                    : receiver.DefineOwnProperty("stack",
+                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+                if (!stored)
+                {
+                    throw new JsThrow(realm.NewTypeError("Cannot assign to property 'stack'"));
+                }
+
+                return JsValue.Undefined;
+            }, isConstructor: false);
             proto.DefineOwnProperty("stack",
-                PropertyDescriptor.Accessor(stackGetter, null, enumerable: false, configurable: true));
+                PropertyDescriptor.Accessor(stackGetter, stackSetter, enumerable: false, configurable: true));
         }
     }
 
