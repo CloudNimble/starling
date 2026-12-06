@@ -3,7 +3,6 @@ using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
-using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
@@ -257,66 +256,29 @@ public sealed class ObjectFitTransformOriginTests
     }
 
     // ------------------------------------------------------------------
-    // ResolveTransformOrigin — unit coverage of the value grammar
+    // transform-origin grammar, read from the pivot of scale(2)
     // ------------------------------------------------------------------
 
     [TestMethod]
-    public void Transform_origin_initial_value_resolves_to_centre()
+    [DataRow("", 100d, 50d)]
+    [DataRow("transform-origin:top left", 0d, 0d)]
+    [DataRow("transform-origin:left top", 0d, 0d)]
+    [DataRow("transform-origin:right bottom", 200d, 100d)]
+    [DataRow("transform-origin:10px 20px", 10d, 20d)]
+    [DataRow("transform-origin:100% 100%", 200d, 100d)]
+    [DataRow("transform-origin:25% 75%", 50d, 75d)]
+    [DataRow("transform-origin:left", 0d, 50d)]
+    [DataRow("transform-origin:bottom", 100d, 100d)]
+    [DataRow("transform-origin:100%", 200d, 50d)]
+    [DataRow("transform-origin:10px 20px 0", 10d, 20d)]
+    public void Transform_origin_resolves_against_the_border_box(string origin, double pivotX, double pivotY)
     {
-        DisplayListBuilder.ResolveTransformOrigin(new CssKeyword("50% 50% 0"), 200, 100)
-            .Should().Be((100d, 50d));
-        DisplayListBuilder.ResolveTransformOrigin(null, 200, 100)
-            .Should().Be((100d, 50d));
-    }
+        // scale(2) about (px, py) of a box at the origin has E = -px and F = -py.
+        var push = FirstPush(BuildList(
+            "<body style=\"margin:0\"><div style=\"width:200px;height:100px;background-color:#ff0000;transform:scale(2);" + origin + "\">x</div></body>"));
 
-    [TestMethod]
-    public void Transform_origin_keyword_pairs_accept_either_axis_order()
-    {
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssKeyword("top"), new CssKeyword("left")]), 200, 100)
-            .Should().Be((0d, 0d));
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssKeyword("left"), new CssKeyword("top")]), 200, 100)
-            .Should().Be((0d, 0d));
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssKeyword("right"), new CssKeyword("bottom")]), 200, 100)
-            .Should().Be((200d, 100d));
-    }
-
-    [TestMethod]
-    public void Transform_origin_lengths_and_percentages_resolve_against_the_border_box()
-    {
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssLength(10, CssLengthUnit.Px), new CssLength(20, CssLengthUnit.Px)]), 200, 100)
-            .Should().Be((10d, 20d));
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssPercentage(100), new CssPercentage(100)]), 200, 100)
-            .Should().Be((200d, 100d));
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([new CssPercentage(25), new CssPercentage(75)]), 200, 100)
-            .Should().Be((50d, 75d));
-    }
-
-    [TestMethod]
-    public void Transform_origin_single_value_centres_the_other_axis()
-    {
-        DisplayListBuilder.ResolveTransformOrigin(new CssKeyword("left"), 200, 100)
-            .Should().Be((0d, 50d));
-        DisplayListBuilder.ResolveTransformOrigin(new CssKeyword("bottom"), 200, 100)
-            .Should().Be((100d, 100d));
-        DisplayListBuilder.ResolveTransformOrigin(new CssPercentage(100), 200, 100)
-            .Should().Be((200d, 50d));
-    }
-
-    [TestMethod]
-    public void Transform_origin_third_z_component_is_ignored()
-    {
-        DisplayListBuilder.ResolveTransformOrigin(
-                new CssValueList([
-                    new CssLength(10, CssLengthUnit.Px),
-                    new CssLength(20, CssLengthUnit.Px),
-                    new CssNumber(0)]), 200, 100)
-            .Should().Be((10d, 20d));
+        push.Matrix.E.Should().BeApproximately(-pivotX, 0.001);
+        push.Matrix.F.Should().BeApproximately(-pivotY, 0.001);
     }
 
     // ------------------------------------------------------------------
