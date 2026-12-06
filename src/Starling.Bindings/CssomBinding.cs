@@ -136,15 +136,26 @@ internal static partial class CssomBindings
     /// property (CSSOM §6.7.1).</summary>
     internal static void InstallWithStyleAttributes(JsRealm realm)
     {
+        InstallDeferringStyleAttributes(realm);
+        IdlInterfaces.RunDeferredMembers(realm, "CSSStyleProperties");
+    }
+
+    /// <summary>Installs the group. The style attributes, an accessor per name of each property, install when script first
+    /// reaches CSSStyleProperties.prototype, so a window whose script never does skips them.</summary>
+    internal static void InstallDeferringStyleAttributes(JsRealm realm)
+    {
         Install(realm);
 
         // CSSStyleRule.styleMap returns a StylePropertyMap of the Typed OM group.
         TypedOmBindings.Install(realm);
-        if (!IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
+        if (IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
         {
-            return;
+            IdlInterfaces.DeferMembers(realm, "CSSStyleProperties", () => InstallStyleAttributes(realm));
         }
+    }
 
+    private static void InstallStyleAttributes(JsRealm realm)
+    {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "CSSStyleProperties");
         foreach (var (attribute, property) in CssStyleProperties.Attributes)
         {

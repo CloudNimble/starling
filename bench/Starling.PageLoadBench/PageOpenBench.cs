@@ -15,7 +15,7 @@ namespace Starling.PageLoadBench;
 /// </summary>
 internal static class PageOpenBench
 {
-    private const int Warmup = 20;
+    private const int Warmup = 50;
     private const string SessionSpan = "engine.begin_scripts";
 
     public static async Task RunAsync(string dir, int opens, string? only)
