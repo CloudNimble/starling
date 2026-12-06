@@ -23,10 +23,13 @@ internal static partial class SelectionBindings
     private static partial JsValue WindowGetSelection(JsRealm realm) =>
         IdlInterfaces.Wrap(realm, WindowBinding.AssociatedDocument(realm).Selection);
 
-    // Line moves need caret geometry, which only the realm's layout host has.
+    // Line moves need caret geometry, which only the realm's layout host has. Reading it lays
+    // out the page, so other granularities skip it.
     private static partial JsValue SelectionModify(JsRealm realm, DomSelection self, JsObject wrapper, string? alter, string? direction, string? granularity)
     {
-        var layout = ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document)
+        var needsLayout = string.Equals(granularity, "line", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(granularity, "lineboundary", StringComparison.OrdinalIgnoreCase);
+        var layout = needsLayout && ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document)
             ? WindowBinding.LayoutHostForRealm(realm)?.CaretLayout
             : null;
         self.Modify(alter, direction, granularity, layout);

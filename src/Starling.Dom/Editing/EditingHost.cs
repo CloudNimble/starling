@@ -92,6 +92,12 @@ public static class EditingHost
         var focusHost = selection.FocusNode is { } focus && focus.IsConnectedToDocument ? Of(focus) : null;
         if (document.FocusedElement is { } focused)
         {
+            // A form control inside a host handles its own keys.
+            if (focused.Namespace == Element.HtmlNamespace && focused.LocalName is "input" or "textarea" or "select" or "button")
+            {
+                return null;
+            }
+
             var focusedHost = Of(focused);
             if (focusedHost is null)
             {

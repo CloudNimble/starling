@@ -274,6 +274,125 @@ public sealed class ContentEditableSessionTests
         html.Should().Contain(">aaaa |bbbb cccc<");
     }
 
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task Backspace_removes_a_whole_grapheme_cluster()
+    {
+        var html = await Edit("<div id=host contenteditable>a\U0001F469‍\U0001F4BBé</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("Backspace");
+            await session.PressKeyAsync("Backspace");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\">a</div>");
+    }
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task Delete_at_a_block_end_pulls_up_the_next_block()
+    {
+        var html = await Edit("<div id=host contenteditable><p>ab</p><p>cd</p></div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("Delete");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\"><p>abcd</p></div>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#designMode", "6.8.2")]
+    public async Task Design_mode_takes_typing_anywhere_in_the_document()
+    {
+        using var files = new Pages();
+        var url = files.Write("design.html", "<p id=host>ab</p><script>document.designMode = 'on';</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(9, 20);
+        await session.PressKeyAsync("End");
+        await session.TypeTextAsync("c");
+
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("abc");
+    }
+
+    [SpecFact]
+    [Spec("execcommand", "https://w3c.github.io/editing/docs/execCommand/#the-bold-command", "7.2")]
+    public async Task Bold_at_a_collapsed_caret_formats_the_next_typed_text()
+    {
+        var html = await Edit("<div id=host contenteditable>a</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("b", ctrl: true);
+            await session.TypeTextAsync("bc");
+            await session.PressKeyAsync("b", meta: true);
+            await session.TypeTextAsync("d");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\">a<b>bc</b>d</div>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task A_text_input_inside_a_host_keeps_its_own_keys()
+    {
+        using var files = new Pages();
+        var url = files.Write("nested.html", "<div id=host contenteditable>x<input id=field value=ab>y</div>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#field");
+
+        await session.PressKeyAsync("Backspace");
+        await session.TypeTextAsync("c");
+
+        (await session.QueryAsync("#field")).Single().Value.Should().Be("ac");
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("xy");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task Typing_with_a_button_focused_leaves_the_host_alone()
+    {
+        using var files = new Pages();
+        var url = files.Write("button.html", "<div id=host contenteditable>ab</div><button id=go>go</button>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync("#host");
+        await session.FocusAsync("#go");
+
+        var type = () => session.TypeTextAsync("c");
+
+        await type.Should().ThrowAsync<NoTextControlFocusedException>();
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("ab");
+    }
+
+    [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-modify", "3")]
+    public async Task Script_modify_moves_by_rendered_line_and_line_boundary()
+    {
+        const string script = """
+            <script>
+            document.addEventListener('keydown', function (e) {
+              if (e.key !== 'F2') { return; }
+              var s = getSelection();
+              s.collapse(document.getElementById('host').firstChild, 1);
+              s.modify('move', 'forward', 'line');
+              s.modify('extend', 'forward', 'lineboundary');
+              document.getElementById('host').dataset.sel = s.anchorOffset + '-' + s.focusOffset;
+            });
+            </script>
+            """;
+        var html = await Edit(
+            "<div id=host contenteditable style='font: 20px monospace; width: 100px'>aaaa bbbb cccc</div>" + script,
+            session => session.PressKeyAsync("F2"));
+
+        html.Should().Contain("data-sel=\"6-10\"");
+    }
+
     private static async Task<string> Edit(string body, Func<PageSession, Task> steps)
     {
         using var files = new Pages();

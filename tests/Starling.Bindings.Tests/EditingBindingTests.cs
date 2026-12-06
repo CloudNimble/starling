@@ -143,6 +143,7 @@ public sealed class EditingBindingTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#attr-contenteditable", "6.8.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-tabindex", "6.6.3")]
     public void ContentEditable_states_inherit_and_make_hosts_focusable()
     {
         Results("""
