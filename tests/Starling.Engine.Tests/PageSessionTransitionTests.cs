@@ -81,8 +81,9 @@ public sealed class PageSessionTransitionTests
     public async Task First_pointer_move_animates_a_hover_change_from_the_loaded_value(string transition)
     {
         using var files = new Pages();
+        // The rule hovers the body, which stays under the pointer while the box slides out from under it.
         var url = files.Write("hover.html", $$"""
-            <style>{{Box}}{{transition}}}div:hover{transform:translateX(40px)}</style>
+            <style>{{Box}}{{transition}}}body:hover div{transform:translateX(40px)}</style>
             <div></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
