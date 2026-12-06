@@ -9,17 +9,20 @@ namespace Starling.Headless.Tests;
 /// A loopback HTTP server that answers a GET of a path in its pages with that
 /// page, and every other request with a page of three paragraphs: the method
 /// and path, the Content-Type (or "-"), and the body. That page's title is the
-/// request's Origin and Referer headers.
+/// request's Origin and Referer headers. A request of a path in its redirects,
+/// by any method, gets a 303 to that path's location.
 /// </summary>
 internal sealed class EchoHttpServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly IReadOnlyDictionary<string, string> _pages;
+    private readonly IReadOnlyDictionary<string, string> _redirects;
 
-    private EchoHttpServer(IReadOnlyDictionary<string, string> pages)
+    private EchoHttpServer(IReadOnlyDictionary<string, string> pages, IReadOnlyDictionary<string, string> redirects)
     {
         _pages = pages;
+        _redirects = redirects;
         _listener.Start();
         _ = AcceptAsync();
     }
@@ -28,9 +31,12 @@ internal sealed class EchoHttpServer : IDisposable
 
     public string Url(string path) => $"http://localhost:{Port}{path}";
 
-    public static EchoHttpServer Start() => new(new Dictionary<string, string>());
+    public static EchoHttpServer Start() => new(new Dictionary<string, string>(), new Dictionary<string, string>());
 
-    public static EchoHttpServer Start(IReadOnlyDictionary<string, string> pages) => new(pages);
+    public static EchoHttpServer Start(IReadOnlyDictionary<string, string> pages) => new(pages, new Dictionary<string, string>());
+
+    public static EchoHttpServer Start(IReadOnlyDictionary<string, string> pages, IReadOnlyDictionary<string, string> redirects) =>
+        new(pages, redirects);
 
     public void Dispose()
     {
@@ -85,6 +91,13 @@ internal sealed class EchoHttpServer : IDisposable
             var head = Encoding.ASCII.GetString([.. received], 0, headerEnd);
             var requestLine = head[..head.IndexOf("\r\n", StringComparison.Ordinal)].Split(' ');
             var body = Encoding.UTF8.GetString([.. received], headerEnd, contentLength);
+            if (_redirects.TryGetValue(requestLine[1], out var location))
+            {
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+                return;
+            }
+
             var page = Encoding.UTF8.GetBytes(requestLine[0] == "GET" && _pages.TryGetValue(requestLine[1], out var fixedPage)
                 ? fixedPage
                 : $"<!doctype html><title>Origin {WebUtility.HtmlEncode(Header(head, "Origin") ?? "-")} Referer {WebUtility.HtmlEncode(Header(head, "Referer") ?? "-")}</title>"

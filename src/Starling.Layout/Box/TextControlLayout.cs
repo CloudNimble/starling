@@ -7,10 +7,11 @@ namespace Starling.Layout.Box;
 /// the value offsets each fragment of the run covers.</summary>
 public sealed class TextControlLayout
 {
-    private readonly int[] _fragmentStarts;
-    private readonly int[] _fragmentEnds;
+    private readonly IReadOnlyList<int> _fragmentStarts;
+    private readonly IReadOnlyList<int> _fragmentEnds;
 
-    internal TextControlLayout(TextBox text, TextControlLines lines, int[] fragmentStarts, int[] fragmentEnds, bool showsPlaceholder)
+    internal TextControlLayout(TextBox text, TextControlLines lines, IReadOnlyList<int> fragmentStarts, IReadOnlyList<int> fragmentEnds,
+        bool showsPlaceholder)
     {
         Text = text;
         Lines = lines;

@@ -171,6 +171,22 @@ public sealed class SvgConformancePaintingTests
         SvgRaster.OpaqueInRow(dashed, 4).Should().BeGreaterThan(0, "but some dashes remain");
     }
 
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/painting.html#StrokeDashing", "13.5.6")]
+    [SpecFact]
+    [DataRow("", 10, 30)]
+    [DataRow("stroke-dashoffset='10'", 40, 20)]
+    [DataRow("stroke-dashoffset='-10'", 20, 40)]
+    [DataRow("stroke-dashoffset='30'", 20, 40)]
+    public void Dash_lengths_are_user_units_from_the_dash_offset(string offset, int inDash, int inGap)
+    {
+        using var img = SvgRaster.Decode(
+            "<svg width='100' height='20' viewBox='0 0 100 20'>" +
+            $"<line x1='0' y1='10' x2='100' y2='10' stroke='black' stroke-width='10' stroke-dasharray='20 20' {offset}/></svg>");
+
+        SvgRaster.At(img, inDash, 10).A.Should().Be(255);
+        SvgRaster.At(img, inGap, 10).A.Should().Be(0);
+    }
+
     [Spec("svg11", U, section: "painting.html#StrokeDasharrayProperty")]
     [SpecFact]
     public void Stroke_dasharray_none_is_solid()

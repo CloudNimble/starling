@@ -2022,6 +2022,8 @@ public sealed class StyleEngine
         var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
         var (rootFontPx, rootLineHeightPx, lengthContext, fontSizeContext) = ResolveLengths(values, parentStyle, element);
 
+        customProperties = CustomPropertyCascade.ComputeRegistered(
+            customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext);
         var style = new ComputedStyle(values, customProperties)
         {
             RootFontSizePx = rootFontPx,
@@ -2881,7 +2883,14 @@ public sealed class StyleEngine
     // Below every layer index and the unlayered index, so any author rule wins.
     private const int PresentationAttributeLayerIndex = int.MinValue;
 
-    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color", "transform"];
+    private static readonly string[] s_svgPresentationAttributes =
+    [
+        "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+        "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
+        "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
+        "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
+        "font-style", "font-weight", "transform",
+    ];
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,

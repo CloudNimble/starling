@@ -349,7 +349,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         history.Navigate(url, new DocumentRequest.Host());
         var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
         var keepalive = Keepalive?.Session.NewGroup();
-        if (frame.Document.SandboxedOrigin is { } sandboxed)
+        if ((frame.Document.SandboxedOrigin ?? frame.OpaqueOrigin) is { } sandboxed)
         {
             return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
             {

@@ -322,7 +322,7 @@ public sealed partial class PageSession
             var pointer = NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta));
             MovePointerIfElsewhere(pointer);
             Press(PressTarget(x, y), pointer);
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
@@ -609,7 +609,7 @@ public sealed partial class PageSession
             }
         }
 
-        Relayout();
+        RelayoutIfNeeded();
         return Result<PageState, RenderError>.Ok(State());
     }
 
