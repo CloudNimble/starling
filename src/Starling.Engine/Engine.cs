@@ -285,7 +285,7 @@ public sealed partial class StarlingEngine
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
@@ -803,6 +803,7 @@ public sealed partial class StarlingEngine
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
             var doc = CreateDocument(fetched.Source, u);
             doc.InitializeVisibilityState(options.Visibility);
+            HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -871,7 +872,7 @@ public sealed partial class StarlingEngine
                     {
                         await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, ct)
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
@@ -2110,6 +2111,18 @@ public sealed partial class StarlingEngine
     /// per-sheet base URL so a <c>url("foo.woff2")</c> declared in a remote
     /// CSS resolves against that CSS's origin, not the document's.
     /// </summary>
+    /// <summary>The font requests of the text in <paramref name="doc"/>,
+    /// from a cascade over its loaded stylesheets.</summary>
+    internal Func<IReadOnlyList<FontUse>> FontUsesOf(Document doc, StylesheetFetcher stylesheets, RenderOptions options) =>
+        () =>
+        {
+            using var _ = StarlingTelemetry.Span("engine", "font_uses");
+            var style = _painter.BuildStyleEngine(
+                doc, new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.FontSize, stylesheets.Resolve,
+                options.PreferredColorScheme, options.DeviceScaleFactor);
+            return DocumentFontUses.Collect(doc, style);
+        };
+
     private IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> EnumerateAuthorSheets(
         Document doc, StylesheetFetcher stylesheets)
     {
@@ -2278,6 +2291,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
+
+    /// <summary>True when the host's view does not hold system focus, which a new document starts with.</summary>
+    internal bool Unfocused { get; init; }
 
     /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
     internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }

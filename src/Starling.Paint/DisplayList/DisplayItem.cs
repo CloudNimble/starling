@@ -414,10 +414,7 @@ public readonly record struct ClipGlyphRun(
     double X,
     double BaselineY,
     double FontSize,
-    IReadOnlyList<string> FontFamilies,
-    bool Bold,
-    bool Italic,
-    IReadOnlyList<FontVariation> Variations,
+    FontSpec Font,
     ShapedRun? Shaped);
 
 // ---------------------------------------------------------------------------
