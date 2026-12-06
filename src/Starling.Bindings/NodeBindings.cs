@@ -654,12 +654,6 @@ public static class NodeBindings
     /// browsing-context load (WPT-07).</summary>
     private static void MaybeTriggerScriptSrc(JsRealm realm, Element e, string attrName)
     {
-        if (attrName.Equals("srcdoc", StringComparison.OrdinalIgnoreCase) && e.LocalName == "iframe")
-        {
-            IFrameBinding.OnSrcSet(realm, e);
-            return;
-        }
-
         if (!attrName.Equals("src", StringComparison.OrdinalIgnoreCase))
         {
             return;

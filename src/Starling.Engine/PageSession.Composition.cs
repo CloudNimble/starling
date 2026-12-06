@@ -63,7 +63,7 @@ public sealed partial class PageSession
     /// <summary>
     /// Ends the composition with <paramref name="text"/> as the final text. Fires the events of
     /// <see cref="UpdateCompositionAsync"/>, with <c>compositionend</c> before <c>keyup</c>. The composed
-    /// text becomes one step in the undo history of an editing host.
+    /// text becomes one step in the undo history.
     /// </summary>
     /// <exception cref="InvalidOperationException">No composition is in progress.</exception>
     public Task<PageState> CommitCompositionAsync(string text, CancellationToken ct = default)
@@ -115,7 +115,7 @@ public sealed partial class PageSession
             var value = HtmlFormControls.Value(control);
             var start = Math.Clamp(control.SelectionStart, 0, value.Length);
             var end = Math.Clamp(control.SelectionEnd, start, value.Length);
-            composition = new ImeComposition.InTextControl(control, start, end - start);
+            composition = new ImeComposition.InTextControl(control, ControlState.Of(control), start, end - start);
             selected = value[start..end];
         }
         else if (EditingHost.ForInput(document) is { } host)
@@ -184,6 +184,11 @@ public sealed partial class PageSession
         if (composition is ImeComposition.InEditingHost)
         {
             document.Editor.EndComposition();
+        }
+        else if (composition is ImeComposition.InTextControl { Control: var control, Before: var before }
+            && ControlState.Of(control) is var after && after != before)
+        {
+            document.Editor.RecordControlEdit(control, before, after, "insertCompositionText");
         }
 
         Dispatch(composition.Target, new CompositionEvent("compositionend", ComposedEvent) { Data = text, View = document.WindowTarget });

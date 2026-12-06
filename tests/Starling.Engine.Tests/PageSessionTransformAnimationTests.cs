@@ -70,6 +70,57 @@ public sealed class PageSessionTransformAnimationTests
     }
 
     [SpecFact]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#font-relative-lengths")]
+    [DataRow("div{width:3em;animation:k 1s linear infinite}", "font-size:20px")]
+    [DataRow("div{width:2lh;line-height:1;font-size:15px;animation:k 1s linear infinite}", "line-height:30px")]
+    [DataRow("section{animation:k 1s linear infinite} div{width:3em}", "font-size:20px")]
+    [DataRow("section{animation:k 1s linear infinite} div{width:6em;font-size:50%}", "font-size:20px")]
+    [DataRow("section{animation:k 1s linear infinite} div{width:2lh;line-height:2}", "font-size:15px")]
+    public async Task Static_font_relative_lengths_follow_an_animated_font(string css, string keyframe)
+    {
+        // Every row animates a font so that the static width resolves to 60px.
+        using var files = new Pages();
+        var url = files.Write("font.html", $$$"""
+            <style>body{margin:0;background:#0000ff}
+            div{height:20px;background:#ff0000}{{{css}}}
+            @keyframes k{from{{{{keyframe}}}}to{{{{keyframe}}}}}</style>
+            <section><div></div></section>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.AdvanceAsync(100);
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
+        frame.GetPixel(63, 5).Should().Be(Blue, "the box is 60px wide");
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", "https://www.w3.org/TR/css-transitions-1/")]
+    public async Task Static_em_follows_a_transitioning_font_size()
+    {
+        using var files = new Pages();
+        var url = files.Write("font.html", """
+            <style>body{margin:0;background:#0000ff}
+            section{font-size:10px;transition:font-size 1s linear}
+            section.big{font-size:30px}
+            div{width:3em;height:20px;background:#ff0000}</style>
+            <section><div></div></section>
+            <script>document.addEventListener('click', function(){ document.querySelector('section').className = 'big'; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(500);
+
+        // Halfway, the font is 20px, so the box is 60px wide.
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(55, 5).Should().Be(Red, "the box is about 60px wide");
+        frame.GetPixel(65, 5).Should().Be(Blue, "the box is about 60px wide");
+    }
+
+    [SpecFact]
     [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/")]
     public async Task Animated_box_is_clicked_where_the_frame_paints_it()
     {

@@ -373,7 +373,8 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame) || TryLoadSrcdoc(parentRealm, frame))
+        // HTML: a src change does not process the attributes of an iframe that has srcdoc.
+        if (!IsFrameElement(frame) || HasSrcdoc(frame))
         {
             return;
         }
@@ -560,6 +561,12 @@ public static partial class IFrameBinding
         var document = FrameDocumentParser.Parse(body.Bytes, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
+        RunFrameDocument(ctx, parent, url, ct);
+    }
+
+    // HTML: the frame's new document runs its scripts and reaches "the end".
+    private static void RunFrameDocument(BrowsingContext ctx, ParentEnv parent, string url, CancellationToken ct)
+    {
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
@@ -611,6 +618,14 @@ public static partial class IFrameBinding
             if (node is Element { LocalName: "script" } script)
             {
                 scripts.Add(script);
+            }
+        }
+
+        if (session is not null)
+        {
+            foreach (var sc in scripts)
+            {
+                StartFrameScript(ctx, parent, frameUrl, sc, ct);
             }
         }
 
@@ -667,6 +682,75 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>A classic script of a frame document, fetched and compiling before its turn, as a page's
+    /// parser-inserted scripts are. <see cref="Url"/> is null for an inline script.</summary>
+    private sealed record FrameScriptStart(string? Url, Task<string> Source, Task<PendingCompile<Chunk>?> Compile);
+
+    private static readonly ConditionalWeakTable<Element, FrameScriptStart> s_frameScriptStarts = [];
+
+    // A file: script is left to its turn, where the local file guard decides and logs. ct is the
+    // load's fetch deadline; the compiles do not take it, because a script after a timed-out fetch still runs.
+    private static void StartFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, Element sc, CancellationToken ct)
+    {
+        var kind = ScriptElementType.KindOf(sc);
+        if (kind != ScriptElementKind.Classic || sc.ScriptAlreadyStarted || ScriptElementType.StopsAfterStart(sc, kind))
+        {
+            return;
+        }
+
+        var cache = ctx.Runtime!.SourceCache;
+        var src = sc.GetAttribute("src");
+        if (src is null)
+        {
+            var text = sc.TextContent;
+            s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(null, Task.FromResult(text),
+                Task.FromResult<PendingCompile<Chunk>?>(BackgroundCompile.Script(cache, text, InlineFrameLabel(frameUrl), CancellationToken.None))));
+            return;
+        }
+
+        var resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
+        if (resolved is null || ParseUrl(resolved) is null or { IsFile: true })
+        {
+            return;
+        }
+
+        var source = FetchFrameScriptAsync(ctx, parent, frameUrl, resolved, sc, Net.Fetch.CorsSettings.NoCors, ct);
+        var compile = source.ContinueWith(
+            fetched =>
+            {
+                if (!fetched.IsCompletedSuccessfully)
+                {
+                    // The script's turn rethrows the failure and reports it.
+                    _ = fetched.Exception;
+                    return null;
+                }
+
+                return BackgroundCompile.Script(cache, fetched.Result, resolved, CancellationToken.None);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(resolved, source, compile));
+    }
+
+    private static string InlineFrameLabel(string frameUrl) => "<inline:" + frameUrl + ">";
+
+    // The started compile of sc when it compiles this source under this label.
+    private static PendingCompile<Chunk>? TakeStartedCompile(Element sc, string source, string label)
+    {
+        if (!s_frameScriptStarts.TryGetValue(sc, out var started))
+        {
+            return null;
+        }
+
+        s_frameScriptStarts.Remove(sc);
+        return started.Url == (label.StartsWith("<inline:", StringComparison.Ordinal) ? null : label)
+            && started.Compile.GetAwaiter().GetResult() is { } compile
+            && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                ? compile
+                : null;
+    }
+
     private static void RunFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
         CancellationToken ct)
@@ -688,7 +772,9 @@ public static partial class IFrameBinding
 
             try
             {
-                source = FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
+                source = !isModule && resolved is not null && s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
+                    ? started.Source.GetAwaiter().GetResult()
+                    : FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
                 label = resolved!;
             }
             catch (Exception ex)
@@ -702,7 +788,7 @@ public static partial class IFrameBinding
         else
         {
             source = sc.TextContent;
-            label = "<inline:" + frameUrl + ">";
+            label = InlineFrameLabel(frameUrl);
             if (!isModule && !InlineCsp.AllowsScript(sc, source))
             {
                 return;
@@ -723,7 +809,15 @@ public static partial class IFrameBinding
                 }
                 else
                 {
-                    session.RunClassicScript(source, label, sc);
+                    if (TakeStartedCompile(sc, source, label) is { } compile)
+                    {
+                        session.RunClassicScript(new Backend.StarlingPreparedClassicScript(compile, label), sc, mutedErrors: false);
+                    }
+                    else
+                    {
+                        session.RunClassicScript(source, label, sc);
+                    }
+
                     if (src is not null)
                     {
                         session.DispatchEvent(sc, new Event("load"));
@@ -853,8 +947,23 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>HTML iframe attribute change steps for <c>srcdoc</c>: the frame shows
+    /// its srcdoc document, or its <c>src</c> once the attribute is gone.</summary>
+    public static void OnSrcdocChanged(JsRealm parentRealm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(parentRealm);
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!TryLoadSrcdoc(parentRealm, frame))
+        {
+            OnSrcSet(parentRealm, frame);
+        }
+    }
+
+    private static bool HasSrcdoc(Element frame) => frame.LocalName == "iframe" && frame.HasAttribute("srcdoc");
+
     // HTML "process the iframe attributes": an iframe with a srcdoc attribute
     // shows about:srcdoc, whose body is the attribute's value, whatever its src.
+    // The load ends any src load in flight.
     private static bool TryLoadSrcdoc(JsRealm parentRealm, Element frame)
     {
         if (frame.LocalName != "iframe" || frame.GetAttribute("srcdoc") is not { } srcdoc)
@@ -864,12 +973,11 @@ public static partial class IFrameBinding
 
         AbortFrameFetch(frame);
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var body = new DocumentBody(System.Text.Encoding.UTF8.GetBytes(srcdoc), "text/html; charset=utf-8", [], AboutSrcdoc, []);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         using var deadline = BlockingDeadline(session?.Lifetime ?? default);
         try
         {
-            LoadIntoFrame(EnsureContext(frame), parentEnv, "about:srcdoc", body, DocumentSandboxing.CreationFlags(frame), deadline.Token);
+            LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, deadline.Token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -880,7 +988,18 @@ public static partial class IFrameBinding
         return true;
     }
 
-    private static readonly Url.Url AboutSrcdoc = Url.UrlParser.Parse("about:srcdoc").Value;
+    // An iframe srcdoc document: no-quirks whatever its doctype, with a copy of its
+    // container's policy container, and its container's URL as its referrer.
+    private static void LoadSrcdocIntoFrame(BrowsingContext ctx, ParentEnv parent, Element frame, string srcdoc, CancellationToken ct)
+    {
+        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
+        var document = FrameDocumentParser.ParseIframeSrcdoc(srcdoc, sandboxingFlags);
+        AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags);
+        EnvironmentPolicies.OpenInherited(document, "about:srcdoc");
+        var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
+        Js.Hosting.DocumentReferrers.Open(document, Js.Hosting.DocumentReferrers.PolicyOf(container), WindowBinding.ReferrerSource(parent.Realm, container)?.ToString());
+        RunFrameDocument(ctx, parent, "about:srcdoc", ct);
+    }
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {

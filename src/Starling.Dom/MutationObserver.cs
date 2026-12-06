@@ -47,11 +47,16 @@ public sealed class MutationObserverInit
 public sealed class MutationObserver(Action<MutationObserver> notify)
 {
     private readonly List<MutationRecord> _pending = [];
-    private static readonly ConditionalWeakTable<Document, List<WeakReference<MutationObserver>>> DocStates = new();
+    // DOM §4.3: a node's registered observer list holds its observers strongly, so an observer that script
+    // no longer references keeps observing until it disconnects. A document holds the observers of its nodes.
+    private static readonly ConditionalWeakTable<Document, List<MutationObserver>> DocStates = new();
+
+    // The documents whose observer lists hold this observer.
+    private readonly List<Document> _documents = [];
 
     private static void RegisterState(Document doc, MutationObserver state)
     {
-        var list = DocStates.GetValue(doc, static _ => new List<WeakReference<MutationObserver>>());
+        var list = DocStates.GetValue(doc, static _ => []);
         lock (list)
         {
             if (list.Count == 0)
@@ -60,52 +65,29 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
                 doc.ChildListMutated = (target, added, removed, prev, next) => OnChildListChanged(doc, target, added, removed, prev, next);
                 doc.CharacterDataMutated = (target, old) => OnCharacterDataChanged(doc, target, old);
             }
-            // Prune dead refs and bail if this state is already registered.
-            for (var i = list.Count - 1; i >= 0; i--)
+
+            if (list.Contains(state))
             {
-                if (!list[i].TryGetTarget(out var existing))
-                {
-                    list.RemoveAt(i);
-                }
-                else if (ReferenceEquals(existing, state))
-                {
-                    return;
-                }
+                return;
             }
-            list.Add(new WeakReference<MutationObserver>(state));
+
+            list.Add(state);
+            state._documents.Add(doc);
         }
     }
 
-    /// <summary>Snapshot the live observer states for a document, compacting dead
-    /// WeakReferences out of the backing list under lock. Returns null when no
-    /// (live) observers are registered.</summary>
-    private static List<MutationObserver>? LiveStates(Document doc)
+    /// <summary>A snapshot of the observers registered for a document, or null when there are none.</summary>
+    private static MutationObserver[]? LiveStates(Document doc)
     {
         if (!DocStates.TryGetValue(doc, out var list))
         {
             return null;
         }
 
-        List<MutationObserver>? live = null;
         lock (list)
         {
-            var write = 0;
-            for (var read = 0; read < list.Count; read++)
-            {
-                if (!list[read].TryGetTarget(out var s))
-                {
-                    continue; // dead — drop
-                }
-
-                list[write++] = list[read];                        // compact, preserving order
-                (live ??= new List<MutationObserver>()).Add(s);
-            }
-            if (write < list.Count)
-            {
-                list.RemoveRange(write, list.Count - write);
-            }
+            return list.Count == 0 ? null : [.. list];
         }
-        return live;
     }
 
     private static void OnAttributeChanged(Document doc, Element el, string attrName, string? oldValue)
@@ -163,6 +145,18 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
     {
         _observations.Clear();
         _pending.Clear();
+        foreach (var doc in _documents)
+        {
+            if (DocStates.TryGetValue(doc, out var list))
+            {
+                lock (list)
+                {
+                    list.Remove(this);
+                }
+            }
+        }
+
+        _documents.Clear();
     }
 
     /// <summary>DOM §4.3.4 — queue an attribute MutationRecord on this observer

@@ -26,6 +26,7 @@ internal static partial class HtmlDomBindings
         InstallNode(realm);
         InstallDocument(realm);
         InstallElement(realm);
+        InstallText(realm);
         InstallShadowRoot(realm);
         InstallHTMLElement(realm);
         InstallSVGElement(realm);
@@ -140,6 +141,29 @@ internal static partial class HtmlDomBindings
     private static void InstallDocument(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
+        IdlInterfaces.Operation(realm, prototype, "getBoxQuads", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getBoxQuads");
+            return DocumentGetBoxQuads(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertQuadFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "convertQuadFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertQuadFromNode");
+            return DocumentConvertQuadFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertRectFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "convertRectFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertRectFromNode");
+            return DocumentConvertRectFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertPointFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "convertPointFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertPointFromNode");
+            return DocumentConvertPointFromNode(realm, self, args);
+        });
         IdlInterfaces.Getter(realm, prototype, "implementation", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "implementation").Implementation)));
         IdlInterfaces.Operation(realm, prototype, "createElement", 1, (thisValue, args) =>
@@ -541,6 +565,34 @@ internal static partial class HtmlDomBindings
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getAnimations");
             return ElementGetAnimations(realm, self, args);
+        });
+    }
+
+    private static void InstallText(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Text");
+        IdlInterfaces.Operation(realm, prototype, "getBoxQuads", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "getBoxQuads");
+            return TextGetBoxQuads(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertQuadFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "convertQuadFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertQuadFromNode");
+            return TextConvertQuadFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertRectFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "convertRectFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertRectFromNode");
+            return TextConvertRectFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertPointFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "convertPointFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertPointFromNode");
+            return TextConvertPointFromNode(realm, self, args);
         });
     }
 
@@ -1227,6 +1279,14 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue NodeBaseURI(JsRealm realm, Node self, JsObject wrapper);
 
+    private static partial JsValue DocumentGetBoxQuads(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue DocumentConvertQuadFromNode(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue DocumentConvertRectFromNode(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue DocumentConvertPointFromNode(JsRealm realm, Document self, JsValue[] args);
+
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args);
 
     private static partial JsValue DocumentCreateElementNS(JsRealm realm, Document self, JsValue[] args);
@@ -1338,6 +1398,14 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue TextGetBoxQuads(JsRealm realm, Text self, JsValue[] args);
+
+    private static partial JsValue TextConvertQuadFromNode(JsRealm realm, Text self, JsValue[] args);
+
+    private static partial JsValue TextConvertRectFromNode(JsRealm realm, Text self, JsValue[] args);
+
+    private static partial JsValue TextConvertPointFromNode(JsRealm realm, Text self, JsValue[] args);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 

@@ -307,8 +307,21 @@ internal static partial class HtmlDomBindings
         return GeometryBindings.WrapRectList(realm, rects);
     }
 
-    // CSSOM View §8 getBoxQuads: one DOMQuad per box fragment, after transforms.
-    private static partial JsValue ElementConvertPointFromNode(JsRealm realm, Element self, JsValue[] args)
+    // CSSOM View §8 GeometryUtils, included by Element, Text and Document.
+    private static partial JsValue ElementConvertPointFromNode(JsRealm realm, Element self, JsValue[] args) => ConvertPointFromNode(realm, self, args);
+    private static partial JsValue ElementConvertQuadFromNode(JsRealm realm, Element self, JsValue[] args) => ConvertQuadFromNode(realm, self, args);
+    private static partial JsValue ElementConvertRectFromNode(JsRealm realm, Element self, JsValue[] args) => ConvertRectFromNode(realm, self, args);
+    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args) => GetBoxQuads(realm, self, args);
+    private static partial JsValue TextConvertPointFromNode(JsRealm realm, Text self, JsValue[] args) => ConvertPointFromNode(realm, self, args);
+    private static partial JsValue TextConvertQuadFromNode(JsRealm realm, Text self, JsValue[] args) => ConvertQuadFromNode(realm, self, args);
+    private static partial JsValue TextConvertRectFromNode(JsRealm realm, Text self, JsValue[] args) => ConvertRectFromNode(realm, self, args);
+    private static partial JsValue TextGetBoxQuads(JsRealm realm, Text self, JsValue[] args) => GetBoxQuads(realm, self, args);
+    private static partial JsValue DocumentConvertPointFromNode(JsRealm realm, Document self, JsValue[] args) => ConvertPointFromNode(realm, self, args);
+    private static partial JsValue DocumentConvertQuadFromNode(JsRealm realm, Document self, JsValue[] args) => ConvertQuadFromNode(realm, self, args);
+    private static partial JsValue DocumentConvertRectFromNode(JsRealm realm, Document self, JsValue[] args) => ConvertRectFromNode(realm, self, args);
+    private static partial JsValue DocumentGetBoxQuads(JsRealm realm, Document self, JsValue[] args) => GetBoxQuads(realm, self, args);
+
+    private static JsValue ConvertPointFromNode(JsRealm realm, Node self, JsValue[] args)
     {
         var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
         var converter = new GeometryConverter(realm, self, args, "convertPointFromNode");
@@ -317,14 +330,14 @@ internal static partial class HtmlDomBindings
         return IdlInterfaces.Wrap(realm, new Starling.Css.Geometry.DomPoint(p.X, p.Y, 0, 1));
     }
 
-    private static partial JsValue ElementConvertQuadFromNode(JsRealm realm, Element self, JsValue[] args)
+    private static JsValue ConvertQuadFromNode(JsRealm realm, Node self, JsValue[] args)
     {
         var quad = GeometryBindings.ToQuadInit(realm, IdlMarshal.Argument(args, 0));
         var converter = new GeometryConverter(realm, self, args, "convertQuadFromNode");
         return converter.Quad((quad.P1.X, quad.P1.Y), (quad.P2.X, quad.P2.Y), (quad.P3.X, quad.P3.Y), (quad.P4.X, quad.P4.Y));
     }
 
-    private static partial JsValue ElementConvertRectFromNode(JsRealm realm, Element self, JsValue[] args)
+    private static JsValue ConvertRectFromNode(JsRealm realm, Node self, JsValue[] args)
     {
         var rect = IdlInterfaces.Unwrap<Starling.Css.Geometry.DomRectReadOnly>(IdlMarshal.Argument(args, 0))
             ?? throw new JsThrow(realm.NewTypeError("convertRectFromNode: rect must be a DOMRectReadOnly"));
@@ -338,13 +351,13 @@ internal static partial class HtmlDomBindings
     private readonly struct GeometryConverter
     {
         private readonly JsRealm _realm;
-        private readonly Element _to;
+        private readonly Node _to;
         private readonly Node _from;
         private readonly QuadBox _fromBox;
         private readonly QuadBox _toBox;
         private readonly string _method;
 
-        public GeometryConverter(JsRealm realm, Element to, JsValue[] args, string method)
+        public GeometryConverter(JsRealm realm, Node to, JsValue[] args, string method)
         {
             _realm = realm;
             _to = to;
@@ -406,7 +419,8 @@ internal static partial class HtmlDomBindings
         };
     }
 
-    private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args)
+    // One DOMQuad per box fragment, after transforms.
+    private static JsValue GetBoxQuads(JsRealm realm, Node self, JsValue[] args)
     {
         var edge = QuadBox.Border;
         Node? relativeTo = null;

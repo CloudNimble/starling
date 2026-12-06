@@ -19,7 +19,7 @@ namespace Starling.Common.Image;
 /// the <see cref="Pixels"/> span must not be read.
 /// </para>
 /// </remarks>
-public sealed class DecodedImage : IDisposable
+public sealed class DecodedImage : ImageSource, IDisposable
 {
     private byte[]? _buffer;
     private readonly bool _pooled;
@@ -58,13 +58,14 @@ public sealed class DecodedImage : IDisposable
     /// </summary>
     public int IntrinsicHeight { get; }
 
-    /// <summary>
-    /// The vector document these pixels were drawn from, or null for a bitmap.
-    /// Paint can redraw it at the size it shows. When set, its natural sizes
-    /// replace <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/>
-    /// for CSS sizing.
-    /// </summary>
-    public VectorImageSource? Vector { get; private set; }
+    /// <inheritdoc/>
+    public override NaturalSize Natural => NaturalSize.Partial(IntrinsicWidth, IntrinsicHeight, null);
+
+    /// <inheritdoc/>
+    public override long ByteSize => (long)Width * Height * 4;
+
+    /// <inheritdoc/>
+    public override DecodedImage PixelsAtConcreteSize(double defaultWidth, double defaultHeight) => this;
 
     /// <summary>
     /// Tightly-packed, top-down, straight-alpha RGBA8888 pixels:
@@ -140,17 +141,6 @@ public sealed class DecodedImage : IDisposable
         }
 
         return new DecodedImage(width, height, width, height, buffer, length, pooled: false);
-    }
-
-    /// <summary>
-    /// Like <see cref="FromBuffer"/>, for pixels drawn from <paramref name="vector"/>.
-    /// </summary>
-    public static DecodedImage FromVector(int width, int height, byte[] buffer, VectorImageSource vector)
-    {
-        ArgumentNullException.ThrowIfNull(vector);
-        var image = FromBuffer(width, height, buffer);
-        image.Vector = vector;
-        return image;
     }
 
     private static int CheckedLength(int width, int height)

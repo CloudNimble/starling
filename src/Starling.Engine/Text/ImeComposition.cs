@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Dom.Editing;
 
 namespace Starling.Engine;
 
@@ -14,8 +15,9 @@ internal abstract record ImeComposition
     public abstract Element Target { get; }
 
     /// <summary>A composition in a text control. It covers <paramref name="Length"/> UTF-16
-    /// units of the value from <paramref name="Start"/>.</summary>
-    public sealed record InTextControl(Element Control, int Start, int Length) : ImeComposition
+    /// units of the value from <paramref name="Start"/>. <paramref name="Before"/> is the control's
+    /// value and selection when it began, which undo returns to.</summary>
+    public sealed record InTextControl(Element Control, ControlState Before, int Start, int Length) : ImeComposition
     {
         public override Element Target => Control;
     }
