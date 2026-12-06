@@ -1,6 +1,7 @@
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Layout.Scroll;
 
@@ -446,6 +447,7 @@ internal static class ScrollOverflowMeasurer
             // hidden/clip) owns its inner overflow: only its border box and
             // the escapees whose containing block is outside it contribute.
             var clips = (Classify(box) & ScrollBoxFlags.ClipsOverflow) != 0;
+            var clipEdge = clips && box.Style is { } clipStyle ? OverflowClipEdge.Of(box, clipStyle, 0, 0) : null;
             double innerRight = 0, innerBottom = 0;
             var cdx = box.Border.Left + box.Padding.Left;
             var cdy = box.Border.Top + box.Padding.Top;
@@ -459,6 +461,14 @@ internal static class ScrollOverflowMeasurer
                 {
                     AddChild(box, child, cdx, cdy, cacheable, trustCaches, ref right, ref bottom, ref escapees);
                 }
+            }
+
+            // overflow: clip passes on its content's overflow up to its clip
+            // edge, and all of it along an axis that does not clip.
+            if (clipEdge is { } edge)
+            {
+                right = Math.Max(right, edge.ClipsX ? Math.Min(innerRight, edge.Right) : innerRight);
+                bottom = Math.Max(bottom, edge.ClipsY ? Math.Min(innerBottom, edge.Bottom) : innerBottom);
             }
         }
 
