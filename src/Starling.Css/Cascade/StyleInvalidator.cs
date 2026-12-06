@@ -697,8 +697,9 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
 
 /// <summary>Counts of the cascade work a <see cref="StyleEngine"/> has done
 /// since it was built.</summary>
-/// <param name="Cascaded">Element styles computed by matching selectors.</param>
-/// <param name="Shared">Element styles taken from an alike sibling or cousin.</param>
+/// <param name="Cascaded">Element styles computed from their matched declarations.</param>
+/// <param name="Shared">Element styles taken from an element that matched the same
+/// declarations under the same parent style.</param>
 /// <param name="SubtreeFallbacks">Invalidations that marked a whole subtree
 /// because the selectors could not place a change more precisely.</param>
 /// <param name="DocumentFallbacks">Invalidations that marked every element.</param>

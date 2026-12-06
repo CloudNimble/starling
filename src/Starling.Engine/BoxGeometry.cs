@@ -27,9 +27,13 @@ internal readonly record struct AnimationInputs(int ScriptChangeVersion, double?
 /// with each box's current style, which is the one paint uses. The walks are
 /// proportional to the box's depth and allocate nothing.
 /// </summary>
-internal sealed class BoxGeometry(ScrollStateStore? scrollState)
+/// <param name="scrollState">The scroll offsets and sticky shifts; null maps unscrolled.</param>
+/// <param name="styleOf">The style each box's transforms are read from in
+/// place of its own; null from it, or no function, reads the box's own.</param>
+internal sealed class BoxGeometry(ScrollStateStore? scrollState, Func<Box, Starling.Css.Cascade.ComputedStyle?>? styleOf = null)
 {
-    private readonly TransformInputs _inputs = new(static b => b.Style, scrollState is null ? null : scrollState.GetOffset);
+    private readonly TransformInputs _inputs = new(styleOf is null ? static b => b.Style : b => styleOf(b) ?? b.Style,
+        scrollState is null ? null : scrollState.GetOffset);
 
     /// <summary>The map from <paramref name="box"/>'s border-box space to the
     /// viewport, through every transform, sticky shift and scroll offset that

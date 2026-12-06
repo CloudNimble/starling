@@ -91,6 +91,10 @@ public sealed class LayoutSession
     // it changed other boxes.
     private List<PaintDamage>? _framePaintOnly;
 
+    /// <summary>The box the retained tree holds for <paramref name="element"/>,
+    /// or null when it has none.</summary>
+    public Box.Box? BoxOf(Element element) => _elementMap.GetValueOrDefault(element);
+
     // The paint-only changes since TakePaintDamage, or null when a layout since
     // changed anything else.
     private List<PaintDamage>? _paintDamage;

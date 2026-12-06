@@ -469,12 +469,12 @@ public sealed class RetainedCascadeAgreementTests
             scratch.AddStyleSheet(_shadow, _shadowRoot);
             scratch.MediaContext = Engine.MediaContext;
             scratch.InteractionContext = Engine.InteractionContext;
-            var cache = new CascadeCache();
-            scratch.PrecomputeTree(Document.DocumentElement!, cache);
+            // No cache on this side, so no style is shared: a wrong share on
+            // the retained side cannot be matched by the same share here.
             foreach (var element in Elements())
             {
                 var retained = Engine.Compute(element, context: null, Cache);
-                var expected = scratch.Compute(element, context: null, cache);
+                var expected = scratch.Compute(element, context: null);
                 Difference(retained, expected).Should().BeNull($"{Name(element)} after {change}");
             }
         }

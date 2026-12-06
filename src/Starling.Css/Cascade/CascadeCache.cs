@@ -28,7 +28,7 @@ public sealed class CascadeCache
     // Reference-typed values, so a revalidation writes a field, not a node.
     private readonly ConcurrentDictionary<Element, Entry> _styles
         = new(ReferenceEqualityComparer.Instance);
-    private readonly ConcurrentDictionary<SharingKey, SharedStyleEntry> _shared = new();
+    private readonly ConcurrentDictionary<MatchedStyleKey, ComputedStyle> _shared = new();
     private ConcurrentQueue<RestyledElement> _restyled = new();
 
     // An entry of an older generation is revalidated against its parent's
@@ -172,32 +172,15 @@ public sealed class CascadeCache
     public void ClearShared()
         => _shared.Clear();
 
-    /// <summary>
-    /// Style-sharing lookup. A public hit returns the stored style for callers
-    /// that know their key is valid. <see cref="StyleEngine"/> uses the
-    /// internal entry path below so it can recheck selector match results before
-    /// reusing the style.
-    /// </summary>
-    public bool TryGetShared(in SharingKey key, out ComputedStyle style)
-    {
-        if (_shared.TryGetValue(key, out var entry))
-        {
-            style = entry.Style;
-            return true;
-        }
+    /// <summary>The style an element with the same matched declarations,
+    /// parent style and tree computed.</summary>
+    internal bool TryGetMatched(MatchedStyleKey key, out ComputedStyle style)
+        => _shared.TryGetValue(key, out style!);
 
-        style = null!;
-        return false;
-    }
-
-    public void SetShared(in SharingKey key, ComputedStyle style)
-        => _shared[key] = new SharedStyleEntry(style, Validation: null);
-
-    internal bool TryGetSharedEntry(in SharingKey key, out SharedStyleEntry entry)
-        => _shared.TryGetValue(key, out entry!);
-
-    internal void SetSharedEntry(in SharingKey key, SharedStyleEntry entry)
-        => _shared[key] = entry;
+    /// <summary>Keeps <paramref name="style"/> for elements whose cascade
+    /// inputs equal <paramref name="key"/>, and returns the style kept first.</summary>
+    internal ComputedStyle AddMatched(MatchedStyleKey key, ComputedStyle style)
+        => _shared.GetOrAdd(key, style);
 
     /// <summary>
     /// Iterates the per-element entries, current or not. Call while no
@@ -252,7 +235,7 @@ public sealed record RestyledElement(Element Element, PropertyChange Change, Com
     internal static PropertyChange ChangeBetween(ComputedStyle before, ComputedStyle after)
     {
         var change = PropertyChange.None;
-        foreach (var property in PropertyRegistry.All)
+        foreach (var property in PropertyRegistry.Ids)
         {
             var kind = PropertyRegistry.ChangeOf(property);
             if (kind > change && !CssValueEquality.DeepEquals(before.Get(property), after.Get(property)))
@@ -293,71 +276,3 @@ internal sealed record InteractionState(
                 && FocusVisible == context.FocusVisible
                 && ReferenceEquals(Target, context.TargetElement);
 }
-
-/// <summary>
-/// Key for the style-sharing cache. Captures every input visible to selector
-/// matching for an element: tag, every attribute (covers id, class, plus
-/// attribute selectors like <c>input[type=text]</c>), the parent's computed
-/// style (for inherited values), and the previous element sibling's tag
-/// (handles <c>:first-child</c> via null, and adjacent-sibling selectors that
-/// only depend on that tag), and the shadow root of the element's tree (null
-/// outside a shadow tree), because each tree has its own author sheets.
-/// <para>
-/// The key narrows likely matches. <see cref="StyleEngine"/> also stores the
-/// source element's selector match results and rechecks them on the target
-/// element before it reuses a shared style.
-/// </para>
-/// </summary>
-public readonly struct SharingKey : IEquatable<SharingKey>
-{
-    public string LocalName { get; }
-    public string AttributeFingerprint { get; }
-    public ComputedStyle? ParentStyle { get; }
-    public string? PreviousElementSiblingTag { get; }
-    public ShadowRoot? ScopeRoot { get; }
-    private readonly int _hash;
-
-    public SharingKey(
-        string localName,
-        string attributeFingerprint,
-        ComputedStyle? parentStyle,
-        string? previousElementSiblingTag,
-        ShadowRoot? scopeRoot)
-    {
-        LocalName = localName;
-        AttributeFingerprint = attributeFingerprint;
-        ParentStyle = parentStyle;
-        PreviousElementSiblingTag = previousElementSiblingTag;
-        ScopeRoot = scopeRoot;
-
-        var h = new HashCode();
-        h.Add(localName, StringComparer.Ordinal);
-        h.Add(attributeFingerprint, StringComparer.Ordinal);
-        h.Add(parentStyle, ReferenceEqualityComparer.Instance);
-        h.Add(previousElementSiblingTag, StringComparer.Ordinal);
-        h.Add(scopeRoot, ReferenceEqualityComparer.Instance);
-        _hash = h.ToHashCode();
-    }
-
-    public bool Equals(SharingKey other)
-        => string.Equals(LocalName, other.LocalName, StringComparison.Ordinal)
-        && string.Equals(AttributeFingerprint, other.AttributeFingerprint, StringComparison.Ordinal)
-        && ReferenceEquals(ParentStyle, other.ParentStyle)
-        && string.Equals(PreviousElementSiblingTag, other.PreviousElementSiblingTag, StringComparison.Ordinal)
-        && ReferenceEquals(ScopeRoot, other.ScopeRoot);
-
-    public override bool Equals(object? obj) => obj is SharingKey other && Equals(other);
-    public override int GetHashCode() => _hash;
-
-    public static bool operator ==(SharingKey left, SharingKey right) => left.Equals(right);
-    public static bool operator !=(SharingKey left, SharingKey right) => !left.Equals(right);
-}
-
-internal sealed record SharedStyleEntry(
-    ComputedStyle Style,
-    IReadOnlyList<SelectorValidationResult>? Validation);
-
-internal readonly record struct SelectorValidationResult(
-    ComplexSelector Selector,
-    IReadOnlyList<RuleCondition> Conditions,
-    bool Matched);
