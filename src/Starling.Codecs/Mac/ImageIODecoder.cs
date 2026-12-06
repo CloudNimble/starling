@@ -5,8 +5,8 @@ namespace Starling.Codecs.Mac;
 
 /// <summary>
 /// macOS / Mac Catalyst image decoder built on the ImageIO + Core Graphics
-/// frameworks. Decodes any format ImageIO understands (PNG, JPEG, WebP, GIF,
-/// HEIC, …) by handing the bytes to a <c>CGImageSource</c>, then drawing the
+/// frameworks. <see cref="NativeImageDecoder"/> sends it PNG, JPEG, WebP and
+/// AVIF. It hands the bytes to a <c>CGImageSource</c>, then draws the
 /// first frame into a freshly-allocated <c>CGBitmapContext</c> with an explicit
 /// RGBA8888 layout so the output matches the <see cref="DecodedImage"/>
 /// contract exactly — straight (non-premultiplied) alpha, top-down rows,
@@ -25,6 +25,7 @@ internal sealed partial class ImageIODecoder : IImageDecoder
         nint data = 0;
         nint source = 0;
         nint cgImage = 0;
+        nint thumbnail = 0;
         nint colorSpace = 0;
         nint context = 0;
         try
@@ -52,14 +53,22 @@ internal sealed partial class ImageIODecoder : IImageDecoder
 
             nint width = CGImageGetWidth(cgImage);
             nint height = CGImageGetHeight(cgImage);
-            var (w, h, _) = NativeImageDecoder.ValidateDecodedDimensions(width, height);
+            var (w, h) = NativeImageDecoder.ValidateSourceDimensions(width, height);
 
-            // Clamp the decode resolution: very large photos draw into a
-            // proportionally smaller context and CoreGraphics performs the
-            // high-quality downscale during CGContextDrawImage, so the
-            // full-resolution RGBA never touches the managed heap. The
-            // DecodedImage still reports the true intrinsic dimensions.
+            // A clamped image decodes through ImageIO's thumbnail path, which
+            // scales while decoding (JPEG decodes at a reduced DCT size), so
+            // the full-size pixels are never held. The DecodedImage still
+            // reports the true intrinsic dimensions.
             var (cw, ch) = NativeImageDecoder.ClampDecodeTarget(w, h);
+            var drawn = cgImage;
+            if (cw != w || ch != h)
+            {
+                thumbnail = CreateThumbnail(source, Math.Max(cw, ch));
+                if (thumbnail != 0)
+                {
+                    drawn = thumbnail;
+                }
+            }
 
             colorSpace = CGColorSpaceCreateDeviceRGB();
             if (colorSpace == 0)
@@ -113,7 +122,7 @@ internal sealed partial class ImageIODecoder : IImageDecoder
                     // image at the origin already lands top-down in memory. No
                     // CTM flip is needed (a flip would invert it).
                     var rect = new CGRect { X = 0, Y = 0, Width = cw, Height = ch };
-                    CGContextDrawImage(ctx, rect, cgImage);
+                    CGContextDrawImage(ctx, rect, drawn);
                     CGContextFlush(ctx);
 
                     UnpremultiplyInPlace(span);
@@ -140,6 +149,11 @@ internal sealed partial class ImageIODecoder : IImageDecoder
                 CGColorSpaceRelease(colorSpace);
             }
 
+            if (thumbnail != 0)
+            {
+                CGImageRelease(thumbnail);
+            }
+
             if (cgImage != 0)
             {
                 CGImageRelease(cgImage);
@@ -156,6 +170,96 @@ internal sealed partial class ImageIODecoder : IImageDecoder
             }
         }
     }
+
+    /// <summary>Decodes frame 0 of <paramref name="source"/> scaled so its
+    /// longest side is <paramref name="maxPixelSize"/>, ignoring any embedded
+    /// thumbnail and the EXIF orientation as the full-size path does. Returns
+    /// 0 when ImageIO cannot, and the caller draws the full image instead.</summary>
+    private static unsafe nint CreateThumbnail(nint source, int maxPixelSize)
+    {
+        var symbols = ThumbnailSymbols.Value;
+        if (symbols is null)
+        {
+            return 0;
+        }
+
+        var size = maxPixelSize;
+        nint number = CFNumberCreate(0, kCFNumberIntType, (nint)(&size));
+        if (number == 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var keys = stackalloc nint[] { symbols.FromImageAlways, symbols.MaxPixelSize, symbols.WithTransform };
+            var values = stackalloc nint[] { symbols.True, number, symbols.False };
+            nint options = CFDictionaryCreate(0, (nint)keys, (nint)values, 3, symbols.KeyCallBacks, symbols.ValueCallBacks);
+            if (options == 0)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options);
+            }
+            finally
+            {
+                CFRelease(options);
+            }
+        }
+        finally
+        {
+            CFRelease(number);
+        }
+    }
+
+    private static readonly Lazy<ThumbnailOptionSymbols?> ThumbnailSymbols = new(ThumbnailOptionSymbols.Load);
+
+    /// <summary>The exported Core Foundation and ImageIO constants a
+    /// thumbnail options dictionary needs. Data symbols cannot be bound with
+    /// <c>LibraryImport</c>, so they are read through their export addresses.</summary>
+    private sealed record ThumbnailOptionSymbols(
+        nint FromImageAlways, nint MaxPixelSize, nint WithTransform, nint True, nint False)
+    {
+        public required nint KeyCallBacks { get; init; }
+
+        public required nint ValueCallBacks { get; init; }
+
+        public static ThumbnailOptionSymbols? Load()
+        {
+            if (!NativeLibrary.TryLoad(ImageIO, out var imageIO) || !NativeLibrary.TryLoad(CoreFoundation, out var cf))
+            {
+                return null;
+            }
+
+            if (!NativeLibrary.TryGetExport(imageIO, "kCGImageSourceCreateThumbnailFromImageAlways", out var fromImageAlways)
+                || !NativeLibrary.TryGetExport(imageIO, "kCGImageSourceThumbnailMaxPixelSize", out var maxPixelSize)
+                || !NativeLibrary.TryGetExport(imageIO, "kCGImageSourceCreateThumbnailWithTransform", out var withTransform)
+                || !NativeLibrary.TryGetExport(cf, "kCFBooleanTrue", out var boolTrue)
+                || !NativeLibrary.TryGetExport(cf, "kCFBooleanFalse", out var boolFalse)
+                || !NativeLibrary.TryGetExport(cf, "kCFTypeDictionaryKeyCallBacks", out var keyCallBacks)
+                || !NativeLibrary.TryGetExport(cf, "kCFTypeDictionaryValueCallBacks", out var valueCallBacks))
+            {
+                return null;
+            }
+
+            return new ThumbnailOptionSymbols(
+                Marshal.ReadIntPtr(fromImageAlways),
+                Marshal.ReadIntPtr(maxPixelSize),
+                Marshal.ReadIntPtr(withTransform),
+                Marshal.ReadIntPtr(boolTrue),
+                Marshal.ReadIntPtr(boolFalse))
+            {
+                KeyCallBacks = keyCallBacks,
+                ValueCallBacks = valueCallBacks,
+            };
+        }
+    }
+
+    // CFNumberType.kCFNumberIntType == 9.
+    private const nint kCFNumberIntType = 9;
 
     // CGInterpolationQuality.kCGInterpolationHigh == 3 — CG's best resampler
     // (Lanczos-class) for the clamped-decode downscale draw.
@@ -218,6 +322,16 @@ internal sealed partial class ImageIODecoder : IImageDecoder
 
     [LibraryImport(ImageIO)]
     private static partial nint CGImageSourceCreateImageAtIndex(nint source, nint index, nint options);
+
+    [LibraryImport(ImageIO)]
+    private static partial nint CGImageSourceCreateThumbnailAtIndex(nint source, nint index, nint options);
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFNumberCreate(nint allocator, nint theType, nint valuePtr);
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFDictionaryCreate(
+        nint allocator, nint keys, nint values, nint numValues, nint keyCallBacks, nint valueCallBacks);
 
     [LibraryImport(CoreGraphics)]
     private static partial nint CGImageGetWidth(nint image);
