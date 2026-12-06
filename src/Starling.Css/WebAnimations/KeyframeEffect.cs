@@ -149,10 +149,24 @@ public class KeyframeEffect : AnimationEffect
     }
 
     /// <summary>The longhands that any keyframe sets.</summary>
-    public IEnumerable<AnimatedProperty> TargetProperties()
+    public IReadOnlyList<AnimatedProperty> TargetProperties() => Targets().Properties;
+
+    /// <summary>True when a keyframe sets a custom property.</summary>
+    public bool SetsCustomProperty => Targets().SetsCustomProperty;
+
+    // Keyframes are replaced, never changed in place, so the list instance
+    // identifies the properties it sets.
+    private TargetSet Targets()
     {
+        var keyframes = Keyframes;
+        if (_targets is { } cached && ReferenceEquals(cached.Source, keyframes))
+        {
+            return cached;
+        }
+
+        var properties = new List<AnimatedProperty>();
         var seen = new HashSet<AnimatedProperty>();
-        foreach (var frame in Keyframes)
+        foreach (var frame in keyframes)
         {
             foreach (var property in frame.Properties)
             {
@@ -160,12 +174,19 @@ public class KeyframeEffect : AnimationEffect
                 {
                     if (seen.Add(longhand.Property))
                     {
-                        yield return longhand.Property;
+                        properties.Add(longhand.Property);
                     }
                 }
             }
         }
+
+        _targets = new TargetSet(keyframes, properties, properties.Exists(static p => p is AnimatedProperty.Custom));
+        return _targets;
     }
+
+    private TargetSet? _targets;
+
+    private sealed record TargetSet(IReadOnlyList<EffectKeyframe> Source, IReadOnlyList<AnimatedProperty> Properties, bool SetsCustomProperty);
 
     /// <summary>
     /// Web Animations 1 §5.3.4 "the effect value of a keyframe effect" for

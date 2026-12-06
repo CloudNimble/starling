@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
+using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
@@ -31,6 +32,7 @@ public sealed class AnimationCompositor
     // cascade last observed, which the next style change transitions from.
     // Weak keys, so a removed element takes its entry with it.
     private readonly ConditionalWeakTable<Element, ComputedStyle> _beforeChange = new();
+    private readonly CustomPropertyFrames _customFrames;
 
     public AnimationCompositor(AnimationEngine animations, TransitionEngine transitions)
     {
@@ -38,7 +40,16 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(transitions);
         _animations = animations;
         _transitions = transitions;
+        _customFrames = new CustomPropertyFrames(animations, transitions, StaticStyle);
     }
+
+    private ComputedStyle? StaticStyle(Element element) => _beforeChange.TryGetValue(element, out var style) ? style : null;
+
+    /// <summary>
+    /// The elements whose computed geometry the animated custom properties
+    /// change this frame, through the declarations that read them.
+    /// </summary>
+    public IEnumerable<Element> CustomPropertyLayoutTargets() => _customFrames.LayoutTargets();
 
     /// <summary>
     /// Sample the engines at <paramref name="nowMs"/> and return a
@@ -85,6 +96,8 @@ public sealed class AnimationCompositor
                         _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
                     }
                 }
+
+                OnCustomPropertiesChanged(element, before, staticStyle, read);
             }
 
             _beforeChange.AddOrUpdate(element, staticStyle);
@@ -118,10 +131,35 @@ public sealed class AnimationCompositor
         return Overlay(element, baseStyle, rootFrame: null);
     }
 
+    // CSS Properties and Values API 1 §2.6: a registered custom property
+    // transitions by its syntax. An unregistered one only animates discretely,
+    // so it never starts a transition.
+    private void OnCustomPropertiesChanged(Element element, ComputedStyle before, ComputedStyle after, Func<PropertyId, CssValue?> read)
+    {
+        foreach (var (name, registration) in after.Registrations)
+        {
+            if (registration.Syntax.IsUniversal
+                || !before.CustomProperties.TryGetValue(name, out var oldTokens)
+                || !after.CustomProperties.TryGetValue(name, out var newTokens)
+                || ReferenceEquals(oldTokens, newTokens))
+            {
+                continue;
+            }
+
+            _transitions.OnValueChanged(
+                element,
+                AnimatedProperty.For(name),
+                new PropertiesValues.RegisteredPropertyValue(oldTokens, registration.Syntax),
+                new PropertiesValues.RegisteredPropertyValue(newTokens, registration.Syntax),
+                read);
+        }
+    }
+
     private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, RootFontFrame? rootFrame)
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
-        var resolver = new KeyframeValueResolver(element, baseStyle);
+        var customFrame = _customFrames.For(element);
+        var resolver = new KeyframeValueResolver(element, baseStyle, customFrame?.CustomProperties ?? baseStyle.CustomProperties);
         var animated = _animations.ActiveProperties(element);
         var transitioned = _transitions.ActiveProperties(element);
         var isRoot = FlatTree.InheritanceParent(element) is null;
@@ -132,7 +170,7 @@ public sealed class AnimationCompositor
 
         // The font samples first, so the element's font-relative lengths,
         // static or in keyframes, resolve against the font this frame paints with.
-        var fontSize = SampleFirst(element, PropertyId.FontSize, baseStyle, resolver, animated, transitioned);
+        var fontSize = SampleFirst(element, PropertyId.FontSize, baseStyle, resolver, animated, transitioned) ?? FrameValue(customFrame, PropertyId.FontSize);
         CssResolutionContext? lengthContext = null;
         if (fontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
         {
@@ -141,7 +179,7 @@ public sealed class AnimationCompositor
             resolver.LengthContext = lengthContext;
         }
 
-        var lineHeight = SampleFirst(element, PropertyId.LineHeight, baseStyle, resolver, animated, transitioned);
+        var lineHeight = SampleFirst(element, PropertyId.LineHeight, baseStyle, resolver, animated, transitioned) ?? FrameValue(customFrame, PropertyId.LineHeight);
         if (lineHeight is not null)
         {
             overrides ??= [];
@@ -154,6 +192,19 @@ public sealed class AnimationCompositor
         if (fontSize is not null)
         {
             (overrides ??= [])[PropertyId.FontSize] = fontSize;
+        }
+
+        // The declarations that read an animated custom property, under the
+        // animations and transitions of the properties themselves.
+        if (customFrame is not null)
+        {
+            foreach (var (prop, value) in customFrame.Values)
+            {
+                if (prop is not (PropertyId.FontSize or PropertyId.LineHeight))
+                {
+                    (overrides ??= [])[prop] = value;
+                }
+            }
         }
 
         // Each effect composites over the underlying value: the cascaded
@@ -193,15 +244,21 @@ public sealed class AnimationCompositor
             (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = transVal;
         }
 
-        if (overrides is null)
+        if (overrides is null && customFrame is null)
         {
             return baseStyle;
         }
 
+        var customProperties = customFrame?.CustomProperties ?? baseStyle.CustomProperties;
         return lengthContext is { } context
-            ? baseStyle.WithFrameFont(overrides, context, baseStyle.FontSizeContext)
-            : baseStyle.WithOverrides(overrides);
+            ? baseStyle.WithFrameFont(overrides ?? [], context, baseStyle.FontSizeContext, customProperties)
+            : customFrame is null
+                ? baseStyle.WithOverrides(overrides!)
+                : baseStyle.WithFrame(overrides ?? [], customProperties);
     }
+
+    private static CssValue? FrameValue(CustomPropertyFrame? frame, PropertyId property)
+        => frame is not null && frame.Values.TryGetValue(property, out var value) ? value : null;
 
     /// <summary>The frame's value of <paramref name="property"/>: a transition wins over an animation; null when neither runs.</summary>
     private CssValue? SampleFirst(Element element, PropertyId property, ComputedStyle baseStyle, KeyframeValueResolver resolver,
@@ -244,7 +301,7 @@ public sealed class AnimationCompositor
         }
 
         var document = _animations.Document;
-        var resolver = new KeyframeValueResolver(element, pseudoStyle);
+        var resolver = new KeyframeValueResolver(element, pseudoStyle, pseudoStyle.CustomProperties);
         Dictionary<PropertyId, CssValue>? overrides = null;
         foreach (var key in document.AnimatedProperties(element, selector))
         {
@@ -285,11 +342,15 @@ public sealed class AnimationCompositor
 
         private readonly Element _element;
         private readonly ComputedStyle _style;
+        private readonly IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> _customProperties;
 
-        public KeyframeValueResolver(Element element, ComputedStyle style)
+        /// <summary>A resolver whose references read <paramref name="customProperties"/>, the element's custom properties for the frame.</summary>
+        public KeyframeValueResolver(
+            Element element, ComputedStyle style, IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
         {
             _element = element;
             _style = style;
+            _customProperties = customProperties;
             LengthContext = style.LengthContext;
             Resolve = ResolveValue;
         }
@@ -303,7 +364,7 @@ public sealed class AnimationCompositor
 
         private CssValue? ResolveValue(CssValue value)
         {
-            if (StyleEngine.ResolveKeyframeValue(value, _style.CustomProperties, _element) is not { } substituted)
+            if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element) is not { } substituted)
             {
                 return null;
             }
@@ -347,6 +408,7 @@ public sealed class AnimationCompositor
     {
         _lastDecls.Remove(element);
         _beforeChange.Remove(element);
+        _customFrames.Forget(element);
     }
 
     /// <summary>Reset all per-element state — primarily for tests.</summary>
@@ -354,6 +416,7 @@ public sealed class AnimationCompositor
     {
         _lastDecls.Clear();
         _beforeChange.Clear();
+        _customFrames.Reset();
     }
 
     /// <summary>

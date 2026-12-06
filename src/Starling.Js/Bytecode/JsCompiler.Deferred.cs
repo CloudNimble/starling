@@ -387,7 +387,7 @@ public sealed partial class JsCompiler
     private static ParsedFunctionBody WithParsedBody(FunctionBody body) => body switch
     {
         ParsedFunctionBody parsed => parsed,
-        PreParsedFunctionBody preParsed => new ParsedFunctionBody(Parse.JsParser.ParseBody(preParsed)),
+        PreParsedFunctionBody preParsed => new ParsedFunctionBody(Parse.JsParser.BodyOf(preParsed)),
         _ => throw new InvalidOperationException($"Unknown function body {body.GetType().Name}."),
     };
 
