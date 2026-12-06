@@ -54,7 +54,7 @@ public static class IndexedDbBinding
         public void QueueTask(Action task)
         {
             // A realm whose session has ended runs no more tasks, so the task is dropped.
-            MessagingBinding.TryQueueTask(runtime.Realm, task);
+            WindowEventLoop.TryPost(runtime.Realm, task);
         }
 
         public bool Dispatch(EventTarget target, Event @event)
