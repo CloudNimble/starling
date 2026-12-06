@@ -207,7 +207,8 @@ public static class WindowBinding
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         EnvironmentOrigins.Set(document, state.Origin);
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
+        var navigator = new Hosting.WindowNavigator(
+            options.UserAgent ?? options.HttpClient?.UserAgent ?? StarlingHttpClientOptions.DefaultUserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));

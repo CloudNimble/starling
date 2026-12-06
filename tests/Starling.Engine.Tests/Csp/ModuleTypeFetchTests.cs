@@ -131,7 +131,7 @@ public sealed class ModuleTypeFetchTests
         });
         page.Serve("/image.js", new CspTestServer.Route("image/png", "document.body.dataset.image = 'ran';"));
         page.Serve("/csv.js", new CspTestServer.Route("text/csv", "document.body.dataset.csv = 'ran';"));
-        page.Serve("/nosniff.css", new CspTestServer.Route("text/plain", "p { color: red; }")
+        page.Serve("/nosniff.css", new CspTestServer.Route("text/plain", "#p { color: rgb(255, 0, 0); }")
         {
             Headers = [("X-Content-Type-Options", "nosniff")],
         });
@@ -148,6 +148,8 @@ public sealed class ModuleTypeFetchTests
             csv.onerror = () => { document.body.dataset.csv = 'error'; };
             document.body.append(csv);
             </script>
+            <p id=p>x</p>
+            <script>document.body.dataset.color = getComputedStyle(document.getElementById('p')).color;</script>
             """);
 
         using var laidOut = await LoadAsync(page.Origin + "/");
@@ -159,6 +161,7 @@ public sealed class ModuleTypeFetchTests
         body.GetAttribute("data-image").Should().Be("error");
         body.GetAttribute("data-csv").Should().Be("error");
         body.GetAttribute("data-sheet").Should().Be("error");
+        body.GetAttribute("data-color").Should().Be("rgb(0, 0, 0)");
     }
 
     private static async Task<LaidOutPage> LoadAsync(string url)

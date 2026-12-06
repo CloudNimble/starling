@@ -218,6 +218,7 @@ public sealed partial class StarlingEngine
             _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
                 => new DocumentSource.Text(HtmlEncodingSniffer.DecodeText(contentType, response.Body), type.Essence),
             _ when IsSupportedImage(type) => new DocumentSource.Image(response.Body, type.Essence),
+            _ when MimeSniffing.IsSupportedMedia(type) => type.Type == "audio" ? new DocumentSource.Audio(type.Essence) : new DocumentSource.Video(type.Essence),
             _ => null,
         };
         if (source is null)
@@ -279,19 +280,36 @@ public sealed partial class StarlingEngine
                 }
 
             case DocumentSource.Image image:
-                {
-                    // HTML §7.5.4: a body with one img whose src is the document's URL.
-                    var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
-                    document.ContentType = image.ContentType;
-                    var img = document.CreateElement("img");
-                    img.SetAttribute("src", url.ToString());
-                    document.Body!.AppendChild(img);
-                    return document;
-                }
+                return MediaDocument(image.ContentType, "img", url);
+
+            case DocumentSource.Video video:
+                return MediaDocument(video.ContentType, "video", url);
+
+            case DocumentSource.Audio audio:
+                return MediaDocument(audio.ContentType, "audio", url);
 
             default:
                 throw new InvalidOperationException($"Unknown document source {source}.");
         }
+    }
+
+    /// <summary>HTML §7.5.4 "load a media document": a no-quirks document whose body holds one element
+    /// with the document's URL as its src. Like browsers, a video or audio element gets controls and autoplays.</summary>
+    private static Document MediaDocument(string contentType, string localName, StarlingUrl url)
+    {
+        var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
+        document.Mode = QuirksMode.NoQuirks;
+        document.ContentType = contentType;
+        var host = document.CreateElement(localName);
+        host.SetAttribute("src", url.ToString());
+        if (localName != "img")
+        {
+            host.SetAttribute("controls", "");
+            host.SetAttribute("autoplay", "");
+        }
+
+        document.Body!.AppendChild(host);
+        return document;
     }
 }
 
@@ -343,6 +361,12 @@ internal abstract record DocumentSource
     public sealed record Text(DecodedHtml Body, string ContentType) : DocumentSource;
 
     public sealed record Image(byte[] Body, string ContentType) : DocumentSource;
+
+    /// <summary>An audio response. The media document's element does not read the body.</summary>
+    public sealed record Audio(string ContentType) : DocumentSource;
+
+    /// <summary>A video response. The media document's element does not read the body.</summary>
+    public sealed record Video(string ContentType) : DocumentSource;
 }
 
 /// <summary>A fetched document response.</summary>

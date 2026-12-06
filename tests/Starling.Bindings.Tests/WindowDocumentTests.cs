@@ -675,12 +675,12 @@ public sealed class WindowDocumentTests
         var (runtime, _) = BuildEnv();
         Eval(runtime, """
             result = [
-                JSON.stringify(navigator.vendor), navigator.userAgent.indexOf('Chrome/'), navigator.userAgent.indexOf('AppleWebKit/'),
+                JSON.stringify(navigator.vendor), navigator.userAgent.includes('Chrome/'), navigator.userAgent.includes('AppleWebKit/'),
                 typeof navigator.hardwareConcurrency, navigator.hardwareConcurrency >= 1,
                 navigator.maxTouchPoints, navigator.pdfViewerEnabled, navigator.webdriver,
                 typeof navigator.platform, navigator.cookieEnabled
             ].join('|');
-        """).AsString.Should().Be("\"\"|-1|-1|number|true|0|false|false|string|true");
+        """).AsString.Should().Be("\"Google Inc.\"|true|true|number|true|0|false|false|string|true");
     }
 
     [SpecFact]

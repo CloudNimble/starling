@@ -301,6 +301,7 @@ internal sealed class BoxTreeBuilder
             if (display != "contents"
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
+                    || element.LocalName == "audio"
                     || ShowsControlLabel(element)))
             {
                 continue;
@@ -424,6 +425,11 @@ internal sealed class BoxTreeBuilder
         if (string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase))
         {
             BuildVideo(element, elementStyle, parentBox);
+            return;
+        }
+        if (element.LocalName == "audio")
+        {
+            BuildAudio(element, elementStyle, parentBox);
             return;
         }
         if (string.Equals(element.LocalName, "canvas", StringComparison.OrdinalIgnoreCase))
@@ -1452,6 +1458,23 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
+    /// Build an <c>&lt;audio controls&gt;</c> as a replaced box for its control bar (HTML §15.4.1).
+    /// It has no natural size or ratio, so each auto axis takes Chrome's 300x54 control size.
+    /// Its children are source selection and fallback content, so they get no boxes.
+    /// </summary>
+    private void BuildAudio(Element audio, ComputedStyle style, Box.Box parentBox)
+    {
+        var box = new ImageBox(style, audio, DefaultObjectWidth, AudioControlsHeight, source: null, NaturalDimensions.None);
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[audio] = box;
+        }
+
+        parentBox.AppendChild(box);
+    }
+
+    /// <summary>
     /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
     /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
     /// 150 by default (HTML §4.12.5). Paint reads its bitmap from the
@@ -1583,6 +1606,7 @@ internal sealed class BoxTreeBuilder
 
     private const double DefaultObjectWidth = 300;
     private const double DefaultObjectHeight = 150;
+    private const double AudioControlsHeight = 54;
 
     /// <summary>
     /// An <see cref="ImageBox"/>'s intrinsic size for natural dimensions. A
@@ -2172,7 +2196,7 @@ internal sealed class BoxTreeBuilder
                 return RecountChildren(element, live, cache, changed);
             }
 
-            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "canvas")
+            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "audio" or "canvas")
             {
                 return true;
             }
