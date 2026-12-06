@@ -20,19 +20,20 @@ public sealed partial class StarlingEngine
     private static readonly LocalFileGuard NoNavigationFiles = new(LocalFileReads.None.Instance, static _ => { });
 
     /// <summary>Fetches the document of a top-level navigation: a <c>file:</c> URL reads the
-    /// file as HTML, and an HTTP(S) URL is a navigation request. The initiator
-    /// is the document that started the navigation, or null when the host did.</summary>
+    /// file as HTML, and an HTTP(S) URL is a navigation request. The request names who requested the
+    /// document, with the referrer, policy and POST resource to send. userActivation is true when the
+    /// user started this navigation, through the host or a page.</summary>
     private static async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
-        StarlingUrl url, FormPost? post, NavigationInitiator? initiator, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, DocumentRequest request, bool userActivation, StarlingHttpClient http, CancellationToken ct)
     {
-        if (post is not null && !url.IsHttp && !url.IsHttps)
+        if (request is DocumentRequest.Page { Post: not null } && !url.IsHttp && !url.IsHttps)
         {
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"Cannot post to '{url.Scheme}' URLs."));
         }
 
         if (url.IsHttp || url.IsHttps)
         {
-            return await FetchNavigationAsync(url, post, initiator, http, ct).ConfigureAwait(false);
+            return await FetchNavigationAsync(url, request, userActivation, http, ct).ConfigureAwait(false);
         }
 
         if (!url.IsFile)
@@ -61,6 +62,7 @@ public sealed partial class StarlingEngine
                 Policies = [],
                 ReferrerPolicy = ReferrerPolicy.Unset,
                 Referrer = null,
+                Request = request,
             }));
     }
 
@@ -78,8 +80,10 @@ public sealed partial class StarlingEngine
     /// or a download. Only a network error, a blocked request or a refused redirect fails.
     /// </summary>
     private static async Task<Result<NavigationResponse, RenderError>> FetchNavigationAsync(
-        StarlingUrl url, FormPost? post, NavigationInitiator? initiator, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, DocumentRequest documentRequest, bool userActivation, StarlingHttpClient http, CancellationToken ct)
     {
+        var page = documentRequest as DocumentRequest.Page;
+        var post = page?.Post;
         var headers = new HttpHeaders();
         headers.Set("Accept", DocumentAccept);
         if (post is not null)
@@ -87,7 +91,7 @@ public sealed partial class StarlingEngine
             headers.Set("Content-Type", post.ContentType);
         }
 
-        var origin = initiator?.Origin ?? Url.Origin.NewOpaque();
+        var origin = page?.Origin ?? Url.Origin.NewOpaque();
         var request = new NetworkRequest
         {
             Method = post is null ? "GET" : "POST",
@@ -96,13 +100,14 @@ public sealed partial class StarlingEngine
             Headers = headers,
             Body = post?.Body,
             Origin = origin,
-            Referrer = initiator?.Referrer,
-            ReferrerPolicy = initiator?.ReferrerPolicy ?? ReferrerPolicy.Unset,
+            Referrer = page?.Referrer,
+            ReferrerPolicy = page?.ReferrerPolicy ?? ReferrerPolicy.Unset,
             Mode = RequestMode.Navigate,
-            Trigger = initiator switch
+            Trigger = (page, userActivation) switch
             {
-                null => RequestTrigger.Host,
-                { UserActivation: true } => RequestTrigger.PageUserActivation,
+                (null, true) => RequestTrigger.Host,
+                (null, false) => RequestTrigger.HostWithoutActivation,
+                (_, true) => RequestTrigger.PageUserActivation,
                 _ => RequestTrigger.Page,
             },
             Credentials = RequestCredentials.Include,
@@ -116,15 +121,20 @@ public sealed partial class StarlingEngine
             LocalFiles = NoNavigationFiles,
         };
         var fetched = await http.FetchDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
-        return fetched.IsErr
-            ? Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {fetched.Error.Message}"))
-            : Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value));
+        if (fetched.IsErr)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {fetched.Error.Message}"));
+        }
+
+        // HTML "create navigation params by fetching": a redirect that turns the POST into a GET drops the POST resource.
+        var sent = page is { Post: not null } && fetched.Value.Method != "POST" ? page with { Post = null } : documentRequest;
+        return Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value, sent));
     }
 
     /// <summary>HTML "attempt to populate the history entry's document" and "loading a document":
     /// an attachment downloads, 204 and 205 keep the current document, and the computed MIME type
     /// picks how the response becomes a document.</summary>
-    private static NavigationResponse Classify(DocumentResponse response)
+    private static NavigationResponse Classify(DocumentResponse response, DocumentRequest request)
     {
         var headers = response.Headers;
         var contentType = headers.GetAll("Content-Type") is { Count: > 0 } values ? values[^1] : null;
@@ -163,6 +173,7 @@ public sealed partial class StarlingEngine
             Policies = CspList.PoliciesOf(headers),
             ReferrerPolicy = Referrers.ParseHeader(headers),
             Referrer = response.Referrer,
+            Request = request,
         });
     }
 
@@ -295,6 +306,9 @@ internal sealed record FetchedDocument(DocumentSource Source, StarlingUrl FinalU
 
     /// <summary>The <c>Referer</c> the last request sent, or null for none.</summary>
     public required string? Referrer { get; init; }
+
+    /// <summary>The request as its last hop made it, which the document's history entry keeps.</summary>
+    public required DocumentRequest Request { get; init; }
 }
 
 /// <summary>RFC 6266 <c>Content-Disposition</c> for a navigation response.</summary>
