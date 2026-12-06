@@ -105,6 +105,112 @@ public sealed class FrameTargetTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching", "7.4.5")]
+    public async Task A_cross_origin_frame_navigating_itself_sends_its_own_origin_and_referrer()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnB("/self.html", "<script>location.href = '/moved.html';</script>");
+        origins.OnB("/form.html", "<form method=post action=/posted.html><input name=q value=v></form><script>document.forms[0].submit();</script>");
+        origins.OnB("/moved.html", "<p>moved</p>");
+        origins.OnB("/posted.html", "<p>posted</p>");
+        var parent = origins.OnA("/parent.html", $"""
+            <title>parent</title>
+            <iframe src="{origins.B}/self.html"></iframe><iframe src="{origins.B}/form.html"></iframe>
+            """);
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+        await SettleAsync(session);
+
+        (origins.RefererHeaders["/moved.html"], origins.SecFetchSiteHeaders["/moved.html"])
+            .Should().Be(($"{origins.B}/self.html", "same-origin"));
+        (origins.Methods["/posted.html"], origins.OriginHeaders["/posted.html"], origins.RefererHeaders["/posted.html"], origins.SecFetchSiteHeaders["/posted.html"])
+            .Should().Be(("POST", origins.B, $"{origins.B}/form.html", "same-origin"));
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-sequences.html#nav-target", "7.3.1")]
+    public async Task A_frame_window_name_follows_its_name_attribute_and_keeps_what_script_set_across_navigations()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/first.html", "<script>parent.postMessage('first:' + name, '*'); name = 'kept';</script>");
+        origins.OnA("/second.html", "<script>parent.postMessage('second:' + name, '*');</script>");
+        var parent = origins.OnA("/parent.html", Messages + """
+            <title>parent</title>
+            <iframe name="a"></iframe>
+            <script>
+            var f = document.querySelector('iframe');
+            f.name = 'b';
+            note('renamed:' + f.contentWindow.name);
+            var loads = 0;
+            f.onload = function () { if (++loads == 1) { f.contentWindow.location = '/second.html'; } };
+            f.contentWindow.location = '/first.html';
+            </script>
+            """);
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+        var state = await SettleAsync(session);
+
+        state.Title.Should().Be("first:b renamed:b second:kept");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes", "4.8.5")]
+    public async Task A_src_change_to_about_blank_replaces_the_initial_document()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        var parent = origins.OnA("/parent.html", Messages + """
+            <title>parent</title>
+            <iframe></iframe>
+            <script>
+            var f = document.querySelector('iframe');
+            var initial = f.contentDocument;
+            f.onload = function () { note('load:' + (f.contentDocument === initial)); };
+            f.src = 'about:blank';
+            </script>
+            """);
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+        var state = await SettleAsync(session);
+
+        state.Title.Should().Be("load:false");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task A_frame_fires_navigate_only_for_a_navigation_its_own_origin_starts()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        const string Watch = """
+            <script>
+            navigation.addEventListener('navigate', function () { parent.postMessage(location.host == parent.location.host ? 'same:navigate' : 'cross:navigate', '*'); });
+            </script>
+            """;
+        origins.OnA("/watch.html", Watch.Replace("location.host == parent.location.host", "true", StringComparison.Ordinal));
+        origins.OnB("/watch.html", Watch.Replace("location.host == parent.location.host", "false", StringComparison.Ordinal));
+        origins.OnA("/next.html", "<script>parent.postMessage('same:next', '*');</script>");
+        origins.OnB("/next.html", "<script>parent.postMessage('cross:next', '*');</script>");
+        var parent = origins.OnA("/parent.html", Messages + $$"""
+            <title>parent</title>
+            <iframe src="/watch.html"></iframe><iframe src="{{origins.B}}/watch.html"></iframe>
+            <script>
+            addEventListener('load', function () {
+              frames[0].location.href = '/next.html';
+              frames[1].location.href = '{{origins.B}}/next.html';
+            });
+            </script>
+            """);
+        await using var session = NewSession();
+
+        await session.NavigateAsync(parent);
+        var state = await SettleAsync(session);
+
+        state.Title.Should().Be("cross:next same:navigate same:next");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate", "7.4.2.2")]
     public async Task Script_navigating_a_frame_on_its_initial_document_to_about_blank_replaces_the_document_and_fires_load()
     {
