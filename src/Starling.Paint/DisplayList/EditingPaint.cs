@@ -21,13 +21,12 @@ public sealed class EditingPaint
     /// <summary>The caret to draw, or null when none is visible.</summary>
     public required CaretPaint? Caret { get; init; }
 
-    /// <summary>The value run of a focused text control, scrolled and clipped to its content box.</summary>
+    /// <summary>The value run of a focused text control and its scroll.</summary>
     public required ControlTextScroll? ControlScroll { get; init; }
 }
 
-/// <summary>A text control's value run drawn shifted left by <see cref="ScrollX"/> and clipped to
-/// <see cref="Clip"/>, which is relative to the run's border-box origin.</summary>
-public sealed record ControlTextScroll(TextBox Value, double ScrollX, Rect Clip);
+/// <summary>A text control's value run drawn shifted left by <see cref="ScrollX"/>.</summary>
+public sealed record ControlTextScroll(TextBox Value, double ScrollX);
 
 /// <summary>A mark on part of one fragment of a text run. <see cref="Left"/> and
 /// <see cref="Right"/> are pen offsets in CSS pixels from the fragment's left edge.</summary>

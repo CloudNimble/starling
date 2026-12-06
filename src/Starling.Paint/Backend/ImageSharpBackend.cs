@@ -61,7 +61,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
     private readonly FontSelector _fontSelector;
-    private readonly BoxShadowRasterCache _boxShadowCache;
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -71,14 +70,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         _webFonts = webFonts;
         _useWebGpu = useWebGpu;
         _fontSelector = FontSelector.For(webFonts);
-        _boxShadowCache = new BoxShadowRasterCache();
     }
 
     /// <summary>
-    /// Background tile rasters. A backend made for one frame takes its
-    /// owner's cache so the next frame reuses the rasters.
+    /// Rasters that outlive a frame. A backend made for one frame takes its
+    /// owner's caches so the next frame reuses the rasters.
     /// </summary>
-    internal BackgroundTileCache BackgroundTiles { get; init; } = new(BackgroundTileCache.DefaultBudgetBytes);
+    internal PaintCaches Caches { get; init; } = new();
+
+    private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
     public string Name => _useWebGpu ? "imagesharp-webgpu" : "imagesharp";
 
@@ -1997,12 +1997,17 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.From(scaled, geometry, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeBoxShadow(scaled, geometry);
+            using var drawn = RasterizeBoxShadow(scaled, geometry);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        // The canvas may draw after this returns, so the wrapper lives to the frame's end.
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, geometry.ImageWidth, geometry.ImageHeight);
         if (fast)
@@ -2151,12 +2156,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.FromInset(scaled, imgW, imgH, margin, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            using var drawn = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, imgW, imgH);
         if (fast)
@@ -2286,7 +2295,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return true;
     }
 
-    private readonly record struct BoxShadowRasterGeometry(
+    internal readonly record struct BoxShadowRasterGeometry(
         double SilhouetteWidth,
         double SilhouetteHeight,
         int Margin,
@@ -2851,7 +2860,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     public void Dispose()
     {
-        _boxShadowCache.Dispose();
         _ = _fonts;
         _ = _webFonts;
     }

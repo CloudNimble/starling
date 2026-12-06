@@ -43,6 +43,11 @@ internal sealed class GradientShader
     private readonly double _pixelTurns;
     private readonly double[] _prefix = [];
 
+    // Conic only: _jumps[i] counts the color jumps between ramp entries before
+    // entry i. A footprint that spans no jump averages to its centre color, so
+    // only footprints across a jump, an end of the stops or the seam are filtered.
+    private readonly int[]? _jumps;
+
     // Conic only: the stop integral at turn 0, and the integral over a whole turn.
     private readonly double[] _turnOrigin = new double[4];
     private readonly double[] _turnTotal = new double[4];
@@ -72,6 +77,7 @@ internal sealed class GradientShader
             if (span > 0)
             {
                 _prefix = PrefixSums(ramp);
+                _jumps = JumpCounts(ramp);
                 StopIntegral(-_first / _span, _turnOrigin);
             }
 
@@ -214,11 +220,15 @@ internal sealed class GradientShader
                 {
                     var dx = x - _x0;
                     var dy = y - _y0;
-                    t = (Math.Atan2(dx, -dy) / (2 * Math.PI)) - _fromTurns;
+                    t = Turns(dx, -dy) - _fromTurns;
                     t -= Math.Floor(t);
                     if (_filtersArc)
                     {
-                        return ConicCoverage(t, _pixelTurns / Math.Sqrt((dx * dx) + (dy * dy)));
+                        var footprint = _pixelTurns / Math.Sqrt((dx * dx) + (dy * dy));
+                        if (!SpansNoJump(t, footprint))
+                        {
+                            return ConicCoverage(t, footprint);
+                        }
                     }
 
                     break;
@@ -245,6 +255,96 @@ internal sealed class GradientShader
         }
 
         return _ramp[(int)((u * (_ramp.Length - 1)) + 0.5)];
+    }
+
+    // Whether the turns t ± half of width lie within one turn and one period
+    // of the stops and cross no color jump.
+    private bool SpansNoJump(double t, double width)
+    {
+        if (_jumps is not { } jumps || !(width < 1))
+        {
+            return false;
+        }
+
+        var lo = t - (width / 2);
+        var hi = t + (width / 2);
+        if (lo < 0 || hi >= 1)
+        {
+            return false;
+        }
+
+        var ulo = (lo - _first) / _span;
+        var uhi = (hi - _first) / _span;
+        if (_repeating)
+        {
+            var period = Math.Floor(ulo);
+            if (Math.Floor(uhi) != period)
+            {
+                return false;
+            }
+
+            ulo -= period;
+            uhi -= period;
+        }
+        else if (uhi < 0 || ulo > 1)
+        {
+            return true;
+        }
+        else if (ulo < 0 || uhi > 1)
+        {
+            return false;
+        }
+
+        var steps = _ramp.Length - 1;
+        return jumps[(int)((uhi * steps) + 0.5)] == jumps[(int)((ulo * steps) + 0.5)];
+    }
+
+    // _jumps of a ramp: neighbours that differ by more than two 8-bit levels
+    // in any channel count as a jump.
+    private static int[] JumpCounts(PremultipliedColor[] ramp)
+    {
+        const float Threshold = 2f / 255;
+        var counts = new int[ramp.Length];
+        for (var i = 1; i < ramp.Length; i++)
+        {
+            var (a, b) = (ramp[i - 1], ramp[i]);
+            var jump = Math.Abs(a.R - b.R) > Threshold || Math.Abs(a.G - b.G) > Threshold
+                || Math.Abs(a.B - b.B) > Threshold || Math.Abs(a.A - b.A) > Threshold;
+            counts[i] = counts[i - 1] + (jump ? 1 : 0);
+        }
+
+        return counts;
+    }
+
+    /// <summary>
+    /// The angle of (<paramref name="y"/>, <paramref name="x"/>) in turns, in
+    /// (-0.5, 0.5], as <c>Math.Atan2(y, x) / 2π</c> within 2e-6 turns.
+    /// </summary>
+    internal static double Turns(double y, double x)
+    {
+        var ax = Math.Abs(x);
+        var ay = Math.Abs(y);
+        var max = Math.Max(ax, ay);
+        if (max == 0)
+        {
+            return 0;
+        }
+
+        // Minimax odd polynomial for atan on [0, 1].
+        var z = Math.Min(ax, ay) / max;
+        var z2 = z * z;
+        var a = z * (0.99997726 + (z2 * (-0.33262347 + (z2 * (0.19354346 + (z2 * (-0.11643287 + (z2 * (0.05265332 + (z2 * -0.01172120))))))))));
+        if (ay > ax)
+        {
+            a = (Math.PI / 2) - a;
+        }
+
+        if (x < 0)
+        {
+            a = Math.PI - a;
+        }
+
+        return (y < 0 ? -a : a) / (2 * Math.PI);
     }
 
     /// <summary>
