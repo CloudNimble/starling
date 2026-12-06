@@ -230,6 +230,115 @@ internal sealed class CaretMap
         }
     }
 
+    /// <summary>A sentence move from <paramref name="stop"/> by UAX #29 sentence boundaries,
+    /// with line runs as paragraphs. Forward goes to the next sentence end, before its
+    /// trailing white space, and backward to the previous sentence start; both cross into the
+    /// next or previous run at a run's edge. With <paramref name="toBoundary"/> the move stays
+    /// in the sentence: forward to its end, backward to its start.</summary>
+    public Stop SentenceBoundary(Stop stop, bool forward, bool toBoundary)
+    {
+        var run = SentenceRun.Of(this, ParagraphBoundary(stop, forward: false));
+        var at = run.Stops.IndexOf(stop);
+        if (at < 0)
+        {
+            return stop;
+        }
+
+        if (run.Find(at, forward, inclusive: toBoundary) is { } found)
+        {
+            return run.Stops[found];
+        }
+
+        if (toBoundary)
+        {
+            return stop;
+        }
+
+        var edge = run.Stops[forward ? ^1 : 0];
+        if ((forward ? Next(edge, out _) : Previous(edge, out _)) is not { } beyond)
+        {
+            return edge;
+        }
+
+        var neighbour = SentenceRun.Of(this, ParagraphBoundary(beyond, forward: false));
+        var from = forward ? 0 : neighbour.Stops.Count - 1;
+        return neighbour.Find(from, forward, inclusive: false) is { } target ? neighbour.Stops[target] : neighbour.Stops[from];
+    }
+
+    // The visible text of one line run with the stop at each of its offsets. An atomic inline
+    // stands for one object replacement character.
+    private sealed record SentenceRun(string Text, List<Stop> Stops, List<int> Boundaries)
+    {
+        public static SentenceRun Of(CaretMap map, Stop start)
+        {
+            var text = new StringBuilder();
+            var stops = new List<Stop> { start };
+            var current = start;
+            while (map.Next(current, out var unit) is { } next && unit.Kind is UnitKind.Text or UnitKind.Atom)
+            {
+                if (unit.Kind == UnitKind.Text)
+                {
+                    text.Append(((Text)unit.Node).Data, unit.Start, unit.End - unit.Start);
+                    for (var i = unit.Start + 1; i < unit.End; i++)
+                    {
+                        stops.Add(current);
+                    }
+                }
+                else
+                {
+                    text.Append('￼');
+                }
+
+                stops.Add(next);
+                current = next;
+            }
+
+            var boundaries = new List<int>();
+            Starling.Common.Text.SentenceBreaks.Find(text.ToString(), boundaries);
+            return new SentenceRun(text.ToString(), stops, boundaries);
+        }
+
+        // The offset of the first sentence end after (or at, when inclusive) offset, or of the
+        // last sentence start before (or at) it.
+        public int? Find(int offset, bool forward, bool inclusive)
+        {
+            if (forward)
+            {
+                for (var i = 1; i < Boundaries.Count; i++)
+                {
+                    var end = Boundaries[i];
+                    while (end > Boundaries[i - 1] + 1 && char.IsWhiteSpace(Text[end - 1]))
+                    {
+                        end--;
+                    }
+
+                    if (end > offset || (inclusive && end == offset))
+                    {
+                        return end;
+                    }
+                }
+
+                return null;
+            }
+
+            for (var i = Boundaries.Count - 1; i >= 0; i--)
+            {
+                var start = Boundaries[i];
+                if (start == Text.Length && Text.Length > 0)
+                {
+                    continue;
+                }
+
+                if (start < offset || (inclusive && start == offset))
+                {
+                    return start;
+                }
+            }
+
+            return null;
+        }
+    }
+
     /// <summary>The first and last stops of the map.</summary>
     public Stop First => Normalize(new Stop(0, StartPos(0)));
 
