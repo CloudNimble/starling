@@ -23,6 +23,13 @@ internal static class ArbitrarySubstitution
     private static readonly ConcurrentDictionary<SubstitutedDeclaration, Outcome> s_parsed = new(SubstitutedDeclarationComparer.Instance);
     private static int s_parsedCount;
 
+    // Animation frames parse apart from the cascade: their values change every frame and would
+    // evict the declarations the cascade reuses. Within a frame, the elements one animated
+    // custom property reaches substitute the same tokens and share one parse.
+    private const int MaxCachedFrameDeclarations = 256;
+    private static readonly ConcurrentDictionary<SubstitutedDeclaration, Outcome> s_frameParsed = new(SubstitutedDeclarationComparer.Instance);
+    private static int s_frameParsedCount;
+
     /// <summary>
     /// Returns the value of <see cref="CssPendingSubstitution.Longhand"/>, a
     /// CSS-wide keyword when the substitution is one, or null when the
@@ -48,11 +55,7 @@ internal static class ArbitrarySubstitution
         Element element)
         => Substitute(pending.Property, pending.Values, new MapLookup(customProperties), element).ValueFor(pending.Longhand);
 
-    /// <summary>
-    /// Resolves one value for an animation frame. Animated values change
-    /// every frame and would only evict the declarations the cascade reuses,
-    /// so the result is not cached.
-    /// </summary>
+    /// <summary>Resolves one value for an animation frame.</summary>
     internal static CssValue? ResolveForFrame(
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
@@ -60,7 +63,7 @@ internal static class ArbitrarySubstitution
     {
         var substituted = new List<CssComponentValue>(pending.Values.Count);
         return TrySubstitute(pending.Values, new MapLookup(customProperties), element, substituted)
-            ? Parse(pending.Property, substituted).ValueFor(pending.Longhand)
+            ? Cached(s_frameParsed, ref s_frameParsedCount, MaxCachedFrameDeclarations, pending.Property, substituted).ValueFor(pending.Longhand)
             : null;
     }
 
@@ -76,20 +79,26 @@ internal static class ArbitrarySubstitution
             return Outcome.Invalid;
         }
 
+        return Cached(s_parsed, ref s_parsedCount, MaxCachedDeclarations, property, substituted);
+    }
+
+    private static Outcome Cached(
+        ConcurrentDictionary<SubstitutedDeclaration, Outcome> cache, ref int count, int max, string property, List<CssComponentValue> substituted)
+    {
         var key = new SubstitutedDeclaration(property, substituted);
-        if (s_parsed.TryGetValue(key, out var cached))
+        if (cache.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
         var outcome = Parse(property, substituted);
-        if (Interlocked.Increment(ref s_parsedCount) > MaxCachedDeclarations)
+        if (Interlocked.Increment(ref count) > max)
         {
-            s_parsed.Clear();
-            Volatile.Write(ref s_parsedCount, 0);
+            cache.Clear();
+            Volatile.Write(ref count, 0);
         }
 
-        s_parsed.TryAdd(key, outcome);
+        cache.TryAdd(key, outcome);
         return outcome;
     }
 
