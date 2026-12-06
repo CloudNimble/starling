@@ -461,10 +461,9 @@ public static class SelectorMatcher
             "hover" => context.HoveredElement is not null &&
                 (context.HoveredElement == element || HasAncestor(context.HoveredElement, element)),
             "active" => context.ActiveElement is { } active && MatchesActive(element, active),
-            "focus" => FocusOf(context, element, out _) == element,
+            "focus" => FocusOf(context, element, out _) is { } focused && HasFocus(element, focused),
             "focus-visible" => FocusOf(context, element, out var visible) == element && visible,
-            "focus-within" => FocusOf(context, element, out _) is { } focused &&
-                (focused == element || HasAncestor(focused, element)),
+            "focus-within" => FocusOf(context, element, out _) is { } focusedWithin && IsFlatInclusiveAncestor(element, focusedWithin),
             "target" => context.TargetElement == element,
             "target-within" => context.TargetElement is not null &&
                 (context.TargetElement == element || HasAncestor(context.TargetElement, element)),
@@ -1060,6 +1059,45 @@ public static class SelectorMatcher
         var document = element.OwnerDocument;
         visible = document?.FocusVisible ?? false;
         return document?.FocusedElement;
+    }
+
+    // [HTML] an element has the focus when it is focused, or when it is a host whose shadow tree holds the focused
+    // element, at any depth of nested shadow trees.
+    private static bool HasFocus(Element element, Element focused)
+    {
+        for (Node? node = focused; node is not null; node = (node.GetRootNode(default) as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(node, element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // [Selectors 4] :focus-within looks at flat-tree descendants.
+    private static bool IsFlatInclusiveAncestor(Element ancestor, Node node)
+    {
+        for (Node? current = node; current is not null; current = FlatParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static Node? FlatParent(Node node)
+        {
+            if (node.ParentNode is Element { ShadowRoot: { } shadow } && node is Element or Text)
+            {
+                return shadow.AssignedSlot(node);
+            }
+
+            return node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode;
+        }
     }
 
     private static bool HasAncestor(Element element, Element candidate)

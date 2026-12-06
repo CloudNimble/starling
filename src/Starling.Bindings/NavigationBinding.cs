@@ -1330,20 +1330,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
-        Element? autofocus = null;
-        foreach (var element in Document.DescendantElements())
+        // The focusing steps run for the autofocus delegate, else the body, else the document element. An
+        // element with no focusable area leaves focus on the viewport.
+        var target = HtmlFocus.AutofocusDelegate(Document) ?? Document.HtmlBody ?? Document.DocumentElement;
+        if (target is not null && HtmlFocus.FocusableArea(target) is not null)
         {
-            if (element.HasAttribute("autofocus"))
-            {
-                autofocus = element;
-                break;
-            }
-        }
-
-        // Focusing the body element, which is not focusable, focuses the viewport instead.
-        if (autofocus is not null && HtmlFocus.IsFocusable(autofocus))
-        {
-            autofocus.Focus(default);
+            HtmlFocus.Focus(target);
         }
         else
         {
