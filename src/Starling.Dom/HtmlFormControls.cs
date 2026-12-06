@@ -98,6 +98,9 @@ public static partial class HtmlFormControls
         _ => element.InputValue ?? element.GetAttribute("value") ?? string.Empty,
     };
 
+    /// <summary>The text a text control shows and the user edits. Selection offsets count in it.</summary>
+    public static string EditText(Element element) => Value(element);
+
     private static string InputValue(Element input)
     {
         var type = HtmlInputTypes.TypeOf(input);

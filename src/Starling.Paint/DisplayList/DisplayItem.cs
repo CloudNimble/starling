@@ -132,6 +132,23 @@ public sealed record PopClip : DisplayItem
 /// </summary>
 public sealed record DrawBackgroundLayer(Rect PaintingArea, CornerRadii Radii, BackgroundTileImage Image, BackgroundTiling Tiling) : DisplayItem;
 
+/// <summary>
+/// A border image (CSS Backgrounds 3 §6): each of up to nine
+/// <see cref="Regions"/> is filled with tiles that show one slice of
+/// <see cref="Image"/>. <see cref="ImageWidth"/> and <see cref="ImageHeight"/>
+/// are the image's size in CSS px, the units of each region's slice; a
+/// gradient is drawn at that size. <see cref="Bounds"/> is the border image
+/// area, which the outset can extend past the border box.
+/// </summary>
+public sealed record DrawBorderImage(Rect Bounds, BackgroundTileImage Image, double ImageWidth, double ImageHeight, IReadOnlyList<BorderImageRegion> Regions) : DisplayItem;
+
+/// <summary>
+/// One border image region: <see cref="Area"/> in page CSS px, filled with
+/// tiles placed per <see cref="Tiling"/>, each showing the part
+/// <see cref="Slice"/> of the image.
+/// </summary>
+public readonly record struct BorderImageRegion(Rect Area, Rect Slice, BackgroundTiling Tiling);
+
 /// <summary>The image one background tile shows, stretched to the tile size.</summary>
 public abstract record BackgroundTileImage
 {

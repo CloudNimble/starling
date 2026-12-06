@@ -120,6 +120,8 @@ public static class PropertyRegistry
         PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BackgroundSize, PropertyId.BackgroundRepeat,
         PropertyId.BackgroundAttachment, PropertyId.BackgroundOrigin, PropertyId.BackgroundClip,
+        PropertyId.BorderImageSource, PropertyId.BorderImageSlice, PropertyId.BorderImageWidth,
+        PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
         // Outline — drawn outside the box, never takes layout space.
         PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineOffset,
         // SVG painting — paint-time.
@@ -506,6 +508,13 @@ public static class PropertyRegistry
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
 
+            // CSS Backgrounds 3 §6.2–§6.5.
+            PropertyId.BorderImageSource => new CssKeyword("none"),
+            PropertyId.BorderImageSlice => new CssPercentage(100),
+            PropertyId.BorderImageWidth => new CssNumber(1),
+            PropertyId.BorderImageOutset => new CssNumber(0),
+            PropertyId.BorderImageRepeat => new CssKeyword("stretch"),
+
             _ => new CssKeyword("initial"),
         };
 
@@ -650,7 +659,39 @@ public static class PropertyRegistry
                 }
 
                 break;
+            case "border-image":
+                if (CssBorderImage.TryParseShorthand(values, out var borderImage))
+                {
+                    yield return new PropertyDeclaration(PropertyId.BorderImageSource, borderImage.Source, important);
+                    yield return new PropertyDeclaration(PropertyId.BorderImageSlice, borderImage.Slice, important);
+                    yield return new PropertyDeclaration(PropertyId.BorderImageWidth, borderImage.Width, important);
+                    yield return new PropertyDeclaration(PropertyId.BorderImageOutset, borderImage.Outset, important);
+                    yield return new PropertyDeclaration(PropertyId.BorderImageRepeat, borderImage.Repeat, important);
+                }
+
+                break;
+            case "border-image-source" or "border-image-slice" or "border-image-width" or "border-image-outset" or "border-image-repeat":
+                {
+                    var longhand = Names[name];
+                    if (values.Count == 1 && IsCssWideKeyword(values[0]))
+                    {
+                        yield return new PropertyDeclaration(longhand, values[0], important);
+                    }
+                    else if (CssBorderImage.IsValid(longhand, values))
+                    {
+                        yield return new PropertyDeclaration(longhand, values.Count == 1 ? values[0] : new CssValueList(values), important);
+                    }
+
+                    break;
+                }
+
             case "border":
+                // CSS Backgrounds 3 §4.4: border also resets border-image.
+                foreach (var longhand in BorderImageLonghands)
+                {
+                    yield return new PropertyDeclaration(longhand, InitialValue(longhand), important);
+                }
+
                 foreach (var value in values)
                 {
                     if (IsBorderStyle(value))
@@ -2333,6 +2374,12 @@ public static class PropertyRegistry
     /// resets. A shorthand whose value contains a substitution function sets
     /// each of them to a pending-substitution value (CSS Variables 1 §3.7).
     /// </summary>
+    private static readonly PropertyId[] BorderImageLonghands =
+    [
+        PropertyId.BorderImageSource, PropertyId.BorderImageSlice, PropertyId.BorderImageWidth,
+        PropertyId.BorderImageOutset, PropertyId.BorderImageRepeat,
+    ];
+
     private static readonly Dictionary<string, PropertyId[]> ShorthandLonghands = new(StringComparer.OrdinalIgnoreCase)
     {
         ["margin"] = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft],
@@ -2355,7 +2402,9 @@ public static class PropertyRegistry
             PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
             PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle,
             PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor,
+            .. BorderImageLonghands,
         ],
+        ["border-image"] = BorderImageLonghands,
         ["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis],
         ["flex-flow"] = [PropertyId.FlexDirection, PropertyId.FlexWrap],
         ["gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],

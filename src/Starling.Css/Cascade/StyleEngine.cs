@@ -141,6 +141,7 @@ public sealed class StyleEngine
         ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
         ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
+        ElementStatePseudoClass.Focus => Dependencies.FocusChangeReach(),
         _ => StyleChangeReach.Unknown,
     };
 
@@ -1519,6 +1520,7 @@ public sealed class StyleEngine
             HoveredElement = b.HoveredElement,
             ActiveElement = b.ActiveElement,
             FocusedElement = b.FocusedElement,
+            FocusVisible = b.FocusVisible,
             TargetElement = b.TargetElement,
             ScopeElement = b.ScopeElement,
             DocumentUrl = b.DocumentUrl,
@@ -1548,6 +1550,7 @@ public sealed class StyleEngine
             HoveredElement = b.HoveredElement,
             ActiveElement = b.ActiveElement,
             FocusedElement = b.FocusedElement,
+            FocusVisible = b.FocusVisible,
             TargetElement = b.TargetElement,
             ScopeElement = b.ScopeElement,
             DocumentUrl = b.DocumentUrl,
