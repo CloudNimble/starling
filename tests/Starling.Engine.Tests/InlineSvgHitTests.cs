@@ -51,6 +51,7 @@ public sealed class InlineSvgHitTests
     [DataRow("""<g id="g" transform="scale(2)"><rect id="r" width="20" height="20"/></g>""", 30, 30, "r")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 17, 50, "s")]
     [DataRow("""<g transform="scale(4)"><rect id="r" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/></g>""", 20, 50, "r")]
+    [DataRow("""<style>.thin{vector-effect:non-scaling-stroke}</style><g transform="scale(4)"><rect id="r" class="thin" x="5" y="5" width="15" height="15" fill="none" stroke="#000" stroke-width="2"/></g>""", 17, 50, "s")]
     public async Task Element_from_point_reaches_the_shape_under_the_point(string content, int x, int y, string expected)
     {
         using var files = new Pages();
