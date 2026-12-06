@@ -193,6 +193,110 @@ public sealed class PageSessionCustomPropertyAnimationTests
     }
 
     [SpecFact]
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-animation-commitstyles", "6.4")]
+    public async Task Commit_styles_writes_custom_properties_inline()
+    {
+        using var files = new Pages();
+        var url = files.Write("commit.html", """
+            <style>@property --len { syntax: "<length>"; inherits: false; initial-value: 0px; }</style>
+            <div></div>
+            <script>
+            var div = document.querySelector('div');
+            var animation = div.animate({ '--len': ['0px', '100px'], '--tag': ['a', 'b'] }, 1000);
+            animation.pause();
+            animation.currentTime = 250;
+            document.addEventListener('click', function(){
+              animation.commitStyles();
+              animation.cancel();
+              document.title = [div.style.getPropertyValue('--len'), div.style.getPropertyValue('--tag'), getComputedStyle(div).getPropertyValue('--len')].join(' ');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("25px a 25px");
+    }
+
+    [SpecFact]
+    [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#at-import", "2")]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-cssstylesheet", "6.1.2")]
+    [DataRow("imported by a style element", "<style>@import url(css/site.css);</style>", "", "/css/img/a.png")]
+    [DataRow("imported by an imported sheet", "<style>@import url(css/outer.css);</style>", "", "/css/deep/img/a.png")]
+    [DataRow("a linked sheet edited through CSSOM", "<link rel=\"stylesheet\" href=\"css/site.css\">",
+        "document.styleSheets[0].insertRule('p {}', 0);", "/css/img/a.png")]
+    [DataRow("a constructed sheet with a base URL", "", "adopt({ baseURL: 'css/' });", "/css/img/a.png")]
+    [DataRow("a constructed sheet without one", "", "adopt({});", "/img/a.png")]
+    public async Task A_registered_url_computes_against_its_sheet_base_url(string name, string markup, string setup, string expected)
+    {
+        _ = name;
+        using var files = new Pages();
+        Directory.CreateDirectory(Path.Combine(files.Directory, "css", "deep"));
+        File.WriteAllText(Path.Combine(files.Directory, "css", "site.css"), "div { --u: url(img/a.png) }");
+        File.WriteAllText(Path.Combine(files.Directory, "css", "outer.css"), "@import url(deep/inner.css);");
+        File.WriteAllText(Path.Combine(files.Directory, "css", "deep", "inner.css"), "div { --u: url(img/a.png) }");
+        var url = files.Write("base.html", $$"""
+            <style>@property --u { syntax: "<url>"; inherits: true; initial-value: url("data:,"); }</style>
+            {{markup}}
+            <div><p></p></div>
+            <script>
+            function adopt(options) {
+              var sheet = new CSSStyleSheet(options);
+              sheet.replaceSync('div { --u: url(img/a.png) }');
+              document.adoptedStyleSheets = [sheet];
+            }
+            document.addEventListener('click', function(){
+              {{setup}}
+              var u = getComputedStyle(document.querySelector('p')).getPropertyValue('--u');
+              var dir = location.href.slice(0, location.href.lastIndexOf('/'));
+              document.title = u.replace(dir, '');
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be($"url(\"{expected}\")");
+    }
+
+    [SpecFact]
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#calculation-of-computed-values", "2.4")]
+    [DataRow("a declaration reading both", "--x", "width: calc(var(--x) + 1em)", "40px")]
+    [DataRow("a font-relative registered length", "--x", "--y: 2em; width: calc(var(--x) + var(--y))", "55px")]
+    [DataRow("an animated font-relative property", "--x", "--x: 2em; width: var(--x)", "25px")]
+    public async Task A_custom_property_and_the_font_animate_in_one_pass(string name, string animated, string declarations, string width)
+    {
+        _ = name;
+        using var files = new Pages();
+        var url = files.Write("font.html", $$"""
+            <style>
+            @property --x { syntax: "<length>"; inherits: false; initial-value: 0px; }
+            @property --y { syntax: "<length>"; inherits: false; initial-value: 0px; }
+            @keyframes font { from { font-size: 10px } to { font-size: 30px } }
+            @keyframes custom { from { {{animated}}: 0px } to { {{animated}}: 100px } }
+            div { animation: font 1s linear -250ms paused, custom 1s linear -250ms paused; height: 10px; {{declarations}} }
+            </style>
+            <div></div>
+            <script>
+            document.addEventListener('click', function(){ document.title = document.querySelector('div').offsetWidth + 'px'; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(20);
+
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be(width);
+    }
+
+    [SpecFact]
     [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/#substitute-a-var", "3")]
     [Spec("css-cascade-5", "https://www.w3.org/TR/css-cascade-5/#default", "7.3")]
     [DataRow("revert-layer", "50px")]

@@ -739,6 +739,17 @@ internal static class WebAnimationsBinding
         var inline = new InlineStyleDeclaration(target);
         foreach (var key in effect.TargetProperties().ToArray())
         {
+            if (key is AnimatedProperty.Custom custom)
+            {
+                if (target.OwnerDocument is { } document
+                    && CssAnimationTimeline.For(document).Compositor.CommitValue(animation, target, custom) is { } tokens)
+                {
+                    inline.SetProperty(custom.Name, ComputedStyle.SerializeCustomProperty(tokens), string.Empty);
+                }
+
+                continue;
+            }
+
             if (key is not AnimatedProperty.Standard { Id: var property })
             {
                 continue;
