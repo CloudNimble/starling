@@ -124,4 +124,36 @@ public sealed class SvgImageRasterTests
 
         await ShouldHaveASharpEdgeAsync(session, edge: 150, y: 150, Red);
     }
+
+    [SpecFact]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#image-markers", "3.1")]
+    public async Task A_list_marker_draws_a_viewbox_svg_as_a_sharp_1em_square()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        await using var session = await OpenAsync(server,
+            "<ul style='margin: 0; padding-left: 100px; font-size: 20px; color: transparent; list-style-image: url(/viewbox.svg)'><li>x</li></ul>",
+            scale: 2);
+
+        using var frame = await session.RenderAsync();
+        var widest = 0;
+        var blended = 0;
+        for (var y = 0; y < frame.Height; y++)
+        {
+            var run = 0;
+            for (var x = 0; x < frame.Width; x++)
+            {
+                var pixel = frame.GetPixel(x, y);
+                if (pixel != Red && pixel != White)
+                {
+                    blended++;
+                }
+
+                run = pixel == Red ? run + 1 : 0;
+                widest = Math.Max(widest, run);
+            }
+        }
+
+        widest.Should().Be(20, "the marker is 1em, 40 device pixels, wide and red on its left half");
+        blended.Should().Be(0, "every edge of the marker falls on a device pixel");
+    }
 }

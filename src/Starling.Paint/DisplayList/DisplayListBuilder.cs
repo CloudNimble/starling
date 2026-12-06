@@ -868,8 +868,11 @@ public sealed partial class DisplayListBuilder
             case MarkerContent.Symbol { Shape: MarkerSymbol.Square }:
                 Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
                 break;
-            case MarkerContent.Image image:
-                Emit(list, new DrawImage(rect, image.Source), rect, current, cull);
+            case MarkerContent.Image { Source: DecodedImage raster }:
+                Emit(list, new DrawImage(rect, raster), rect, current, cull);
+                break;
+            case MarkerContent.Image { Source: VectorImage vector }:
+                Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
                 break;
             case MarkerContent.Gradient gradient:
                 var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));

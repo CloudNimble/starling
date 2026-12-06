@@ -1749,7 +1749,9 @@ internal sealed class BoxTreeBuilder
     };
 
     /// <summary>The <c>list-style-image</c> marker, or null while it is not
-    /// loaded or failed. A gradient has no natural size, so it is a 1em square.</summary>
+    /// loaded or failed. An image without a natural size, such as a gradient
+    /// or a viewBox-only SVG, sizes against a 1em square default object
+    /// [CSS Lists 3 §3.1].</summary>
     private MarkerContent? ImageMarker(ComputedStyle style)
     {
         var images = CssBackground.ParseImages(style.Get(PropertyId.ListStyleImage));
@@ -1759,13 +1761,15 @@ internal sealed class BoxTreeBuilder
             image = first.Image;
         }
 
+        var em = Block.BlockLayout.ToPx(style.GetLength(PropertyId.FontSize));
         switch (image)
         {
             case BackgroundImage.Gradient gradient:
-                return new MarkerContent.Gradient(gradient.Value, Block.BlockLayout.ToPx(style.GetLength(PropertyId.FontSize)));
-            case BackgroundImage.Url url when _images.TryResolveUrl(url.Value, out var decoded) && decoded.Width > 0 && decoded.Height > 0:
+                return new MarkerContent.Gradient(gradient.Value, em);
+            case BackgroundImage.Url url when _images.TryResolveUrl(url.Value, out var source):
                 var resolution = url.Resolution > 0 ? url.Resolution : 1;
-                return new MarkerContent.Image(decoded, decoded.Width / resolution, decoded.Height / resolution);
+                var (width, height) = source.ConcreteSize(em * resolution, em * resolution);
+                return width > 0 && height > 0 ? new MarkerContent.Image(source, width / resolution, height / resolution) : null;
             default:
                 return null;
         }
