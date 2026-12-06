@@ -204,6 +204,8 @@ jobs:
         with:
           name: starling-${{ env.VERSION }}-win-x64.zip
           path: artifacts/standalone
+          # Without this the action unpacks the zip and the release has no archive to attach.
+          skip-decompress: true
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -57,6 +57,23 @@ public sealed class KeyframeVarSubstitutionTests
         Px(At(engine, second, 250, PropertyId.Width)).Should().BeApproximately(200, 1e-6);
     }
 
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#text-shadow-property", section: "4")]
+    [SpecFact]
+    public void Typed_keyframe_from_var_interpolates_like_the_literal()
+    {
+        var (engine, first, second) = Setup("""
+            @keyframes glow { from { text-shadow: var(--from) } to { text-shadow: 20px 0 0 #f00 } }
+            @keyframes literal { from { text-shadow: 0px 0 0 #f00 } to { text-shadow: 20px 0 0 #f00 } }
+            div { --from: 0px 0 0 #f00; animation: glow 1s linear }
+            .second { animation: literal 1s linear }
+            """);
+
+        var withVar = At(engine, first, 250, PropertyId.TextShadow).Should().BeOfType<CssTextShadow>().Subject;
+        var literal = At(engine, second, 250, PropertyId.TextShadow).Should().BeOfType<CssTextShadow>().Subject;
+        withVar.Layers.Should().Equal(literal.Layers);
+        withVar.Layers.Single().OffsetX.Should().BeApproximately(5, 1e-6);
+    }
+
     [SpecFact]
     public void Var_inside_math_function_is_substituted_before_interpolation()
     {
