@@ -70,9 +70,11 @@ public sealed class FrameContext
         return origins;
     }
 
+    /// <summary>HTML "create a new browsing context and document": the initial
+    /// about:blank document, which allows declarative shadow roots.</summary>
     public static Document BuildBlankDocument()
     {
-        var doc = new Document { IsHtml = true };
+        var doc = new Document { IsHtml = true, AllowDeclarativeShadowRoots = true };
         var html = doc.CreateElement("html");
         html.AppendChild(doc.CreateElement("head"));
         html.AppendChild(doc.CreateElement("body"));

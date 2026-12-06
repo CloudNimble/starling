@@ -263,7 +263,7 @@ public sealed partial class HtmlTreeBuilder
     /// </summary>
     private bool TryInsertDeclarativeShadowRoot(StartTagToken start)
     {
-        if (!_allowDeclarativeShadowRoots
+        if (!_document.AllowDeclarativeShadowRoots
             || ShadowRootModeOf(start) is not { } mode
             || AdjustedCurrentNode is not { } host
             || ReferenceEquals(host, _openElements[0]))

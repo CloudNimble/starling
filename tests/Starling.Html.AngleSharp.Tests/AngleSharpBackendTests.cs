@@ -41,6 +41,26 @@ public sealed class AngleSharpBackendTests
     // ---- Differential equality (common subset) ----
 
     [TestMethod]
+    public void Declarative_shadow_roots_match_the_starling_backend()
+    {
+        const string html = "<div id=\"a\"><template shadowrootmode=\"open\" shadowrootclonable><b>x</b><slot></slot></template><i>y</i></div>"
+            + "<div id=\"b\"><template shadowrootmode=\"closed\">c</template><template shadowrootmode=\"open\">second</template></div>"
+            + "<template shadowrootmode=\"bogus\">t</template>";
+
+        static string Shape(Document doc) => string.Join("|", doc.Descendants().OfType<Element>().Select(e => e.ShadowRoot is { } root
+            ? $"{e.LocalName}:{root.Mode}:{root.Clonable}:{string.Concat(root.ChildNodes.Select(HtmlSerializer.SerializeNode))}"
+            : e.LocalName));
+
+        var starling = Starling.ParseWithDeclarativeShadowRoots(html, scriptingEnabled: false);
+        var angle = Angle.ParseWithDeclarativeShadowRoots(html, scriptingEnabled: false);
+
+        Shape(angle).Should().Be(Shape(starling));
+        SerializeDocument(angle).Should().Be(SerializeDocument(starling));
+        starling.GetElementById("a")!.ShadowRoot.Should().NotBeNull();
+        Angle.Parse(html, scriptingEnabled: false).GetElementById("a")!.ShadowRoot.Should().BeNull();
+    }
+
+    [TestMethod]
     public void Basic_document_matches()
         => AssertSameDocument("<html><head><title>Hi</title></head><body><p>Hello</p></body></html>");
 
