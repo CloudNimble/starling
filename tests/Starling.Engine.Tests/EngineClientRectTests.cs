@@ -376,6 +376,30 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css-text-3", "https://drafts.csswg.org/css-text-3/#text-transform-property", "2.1")]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "11")]
+    public async Task Range_rects_map_source_offsets_to_transformed_and_collapsed_glyphs()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{font-size:20px;white-space:nowrap}</style>
+            <div><span id=u style="text-transform:uppercase">  a&szlig;   b</span></div>
+            <div><span id=ss>SS</span> <span id=b>B</span></div>
+            <script>
+            var text = $('u').firstChild;
+            function at(from, to) { var r = document.createRange(); r.setStart(text, from); r.setEnd(text, to); return r.getBoundingClientRect(); }
+            function near(x, y) { return Math.abs(x - y) < 0.01; }
+            var sharp = at(3, 4), gap = at(4, 7), last = at(7, 8), lead = at(0, 3), u = $('u').getBoundingClientRect();
+            document.title = 'sharp=' + near(sharp.width, $('ss').getBoundingClientRect().width)
+                + ' last=' + near(last.width, $('b').getBoundingClientRect().width) + ',' + near(last.right, u.right)
+                + ' gap=' + near(gap.left, sharp.right) + ',' + near(gap.right, last.left)
+                + ' lead=' + near(lead.left, u.left) + ',' + near(lead.right, sharp.left);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("sharp=true last=true,true gap=true,true lead=true,true");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {

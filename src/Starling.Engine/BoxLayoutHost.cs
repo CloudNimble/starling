@@ -41,6 +41,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private readonly Dictionary<Element, List<Box>> _splitBoxes = new(ReferenceEqualityComparer.Instance);
     private readonly BoxGeometry _geometry;
     private readonly List<Rect> _fragmentScratch = [];
+    private readonly List<int> _sourceIndexScratch = [];
     private readonly List<ViewportRect> _rectScratch = [];
     private readonly Document? _document;
     /// <summary>Recompute delegate. The string argument is the trigger reason
@@ -660,11 +661,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
 
-        // Fragments hold the text after white-space processing, in content
-        // order. Matching each rendered character to its source character
-        // finds the fragments' share of [start, end): a collapsed run of white
-        // space renders as one space, or as nothing at a line start.
-        var data = text.Data;
+        // Fragments hold the text after text-transform and white-space
+        // processing, in content order. Matching each rendered character to
+        // its transformed character, then to the source character that one
+        // came from, finds the fragments' share of [start, end): a collapsed
+        // run of white space renders as one space, or as nothing at a line
+        // start, and a full case mapping renders one source character as more.
+        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
         var source = 0;
         var fragments = box.Fragments;
         var lineY = double.NaN;
@@ -700,6 +703,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                     }
                 }
 
+                at = at < _sourceIndexScratch.Count ? _sourceIndexScratch[at] : text.Data.Length;
                 if (at >= start && at < end)
                 {
                     first = first < 0 ? k : first;

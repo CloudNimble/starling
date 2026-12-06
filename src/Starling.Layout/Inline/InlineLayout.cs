@@ -414,7 +414,7 @@ internal sealed class InlineLayout
         // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
         // measuring/shaping so the produced glyphs and advances match the
         // transformed string the painter will draw.
-        var text = TextTransformer.Apply(run.Text, TextTransformer.Resolve(style));
+        var text = TextTransforms.Apply(run.Text, style);
         Token[][] segments = [];
         if (text.Length > 0)
         {
@@ -977,61 +977,6 @@ internal sealed class InlineLayout
         }
     }
 
-    /// <summary>CSS Text 3 §2.1 — <c>text-transform</c> kinds.</summary>
-    private static class TextTransformer
-    {
-        public enum Kind { None, Uppercase, Lowercase, Capitalize }
-
-        public static Kind Resolve(ComputedStyle? style)
-            => style?.Get(PropertyId.TextTransform) is CssKeyword k
-                ? k.Name switch
-                {
-                    "uppercase" => Kind.Uppercase,
-                    "lowercase" => Kind.Lowercase,
-                    "capitalize" => Kind.Capitalize,
-                    _ => Kind.None,
-                }
-                : Kind.None;
-
-        public static string Apply(string text, Kind kind)
-        {
-            if (kind == Kind.None || text.Length == 0)
-            {
-                return text;
-            }
-
-            switch (kind)
-            {
-                case Kind.Uppercase:
-                    return text.ToUpperInvariant();
-                case Kind.Lowercase:
-                    return text.ToLowerInvariant();
-                case Kind.Capitalize:
-                    var chars = text.ToCharArray();
-                    var atWordStart = true;
-                    for (var i = 0; i < chars.Length; i++)
-                    {
-                        if (char.IsWhiteSpace(chars[i]))
-                        {
-                            atWordStart = true;
-                        }
-                        else
-                        {
-                            if (atWordStart && char.IsLetter(chars[i]))
-                            {
-                                chars[i] = char.ToUpperInvariant(chars[i]);
-                            }
-
-                            atWordStart = false;
-                        }
-                    }
-                    return new string(chars);
-                default:
-                    return text;
-            }
-        }
-    }
-
     /// <summary>
     /// Place an inline-block box atomically on the current line. Resolves its
     /// own box model, lays its children out within its content box, and sets
@@ -1346,7 +1291,7 @@ internal sealed class InlineLayout
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
-                var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                var text = TextTransforms.Apply(NormalizeWhitespace(tb.Text), tb.Style ?? box.Style);
                 if (text.Length == 0)
                 {
                     continue;

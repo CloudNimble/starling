@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Text;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+
+namespace Starling.Layout.Inline;
+
+/// <summary>
+/// CSS Text 3 §2.1 <c>text-transform</c>: the text a run renders. Uppercase
+/// and capitalize use the full case mappings that change a string's length,
+/// such as <c>ß</c> to <c>SS</c>, so script geometry can map each rendered
+/// character back to the source character it came from.
+/// </summary>
+public static class TextTransforms
+{
+    /// <summary>
+    /// <paramref name="text"/> as <paramref name="style"/>'s <c>text-transform</c>
+    /// renders it. When <paramref name="sourceIndex"/> is given, it is cleared
+    /// and receives, for each character of the result, the index of the
+    /// character of <paramref name="text"/> it came from.
+    /// </summary>
+    public static string Apply(string text, ComputedStyle? style, List<int>? sourceIndex = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        sourceIndex?.Clear();
+        var kind = style?.Get(PropertyId.TextTransform) is CssKeyword { Name: var name } ? name : null;
+        if (kind is not ("uppercase" or "lowercase" or "capitalize"))
+        {
+            AppendIdentity(sourceIndex, text.Length);
+            return text;
+        }
+
+        if (kind == "lowercase")
+        {
+            AppendIdentity(sourceIndex, text.Length);
+            return text.ToLowerInvariant();
+        }
+
+        StringBuilder? changed = null;
+        var atWordStart = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            // Null when the character renders unchanged.
+            string? replacement;
+            if (kind == "uppercase")
+            {
+                replacement = FullUppercase(c);
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                atWordStart = true;
+                replacement = null;
+            }
+            else
+            {
+                replacement = atWordStart && char.IsLetter(c) ? FullTitlecase(c) : null;
+                atWordStart = false;
+            }
+
+            if (replacement is null)
+            {
+                changed?.Append(c);
+                sourceIndex?.Add(i);
+                continue;
+            }
+
+            changed ??= new StringBuilder(text.Length + 4).Append(text, 0, i);
+            changed.Append(replacement);
+            for (var k = 0; k < replacement.Length; k++)
+            {
+                sourceIndex?.Add(i);
+            }
+        }
+
+        return changed?.ToString() ?? text;
+    }
+
+    private static void AppendIdentity(List<int>? sourceIndex, int length)
+    {
+        if (sourceIndex is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < length; i++)
+        {
+            sourceIndex.Add(i);
+        }
+    }
+
+    // Unicode SpecialCasing.txt unconditional mappings that change length.
+    private static string? FullUppercase(char c) => c switch
+    {
+        'ß' => "SS",
+        'ŉ' => "ʼN",
+        'ﬀ' => "FF",
+        'ﬁ' => "FI",
+        'ﬂ' => "FL",
+        'ﬃ' => "FFI",
+        'ﬄ' => "FFL",
+        'ﬅ' or 'ﬆ' => "ST",
+        _ => char.ToUpperInvariant(c) is var upper && upper != c ? upper.ToString() : null,
+    };
+
+    private static string? FullTitlecase(char c) => c switch
+    {
+        'ß' => "Ss",
+        'ŉ' => "ʼN",
+        'ﬀ' => "Ff",
+        'ﬁ' => "Fi",
+        'ﬂ' => "Fl",
+        'ﬃ' => "Ffi",
+        'ﬄ' => "Ffl",
+        'ﬅ' or 'ﬆ' => "St",
+        _ => char.ToUpperInvariant(c) is var upper && upper != c ? upper.ToString() : null,
+    };
+}
