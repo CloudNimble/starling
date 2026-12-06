@@ -72,6 +72,13 @@ public static partial class IFrameBinding
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             : null;
 
+    // HTML navigation params: a navigation a document starts sends that document's origin,
+    // referrer and referrer policy. The container's policies still decide frame-src.
+    private static FetchClient InitiatorClient(JsRealm parentRealm, Element frame, Js.Hosting.NavigationInitiator initiator) =>
+        new(initiator.Creator.Url, initiator.Origin, EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
+            EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
+            new LiveReferrerPolicy(initiator.ReferrerPolicy));
+
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
     // blob is the entry a blob: URL named when the container parsed it. post is the
     // form data of a submission that targets the frame.
