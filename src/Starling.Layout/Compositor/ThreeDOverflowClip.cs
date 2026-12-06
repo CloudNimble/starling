@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
 using Starling.Css.Transforms;
-using Starling.Css.Values;
 
 namespace Starling.Layout.Compositor;
 
@@ -45,44 +43,14 @@ public sealed class ThreeDOverflowClip
     /// (<paramref name="frameX"/>, <paramref name="frameY"/>) and whose
     /// coordinates map into the context by <paramref name="matrix"/>; null
     /// when neither axis has <c>overflow: clip</c> or the map is singular.
-    /// CSS Overflow 4 §3.2: the clip edge is the overflow clip edge, the
-    /// <c>overflow-clip-margin</c> box outset by its length.
     /// </summary>
     public static ThreeDOverflowClip? Of(Box.Box box, ComputedStyle style, double frameX, double frameY, in TransformMatrix matrix)
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(style);
-        var clipX = style.Get(PropertyId.OverflowX) is CssKeyword { Name: "clip" };
-        var clipY = style.Get(PropertyId.OverflowY) is CssKeyword { Name: "clip" };
-        if ((!clipX && !clipY) || !matrix.TryInvert(out var inverse))
-        {
-            return null;
-        }
-
-        var (edge, margin) = ClipMargin(style.Get(PropertyId.OverflowClipMargin));
-        double left = frameX, top = frameY, right = frameX + box.Frame.Width, bottom = frameY + box.Frame.Height;
-        if (edge is not "border-box")
-        {
-            left += box.Border.Left;
-            top += box.Border.Top;
-            right -= box.Border.Right;
-            bottom -= box.Border.Bottom;
-        }
-
-        if (edge is "content-box")
-        {
-            left += box.Padding.Left;
-            top += box.Padding.Top;
-            right -= box.Padding.Right;
-            bottom -= box.Padding.Bottom;
-        }
-
-        return new ThreeDOverflowClip(
-            inverse,
-            clipX ? left - margin : double.NegativeInfinity,
-            clipY ? top - margin : double.NegativeInfinity,
-            clipX ? right + margin : double.PositiveInfinity,
-            clipY ? bottom + margin : double.PositiveInfinity);
+        return OverflowClipEdge.Of(box, style, frameX, frameY) is { } edge && matrix.TryInvert(out var inverse)
+            ? new ThreeDOverflowClip(inverse, edge.Left, edge.Top, edge.Right, edge.Bottom)
+            : null;
     }
 
     /// <summary>
@@ -122,14 +90,4 @@ public sealed class ThreeDOverflowClip
         var by = ((r.M12 * x) + (r.M22 * y) + r.M42) / w;
         return bx >= Left && bx <= Right && by >= Top && by <= Bottom;
     }
-
-    private static (string Edge, double Margin) ClipMargin(CssValue? value) => value switch
-    {
-        CssLength { Unit: CssLengthUnit.Px } length => ("padding-box", Math.Max(0, length.Value)),
-        CssKeyword { Name: var name } => (name, 0),
-        CssValueList list => (
-            list.Values.OfType<CssKeyword>().FirstOrDefault()?.Name ?? "padding-box",
-            Math.Max(0, list.Values.OfType<CssLength>().FirstOrDefault(l => l.Unit == CssLengthUnit.Px)?.Value ?? 0)),
-        _ => ("padding-box", 0),
-    };
 }

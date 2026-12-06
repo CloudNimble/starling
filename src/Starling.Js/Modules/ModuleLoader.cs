@@ -388,7 +388,7 @@ public sealed partial class ModuleLoader
     /// kind the module type needs, is a failed fetch.</summary>
     private ModuleRecord CreateModule(ModuleKey key, ModuleContent content) => (key.Type, content) switch
     {
-        (ModuleType.JavaScript, ModuleContent.Script script) => CreateSourceTextModule(key.Url, script.Compile.Take()),
+        (ModuleType.JavaScript, ModuleContent.Script script) => CreateSourceTextModule(key.Url, TakeCompiled(key.Url, script.Compile)),
         (ModuleType.Json, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, text.Source)),
         (ModuleType.Text, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsValue.String(text.Source)),
         (ModuleType.Bytes, ModuleContent.Bytes bytes) => CreateDefaultExportModule(key.Url, JsValue.Object(
@@ -402,6 +402,24 @@ public sealed partial class ModuleLoader
     /// implicit [+Await] context at top level, and the Module-specific early
     /// errors (duplicate exports, escaped reserved words in import/export,
     /// unresolvable exports, top-level new.target/super, …) ran there.</summary>
+    /// <exception cref="Parse.JsParseException">The module does not parse;
+    /// <see cref="Parse.JsParseException.SourceUrl"/> names it.</exception>
+    private static ModuleCompilation TakeCompiled(string url, PendingCompile<ModuleCompilation> compile)
+    {
+        try
+        {
+            return compile.Take();
+        }
+        catch (Parse.JsParseException ex) when (ex.SourceUrl is null)
+        {
+            throw new Parse.JsParseException(ex.Reason, ex.Position)
+            {
+                IsNestingLimit = ex.IsNestingLimit,
+                SourceUrl = url,
+            };
+        }
+    }
+
     private ModuleRecord CreateSourceTextModule(string url, ModuleCompilation compiled)
     {
         var record = new ModuleRecord(
