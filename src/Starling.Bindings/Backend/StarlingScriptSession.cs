@@ -20,7 +20,7 @@ namespace Starling.Bindings.Backend;
 /// The default JS backend: a thin <see cref="IScriptSession"/> wrapper over the
 /// from-scratch <c>Starling.Js</c> engine. It encapsulates exactly the wiring
 /// that previously lived inline in <c>StarlingEngine.BeginScripts</c> /
-/// <c>ExecuteScript</c> / <c>RunModuleScripts</c> / <c>Fire*</c> / the pump
+/// <c>ExecuteScript</c> / <c>RunModuleScriptAsync</c> / <c>Fire*</c> / the pump
 /// methods: it owns the <see cref="JsRuntime"/> and the simulated
 /// <see cref="WebEventLoop"/>, installs the Window/Timers/AnimationFrame
 /// bindings, owns the dynamic <c>&lt;script src&gt;</c> runner + the
@@ -979,25 +979,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    /// <summary>HTML §4.12.1 step 8 — only a classic-JavaScript <c>type</c>
-    /// (empty/missing, or a JavaScript MIME essence) makes the element a
-    /// runnable classic script. Data blocks (<c>application/ld+json</c> and
-    /// friends, which React apps inject for structured data) and module
-    /// scripts must NOT be fed to the classic parser.</summary>
-    internal static bool IsClassicJavascriptType(Element script)
-    {
-        var type = script.GetAttribute("type");
-        if (string.IsNullOrWhiteSpace(type))
-        {
-            return string.IsNullOrWhiteSpace(script.GetAttribute("language"));
-        }
-
-        var essence = type.Trim();
-        return essence.Equals("text/javascript", StringComparison.OrdinalIgnoreCase)
-            || essence.Equals("application/javascript", StringComparison.OrdinalIgnoreCase)
-            || essence.Equals("application/ecmascript", StringComparison.OrdinalIgnoreCase)
-            || essence.Equals("text/ecmascript", StringComparison.OrdinalIgnoreCase);
-    }
+    /// <summary>HTML §4.12.1.1 "prepare the script element": only a JavaScript type or language makes the
+    /// element a runnable classic script. Data blocks (<c>application/ld+json</c> and friends, which React apps
+    /// inject for structured data) and module scripts must not be fed to the classic parser.</summary>
+    internal static bool IsClassicJavascriptType(Element script) => ScriptElementType.KindOf(script) == ScriptElementKind.Classic;
 
     public Task WhenInsertedScriptsSettle()
     {
@@ -1033,21 +1018,30 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
-        if (IsImportMapType(script))
+        switch (ScriptElementType.KindOf(script))
         {
-            PrepareImportMap(script);
-            return;
+            case ScriptElementKind.ImportMap:
+                PrepareImportMap(script);
+                return;
+            case ScriptElementKind.Module:
+                _dynamicRunner.EnqueueInjectedModule(script);
+                return;
+            case ScriptElementKind.Classic:
+                break;
+            default:
+                // Data blocks (ld+json etc.) and other types never run.
+                return;
         }
 
-        if (IsModuleType(script))
+        // "Already started" is set before the nomodule and event/for checks, so
+        // the element never runs later either.
+        if (ScriptElementType.StopsAfterStart(script, ScriptElementKind.Classic))
         {
-            _dynamicRunner.EnqueueInjectedModule(script);
-            return;
-        }
+            if (script.HasAttribute("src") || script.TextContent.Length > 0)
+            {
+                script.ScriptAlreadyStarted = true;
+            }
 
-        // Data blocks (ld+json etc.) and other types never run.
-        if (!IsClassicJavascriptType(script))
-        {
             return;
         }
 
@@ -1088,17 +1082,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    internal static bool IsModuleType(Element script)
-    {
-        var type = script.GetAttribute("type");
-        return type is not null && type.AsSpan().Trim().Equals("module", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsImportMapType(Element script)
-    {
-        var type = script.GetAttribute("type");
-        return type is not null && type.AsSpan().Trim().Equals("importmap", StringComparison.OrdinalIgnoreCase);
-    }
+    internal static bool IsModuleType(Element script) => ScriptElementType.KindOf(script) == ScriptElementKind.Module;
 
     /// <summary>HTML §4.12.1 "prepare the script element" and "execute the
     /// script element" for <c>type="importmap"</c>. An inline map merges into

@@ -238,9 +238,10 @@ public sealed class DynamicResourceLoadTests
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
+        var fetches = session.WaitForResourceFetchesAsync();
         await server.Requested("/chunk.js").WaitAsync(TimeSpan.FromSeconds(10));
         server.Release("/chunk.js");
-        await session.WaitForResourceFetchesAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await fetches.WaitAsync(TimeSpan.FromSeconds(10));
         (await TextAsync(session, "#out")).Should().Be("waiting");
 
         await session.AdvanceAsync();
