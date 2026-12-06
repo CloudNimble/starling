@@ -487,7 +487,7 @@ public static class BoxHitTester
     /// clips descendants to the border box, as the painter's clip does, and
     /// `overflow: scroll | auto` containers translate their children by
     /// (-X, -Y) at paint time, so the children stay clickable where they paint.
-    /// The clip is the border box rounded by the border radii, as painted.
+    /// The clip is the shape <see cref="OverflowClipShape"/> gives, as painted.
     /// </summary>
     private static HitState ContentState(Box box, double frameX, double frameY, HitFrame? clips, TransformInputs frame)
     {
@@ -498,12 +498,11 @@ public static class BoxHitTester
             return new HitState(contentX, contentY, clips);
         }
 
-        var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        var (border, radii) = OverflowClipShape.Of(box, style, frameX, frameY);
         var clip = clips is not null ? Intersect(clips.Clip, border) : border;
         var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsOverflow(style)
             ? scrollOffsets(el)
             : (0, 0);
-        var radii = CornerRadii.FromStyle(style, border.Width, border.Height);
         return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, border, radii, scrollX, scrollY, clips));
     }
 

@@ -883,14 +883,15 @@ public sealed partial class DisplayListBuilder
             return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), state.Current);
+        var (shape, shapeRadii) = OverflowClipShape.Of(box, style, frameX, frameY);
+        var clipRect = TransformedAabb(shape, state.Current);
         var cull = state.Cull is { } c ? IntersectRect(c, clipRect) : clipRect;
         Rect? clipBounds = null;
         var clipRadii = CornerRadii.None;
-        if (box.Frame.Width > 0 && box.Frame.Height > 0)
+        if (shape.Width > 0 && shape.Height > 0)
         {
-            clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
-            clipRadii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
+            clipBounds = shape;
+            clipRadii = shapeRadii;
         }
 
         (double X, double Y) scroll = default;

@@ -201,4 +201,30 @@ public sealed class HtmlFormControlTests
         act.Should().Throw<DomException>().Which.Name.Should().Be("SyntaxError");
         map.Names.Should().Equal("fooBar");
     }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#textarea-wrapping-transformation", "4.10.11")]
+    [SpecFact]
+    [DataRow(null, "aaaa bbbb cc\ndddddddddd", "aaaa bbbb cc\ndddddddddd")]
+    [DataRow("soft", "aaaa bbbb cc\ndddddddddd", "aaaa bbbb cc\ndddddddddd")]
+    [DataRow("HARD", "aaaa bbbb cc\ndddddddddd", "aaaa \nbbbb \ncc\ndddddd\ndddd")]
+    [DataRow("hard", "ab    cd", "ab    \ncd")]
+    public void Hard_wrap_inserts_line_feeds_at_wrap_points_in_submitted_values(string? wrap, string value, string expected)
+    {
+        var (doc, body) = MakeTree();
+        var form = doc.CreateElement("form");
+        var textarea = doc.CreateElement("textarea");
+        textarea.SetAttribute("name", "t");
+        textarea.SetAttribute("cols", "6");
+        if (wrap is not null)
+        {
+            textarea.SetAttribute("wrap", wrap);
+        }
+
+        form.AppendChild(textarea);
+        body.AppendChild(form);
+        HtmlFormControls.SetValue(textarea, value);
+
+        HtmlFormControls.ConstructEntryList(form).Should().Equal(new FormEntry("t", expected));
+        HtmlFormControls.Value(textarea).Should().Be(value, "the value IDL attribute is the unwrapped API value");
+    }
 }

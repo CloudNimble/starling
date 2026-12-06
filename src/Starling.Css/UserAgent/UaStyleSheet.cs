@@ -246,14 +246,17 @@ public static class UaStyleSheet
         input[type="checkbox"] { margin: 3px 3px 3px 4px; }
         input[type="radio"] { margin: 3px 3px 0 5px; }
 
-        /* <textarea> is multi-line; we don't have multi-line content layout
-           for inline-block yet, so it ends up looking like a wide single-line
-           field. Monospace matches platform default and helps users tell
-           textareas from inputs visually. */
+        /* HTML §15.5.16: a textarea is a scroll container of pre-wrap text.
+           Chrome and Firefox use a monospace font. */
         textarea {
           padding: 2px;
           font-family: monospace;
+          white-space: pre-wrap;
+          overflow-wrap: break-word;
+          overflow: auto;
         }
+        /* HTML §15.5.16 maps wrap=off to white-space: pre. */
+        textarea[wrap=off i] { white-space: pre; }
 
         /* <select>: without JS we can't actually open a dropdown. Approximate
            the closed state by showing only the first option as its label. */

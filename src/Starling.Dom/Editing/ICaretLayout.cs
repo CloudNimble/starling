@@ -16,6 +16,10 @@ public interface ICaretLayout
     /// affinity is upstream when the position ends the line under the point but would draw at
     /// the start of the next line.</summary>
     CaretPosition? GetPositionFromPoint(Element root, double x, double y);
+
+    /// <summary>The laid-out lines of text control <paramref name="control"/>, or null when it
+    /// has none.</summary>
+    TextControlView? GetTextControlView(Element control);
 }
 
 /// <summary>Which line a caret position belongs to where a soft wrap makes one DOM position
