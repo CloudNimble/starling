@@ -86,18 +86,16 @@ public static class ElementScrolling
                 break;
             }
 
-            if (!host.TryGetScrollMetrics(p, out var m) || !host.TryGetBoundingClientRect(p, out var box)
-                || !host.TryGetBoundingClientRect(e, out var target))
+            if (!host.TryGetScrollMetrics(p, out var m) || !host.TryGetBoundsInAncestor(e, p, out var target))
             {
                 continue;
             }
 
-            // Target and scrollport in the viewport; a scroll offset is the
-            // element's distance from the scrollport plus the current offset.
-            var portX = box.X + m.ClientLeft;
-            var portY = box.Y + m.ClientTop;
-            var nx = ResolveScrollAlign(inlineAlign, m.ScrollLeft, m.ScrollLeft + target.X - portX, target.Width, m.ClientWidth);
-            var ny = ResolveScrollAlign(blockAlign, m.ScrollTop, m.ScrollTop + target.Y - portY, target.Height, m.ClientHeight);
+            // The target in the scroller's own border-box space, where the
+            // scrollport starts at its border; a scroll offset is the
+            // target's distance from the scrollport plus the current offset.
+            var nx = ResolveScrollAlign(inlineAlign, m.ScrollLeft, m.ScrollLeft + target.X - m.ClientLeft, target.Width, m.ClientWidth);
+            var ny = ResolveScrollAlign(blockAlign, m.ScrollTop, m.ScrollTop + target.Y - m.ClientTop, target.Height, m.ClientHeight);
             host.SetScrollOffset(p, nx, ny);
         }
 

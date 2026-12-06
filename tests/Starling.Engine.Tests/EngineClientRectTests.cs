@@ -338,6 +338,28 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
+    public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div id=sc style="position:absolute;left:0;top:0;width:100px;height:100px;overflow:auto;border:4px solid;transform:scale(2);transform-origin:0 0">
+              <div style="height:300px"></div>
+              <div id=t style="height:20px"></div>
+              <div style="height:500px"></div>
+            </div>
+            <script>
+            $('t').scrollIntoView();
+            var first = $('sc').scrollTop;
+            $('t').scrollIntoView(false);
+            document.title = 'start=' + first + ' end=' + $('sc').scrollTop;
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("start=300 end=220");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#the-geometryutils-interface", "12")]
     public async Task Convert_methods_map_between_node_boxes_through_transforms()
     {

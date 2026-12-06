@@ -527,6 +527,57 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
     }
 
+    public bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
+    {
+        EnsureFresh("scrollIntoView");
+        bounds = default;
+        if (!_boxByElement.TryGetValue(element, out var box) || !_boxByElement.TryGetValue(ancestor, out var ancestorBox))
+        {
+            return false;
+        }
+
+        _rectScratch.Clear();
+        if (!AppendBoundsIn(box, ancestorBox))
+        {
+            return false;
+        }
+
+        if (_splitBoxes.TryGetValue(element, out var pieces))
+        {
+            foreach (var piece in pieces)
+            {
+                AppendBoundsIn(piece, ancestorBox);
+            }
+        }
+
+        bounds = Union(_rectScratch);
+        return true;
+    }
+
+    private bool AppendBoundsIn(Box box, Box ancestor)
+    {
+        var parent = box.Parent;
+        while (parent is not null && !ReferenceEquals(parent, ancestor))
+        {
+            parent = parent.Parent;
+        }
+
+        if (parent is null)
+        {
+            return false;
+        }
+
+        _fragmentScratch.Clear();
+        BoxGeometry.AppendFragments(box, _fragmentScratch);
+        var map = _geometry.ToAncestor(box, ancestor);
+        foreach (var fragment in _fragmentScratch)
+        {
+            _rectScratch.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
+        }
+
+        return true;
+    }
+
     public bool TryConvertPoint(Node from, QuadBox fromBox, Node to, QuadBox toBox, double x, double y, out GeometryPoint point)
     {
         EnsureFresh("convertPointFromNode");
