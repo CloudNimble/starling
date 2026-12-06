@@ -50,6 +50,26 @@ public sealed class ClipboardSessionTests
     }
 
     [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-stringifier", "4")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#the-innertext-idl-attribute", "3.2.7")]
+    public async Task Selection_text_and_copied_text_are_the_rendered_text_of_the_selection()
+    {
+        await using var session = await Open("""
+            <div id=source>xa   b<span style="display: none">X</span><span style="user-select: none">Y</span><span style="text-transform: uppercase">c</span><br>d</div><p id=end>ef</p>
+            <script>
+            var source = document.getElementById('source');
+            getSelection().setBaseAndExtent(source.firstChild, 1, document.getElementById('end').firstChild, 1);
+            log(JSON.stringify(getSelection() + ''));
+            </script>
+            """);
+
+        await session.PressKeyAsync("c", ctrl: true);
+
+        session.Clipboard.ReadText().Should().Be("a bC\nd\n\ne");
+        (await Out(session)).Should().StartWith("\"a bC\\nd\\n\\ne\"|");
+    }
+
+    [SpecFact]
     [Spec("clipboard-apis", "https://w3c.github.io/clipboard-apis/#clipboard-event-paste", "8.3")]
     public async Task Pasted_markup_runs_no_script_and_keeps_no_handler_or_script_URL()
     {

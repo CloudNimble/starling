@@ -221,6 +221,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     body.Add($"        Install{bound.Name}Setlike(realm, prototype);");
                     _escapeHatchDeclarations.Add($"private static partial void Install{bound.Name}Setlike(JsRealm realm, JsObject prototype);");
                     break;
+                case IdlStringifier when Listed(group.EscapeHatches, $"{bound.Name}.toString"):
+                    Record(bound.Name, "toString", BindingKind.EscapeHatch);
+                    body.Add($"        IdlInterfaces.Operation(realm, prototype, \"toString\", 0, (thisValue, args) =>");
+                    body.Add($"            {bound.Name}ToString(realm, {Receiver(bound.Implementation, bound.Name, "toString")}, thisValue.AsObject));");
+                    _escapeHatchDeclarations.Add($"private static partial JsValue {bound.Name}ToString(JsRealm realm, {bound.Implementation} self, JsObject wrapper);");
+                    break;
                 case IdlStringifier:
                     Record(bound.Name, "toString", BindingKind.Typed);
                     body.Add($"        IdlInterfaces.Operation(realm, prototype, \"toString\", 0, (thisValue, args) =>");

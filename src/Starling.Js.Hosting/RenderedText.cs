@@ -32,6 +32,35 @@ public static class RenderedText
         return walker.Finish();
     }
 
+    /// <summary>The rendered text of the part of the page <paramref name="range"/> selects, as
+    /// <c>Selection.toString()</c> and copy give it: the <c>innerText</c> algorithm over the nodes the range
+    /// intersects, with its boundary text nodes cut at its offsets, skipping <c>user-select: none</c>
+    /// content. Without a host, or when nothing around the range is rendered, it is the range's text.</summary>
+    public static string Get(ILayoutHost? host, DomRange range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        if (range.Collapsed)
+        {
+            return string.Empty;
+        }
+
+        var common = range.CommonAncestorContainer;
+        var element = common as Element ?? common.ParentElement;
+        if (host is null || element is null || !element.IsConnected)
+        {
+            return range.Stringify();
+        }
+
+        var walker = new Walker(host) { Range = range };
+        if (!walker.IsBeingRendered(element))
+        {
+            return range.Stringify();
+        }
+
+        walker.Children(element, walker.Style(element));
+        return walker.Finish();
+    }
+
     private enum WhiteSpace
     {
         Collapse,
@@ -56,6 +85,9 @@ public static class RenderedText
         private bool _lineStart = true;
         private bool _pendingSpace;
         private char _last;
+
+        // The range whose part of the page the walk reads, or null for a whole element.
+        public DomRange? Range { get; init; }
 
         // The UA sheet hides options or shows them inline to fake a closed select. HTML
         // §3.2.7 step 3 gives option and optgroup block boxes, so those values are not used here.
@@ -186,7 +218,7 @@ public static class RenderedText
         {
             foreach (var child in parent.ChildNodes)
             {
-                if (!RendersChild(parent, child))
+                if (!RendersChild(parent, child) || (Range is { } range && !range.IntersectsNode(child)))
                 {
                     continue;
                 }
@@ -221,7 +253,7 @@ public static class RenderedText
                 LineBoundary();
             }
 
-            var data = Transform(parent, text.Data, style.TextTransform);
+            var data = Transform(parent, Selected(text), style.TextTransform);
             for (var i = 0; i < data.Length; i++)
             {
                 var c = data[i];
@@ -258,10 +290,23 @@ public static class RenderedText
             }
         }
 
+        // The part of the text node's data that the range selects.
+        private string Selected(Text text)
+        {
+            if (Range is not { } range)
+            {
+                return text.Data;
+            }
+
+            var start = ReferenceEquals(range.StartContainer, text) ? range.StartOffset : 0;
+            var end = ReferenceEquals(range.EndContainer, text) ? range.EndOffset : text.Data.Length;
+            return start < end ? text.Data[start..end] : string.Empty;
+        }
+
         private void ElementNode(Element element, BoxStyle parentStyle)
         {
             var style = Style(element);
-            if (style.Display == "none")
+            if (style.Display == "none" || (Range is not null && host.GetComputedProperty(element, "user-select") == "none"))
             {
                 return;
             }
