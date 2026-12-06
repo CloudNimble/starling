@@ -5,6 +5,7 @@ using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssSyntax3;
 
@@ -414,7 +415,7 @@ public sealed class PropertyGrammarTests
     public void Every_supported_property_has_a_row()
     {
         var names = PropertyRegistry.SupportedNames
-            .Where(n => !n.StartsWith("-webkit-", StringComparison.Ordinal) || !PropertyRegistry.TryGetPropertyId(n, out _));
+            .Where(n => PropertyRegistry.Unalias(n) == n);
 
         names.Except(Rows.Select(r => r.Name)).Should().BeEmpty();
     }
@@ -424,7 +425,7 @@ public sealed class PropertyGrammarTests
         var doc = new Document();
         var el = doc.CreateElement("p");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"p {{ {declarations} }}"));
         var style = engine.Compute(el);
         IEnumerable<string> longhands = PropertyRegistry.TryGetLonghands(name, out var ids)

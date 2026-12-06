@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssText4;
 
@@ -273,7 +274,7 @@ public sealed class PropertyTests
         parent.AppendChild(child);
         parent.SetAttribute("style", "hyphens: auto;");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(child).Get(PropertyId.Hyphens).Should().Be(new CssKeyword("auto"));
     }
 
@@ -292,7 +293,7 @@ public sealed class PropertyTests
         parent.AppendChild(child);
         parent.SetAttribute("style", "text-align-last: justify;");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.Compute(child).Get(PropertyId.TextAlignLast).Should().Be(new CssKeyword("justify"));
     }
 }

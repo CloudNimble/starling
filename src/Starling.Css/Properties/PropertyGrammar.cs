@@ -20,6 +20,7 @@ internal static class PropertyGrammar
 {
     private static readonly ConcurrentDictionary<string, Compiled?> s_properties = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, GrammarNode?> s_types = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, GrammarNode?> s_descriptors = new(StringComparer.Ordinal);
 
     /// <summary>True when <paramref name="value"/> matches the grammar of
     /// <paramref name="property"/> (lowercase), or is one CSS-wide keyword.
@@ -51,6 +52,17 @@ internal static class PropertyGrammar
         }
 
         return new Matcher(input, new Budget()).MatchAll(compiled.Node);
+    }
+
+    /// <summary>True when <paramref name="value"/> matches the grammar of
+    /// descriptor <paramref name="descriptor"/> (lowercase) of
+    /// <paramref name="atRule"/>, such as <c>@font-face</c>. Descriptors take
+    /// no CSS-wide keywords. False for a descriptor without a grammar.</summary>
+    public static bool MatchesDescriptor(string atRule, string descriptor, IReadOnlyList<CssComponentValue> value)
+    {
+        var grammar = s_descriptors.GetOrAdd(atRule + " " + descriptor, static key =>
+            PropertyGrammars.Descriptors.TryGetValue(key, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
+        return grammar is not null && new Matcher(WithoutWhitespace(value), new Budget()).MatchAll(grammar);
     }
 
     /// <summary>The name of every property with a grammar.</summary>
@@ -364,6 +376,26 @@ internal static class PropertyGrammar
                     }
 
                     return false;
+
+                // CSS Syntax 3 §7.1: a <urange> is several tokens up to a
+                // comma. Numeric tokens keep no representation, so the text is
+                // rebuilt from their values, as the font loader reads it.
+                case "unicode-range-token":
+                    var text = new System.Text.StringBuilder();
+                    for (var end = position; end < input.Count; end++)
+                    {
+                        if (input[end] is not CssTokenValue { Token: var token } || !AppendUrangeToken(text, token))
+                        {
+                            break;
+                        }
+
+                        if (Cssom.UrangeParser.Canonicalize(text.ToString()) is not null && next(end + 1))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
             }
 
             if (NativeTypes.Contains(type.Name))
@@ -372,6 +404,34 @@ internal static class PropertyGrammar
             }
 
             return CompileType(type.Name) is { } grammar && Match(grammar, position, next);
+        }
+    }
+
+    private static bool AppendUrangeToken(System.Text.StringBuilder text, CssToken token)
+    {
+        switch (token.Type)
+        {
+            case CssTokenType.Ident:
+                text.Append(token.Value);
+                return true;
+            case CssTokenType.Delim when token.Delimiter is '+' or '-' or '?':
+                text.Append(token.Delimiter);
+                return true;
+            case CssTokenType.Number or CssTokenType.Dimension when token.IsInteger:
+                if (double.IsNegative(token.Number))
+                {
+                    text.Append('-');
+                }
+                else if (token.HasSign)
+                {
+                    text.Append('+');
+                }
+
+                text.Append(((long)Math.Abs(token.Number)).ToString(CultureInfo.InvariantCulture));
+                text.Append(token.Unit);
+                return true;
+            default:
+                return false;
         }
     }
 

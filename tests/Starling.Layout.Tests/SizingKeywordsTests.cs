@@ -7,6 +7,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests;
 
@@ -21,11 +22,11 @@ namespace Starling.Layout.Tests;
 public sealed class SizingKeywordsTests
 {
     private static BlockBox Layout(string html, Size viewport)
-        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), viewport);
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     private static BlockBox LayoutWithImage(string html, double intrinsicW, double intrinsicH, Size viewport)
     {
-        var engine = new LayoutEngine(new StyleEngine(), images: new FixedImageResolver(intrinsicW, intrinsicH));
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: new FixedImageResolver(intrinsicW, intrinsicH));
         return engine.LayoutDocument(HtmlParser.Parse(html), viewport);
     }
 

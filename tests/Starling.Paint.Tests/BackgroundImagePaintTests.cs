@@ -7,6 +7,7 @@ using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Paint.Tests;
 
@@ -65,7 +66,7 @@ public sealed class BackgroundImagePaintTests
     private static (Starling.Layout.Box.BlockBox Root, Starling.Paint.DisplayList.DisplayList List, DecodedImage Sprite) Build(string html, IImageResolver resolver, Size viewport)
     {
         var document = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, resolver);
         var root = engine.LayoutDocument(document, viewport);
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: resolver);
@@ -164,7 +165,7 @@ public sealed class BackgroundImagePaintTests
     private static RenderedBitmap PaintPage(string html)
     {
         var document = HtmlParser.Parse(html);
-        var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance)
             .LayoutDocument(document, new Size(200, 100));
         return new Painter().PaintCpuViewport(root, new Rect(0, 0, 200, 100), 1f);
     }

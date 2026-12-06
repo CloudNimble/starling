@@ -376,6 +376,37 @@ internal static class PropertyGrammars
         ["z-index"] = "auto | <integer>",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    // Keyed by the at-rule name, a space and the descriptor name.
+    public static FrozenDictionary<string, string> Descriptors { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["@font-face ascent-override"] = "normal | <percentage [0,∞]>",
+        ["@font-face descent-override"] = "normal | <percentage [0,∞]>",
+        ["@font-face font-display"] = "auto | block | swap | fallback | optional",
+        ["@font-face font-family"] = "<font-family-name>",
+        ["@font-face font-feature-settings"] = "normal | <feature-tag-value>#",
+        ["@font-face font-language-override"] = "normal | <string>",
+        ["@font-face font-named-instance"] = "auto | <string>",
+        ["@font-face font-size"] = "auto | [<number>]{1,2}",
+        ["@font-face font-stretch"] = "auto | <'font-stretch'>{1,2}",
+        ["@font-face font-style"] = "auto | normal | italic | left | right | oblique [ <angle [-90deg,90deg]>{1,2} ]?",
+        ["@font-face font-variation-settings"] = "normal | [ <string> <number>]#",
+        ["@font-face font-weight"] = "auto | <font-weight-absolute>{1,2}",
+        ["@font-face font-width"] = "auto | <'font-stretch'>{1,2}",
+        ["@font-face line-gap-override"] = "normal | <percentage [0,∞]>",
+        ["@font-face size-adjust"] = "<percentage [0,∞]>",
+        ["@font-face src"] = "<font-src-list>",
+        ["@font-face subscript-position-override"] = "[ normal | from-font | <percentage> ]{1,2}",
+        ["@font-face subscript-size-override"] = "[ normal | from-font | <percentage [0,∞]> ]{1,2}",
+        ["@font-face superscript-position-override"] = "[ normal | from-font | <percentage> ]{1,2}",
+        ["@font-face superscript-size-override"] = "[ normal | from-font | <percentage [0,∞]> ]{1,2}",
+        ["@font-face unicode-range"] = "<unicode-range-token>#",
+        ["@page bleed"] = "auto | <length>",
+        ["@page marks"] = "none | [ crop || cross ]",
+        ["@page page-margin-safety"] = "none | clamp | add",
+        ["@page page-orientation"] = "upright | rotate-left | rotate-right",
+        ["@page size"] = "<length [0,∞]>{1,2} | auto | [ <page-size> || [ portrait | landscape ] ]",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
     public static FrozenDictionary<string, string> Types { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["absolute-size"] = "[ xx-small | x-small | small | medium | large | x-large | xx-large | xxx-large ]",
@@ -404,6 +435,7 @@ internal static class PropertyGrammars
         ["blur()"] = "blur( <length>? )",
         ["brightness()"] = "brightness( [ <number> | <percentage> ]? )",
         ["clip-source"] = "<url>",
+        ["color-font-tech"] = "[ color-COLRv0 | color-COLRv1 | color-SVG | color-sbix | color-CBDT ]",
         ["color-interpolation-method"] = "in [ <rectangular-color-space> | <polar-color-space> <hue-interpolation-method>? ]",
         ["color-stop-angle"] = "[ <angle-percentage> | <zero> ]{1,2}",
         ["color-stop-length"] = "<length-percentage>{1,2}",
@@ -439,6 +471,7 @@ internal static class PropertyGrammars
         ["drop-shadow()"] = "drop-shadow( [ <color>? && <length>{2,3} ] )",
         ["easing-function"] = "<linear-easing-function> | <cubic-bezier-easing-function> | <step-easing-function>",
         ["explicit-track-list"] = "[ <line-names>? <track-size> ]+ <line-names>?",
+        ["family-name"] = "<string> | <custom-ident>+",
         ["feature-tag-value"] = "<opentype-tag> [ <integer [0,∞]> | on | off ]?",
         ["filter-function"] = "<blur()> | <brightness()> | <contrast()> | <drop-shadow()> | <grayscale()> | <hue-rotate()> | <invert()> | <opacity()> | <sepia()> | <saturate()>",
         ["filter-value-list"] = "[ <filter-function> | <url> ]+",
@@ -447,6 +480,10 @@ internal static class PropertyGrammars
         ["fixed-repeat"] = "repeat( [ <integer [1,∞]> ] , [ <line-names>? <fixed-size> ]+ <line-names>? )",
         ["fixed-size"] = "<fixed-breadth> | minmax( <fixed-breadth> , <track-breadth> ) | minmax( <inflexible-breadth> , <fixed-breadth> )",
         ["font-family-name"] = "<string> | <custom-ident>+",
+        ["font-features-tech"] = "[ features-opentype | features-aat | features-graphite ]",
+        ["font-format"] = "[ <string> | collection | embedded-opentype | opentype | svg | truetype | woff | woff2 ]",
+        ["font-src-list"] = "[ <url> [ format( <font-format> ) ]? [ tech( <font-tech># ) ]? | local( <family-name> ) ]#",
+        ["font-tech"] = "[ <font-features-tech> | <color-font-tech> | variations | palettes | incremental ]",
         ["font-variant-css2"] = "normal | small-caps",
         ["font-weight-absolute"] = "[ normal | bold | <number [1,1000]> ]",
         ["font-width-css3"] = "normal | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",
@@ -500,6 +537,7 @@ internal static class PropertyGrammars
         ["opentype-tag"] = "<string>",
         ["outline-line-style"] = "none | dotted | dashed | solid | double | groove | ridge | inset | outset",
         ["overflow-position"] = "unsafe | safe",
+        ["page-size"] = "a5 | a4 | a3 | b5 | b4 | jis-b5 | jis-b4 | letter | legal | ledger",
         ["paint"] = "none | <color> | <url> [none | <color>]? | context-fill | context-stroke",
         ["paint-box"] = "<visual-box> | fill-box | stroke-box",
         ["polar-color-space"] = "hsl | hwb | lch | oklch",

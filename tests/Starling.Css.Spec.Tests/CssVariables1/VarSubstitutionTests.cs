@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssVariables1;
 
@@ -21,7 +22,7 @@ public sealed class VarSubstitutionTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine.Compute(el);
     }
@@ -33,7 +34,7 @@ public sealed class VarSubstitutionTests
         var child = doc.CreateElement("div");
         doc.AppendChild(parent);
         parent.AppendChild(child);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return engine.Compute(child);
     }
@@ -215,7 +216,7 @@ public sealed class VarSubstitutionTests
         var el = doc.CreateElement("div");
         el.SetAttribute("data-w", "20");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "div { width: calc(attr(data-w px) * 2); height: calc(attr(data-missing px, 5px) * 2); min-width: calc(attr(data-missing px) * 2); }"));
         var style = engine.Compute(el);
@@ -278,7 +279,7 @@ public sealed class VarSubstitutionTests
         a.SetAttribute("id", "a");
         doc.AppendChild(a);
         a.AppendChild(b);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "#a { --rest: Arial, sans-serif; font-family: var(--missing, \"Segoe UI\", Helvetica, sans-serif); } "
             + "p p { font-family: \"Mona Sans\", var(--rest); }"));
@@ -427,7 +428,7 @@ public sealed class VarSubstitutionTests
         var el = doc.CreateElement("div");
         el.SetAttribute("data-v", "hello");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "div::before { content: attr(data-v) \"-\" attr(data-missing); } div::after { content: attr(data-missing, \"fb\"); }"));
         var style = engine.Compute(el);

@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.Svg2;
 
@@ -18,7 +19,7 @@ public sealed class PresentationAttributeTests
         var doc = new Document();
         var svg = doc.CreateElementNS(SvgNamespace, "svg");
         doc.AppendChild(svg);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return (engine, svg);
     }

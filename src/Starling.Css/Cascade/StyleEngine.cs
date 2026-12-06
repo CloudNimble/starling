@@ -208,18 +208,9 @@ public sealed class StyleEngine
 
     /// <summary>The document's script registrations
     /// (<c>CSS.registerProperty</c>).</summary>
-    public PropertiesValues.CustomPropertyRegistry ScriptRegistry
-    {
-        get => _scriptRegistry;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _scriptRegistry = value;
-            _registeredProperties = null;
-        }
-    }
+    public PropertiesValues.CustomPropertyRegistry ScriptRegistry => _scriptRegistry;
 
-    private PropertiesValues.CustomPropertyRegistry _scriptRegistry = new();
+    private readonly PropertiesValues.CustomPropertyRegistry _scriptRegistry;
 
     private IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> CustomPropertyRegistrations
         => Registrations.Cascade;
@@ -242,8 +233,17 @@ public sealed class StyleEngine
 
     private readonly AnimationTimeline _timeline;
 
-    public StyleEngine(bool includeUserAgentStyleSheet = true, ILoggerFactory? loggerFactory = null)
-        : this(includeUserAgentStyleSheet, loggerFactory, timeline: null)
+    /// <summary>
+    /// Build a style engine. <paramref name="registry"/> is
+    /// <see cref="PropertiesValues.CustomPropertyRegistry.For"/> of the
+    /// document the engine styles, or a new registry for an engine with no
+    /// document.
+    /// </summary>
+    public StyleEngine(
+        PropertiesValues.CustomPropertyRegistry registry,
+        bool includeUserAgentStyleSheet = true,
+        ILoggerFactory? loggerFactory = null)
+        : this(registry, includeUserAgentStyleSheet, loggerFactory, timeline: null)
     {
     }
 
@@ -256,8 +256,14 @@ public sealed class StyleEngine
     /// fresh, engine-local timeline is created (the single-shot render and unit
     /// test default).
     /// </summary>
-    public StyleEngine(bool includeUserAgentStyleSheet, ILoggerFactory? loggerFactory, AnimationTimeline? timeline)
+    public StyleEngine(
+        PropertiesValues.CustomPropertyRegistry registry,
+        bool includeUserAgentStyleSheet,
+        ILoggerFactory? loggerFactory,
+        AnimationTimeline? timeline)
     {
+        ArgumentNullException.ThrowIfNull(registry);
+        _scriptRegistry = registry;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StyleEngine>();
         _timeline = timeline ?? new AnimationTimeline();

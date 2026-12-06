@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Spec;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Tests;
 
@@ -16,7 +17,7 @@ public sealed class StyleEngineKeyframesRegistrationTests
     [TestMethod]
     public void Adding_sheet_with_keyframes_registers_rule_by_name()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(ParseSheet(
             "@keyframes fade { 0% { opacity: 0 } 100% { opacity: 1 } }"));
 
@@ -28,7 +29,7 @@ public sealed class StyleEngineKeyframesRegistrationTests
     [TestMethod]
     public void Sheets_without_keyframes_do_not_register_anything()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(ParseSheet(".x { color: red }"));
         engine.AnimationEngine.HasKeyframes("anything").Should().BeFalse();
     }
@@ -36,7 +37,7 @@ public sealed class StyleEngineKeyframesRegistrationTests
     [TestMethod]
     public void Removing_sheet_drops_keyframes_unique_to_it()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var sheet = ParseSheet("@keyframes spin { 0% { opacity: 0 } 100% { opacity: 1 } }");
         engine.AddStyleSheet(sheet);
         engine.AnimationEngine.HasKeyframes("spin").Should().BeTrue();
@@ -48,7 +49,7 @@ public sealed class StyleEngineKeyframesRegistrationTests
     [TestMethod]
     public void Removing_one_of_two_sheets_preserves_keyframes_in_remaining_sheet()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         var keep = ParseSheet("@keyframes a { 0% { opacity: 0 } 100% { opacity: 1 } }");
         var drop = ParseSheet("@keyframes b { 0% { opacity: 0 } 100% { opacity: 1 } }");
         engine.AddStyleSheet(keep);
@@ -63,7 +64,7 @@ public sealed class StyleEngineKeyframesRegistrationTests
     [TestMethod]
     public void Later_sheet_with_same_name_overrides_earlier_rule()
     {
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(ParseSheet(
             "@keyframes fade { 0% { opacity: 0 } 100% { opacity: 0.5 } }"));
         engine.AddStyleSheet(ParseSheet(

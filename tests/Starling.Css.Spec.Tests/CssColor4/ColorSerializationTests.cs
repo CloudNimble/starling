@@ -5,6 +5,7 @@ using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssColor4;
 
@@ -18,7 +19,7 @@ public sealed class ColorSerializationTests
         var doc = new Document();
         var el = doc.CreateElement("div");
         doc.AppendChild(el);
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet($"div {{ color: {color} }}"));
         return ComputedStyle.ToCssText(engine.Compute(el).Get(PropertyId.Color));
     }

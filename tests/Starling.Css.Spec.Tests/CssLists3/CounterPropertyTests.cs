@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssLists3;
 
@@ -16,7 +17,7 @@ public sealed class CounterPropertyTests
         var document = new Document();
         var element = document.CreateElement("div");
         document.AppendChild(element);
-        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("div { " + declarations + " }"));
         var style = engine.Compute(element)!;
         return new ComputedStyleDeclaration(name => style.GetResolvedPropertyValue(name, null, null)).GetPropertyValue(property);

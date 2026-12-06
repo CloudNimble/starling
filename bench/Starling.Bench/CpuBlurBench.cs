@@ -7,6 +7,7 @@ using Starling.Layout;
 using Starling.Paint;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -76,7 +77,7 @@ public class CpuBlurBench
     private static DisplayList BuildList(string body)
     {
         var doc = HtmlParser.Parse($"<!doctype html><html><body>{body}</body></html>");
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         var root = new LayoutEngine(style).LayoutDocument(doc, Viewport);
         return new DisplayListBuilder().Build(root);

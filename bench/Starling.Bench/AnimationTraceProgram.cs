@@ -8,6 +8,7 @@ using Starling.Layout;
 using Starling.Paint;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
@@ -60,7 +61,7 @@ internal static class AnimationTraceProgram
         var css = File.ReadAllText(Path.Combine(siteDir, "style.css"));
 
         var doc = HtmlParser.Parse(html);
-        var style = new StyleEngine();
+        var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var viewport = new Size(1024, 768);
         using var measurer = new ImageSharpTextMeasurer(FontResolver.Default);

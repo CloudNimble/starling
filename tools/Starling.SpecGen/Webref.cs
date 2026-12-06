@@ -30,7 +30,13 @@ public sealed record WebrefProperty(
 public sealed record WebrefAtRule(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("href")] string? Href,
-    [property: JsonPropertyName("prose")] string? Prose);
+    [property: JsonPropertyName("prose")] string? Prose,
+    [property: JsonPropertyName("descriptors")] IReadOnlyList<WebrefDescriptor>? Descriptors);
+
+public sealed record WebrefDescriptor(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("value")] string? Value,
+    [property: JsonPropertyName("values")] IReadOnlyList<WebrefValueType>? Values);
 
 public sealed record WebrefSelector(
     [property: JsonPropertyName("name")] string Name,

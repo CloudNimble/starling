@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout.Incremental;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Layout.Tests.Scroll;
 
@@ -27,7 +28,7 @@ public sealed class ScrollMeasureScopeTests
         var doc = HtmlParser.Parse(html);
         doc.RecordLayoutMutations = true;
         var store = new ScrollStateStore();
-        var session = new LayoutSession(new StyleEngine()) { ScrollState = store };
+        var session = new LayoutSession(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store };
         session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         return (doc, session, store);
     }
@@ -199,7 +200,7 @@ public sealed class ScrollMeasureScopeTests
               </div>
             </body>
             """);
-        new LayoutEngine(new StyleEngine()) { ScrollState = store }.LayoutDocument(doc, Viewport);
+        new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store }.LayoutDocument(doc, Viewport);
 
         // Chromium: 10px top padding + 300px child + 10px bottom padding.
         var s = StateOf(store, doc, "s");
@@ -229,7 +230,7 @@ public sealed class ScrollMeasureScopeTests
               <div style="height:300px"></div>
             </div></body>
             """);
-        new LayoutEngine(new StyleEngine()) { ScrollState = store }.LayoutDocument(doc, Viewport);
+        new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = store }.LayoutDocument(doc, Viewport);
         var el = doc.GetElementById("s")!;
 
         // A nested pass (e.g. a forced flush mid-pass) must not reopen the
@@ -281,7 +282,7 @@ public sealed class ScrollMeasureScopeTests
         var scoped = StateOf(store, doc, "s").OverflowHeight;
 
         var freshStore = new ScrollStateStore();
-        new LayoutSession(new StyleEngine()) { ScrollState = freshStore }
+        new LayoutSession(new StyleEngine(new CustomPropertyRegistry())) { ScrollState = freshStore }
             .Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         freshStore.TryGet(doc.GetElementById("s")!, out var fresh).Should().BeTrue();
 

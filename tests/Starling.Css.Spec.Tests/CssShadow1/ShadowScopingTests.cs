@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Css.PropertiesValues;
 
 namespace Starling.Css.Spec.Tests.CssShadow1;
 
@@ -31,7 +32,7 @@ public sealed class ShadowScopingTests
         Serializable = false,
     };
 
-    private static StyleEngine NoUa() => new(includeUserAgentStyleSheet: false);
+    private static StyleEngine NoUa() => new(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
 
     private static StyleSheet Sheet(string css) => CssParser.ParseStyleSheet(css);
 
@@ -114,7 +115,7 @@ public sealed class ShadowScopingTests
         var div = Append(root, "div");
         var span = Append(root, "span");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet("span { margin-left: 4px; }", StyleOrigin.User));
 
         engine.Compute(style).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
@@ -362,7 +363,7 @@ public sealed class ShadowScopingTests
         var boxed = Append(root, "slot");
         boxed.SetAttribute("class", "boxed");
 
-        var engine = new StyleEngine();
+        var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(Sheet(".boxed { display: block; }"), root);
 
         engine.Compute(slot).Get(PropertyId.Display).Should().Be(new CssKeyword("contents"));
