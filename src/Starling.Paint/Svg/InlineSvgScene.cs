@@ -229,7 +229,7 @@ public sealed class InlineSvgScene
         if (laid)
         {
             var natural = image!.Natural;
-            var region = image.ReachesOtherSvgs ? null : change.Region();
+            var region = image.ReachesOtherSvgs || !Equals(image.CurrentColor, color) ? null : change.Region();
             image.Refresh(color, _version, region);
             if (image.Natural != natural)
             {
@@ -307,8 +307,14 @@ public sealed class InlineSvgScene
         return changed;
     }
 
+    // currentcolor in a child's declarations resolves against the color it inherits.
     private static bool InheritedPaintDiffers(ComputedStyle before, ComputedStyle after)
     {
+        if (!Equals(before.GetColor(PropertyId.Color), after.GetColor(PropertyId.Color)))
+        {
+            return true;
+        }
+
         foreach (var (id, _) in s_paintProperties)
         {
             if (PropertyRegistry.Inherits(id) && !Equals(before.Get(id), after.Get(id)))

@@ -765,6 +765,7 @@ public sealed class LayoutSession
     // including those that draw from another's resources, repaints.
     private bool UpdateSvgs(HashSet<Element> roots, List<PaintDamage>? paintOnly, CascadeCache styles, double? nowMs)
     {
+        _svgFrameStyles.Clear();
         foreach (var (outer, (changed, childLists)) in _svgChanges)
         {
             if (!outer.IsConnected || roots.Contains(outer) || HasAncestorIn(outer, roots))
@@ -808,11 +809,42 @@ public sealed class LayoutSession
         return true;
     }
 
-    // The style a box built at this frame takes: the cascade, with animations at nowMs.
+    // The styles UpdateSvgs computed for this frame, which the children inherit from.
+    private readonly Dictionary<Element, ComputedStyle> _svgFrameStyles = new(ReferenceEqualityComparer.Instance);
+
+    // The style a box built at this frame takes: the cascade, with animations
+    // at nowMs over the parent's frame style, as BoxTreeBuilder composes it.
     private ComputedStyle FrameStyle(Element element, CascadeCache styles, double? nowMs)
-        => nowMs is { } t
-            ? _style.ComputeWithAnimations(element, t, context: null, styles, null, null)
-            : _style.Compute(element, context: null, styles);
+    {
+        if (nowMs is not { } t)
+        {
+            return _style.Compute(element, context: null, styles);
+        }
+
+        if (_svgFrameStyles.TryGetValue(element, out var known))
+        {
+            return known;
+        }
+
+        ComputedStyle? parentFrame = null;
+        if (FlatTree.InheritanceParent(element) is { } parent)
+        {
+            parentFrame = parent.Namespace == SvgNamespace
+                ? FrameStyle(parent, styles, nowMs)
+                : _elementMap.TryGetValue(parent, out var parentBox) ? parentBox.Style : null;
+        }
+
+        RootFontFrame? rootFrame = null;
+        if (element.OwnerDocument?.DocumentElement is { } root && _elementMap.TryGetValue(root, out var rootBox)
+            && rootBox.Style is { } rootStyle && StyleEngine.FontDiffers(rootStyle, _style.Compute(root, context: null, styles)))
+        {
+            rootFrame = StyleEngine.RootFontOf(rootStyle);
+        }
+
+        var frame = _style.ComputeWithAnimations(element, t, context: null, styles, parentFrame, rootFrame);
+        _svgFrameStyles[element] = frame;
+        return frame;
+    }
 
     // The outermost svg element at or above the element, or null outside svg.
     private static Element? OutermostSvg(Element element)
