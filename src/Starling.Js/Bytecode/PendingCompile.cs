@@ -98,7 +98,8 @@ public static class BackgroundCompile
     /// <summary>
     /// Threads with the stack of a worker, so deep nesting that the script's
     /// own thread could parse parses here too. The pool's threads have a
-    /// smaller stack.
+    /// smaller stack. They run below normal priority so that page threads and
+    /// the thread pool go first where the OS honours priorities.
     /// </summary>
     private static class CompileThreads
     {
@@ -130,7 +131,12 @@ public static class BackgroundCompile
 
                 if (Interlocked.CompareExchange(ref s_threads, threads + 1, threads) == threads)
                 {
-                    new Thread(Run, StackSize) { IsBackground = true, Name = "starling-js-compile" }.Start();
+                    new Thread(Run, StackSize)
+                    {
+                        IsBackground = true,
+                        Name = "starling-js-compile",
+                        Priority = ThreadPriority.BelowNormal,
+                    }.Start();
                     return;
                 }
             }
