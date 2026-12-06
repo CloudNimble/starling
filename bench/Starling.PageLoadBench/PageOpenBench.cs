@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
+using System.Globalization;
+using Starling.Common.Diagnostics;
+using Starling.Engine;
+
+namespace Starling.PageLoadBench;
+
+/// <summary>
+/// Opens small pages through one <see cref="PageSession"/> and prints the median time per
+/// <see cref="PageSession.NavigateAsync"/> after warm-up, so one-time JIT and type loading
+/// are left out, and the median time to create a page's script session. Cases: <c>plain</c>
+/// has no script; <c>script</c> has one small inline script.
+/// Usage: <c>pageopen [opens] [case]</c>; the case defaults to both.
+/// </summary>
+internal static class PageOpenBench
+{
+    private const int Warmup = 20;
+    private const string SessionSpan = "engine.begin_scripts";
+
+    public static async Task RunAsync(string dir, int opens, string? only)
+    {
+        await File.WriteAllTextAsync(Path.Combine(dir, "plain.html"),
+            "<!doctype html><title>t</title><style>p{margin:1em}</style><h1>Title</h1><p>Some text <a href=x.html>a link</a>.</p>").ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(dir, "script.html"),
+            "<!doctype html><title>t</title><style>p{margin:1em}</style><h1>Title</h1><p id=p>Some text.</p>"
+            + "<script>document.getElementById('p').textContent += ' More.';</script>").ConfigureAwait(false);
+        foreach (var name in only is null ? ["plain", "script"] : new[] { only })
+        {
+            await MeasureAsync(dir, name, opens).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task MeasureAsync(string dir, string name, int opens)
+    {
+        var url = new Uri(Path.Combine(dir, name + ".html")).AbsoluteUri;
+        var sessions = new List<double>();
+        var measuring = false;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = static source => source.Name == StarlingTelemetry.SourceName,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.Name == SessionSpan ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (measuring && activity.OperationName == SessionSpan)
+                {
+                    lock (sessions)
+                    {
+                        sessions.Add(activity.Duration.TotalMilliseconds);
+                    }
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(1024, 768)));
+        var times = new List<double>();
+        for (var i = 0; i < Warmup + opens; i++)
+        {
+            measuring = i >= Warmup;
+            var clock = Stopwatch.StartNew();
+            var result = await session.NavigateAsync(url).ConfigureAwait(false);
+            clock.Stop();
+            if (!result.IsOk)
+            {
+                Console.WriteLine($"{name}: {result.Error.Message}");
+                return;
+            }
+
+            if (measuring)
+            {
+                times.Add(clock.Elapsed.TotalMilliseconds);
+            }
+        }
+
+        times.Sort();
+        sessions.Sort();
+        var created = sessions.Count == 0 ? "no script session" : string.Create(CultureInfo.InvariantCulture,
+            $"script session median {sessions[sessions.Count / 2]:F2} ms, p10 {sessions[sessions.Count / 10]:F2} ms in {sessions.Count} opens");
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{name}: median {times[times.Count / 2]:F2} ms, p10 {times[times.Count / 10]:F2} ms, p90 {times[times.Count * 9 / 10]:F2} ms over {opens} opens; {created}"));
+    }
+}

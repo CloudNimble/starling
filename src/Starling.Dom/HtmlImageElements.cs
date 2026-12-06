@@ -520,8 +520,9 @@ public static class HtmlImageElements
         }
     }
 
-    // HTML §2.5.4 CORS settings attributes: an invalid value is Anonymous.
-    private static ImageCorsMode CorsMode(Element image) => image.GetAttribute("crossorigin") switch
+    /// <summary>The request mode of <paramref name="image"/>'s <c>crossorigin</c> attribute, a CORS settings
+    /// attribute (HTML §2.5.4): no attribute is no-cors, and an invalid value is Anonymous.</summary>
+    public static ImageCorsMode CorsMode(Element image) => (image ?? throw new ArgumentNullException(nameof(image))).GetAttribute("crossorigin") switch
     {
         null => ImageCorsMode.NoCors,
         var value when value.Equals("use-credentials", StringComparison.OrdinalIgnoreCase) => ImageCorsMode.UseCredentials,
