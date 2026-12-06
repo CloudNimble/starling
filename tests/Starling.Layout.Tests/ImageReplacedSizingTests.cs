@@ -281,6 +281,25 @@ public sealed class ImageReplacedSizingTests
         img.Frame.Height.Should().BeApproximately(100, 0.5);
     }
 
+    // Expected sizes were measured in Chromium.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images", section: "15.4.3")]
+    [DataRow("""style="height:auto" """, 400d, 200d)]
+    [DataRow("""style="width:auto; height:auto" """, 200d, 100d)]
+    [DataRow("", 400d, 400d)]
+    public void Img_width_and_height_attributes_are_hints_that_yield_to_the_natural_ratio(string style, double width, double height)
+    {
+        // The attributes map to `width`, `height` and `aspect-ratio: auto w / h`,
+        // so a loaded image keeps its natural ratio wherever CSS leaves an axis auto.
+        var root = Layout(
+            $"""<body style="margin:0"><img src="x.png" width="400" height="400" {style}></body>""",
+            intrinsicW: 200, intrinsicH: 100, new Size(800, 600));
+
+        var img = FindImage(root);
+        img.Frame.Width.Should().BeApproximately(width, 0.5);
+        img.Frame.Height.Should().BeApproximately(height, 0.5);
+    }
+
     [TestMethod]
     public void Absolutely_positioned_image_height_auto_follows_intrinsic_ratio()
     {
