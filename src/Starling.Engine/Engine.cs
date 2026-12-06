@@ -1386,7 +1386,7 @@ public sealed partial class StarlingEngine
                 // An inline svg is one replaced box, so its descendants have no boxes.
                 if (el.Namespace == Starling.Dom.Svg.SvgElement.SvgNamespace && el.LocalName == "svg" && box.Children.Count == 0)
                 {
-                    PrimeSvgDescendants(el, styles);
+                    PrimeSvgDescendants(el, styles, Starling.Paint.Svg.InlineSvgScene.For(el.OwnerDocument!));
                 }
             }
             foreach (var child in box.Children)
@@ -1396,18 +1396,19 @@ public sealed partial class StarlingEngine
         }
 
         // A display: none subtree runs no animations.
-        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles)
+        // The scene keeps each shape's style from the layout that built the tree.
+        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles, Starling.Paint.Svg.InlineSvgScene scene)
         {
             foreach (var child in parent.Children)
             {
-                var style = styles.Compute(child);
+                var style = scene.LastStyle(child) ?? styles.Compute(child);
                 if (style.Get(Css.Properties.PropertyId.Display) is Css.Values.CssKeyword { Name: "none" })
                 {
                     continue;
                 }
 
                 Prime(child, style, styles.AnimationEngine);
-                PrimeSvgDescendants(child, styles);
+                PrimeSvgDescendants(child, styles, scene);
             }
         }
 

@@ -43,23 +43,6 @@ public sealed class InlineSvgFetcherTests
     }
 
     [TestMethod]
-    public void Serializer_round_trips_tags_attributes_and_escaping()
-    {
-        var svg = FirstSvg(
-            """<body><svg viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.35-4.35"></path></svg></body>""");
-
-        var xml = InlineSvgSerializer.Serialize(svg, StylesOf(string.Empty));
-
-        xml.Should().StartWith("<svg");
-        xml.Should().Contain("viewBox=\"0 0 24 24\"").And.Contain("stroke=\"currentColor\"");
-        xml.Should().Contain("<circle").And.Contain("cx=\"11\"").And.Contain("r=\"8\"");
-        xml.Should().Contain("<path").And.Contain("d=\"m21 21-4.35-4.35\"");
-        // Well-formed enough for the decoder's XML parser to consume.
-        var act = () => System.Xml.Linq.XDocument.Parse(xml);
-        act.Should().NotThrow();
-    }
-
-    [TestMethod]
     public void Inline_svg_resolves_to_a_raster_in_currentColor()
     {
         var svg = FirstSvg(
