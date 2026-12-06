@@ -26,8 +26,8 @@ public static class InlineBoxFragments
     /// block-axis padding and border; only the first fragment has the start
     /// edge and only the last has the end edge (CSS Break 3 §5.4
     /// <c>box-decoration-break: slice</c>). A line that holds only white space
-    /// before a break contributes nothing. A box with no rendered content has
-    /// one zero-width fragment where it sits on its line.
+    /// before a break contributes nothing. A box without text has one
+    /// fragment where its content sits on its line.
     /// </summary>
     public static void Collect(InlineBox box, InlineBoxMetrics metrics, List<InlineBoxFragment> fragments)
     {

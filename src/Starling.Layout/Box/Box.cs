@@ -299,9 +299,10 @@ public sealed class InlineBox : Box
     /// alignment.</summary>
     internal double EndEdgeX { get; set; }
 
-    /// <summary>A zero-width text run, outside the box tree, that marks where
-    /// a <c>display:inline</c> box with no rendered content sits on its line,
-    /// so the box still has a line fragment. Null while the box has content.</summary>
+    /// <summary>An empty text run, outside the box tree, that marks where
+    /// the content of a <c>display:inline</c> box without text sits on its
+    /// line, so the box still has a line fragment with its font's content
+    /// area. Null while the box holds text.</summary>
     internal TextBox? EmptyAnchor { get; set; }
 }
 

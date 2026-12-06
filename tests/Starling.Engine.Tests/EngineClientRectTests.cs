@@ -359,6 +359,23 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Inline_element_holding_only_an_image_is_as_tall_as_its_font()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0} div{font-size:20px} img{width:30px;height:50px}</style>
+            <div><span id=s><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='50'/%3E"></span><span id=t>x</span></div>
+            <script>
+            var s = $('s').getBoundingClientRect(), t = $('t').getBoundingClientRect(), i = document.querySelector('img').getBoundingClientRect();
+            document.title = 'rects=' + $('s').getClientRects().length + ' w=' + f(s.width) + ' left=' + f(s.left)
+                + ' h=' + (s.height === t.height) + ' top=' + (s.top === t.top) + ' img=' + f(i.height);
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("rects=1 w=30 left=0 h=true top=true img=50");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#scroll-a-target-into-view", "5")]
     public async Task ScrollIntoView_measures_in_a_scaled_scrollers_own_units()
     {

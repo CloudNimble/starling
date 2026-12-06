@@ -144,9 +144,10 @@ internal sealed class InlineLayout
         UnbreakableWords? openWords = null;
         var endEdges = new List<(InlineBox Box, int FragmentCount)>();
 
-        // The inline boxes open at the cursor, with the content placed before
-        // each began, so a box that closes with nothing new gets an anchor.
-        var openBoxes = new Stack<(int Fragments, int Images, int Atomics)>();
+        // The inline boxes open at the cursor: the text placed before each
+        // began and where its content starts, so a box that closes without
+        // text of its own gets an anchor.
+        var openBoxes = new Stack<(int Fragments, double X, double Y)>();
 
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
@@ -218,15 +219,17 @@ internal sealed class InlineLayout
                     cursorX += start;
                     pendingStartEdge += start;
                     edge.Box.EmptyAnchor = null;
-                    openBoxes.Push((fragments.Count, placedImages.Count, placedAtomics.Count));
+                    openBoxes.Push((fragments.Count, cursorX, cursorY));
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    if (openBoxes.TryPop(out var before)
-                        && before == (fragments.Count, placedImages.Count, placedAtomics.Count)
-                        && outOfFlowDepth == 0)
+                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count && outOfFlowDepth == 0)
                     {
-                        PlaceEmptyAnchor(edge.Box, fragments, cursorX, cursorY, currentLineHeight);
+                        // Content on one line, such as an image, spans the
+                        // anchor; content that wrapped leaves it at the end.
+                        var sameLine = before.Y.Equals(cursorY);
+                        var anchorX = sameLine ? before.X : cursorX;
+                        PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
                     }
 
                     cursorX += metrics.Padding.Right + metrics.Border.Right;
@@ -1864,11 +1867,13 @@ internal sealed class InlineLayout
     }
 
     /// <summary>
-    /// Marks the position of an inline box that holds no rendered content
-    /// with a zero-width fragment at <paramref name="x"/>, on the baseline its
-    /// own font would set there. Line alignment moves it like text.
+    /// Marks the content of an inline box that holds no text with an empty
+    /// fragment from <paramref name="x"/>, <paramref name="width"/> wide, on
+    /// the baseline its own font would set there (CSS 2.2 §10.6.1: the
+    /// content area comes from the font, not from replaced content inside).
+    /// Line alignment moves it like text.
     /// </summary>
-    private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double y, double lineHeight)
+    private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double width, double y, double lineHeight)
     {
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
@@ -1880,7 +1885,7 @@ internal sealed class InlineLayout
             ContentAreaHeight = _measurer.NormalLineHeight(fontSize, spec),
         };
         box.EmptyAnchor = anchor;
-        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, 0, lineHeight, baseline));
+        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
     }
 
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)
