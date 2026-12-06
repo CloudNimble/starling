@@ -539,6 +539,7 @@ public sealed class LayoutSession
         var paintOnly = new List<PaintDamage>();
         var moved = false;
         _framePaintOnly = null;
+        _svgChanges.Clear();
 
         // Attributes the boxes read, control values, form state and custom
         // element state reach the boxes without a restyle.
@@ -551,7 +552,14 @@ public sealed class LayoutSession
 
             if (mutation is { Kind: LayoutChangeKind.LayoutRelevantAttr, Target: Element target } && target.IsConnected)
             {
-                roots.Add(target);
+                if (SvgContentOf(target) is { } outer)
+                {
+                    SvgChanged(outer, target, childList: false);
+                }
+                else
+                {
+                    roots.Add(target);
+                }
             }
         }
 
@@ -561,7 +569,16 @@ public sealed class LayoutSession
         {
             foreach (var animated in _frameAnimated.Concat(_style.AnimationEngine.ActiveElements).Concat(_style.TransitionEngine.ActiveElements))
             {
-                if (animated.IsConnected)
+                if (!animated.IsConnected)
+                {
+                    continue;
+                }
+
+                if (SvgContentOf(animated) is { } outer)
+                {
+                    SvgChanged(outer, animated, childList: false);
+                }
+                else
                 {
                     roots.Add(animated);
                 }
@@ -582,6 +599,9 @@ public sealed class LayoutSession
             {
                 case null:
                     break;
+                case Element element when change is not FlatTreeChange && OutermostSvg(element) is { } outer:
+                    SvgChanged(outer, element, childList: true);
+                    break;
                 case Element element when change is FlatTreeChange:
                     roots.Add(element);
                     break;
@@ -596,8 +616,21 @@ public sealed class LayoutSession
             }
         }
 
+        foreach (var (element, _) in restyled)
+        {
+            if (OutermostSvg(element) is { } outer)
+            {
+                SvgChanged(outer, element, childList: false);
+            }
+        }
+
         foreach (var (element, (before, change)) in restyled)
         {
+            if (SvgContentOf(element) is not null)
+            {
+                continue;
+            }
+
             // An element that matched again with an equal style changes boxes
             // only through its pseudo-elements.
             var rematchedOnly = change == PropertyChange.BoxTree && styles.TryGet(element, out var now) && ReferenceEquals(before, now);
@@ -609,7 +642,7 @@ public sealed class LayoutSession
 
         foreach (var (element, (before, change)) in restyled)
         {
-            if (roots.Contains(element) || HasAncestorIn(element, roots))
+            if (SvgContentOf(element) is not null || roots.Contains(element) || HasAncestorIn(element, roots))
             {
                 continue;
             }
@@ -633,18 +666,9 @@ public sealed class LayoutSession
             }
         }
 
-        // An svg can paint a gradient, pattern or clip path from another svg,
-        // even one without boxes, so a change to any svg element draws every
-        // laid-out svg again; an svg whose tree did not change keeps its raster.
-        if (roots.Concat(spliceParents).Concat(restyled.Keys).Any(element => element.Namespace == SvgNamespace))
+        if (!UpdateSvgs(roots, paintOnly, styles, nowMs))
         {
-            foreach (var mapped in _elementMap.Keys)
-            {
-                if (mapped is { Namespace: SvgNamespace, LocalName: "svg" } && mapped.ParentElement?.Namespace != SvgNamespace)
-                {
-                    roots.Add(mapped);
-                }
-            }
+            return false;
         }
 
         foreach (var root in roots)
@@ -691,6 +715,124 @@ public sealed class LayoutSession
     }
 
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
+
+    // The content of an inline svg has no boxes: its outermost svg's box draws
+    // it, so changes inside it update that drawing in place. Keyed by that svg.
+    private readonly Dictionary<Element, (HashSet<Element> Changed, HashSet<Element> ChildLists)> _svgChanges =
+        new(ReferenceEqualityComparer.Instance);
+
+    private void SvgChanged(Element outer, Element element, bool childList)
+    {
+        if (!_svgChanges.TryGetValue(outer, out var change))
+        {
+            change = (new HashSet<Element>(ReferenceEqualityComparer.Instance), new HashSet<Element>(ReferenceEqualityComparer.Instance));
+            _svgChanges[outer] = change;
+        }
+
+        (childList ? change.ChildLists : change.Changed).Add(element);
+    }
+
+    // Updates the svgs TryReconcile and MarkAnimations collected; one whose
+    // size may change is built again.
+    private bool UpdateReconciledSvgs(double? nowMs)
+    {
+        if (_svgChanges.Count == 0)
+        {
+            return true;
+        }
+
+        var rebuild = new HashSet<Element>(_relaidNow, ReferenceEqualityComparer.Instance);
+        var update = UpdateSvgs(rebuild, paintOnly: null, new CascadeCache(), nowMs);
+        _svgChanges.Clear();
+        if (!update)
+        {
+            return false;
+        }
+
+        foreach (var svg in rebuild)
+        {
+            if (_relaidNow.Add(svg) && !MarkAnimated(svg, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Each changed inline svg takes its changes in place. One whose size may
+    // change has its box built again, and every svg whose drawing changed,
+    // including those that draw from another's resources, repaints.
+    private bool UpdateSvgs(HashSet<Element> roots, List<PaintDamage>? paintOnly, CascadeCache styles, double? nowMs)
+    {
+        foreach (var (outer, (changed, childLists)) in _svgChanges)
+        {
+            if (!outer.IsConnected || roots.Contains(outer) || HasAncestorIn(outer, roots))
+            {
+                continue;
+            }
+
+            Size? content = _elementMap.TryGetValue(outer, out var box) && box is ImageBox image
+                ? new Size(
+                    Math.Max(0, image.Frame.Width - image.Border.Left - image.Border.Right - image.Padding.Left - image.Padding.Right),
+                    Math.Max(0, image.Frame.Height - image.Border.Top - image.Border.Bottom - image.Padding.Top - image.Padding.Bottom))
+                : null;
+            switch (_images.UpdateInlineSvg(outer, changed, childLists, element => FrameStyle(element, styles, nowMs), content))
+            {
+                case InlineSvgUpdate.Rebuild when _elementMap.ContainsKey(outer):
+                    roots.Add(outer);
+                    break;
+                case InlineSvgUpdate.Rebuild:
+                    break;
+                case InlineSvgUpdate.Repaint { Damage: var damage }:
+                    foreach (var (svg, region) in damage)
+                    {
+                        if (paintOnly is not null && _elementMap.TryGetValue(svg, out var damaged) && damaged.Style is { } style)
+                        {
+                            paintOnly.Add(new PaintDamage(damaged, style)
+                            {
+                                Within = region is { } r
+                                    ? new Rect(r.X + damaged.Border.Left + damaged.Padding.Left, r.Y + damaged.Border.Top + damaged.Padding.Top,
+                                        r.Width, r.Height)
+                                    : null,
+                            });
+                        }
+                    }
+
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The style a box built at this frame takes: the cascade, with animations at nowMs.
+    private ComputedStyle FrameStyle(Element element, CascadeCache styles, double? nowMs)
+        => nowMs is { } t
+            ? _style.ComputeWithAnimations(element, t, context: null, styles, null, null)
+            : _style.Compute(element, context: null, styles);
+
+    // The outermost svg element at or above the element, or null outside svg.
+    private static Element? OutermostSvg(Element element)
+    {
+        Element? svg = null;
+        for (Element? current = element; current is { Namespace: SvgNamespace }; current = current.ParentElement)
+        {
+            if (current.LocalName == "svg")
+            {
+                svg = current;
+            }
+        }
+
+        return svg;
+    }
+
+    // The outermost svg whose drawing holds the element, when the element is
+    // inside it and so has no box of its own; null for the svg itself.
+    private static Element? SvgContentOf(Element element)
+        => OutermostSvg(element) is { } outer && !ReferenceEquals(outer, element) ? outer : null;
 
     // Puts the element's new style on the boxes its build made from the old
     // one, and lays them out again when the change can move them. Returns
@@ -1365,10 +1507,26 @@ public sealed class LayoutSession
         }
 
         ResetRecount();
+        _svgChanges.Clear();
+        _relaidNow.Clear();
         foreach (var m in batch)
         {
             switch (m.Kind)
             {
+                case LayoutChangeKind.TextChanged when m.Target is Starling.Dom.Text { ParentElement: { } holder }
+                    && OutermostSvg(holder) is { } outer:
+                    SvgChanged(outer, holder, childList: true);
+                    break;
+
+                case LayoutChangeKind.LayoutRelevantAttr when m.Target is Element svgTarget && SvgContentOf(svgTarget) is { } outer:
+                    SvgChanged(outer, svgTarget, childList: false);
+                    break;
+
+                case LayoutChangeKind.ChildInserted or LayoutChangeKind.ChildRemoved
+                    when m.Target is Element svgParent && OutermostSvg(svgParent) is { } outer:
+                    SvgChanged(outer, svgParent, childList: true);
+                    break;
+
                 case LayoutChangeKind.TextChanged:
                     if (m.Target is not Starling.Dom.Text text
                         || !_textMap.TryGetValue(text, out var textBox))
@@ -1414,7 +1572,7 @@ public sealed class LayoutSession
             }
         }
 
-        if (!MarkAnimations(nowMs))
+        if (!MarkAnimations(nowMs) || !UpdateReconciledSvgs(nowMs))
         {
             return false;
         }
@@ -1442,7 +1600,6 @@ public sealed class LayoutSession
         {
             var animated = _animatedNow;
             animated.Clear();
-            _relaidNow.Clear();
             foreach (var el in _style.AnimationEngine.ActiveElements)
             {
                 animated.Add(el);
@@ -1555,46 +1712,20 @@ public sealed class LayoutSession
     }
 
     // Builds again, once per frame, the box an animated element's frame
-    // changes; false when that forces a full rebuild.
+    // changes; false when that forces a full rebuild. An element inside an
+    // svg, and the svg's own paint, update its drawing in place.
     private bool RelayoutAnimated(Element element, bool affectsLayout, double? nowMs)
     {
-        if (element.Namespace == SvgNamespace)
+        if (OutermostSvg(element) is { } outer)
         {
-            return RelayoutSvgs(nowMs);
+            SvgChanged(outer, element, childList: false);
+            if (!ReferenceEquals(outer, element))
+            {
+                return true;
+            }
         }
 
         return !affectsLayout || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
-    }
-
-    // An svg draws its shapes into one image when its box is built, and can
-    // paint from another svg, so an animated svg element draws every laid-out
-    // svg again, as RestyleFrame does for a restyled one.
-    private bool RelayoutSvgs(double? nowMs)
-    {
-        List<Element>? svgs = null;
-        foreach (var mapped in _elementMap.Keys)
-        {
-            if (mapped is { Namespace: SvgNamespace, LocalName: "svg" } && mapped.ParentElement?.Namespace != SvgNamespace
-                && !_relaidNow.Contains(mapped))
-            {
-                (svgs ??= []).Add(mapped);
-            }
-        }
-
-        if (svgs is null)
-        {
-            return true;
-        }
-
-        foreach (var svg in svgs)
-        {
-            if (_relaidNow.Add(svg) && !MarkAnimated(svg, nowMs))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private bool MarkAnimated(Element el, double? nowMs)

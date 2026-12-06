@@ -219,7 +219,7 @@ public sealed class InlineSvgRepaintTests
 
     private const string RandomPage = """
         <style>body{margin:0;background:#fff}svg{display:block}.hot{fill:#0a0;stroke:#00f;stroke-width:3px}
-        #s1:hover{fill:#f0f}#g0:hover>circle{stroke:#000;stroke-width:5px}</style>
+        #s1:hover{fill:#f0f}#g0:hover>circle{stroke:#000;stroke-width:5px}.tint{fill:#09c}</style>
         <svg id="main" width="200" height="100">
           <defs>
             <linearGradient id="lg"><stop id="st0" offset="0" stop-color="#f00"/><stop id="st1" offset="1" stop-color="#00f"/></linearGradient>
@@ -233,6 +233,7 @@ public sealed class InlineSvgRepaintTests
           <use id="u0" href="#tmpl" x="90" y="60"/>
           <rect id="s5" x="90" y="10" width="20" height="40" fill="url(#xg)"/>
           <rect id="s6" x="150" y="92" width="40" height="6" fill="url(#yg)"/>
+          <g id="g1" fill="#09c"><rect id="s7" class="tint" x="120" y="92" width="25" height="6"/><rect id="s8" x="120" y="86" width="25" height="5"/></g>
           <text id="t0" x="5" y="96" font-size="12">Hi</text>
         </svg>
         <svg width="0" height="0" style="position:absolute"><linearGradient id="xg"><stop id="xs" offset="0" stop-color="#0c0"/></linearGradient></svg>
@@ -246,7 +247,7 @@ public sealed class InlineSvgRepaintTests
         string Shape() => new[] { "s0", "s1", "s2", "s3", "s4", "s5", "u0", "n" + random.Next(step + 1) }[random.Next(8)];
         string Color() => $"rgb({random.Next(256)},{random.Next(256)},{random.Next(256)})";
         int N(int max) => random.Next(max);
-        return random.Next(16) switch
+        return random.Next(18) switch
         {
             0 => $"e('{Shape()}', x => x.setAttribute('fill', '{Color()}'))",
             1 => $"e('{Shape()}', x => x.setAttribute(x.localName == 'circle' ? 'cx' : 'x', '{N(150)}'))",
@@ -263,6 +264,8 @@ public sealed class InlineSvgRepaintTests
             12 => $"e('p', x => x.firstChild.data = 'tail {N(100)}')",
             13 => "e('lg', x => x.id = 'lg2') || e('lg2', x => x.id = 'lg')",
             14 => $"e('t0', x => x.firstChild.data = 'Hi{new string('i', N(5))}')",
+            15 => $"e('g1', x => x.setAttribute('fill', '{(N(2) == 0 ? "#09c" : Color())}'))",
+            16 => $"e('{(N(2) == 0 ? "g0" : "g1")}', x => x.style.display = x.style.display ? '' : 'none')",
             _ => $"e('s3', x => x.setAttribute('d', 'M{N(60)} {N(40)} L80 35 L40 {N(40)} Z'))",
         };
     }
@@ -273,6 +276,9 @@ public sealed class InlineSvgRepaintTests
     [DataRow(3)]
     [DataRow(4)]
     [DataRow(5)]
+    [DataRow(6)]
+    [DataRow(7)]
+    [DataRow(8)]
     public async Task Each_frame_after_random_svg_changes_paints_as_the_same_page_from_scratch(int seed)
     {
         const int Steps = 24;

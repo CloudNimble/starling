@@ -9,6 +9,7 @@ using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Layout.Tree;
 
 namespace Starling.Paint.Svg;
 
@@ -79,6 +80,9 @@ public sealed class InlineSvgScene
 
     private Change? _change;
 
+    // Every id an href of a synced element has named; content under one draws where the reference does too.
+    private readonly HashSet<string> _hrefTargets = new(StringComparer.Ordinal);
+
     private InlineSvgScene(Document document)
     {
         _document = document;
@@ -114,7 +118,7 @@ public sealed class InlineSvgScene
         }
 
         _images.TryGetValue(svg, out var existing);
-        var change = _change = new Change(existing);
+        var change = _change = new Change(existing, _hrefTargets);
         bool changed;
         Entry? entry;
         try
@@ -155,15 +159,236 @@ public sealed class InlineSvgScene
     }
 
     // An image that drew from a changed tree draws again, whichever order the svgs sync in.
-    private void RefreshDependents(SvgNode root)
+    private void RefreshDependents(SvgNode root, List<(Element Svg, Layout.Rect? Region)>? damage = null)
     {
         if (_dependents.TryGetValue(root, out var images))
         {
             foreach (var image in images)
             {
                 image.Refresh(image.CurrentColor, _version, changed: null);
+                if (image.Root.Element is { } svg)
+                {
+                    damage?.Add((svg, null));
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Brings the tree of <paramref name="svg"/> up to date with the elements
+    /// in <paramref name="changed"/>, whose attributes or styles changed, and
+    /// in <paramref name="childLists"/>, whose children or text changed. Only
+    /// those nodes, and children whose inherited paint they changed, are read
+    /// again. Returns the svgs to repaint, this one within the region of its
+    /// <paramref name="contentSize"/> content box the change reaches, or a
+    /// rebuild when its natural size changed or it has no tree yet.
+    /// </summary>
+    public InlineSvgUpdate Update(Element svg, IReadOnlyCollection<Element> changed, IReadOnlyCollection<Element> childLists,
+        Func<Element, ComputedStyle> styleOf, Layout.Size? contentSize)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
+        ArgumentNullException.ThrowIfNull(styleOf);
+        var laid = _images.TryGetValue(svg, out var image);
+        if (!_nodes.TryGetValue(svg, out var rootEntry))
+        {
+            // A reference to an svg no layout reached syncs it when it first draws.
+            return laid ? InlineSvgUpdate.Rebuild.Instance : InlineSvgUpdate.Repaint.None;
+        }
+
+        _styleOf = styleOf;
+        var change = _change = new Change(image, _hrefTargets);
+        var touched = false;
+        try
+        {
+            foreach (var parent in childLists)
+            {
+                touched |= SyncChildList(svg, parent, styleOf);
+            }
+
+            var pending = new Queue<Element>(changed);
+            var seen = new HashSet<Element>(changed);
+            while (pending.TryDequeue(out var element))
+            {
+                touched |= SyncOne(svg, element, styleOf, pending, seen);
+            }
+        }
+        finally
+        {
+            _change = null;
+        }
+
+        var color = rootEntry.Style.GetColor(PropertyId.Color);
+        if (!touched && (!laid || Equals(image!.CurrentColor, color)))
+        {
+            return InlineSvgUpdate.Repaint.None;
+        }
+
+        _version++;
+        var damage = new List<(Element Svg, Layout.Rect? Region)>();
+        RefreshDependents(rootEntry.Node, damage);
+        if (laid)
+        {
+            var natural = image!.Natural;
+            var region = image.ReachesOtherSvgs ? null : change.Region();
+            image.Refresh(color, _version, region);
+            if (image.Natural != natural)
+            {
+                return InlineSvgUpdate.Rebuild.Instance;
+            }
+
+            damage.Add((svg, region is { } r && contentSize is { Width: > 0, Height: > 0 } size ? ContentRegion(image, r, size) : null));
+        }
+
+        return new InlineSvgUpdate.Repaint(damage);
+    }
+
+    // A region of the root's user space as a rect of the content box, in CSS px.
+    private static Layout.Rect ContentRegion(SvgImage image, RectangleF region, Layout.Size content)
+    {
+        var (transform, _) = image.ViewportOf((float)content.Width, (float)content.Height, 1f);
+        var mapped = SvgRenderer.TransformBounds(region, transform);
+        return new Layout.Rect(Math.Floor(mapped.Left), Math.Floor(mapped.Top), Math.Ceiling(mapped.Right) - Math.Floor(mapped.Left),
+            Math.Ceiling(mapped.Bottom) - Math.Floor(mapped.Top));
+    }
+
+    // Reads one element's attributes and style again. A change to a paint
+    // property its children inherit also reads its children again, since each
+    // declares only what differs from its parent.
+    private bool SyncOne(Element svg, Element element, Func<Element, ComputedStyle> styleOf, Queue<Element> pending, HashSet<Element> seen)
+    {
+        if (!element.IsConnected || !ReferenceEquals(OutermostSvg(element), svg))
+        {
+            return false;
+        }
+
+        var parentElement = ReferenceEquals(element, svg) ? null : element.ParentElement;
+        Entry? parentEntry = null;
+        if (parentElement is not null && !_nodes.TryGetValue(parentElement, out parentEntry))
+        {
+            return SyncChildList(svg, parentElement, styleOf);
+        }
+
+        if (!_nodes.TryGetValue(element, out var entry) || !ReferenceEquals(entry.Node.Parent, parentEntry?.Node)
+            || !SvgNodeAttributes.Fits(entry.Node, element.LocalName, parentEntry?.Node))
+        {
+            return parentElement is not null && SyncChildList(svg, parentElement, styleOf);
+        }
+
+        var node = entry.Node;
+        var style = styleOf(element);
+        var parentStyle = parentElement is null ? null : styleOf(parentElement);
+        var before = entry.Style;
+        entry.Style = style;
+        entry.ParentStyle = parentStyle;
+        node.PointerEvents = PointerEventsOf(style);
+        entry.Reference = (element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var id] ? id : null;
+        if (entry.Reference is { } target)
+        {
+            _hrefTargets.Add(target);
+        }
+
+        var changed = SyncAttributes(element, entry, Declarations(element, style, parentStyle), before);
+        if (changed)
+        {
+            node.ForgetBounds();
+        }
+
+        if (!ReferenceEquals(before, style) && InheritedPaintDiffers(before, style))
+        {
+            for (var child = element.FirstElementChild; child is not null; child = child.NextElementSibling)
+            {
+                if (seen.Add(child))
+                {
+                    pending.Enqueue(child);
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool InheritedPaintDiffers(ComputedStyle before, ComputedStyle after)
+    {
+        foreach (var (id, _) in s_paintProperties)
+        {
+            if (PropertyRegistry.Inherits(id) && !Equals(before.Get(id), after.Get(id)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Reads the children of parent again: a child new to it builds its node
+    // and subtree, and the others keep theirs.
+    private bool SyncChildList(Element svg, Element parent, Func<Element, ComputedStyle> styleOf)
+    {
+        if (!parent.IsConnected || !ReferenceEquals(OutermostSvg(parent), svg))
+        {
+            return false;
+        }
+
+        // Children of an element with no node yet arrive with its ancestor's.
+        Entry? entry;
+        while (!_nodes.TryGetValue(parent, out entry))
+        {
+            if (ReferenceEquals(parent, svg) || parent.ParentElement is not { } up)
+            {
+                return false;
+            }
+
+            parent = up;
+        }
+
+        var node = entry.Node;
+        var style = styleOf(parent);
+        var changed = false;
+        var children = new List<SvgNode>();
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            switch (child)
+            {
+                case Element { LocalName: "style" }:
+                    break;
+                case Element childElement:
+                    if (_nodes.TryGetValue(childElement, out var kept) && ReferenceEquals(kept.Node.Parent, node)
+                        && SvgNodeAttributes.Fits(kept.Node, childElement.LocalName, node))
+                    {
+                        children.Add(kept.Node);
+                        break;
+                    }
+
+                    changed |= SyncElement(childElement, styleOf, style, node, out var childEntry);
+                    if (childEntry is not null)
+                    {
+                        children.Add(childEntry.Node);
+                    }
+
+                    break;
+                case Text text when node is SvgNode.Text or SvgNode.TextSpan:
+                    var chunk = _texts.GetValue(text, static t => new SvgNode.TextChunk(t.Data));
+                    if (chunk.Data != text.Data)
+                    {
+                        chunk.Data = text.Data;
+                        _change?.Full();
+                        changed = true;
+                    }
+
+                    children.Add(chunk);
+                    break;
+            }
+        }
+
+        if (!node.HasChildren(children))
+        {
+            node.SetChildren(children);
+            node.ForgetBounds();
+            _change?.Full();
+            changed = true;
+        }
+
+        return changed;
     }
 
     /// <summary>The style an element had at its last sync, or null when no
@@ -431,7 +656,7 @@ public sealed class InlineSvgScene
 
         if (entry.Reference is { } target)
         {
-            _change?.Referenced.Add(target);
+            _hrefTargets.Add(target);
         }
 
         if (entry.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(entry.ParentStyle, parentStyle))
@@ -643,13 +868,10 @@ public sealed class InlineSvgScene
     // The change one Sync makes to an existing image: the shapes whose
     // attributes changed with their bounds before, or a change that redraws
     // everything.
-    private sealed class Change(SvgImage? image)
+    private sealed class Change(SvgImage? image, HashSet<string> referenced)
     {
         private readonly List<(SvgNode Node, RectangleF Before, float Pad)> _shapes = [];
         private bool _full = image is null;
-
-        /// <summary>Ids that an href in the synced svg points at.</summary>
-        public HashSet<string> Referenced { get; } = [];
 
         public void Full() => _full = true;
 
@@ -681,9 +903,9 @@ public sealed class InlineSvgScene
             var region = RectangleF.Empty;
             foreach (var (node, before, pad) in _shapes)
             {
-                for (var current = node; current is not null && Referenced.Count > 0; current = current.Parent)
+                for (var current = node; current is not null && referenced.Count > 0; current = current.Parent)
                 {
-                    if (current.Id is { } id && Referenced.Contains(id))
+                    if (current.Id is { } id && referenced.Contains(id))
                     {
                         return null;
                     }

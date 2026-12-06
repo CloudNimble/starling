@@ -49,6 +49,18 @@ public interface IImageResolver
         return false;
     }
 
+    /// <summary>
+    /// Brings the drawing of the laid-out or referenced inline
+    /// <paramref name="svg"/> up to date with changes inside it:
+    /// <paramref name="changed"/> holds elements whose attributes or styles
+    /// changed, and <paramref name="childLists"/> elements whose children or
+    /// text changed. <paramref name="contentSize"/> is the svg's content box
+    /// in CSS px, or null when it has no box. The default asks for a rebuild.
+    /// </summary>
+    InlineSvgUpdate UpdateInlineSvg(Element svg, IReadOnlyCollection<Element> changed, IReadOnlyCollection<Element> childLists,
+        Func<Element, ComputedStyle> styleOf, Size? contentSize)
+        => InlineSvgUpdate.Rebuild.Instance;
+
     /// <summary>Changes whenever <see cref="TryResolve"/> or
     /// <see cref="TryResolveUrl"/> may answer a query differently than before.
     /// A resolver whose answers never change keeps the default 0.</summary>
@@ -60,6 +72,29 @@ public interface IImageResolver
 /// selected source's pixel density, and the raster or vector image to paint.
 /// </summary>
 public readonly record struct ResolvedImage(NaturalSize Natural, ImageSource Source);
+
+/// <summary>What changed when an inline svg took in changes inside it.</summary>
+public abstract record InlineSvgUpdate
+{
+    private InlineSvgUpdate()
+    {
+    }
+
+    /// <summary>The svg's box must be built again: its size may have changed,
+    /// or no build has drawn it yet.</summary>
+    public sealed record Rebuild : InlineSvgUpdate
+    {
+        public static readonly Rebuild Instance = new();
+    }
+
+    /// <summary>The drawings of these svgs changed in paint alone: each within
+    /// <c>Region</c> of its content box in CSS px, or whole when it is null.
+    /// Empty when nothing drawn changed.</summary>
+    public sealed record Repaint(IReadOnlyList<(Element Svg, Rect? Region)> Damage) : InlineSvgUpdate
+    {
+        public static readonly Repaint None = new([]);
+    }
+}
 
 /// <summary>Resolver that never finds an image — every &lt;img&gt; falls back to alt text.</summary>
 public sealed class NullImageResolver : IImageResolver
