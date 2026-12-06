@@ -251,18 +251,22 @@ public sealed partial class PageSession
         {
             ArgumentNullException.ThrowIfNull(text);
             var document = RequirePage().Document;
-            var missing = text.Length == 0 ? NoTextControl(document.FocusedElement) : null;
+            var missing = text.Length == 0 ? NoTextControl(document) : null;
             for (var index = 0; index < text.Length;)
             {
                 var length = char.IsSurrogatePair(text, index) ? 2 : 1;
                 var character = text.Substring(index, length);
                 index += length;
                 var key = new KeyInput(character, Shift: false, Ctrl: false, Alt: false, Meta: false);
-                missing ??= NoTextControl(document.FocusedElement);
+                missing ??= NoTextControl(document);
                 var (target, cancelled) = KeyDown(document, key);
                 if (!cancelled && target is Element control && HtmlFormControls.IsTextControl(control))
                 {
                     EditText(control, character, "insertText");
+                }
+                else if (!cancelled)
+                {
+                    TypeIntoEditingHost(character);
                 }
                 Dispatch(target, key.Create("keyup"));
             }
@@ -279,7 +283,8 @@ public sealed partial class PageSession
             var page = RequirePage();
             var input = new KeyInput(key, shift, ctrl, alt, meta);
             var (target, cancelled) = KeyDown(page.Document, input);
-            if (!cancelled && target is Element el && HtmlFormControls.IsTextControl(el)
+            var edited = !cancelled && PressInEditingHost(key, shift, ctrl, alt, meta);
+            if (!edited && !cancelled && target is Element el && HtmlFormControls.IsTextControl(el)
                 && !ctrl && !alt && !meta)
             {
                 if (key == "Backspace")
@@ -334,15 +339,20 @@ public sealed partial class PageSession
     private static EventTarget KeyTarget(Document document)
         => document.FocusedElement ?? document.Body ?? (EventTarget)document;
 
-    private static NoTextControlFocusedException? NoTextControl(Element? focused) => focused switch
+    private static NoTextControlFocusedException? NoTextControl(Document document) => document.FocusedElement switch
     {
+        _ when Starling.Dom.Editing.EditingHost.ForInput(document) is not null => null,
         null => new NoTextControlFocusedException("No element is focused."),
-        _ when HtmlFormControls.IsTextControl(focused) => null,
+        { } focused when HtmlFormControls.IsTextControl(focused) => null,
         _ => new NoTextControlFocusedException("The focused element is not a text control."),
     };
 
     private readonly record struct KeyInput(string Key, bool Shift, bool Ctrl, bool Alt, bool Meta)
     {
+        public int KeyCode { get; init; }
+
+        public bool IsComposing { get; init; }
+
         public KeyboardEvent Create(string type) => new(type, new EventInit(Bubbles: true, Cancelable: true))
         {
             Key = Key,
@@ -350,6 +360,8 @@ public sealed partial class PageSession
             CtrlKey = Ctrl,
             AltKey = Alt,
             MetaKey = Meta,
+            KeyCode = KeyCode,
+            IsComposing = IsComposing,
         };
     }
 
@@ -403,6 +415,11 @@ public sealed partial class PageSession
             && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
         {
             Focus(target);
+        }
+
+        if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
+        {
+            PlaceCaretFromPointer(target, pointer.X, pointer.Y);
         }
 
         // The session follows the macOS and Linux order: contextmenu after the press.
@@ -582,7 +599,7 @@ public sealed partial class PageSession
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
-            _ => false,
+            _ => Starling.Dom.Editing.EditingHost.IsEditingHost(element) && element.ParentNode is not Document,
         };
         return focusable ? 0 : -1;
     }
@@ -611,6 +628,7 @@ public sealed partial class PageSession
             var end = HtmlFormControls.Value(target).Length;
             HtmlFormControls.SetSelectionRange(target, end, end, "none");
         }
+        Starling.Dom.Editing.EditingHost.PlaceCaretOnFocus(target);
         Dispatch(target, new FocusEvent("focus") { RelatedTarget = old });
         Dispatch(target, new FocusEvent("focusin", new EventInit(Bubbles: true)) { RelatedTarget = old });
     }

@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>Host input into <c>contenteditable</c> editing hosts through <see cref="PageSession"/>.</summary>
+[TestClass]
+public sealed class ContentEditableSessionTests
+{
+    // Logs each event as type:inputType/key:data and the selection after each keyup and click.
+    private const string Log = """
+        <p id=log></p><p id=sel></p>
+        <script>
+        var log = [];
+        function where(node, offset) {
+          return node ? (node.nodeType === 3 ? JSON.stringify(node.data) : node.localName) + ':' + offset : 'none';
+        }
+        function record(e) {
+          var s = getSelection();
+          document.getElementById('sel').textContent = where(s.anchorNode, s.anchorOffset) + ' ' + where(s.focusNode, s.focusOffset);
+        }
+        ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'].forEach(function (type) {
+          document.addEventListener(type, function (e) {
+            var detail = e.inputType !== undefined ? e.inputType + ':' + e.data : (e.key !== undefined ? e.key : e.data);
+            log.push(type + ':' + detail);
+            document.getElementById('log').textContent = log.join(' ');
+          });
+        });
+        document.addEventListener('keyup', record);
+        document.addEventListener('click', record);
+        </script>
+        """;
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#event-type-beforeinput", "4.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task Typed_text_goes_into_the_focused_editing_host()
+    {
+        using var files = new Pages();
+        var url = files.Write("type.html", "<div id=host contenteditable>ab</div>" + Log);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync("#host");
+        await session.PressKeyAsync("End");
+
+        await session.TypeTextAsync("c");
+
+        (await session.QueryAsync("#host")).Single().Html.Should().Be("<div id=\"host\" contenteditable=\"\">abc</div>");
+        (await session.QueryAsync("#log")).Single().Text.Should().EndWith(
+            "keydown:c beforeinput:insertText:c input:insertText:c keyup:c");
+        (await session.QueryAsync("#sel")).Single().Text.Should().Be("\"abc\":3 \"abc\":3");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#focusable-area", "6.6.2")]
+    public async Task Tab_focuses_an_editing_host_and_puts_the_caret_at_its_start()
+    {
+        using var files = new Pages();
+        var url = files.Write("tab.html", "<input id=first><div id=host contenteditable>xy</div>" + Log);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#first");
+
+        await session.PressKeyAsync("Tab");
+        await session.TypeTextAsync("a");
+
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("axy");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task A_click_puts_the_caret_at_the_clicked_character()
+    {
+        using var files = new Pages();
+        var url = files.Write("click.html",
+            "<div id=host contenteditable style='position: absolute; left: 0; top: 0; font: 20px monospace; width: 400px'>abcdefgh</div>" + Log);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(37, 10);
+        await session.TypeTextAsync("|");
+
+        (await session.QueryAsync("#host")).Single().Text.Should().Be("abc|defgh");
+    }
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task Keys_split_blocks_insert_breaks_and_delete()
+    {
+        var html = await Edit("<div id=host contenteditable>abcd</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("ArrowLeft");
+            await session.PressKeyAsync("ArrowLeft");
+            await session.PressKeyAsync("Enter");
+            await session.TypeTextAsync("x");
+            await session.PressKeyAsync("Enter", shift: true);
+            await session.TypeTextAsync("y");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\"><div>ab</div><div>x<br>ycd</div></div>");
+    }
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task Backspace_at_a_block_start_merges_it_into_the_previous_block()
+    {
+        var html = await Edit("<div id=host contenteditable><p>ab</p><p id=second>cd</p></div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("ArrowDown");
+            await session.PressKeyAsync("Home");
+            await session.PressKeyAsync("Backspace");
+            await session.TypeTextAsync("-");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\"><p>ab-cd</p></div>");
+    }
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes", "3.1")]
+    public async Task Shift_arrows_select_and_typing_replaces_the_selection()
+    {
+        var html = await Edit("<div id=host contenteditable>one two</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("Home");
+            await session.PressKeyAsync("ArrowRight", shift: true, ctrl: true);
+            await session.TypeTextAsync("1");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("ArrowLeft", shift: true);
+            await session.PressKeyAsync("ArrowLeft", shift: true);
+            await session.PressKeyAsync("Backspace");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\">1 t</div>");
+    }
+
+    [SpecFact]
+    [Spec("input-events", "https://w3c.github.io/input-events/#event-type-beforeinput", "4.1")]
+    public async Task A_cancelled_beforeinput_leaves_the_dom_to_the_page()
+    {
+        const string script = """
+            <script>
+            var host = document.getElementById('host');
+            var ranges = [];
+            host.addEventListener('beforeinput', function (e) {
+              e.preventDefault();
+              var r = e.getTargetRanges()[0];
+              ranges.push(e.inputType + ':' + r.startOffset + '-' + r.endOffset + ':' + e.isTrusted + ':' + e.composed);
+              host.dataset.ranges = ranges.join(' ');
+              if (e.inputType === 'insertText') {
+                host.firstChild.insertData(r.startOffset, e.data.toUpperCase());
+                getSelection().collapse(host.firstChild, r.startOffset + 1);
+              }
+            });
+            </script>
+            """;
+        var html = await Edit("<div id=host contenteditable>ab</div>" + script, async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.TypeTextAsync("c");
+            await session.PressKeyAsync("Backspace");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\" data-ranges=\"insertText:2-2:true:true deleteContentBackward:2-3:true:true\">abC</div>");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#mutation-observers", "4.3")]
+    public async Task Mutation_observers_see_typing_before_the_input_event()
+    {
+        const string script = """
+            <script>
+            var host = document.getElementById('host');
+            var seen = [];
+            new MutationObserver(function (records) {
+              records.forEach(function (r) { seen.push(r.type); });
+            }).observe(host, { characterData: true, childList: true, subtree: true });
+            host.addEventListener('input', function () {
+              Promise.resolve().then(function () { host.dataset.seen = seen.join(','); });
+            });
+            </script>
+            """;
+        var html = await Edit("<div id=host contenteditable>a</div>" + script, async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.TypeTextAsync("b");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\" data-seen=\"characterData\">ab</div>");
+    }
+
+    [SpecFact]
+    [Spec("execcommand", "https://w3c.github.io/editing/docs/execCommand/#the-undo-command", "9")]
+    public async Task Undo_and_redo_keys_restore_typed_text()
+    {
+        var html = await Edit("<div id=host contenteditable>a</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.TypeTextAsync("bc");
+            await session.PressKeyAsync("Enter");
+            await session.TypeTextAsync("d");
+            await session.PressKeyAsync("z", ctrl: true);
+            await session.PressKeyAsync("z", ctrl: true);
+            await session.PressKeyAsync("z", ctrl: true);
+            await session.PressKeyAsync("z", shift: true, ctrl: true);
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\">abc</div>");
+    }
+
+    [SpecFact]
+    [Spec("execcommand", "https://w3c.github.io/editing/docs/execCommand/#the-selectall-command", "10")]
+    public async Task Select_all_then_typing_replaces_the_host_contents()
+    {
+        var html = await Edit("<div id=host contenteditable><p>one</p><p>two</p></div><p>outside</p>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("a", ctrl: true);
+            await session.TypeTextAsync("z");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\"><p>z</p></div>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#attr-contenteditable-plaintext-only", "6.8.1")]
+    public async Task Enter_in_a_plaintext_only_host_inserts_a_newline()
+    {
+        var html = await Edit("<div id=host contenteditable=plaintext-only style='white-space: pre-wrap'>ab</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.PressKeyAsync("Enter");
+            await session.TypeTextAsync("c");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"plaintext-only\" style=\"white-space: pre-wrap\">ab\nc</div>");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#contenteditable", "6.8.1")]
+    public async Task Spaces_typed_in_a_row_stay_visible()
+    {
+        var html = await Edit("<div id=host contenteditable>a</div>", async session =>
+        {
+            await session.ClickAsync("#host");
+            await session.PressKeyAsync("End");
+            await session.TypeTextAsync("  b ");
+        });
+
+        html.Should().Be("<div id=\"host\" contenteditable=\"\">a&nbsp; b&nbsp;</div>");
+    }
+
+    [SpecFact]
+    [Spec("selection-api", "https://w3c.github.io/selection-api/#dom-selection-modify", "3")]
+    public async Task Arrow_down_moves_to_the_next_rendered_line()
+    {
+        var html = await Edit(
+            "<div id=host contenteditable style='font: 20px monospace; width: 100px'>aaaa bbbb cccc</div>", async session =>
+            {
+                await session.ClickAsync("#host");
+                await session.PressKeyAsync("Home", ctrl: true);
+                await session.PressKeyAsync("ArrowDown");
+                await session.TypeTextAsync("|");
+            });
+
+        html.Should().Contain(">aaaa |bbbb cccc<");
+    }
+
+    private static async Task<string> Edit(string body, Func<PageSession, Task> steps)
+    {
+        using var files = new Pages();
+        var url = files.Write("edit.html", body);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await steps(session);
+        return (await session.QueryAsync("#host")).Single().Html;
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-contenteditable-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}
