@@ -28,9 +28,6 @@ public sealed partial class PageSession
     // The last animation frame's display list.
     private readonly Paint.DisplayList.RetainedDisplayList _displayList = new();
 
-    // Counts relayouts, which a retained frame's pixels predate when the count moved.
-    private int _relayouts;
-
     // The text controls whose value layout changed in place since the last frame.
     private readonly HashSet<Element> _repaintControls = new(ReferenceEqualityComparer.Instance);
 
@@ -83,19 +80,19 @@ public sealed partial class PageSession
         var scroll = page.ScrollState.Root;
         var viewport = new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height);
         var scale = (float)_options.DeviceScaleFactor;
-        var styleOverride = _hoverPaintStyles.Count == 0 ? null : (Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>)HoverPaintStyle;
-        var paintStyle = _animationTree ? FrameStyle(styleOverride, page) : styleOverride;
+        Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>? paintStyle = _animationTree ? page.FrameStyleLookup : null;
         var editing = ResolveEditingPaint(page);
         var inputs = CurrentFrameInputs()!.Value;
+        var damage = page.LayoutSessionIfAny is { } session ? session.TakePaintDamage() : [];
         RenderedBitmap frame;
         byte[]? pixels = null;
-        if (_retainedFrame is { } retained && ChangedControlRects(page, retained, inputs) is { } regions
+        if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage) is { } regions
             && RepaintRegions(retained.Pixels))
         {
             pixels = retained.Pixels;
             frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
         }
-        else if (_animationTree && styleOverride is null && editing is null)
+        else if (_animationTree && editing is null)
         {
             // A frame whose animations change only transforms, opacities and
             // filters takes the last frame's display list with the new values.
@@ -110,22 +107,14 @@ public sealed partial class PageSession
                 paintStyle, editing);
         }
 
-        // Only a frame with a focused text control keeps its pixels, for the keys and blinks that follow.
-        if (inputs.Editing.Selection.Control is null)
+        if (pixels is null)
         {
-            _retainedFrame = null;
+            pixels = _retainedFrame?.Pixels is { } kept && kept.Length == frame.Rgba.Length ? kept : new byte[frame.Rgba.Length];
+            Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
         }
-        else
-        {
-            if (pixels is null)
-            {
-                pixels = _retainedFrame?.Pixels is { } kept && kept.Length == frame.Rgba.Length ? kept : new byte[frame.Rgba.Length];
-                Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
-            }
 
-            _retainedFrame = new RetainedFrame(inputs, page.Root, _relayouts, ControlScrollX(inputs.Editing.Selection.Control), frame.Width,
-                frame.Height, pixels);
-        }
+        _retainedFrame = new RetainedFrame(inputs, page.Root,
+            inputs.Editing.Selection.Control is { } control ? ControlScrollX(control) : 0, frame.Width, frame.Height, pixels);
 
         _repaintControls.Clear();
         _renderedInputs = inputs;
@@ -133,39 +122,38 @@ public sealed partial class PageSession
 
         // A region the painter cannot repaint alone leaves the pixels partly repainted, and the full
         // paint that follows replaces them all.
+        // Each repaint walks the whole box tree, so the regions repaint as their bounding rect.
         bool RepaintRegions(byte[] target)
         {
-            foreach (var region in regions)
+            if (regions.Count == 0)
             {
-                if (!_painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                    paintStyle, editing, target, region))
-                {
-                    return false;
-                }
+                return true;
             }
 
-            return true;
+            var left = regions.Min(r => r.X);
+            var top = regions.Min(r => r.Y);
+            var bounds = new Starling.Layout.Rect(left, top, regions.Max(r => r.X + r.Width) - left, regions.Max(r => r.Y + r.Height) - top);
+            return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                paintStyle, editing, target, bounds);
         }
     }
 
-    // The styles an animation frame paints: the override's, else the box's, under the frame's animations.
-    private static Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?> FrameStyle(
-        Func<Starling.Layout.Box.Box, Starling.Css.Cascade.ComputedStyle?>? styleOverride, LaidOutPage page)
-        => styleOverride is null
-            ? page.FrameStyleLookup
-            : box => styleOverride(box) is { } style && box is { Element: { } element }
-                ? page.Style.Compositor.Sample(element, style)
-                : page.FrameStyleLookup(box);
-
     // The page rects covering every pixel that changed since the retained frame, when only text
-    // controls changed: a control whose value changed, or that scrolled, repaints whole, and a control
-    // whose selection or caret alone changed repaints the lines of its old and new selection. Null
-    // when anything else that paints changed too.
-    private List<Starling.Layout.Rect>? ChangedControlRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs)
+    // controls and paint-only styles changed: a control whose value changed, or that scrolled,
+    // repaints whole, a control whose selection or caret alone changed repaints the lines of its old
+    // and new selection, and a box that took a new paint style repaints its subtree. Null when
+    // anything else that paints changed too.
+    private List<Starling.Layout.Rect>? ChangedRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs,
+        IReadOnlyList<Starling.Layout.Incremental.PaintDamage>? damage)
     {
         var before = retained.Inputs;
-        if (!ReferenceEquals(retained.Root, page.Root) || retained.Relayouts != _relayouts || _styledInputs != inputs.Layout
-            || inputs.Layout != (before.Layout with { DomVersion = inputs.Layout.DomVersion })
+        if (damage is null || !ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
+            || inputs.Layout != (before.Layout with
+            {
+                DomVersion = inputs.Layout.DomVersion,
+                Hovered = inputs.Layout.Hovered,
+                Active = inputs.Layout.Active,
+            })
             || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing }))
         {
             return null;
@@ -192,11 +180,6 @@ public sealed partial class PageSession
             controls.Add(control);
         }
 
-        if (controls.Count == 0)
-        {
-            return inputs == before ? [] : null;
-        }
-
         if (!page.ScrollState.MovedOnlyWithin(before.ScrollVersion, controls))
         {
             return null;
@@ -205,6 +188,35 @@ public sealed partial class PageSession
         var geometry = new BoxGeometry(page.ScrollState);
         var root = page.ScrollState.Root;
         var rects = new List<Starling.Layout.Rect>();
+        var area = 0d;
+        foreach (var (box, style) in damage)
+        {
+            // The root's and the body's backgrounds can paint the whole canvas.
+            if (box.Element is { } element
+                && (ReferenceEquals(element, page.Document.DocumentElement) || ReferenceEquals(element, page.Document.Body)))
+            {
+                return null;
+            }
+
+            if (!IsIn(page.Root, box) || SubtreeInk(geometry, box, style) is not { } ink)
+            {
+                return null;
+            }
+
+            area += ink.Width * ink.Height;
+            rects.Add(new Starling.Layout.Rect(ink.X + root.OffsetX, ink.Y + root.OffsetY, ink.Width, ink.Height));
+        }
+
+        // Past the viewport's area, painting the regions costs more than the frame.
+        if (area >= page.Viewport.Width * page.Viewport.Height)
+        {
+            return null;
+        }
+
+        if (controls.Count == 0)
+        {
+            return rects;
+        }
         var found = 0;
         var pending = new Stack<Starling.Layout.Box.Box>();
         pending.Push(page.Root);
@@ -236,6 +248,109 @@ public sealed partial class PageSession
 
     // The caret may sit on the content edge of a control without padding or border, so rects reach past it.
     private const double RepaintReach = 2;
+
+    private static bool IsIn(Starling.Layout.Box.Box root, Starling.Layout.Box.Box box)
+    {
+        var current = box;
+        while (current.Parent is { } parent)
+        {
+            current = parent;
+        }
+
+        return ReferenceEquals(current, root);
+    }
+
+    // The viewport bounds of every pixel the subtree of box paints, with the box in its style or in
+    // before: each box's border box and each text fragment, widened by the outline and by a font
+    // size for glyph overhang. Null when a shadow or filter can paint past those bounds.
+    private static Starling.Layout.Rect? SubtreeInk(BoxGeometry geometry, Starling.Layout.Box.Box box,
+        Starling.Css.Cascade.ComputedStyle before)
+    {
+        if (Reach(before) is not { } beforeReach)
+        {
+            return null;
+        }
+
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        var pending = new Stack<Starling.Layout.Box.Box>();
+        pending.Push(box);
+        while (pending.TryPop(out var current))
+        {
+            if (current.Style is not { } style || Reach(style) is not { } reach)
+            {
+                if (current.Style is not null)
+                {
+                    return null;
+                }
+
+                reach = RepaintReach;
+            }
+
+            if (ReferenceEquals(current, box))
+            {
+                reach = Math.Max(reach, beforeReach);
+            }
+
+            if (current is Starling.Layout.Box.TextBox text)
+            {
+                foreach (var fragment in text.Fragments)
+                {
+                    Add(current, new Starling.Layout.Rect(fragment.X, fragment.Y, fragment.Width, fragment.Height), reach);
+                }
+            }
+            else
+            {
+                Add(current, new Starling.Layout.Rect(0, 0, current.Frame.Width, current.Frame.Height), reach);
+            }
+
+            foreach (var child in current.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        return left > right ? new Starling.Layout.Rect(0, 0, 0, 0) : new Starling.Layout.Rect(left, top, right - left, bottom - top);
+
+        void Add(Starling.Layout.Box.Box owner, Starling.Layout.Rect local, double reach)
+        {
+            var rect = geometry.ToViewport(owner,
+                new Starling.Layout.Rect(local.X - reach, local.Y - reach, local.Width + (2 * reach), local.Height + (2 * reach)));
+            left = Math.Min(left, rect.X);
+            top = Math.Min(top, rect.Y);
+            right = Math.Max(right, rect.X + rect.Width);
+            bottom = Math.Max(bottom, rect.Y + rect.Height);
+        }
+
+        // How far past its box a style paints, or null when a shadow or filter decides that.
+        static double? Reach(Starling.Css.Cascade.ComputedStyle style)
+        {
+            if (style.GetPropertyValue("box-shadow") != "none"
+                || style.Get(Starling.Css.Properties.PropertyId.TextShadow) is Starling.Css.Values.CssTextShadow { Layers.Count: > 0 }
+                || style.GetPropertyValue("filter") != "none" || style.GetPropertyValue("backdrop-filter") != "none"
+                || style.Get(Starling.Css.Properties.PropertyId.FontSize) is not Starling.Css.Values.CssLength
+                {
+                    Unit: Starling.Css.Values.CssLengthUnit.Px,
+                } fontSize)
+            {
+                return null;
+            }
+
+            var outline = 0d;
+            if (style.GetPropertyValue("outline-style") != "none")
+            {
+                outline = Px(Starling.Css.Properties.PropertyId.OutlineWidth) is { } width
+                    && Px(Starling.Css.Properties.PropertyId.OutlineOffset) is { } offset
+                    ? Math.Max(0, width + offset)
+                    : double.NaN;
+            }
+
+            return double.IsNaN(outline) ? null : RepaintReach + fontSize.Value + outline;
+
+            double? Px(Starling.Css.Properties.PropertyId id)
+                => style.Get(id) is Starling.Css.Values.CssLength { Unit: Starling.Css.Values.CssLengthUnit.Px } length ? length.Value : null;
+        }
+    }
 
     private static Starling.Layout.Rect WholeBox(Starling.Layout.Box.Box box)
         => new(-RepaintReach, -RepaintReach, box.Frame.Width + (2 * RepaintReach), box.Frame.Height + (2 * RepaintReach));
@@ -288,10 +403,9 @@ public sealed partial class PageSession
         }
     }
 
-    // The pixels of the last frame, with what it painted from. A relayout can change any box of a
-    // root it keeps, so the frame records the relayout count. The frame owns no shared buffer:
+    // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
     // callers may change the bitmap a render returns.
-    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int Relayouts, double TextScrollX, int Width,
+    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, double TextScrollX, int Width,
         int Height, byte[] Pixels);
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)
