@@ -30,9 +30,9 @@ public sealed partial class PageSession
         }
 
         var scroll = RequirePage().ScrollState.Root;
-        if (CurrentCaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } point)
+        if (CurrentCaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } position)
         {
-            document.Editor.CollapseTo(host, point);
+            document.Editor.CollapseTo(host, position);
         }
     }
 
