@@ -424,6 +424,90 @@ public sealed class NavigationFetchTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-media", "7.5.4")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#matching-an-audio-or-video-type-pattern", "6.2")]
+    [DataRow("video/mp4", "", "video", 300d, 150d)]
+    [DataRow("video/webm", "", "video", 300d, 150d)]
+    [DataRow("audio/mpeg", "", "audio", 300d, 54d)]
+    [DataRow("audio/ogg; codecs=opus", "", "audio", 300d, 54d)]
+    [DataRow(null, "1A45DFA3010000000000001F4286810142F781014282847765626D4287", "video", 300d, 150d)]
+    [DataRow(null, "494433030000", "audio", 300d, 54d)]
+    public async Task An_audio_or_video_response_shows_a_media_document(string? contentType, string bodyHex, string element, double width, double height)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex));
+        await using var session = new PageSession();
+
+        var result = await session.NavigateAsync(site.Url("/clip"));
+
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        result.Value.Url.Should().Be(site.Url("/clip"));
+        result.Value.Navigation.Should().Be(new NavigationResult.Displayed());
+        var media = (await session.QueryAsync("body > *")).Single();
+        media.TagName.Should().BeEquivalentTo(element);
+        media.Html.Should().Be($"<{element} src=\"{site.Url("/clip")}\" controls=\"\" autoplay=\"\"></{element}>");
+
+        using var laidOut = (await new StarlingEngine().LayoutPageAsync(site.Url("/clip"), new RenderOptions(new ViewportSize(800, 600), 16), CancellationToken.None)).Value;
+        laidOut.Document.Mode.Should().Be(Dom.QuirksMode.NoQuirks);
+        var box = FindElementBox(laidOut.Root, element)!;
+        box.Frame.Width.Should().Be(width);
+        box.Frame.Height.Should().Be(height);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document", "7.4.6")]
+    [Spec("mimesniff", "https://mimesniff.spec.whatwg.org/#matching-an-audio-or-video-type-pattern", "6.2")]
+    [DataRow("video/x-msvideo", "52494646FFFF000041564920", "", "video/x-msvideo")]
+    [DataRow("audio/midi", "4D546864000000060001", "", "audio/midi")]
+    [DataRow(null, "52494646FFFF000041564920", "", "video/avi")]
+    [DataRow(null, "4D546864000000060001", "", "audio/midi")]
+    [DataRow("video/mp4", "", "Content-Disposition: attachment\r\n", "video/mp4")]
+    public async Task An_unsupported_media_type_or_attachment_is_a_download(string? contentType, string bodyHex, string headers, string mimeType)
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/a", "<title>A</title>");
+        site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex), headers);
+        await using var session = new PageSession();
+        await session.NavigateAsync(site.Url("/a"));
+
+        var result = await session.NavigateAsync(site.Url("/clip"));
+
+        result.Value.Title.Should().Be("A");
+        result.Value.Navigation.Should().BeOfType<NavigationResult.Download>().Subject.Response.MimeType.Should().Be(mimeType);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-media", "7.5.4")]
+    public async Task An_image_document_is_in_no_quirks_mode()
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Respond("/dot.png", "200 OK", "image/png", Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
+
+        using var laidOut = (await new StarlingEngine().LayoutPageAsync(site.Url("/dot.png"), new RenderOptions(new ViewportSize(800, 600), 16), CancellationToken.None)).Value;
+
+        laidOut.Document.Mode.Should().Be(Dom.QuirksMode.NoQuirks);
+    }
+
+    private static global::Starling.Layout.Box.Box? FindElementBox(global::Starling.Layout.Box.Box box, string localName)
+    {
+        if (box.Element?.LocalName == localName)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (FindElementBox(child, localName) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-xml", "7.5.2")]
     public async Task An_xhtml_response_parses_as_xml()
     {

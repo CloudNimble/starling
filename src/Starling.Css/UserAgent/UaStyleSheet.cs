@@ -58,6 +58,10 @@ public static class UaStyleSheet
         /* WHATWG HTML §15.4.1: a poster or video frame is contained and centred. */
         video { object-fit: contain; }
 
+        /* WHATWG HTML §15.4.1: an audio element without controls exposes no user
+           interface, so its display is none whatever the author's rules say. */
+        audio:not([controls]) { display: none !important; }
+
         body {
           margin: 8px;
           /* No background-color, color or font: per the HTML UA stylesheet

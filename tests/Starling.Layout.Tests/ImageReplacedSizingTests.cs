@@ -386,6 +386,39 @@ public sealed class ImageReplacedSizingTests
         box.Frame.Height.Should().BeApproximately(height, 0.5);
     }
 
+    // Expected sizes for <audio controls> were measured in Chromium.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    [DataRow("""<audio controls>Fallback</audio>""", 300d, 54d)]
+    [DataRow("""<audio controls style="width:120px"></audio>""", 120d, 54d)]
+    [DataRow("""<audio controls style="display:block;height:30px"></audio>""", 300d, 30d)]
+    public void Audio_with_controls_is_replaced_by_its_control_bar(string audio, double width, double height)
+    {
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0">{audio}</body>"""), new Size(800, 600));
+
+        var box = FindImage(root);
+        box.Element!.LocalName.Should().Be("audio");
+        box.Frame.Width.Should().BeApproximately(width, 0.5);
+        box.Frame.Height.Should().BeApproximately(height, 0.5);
+        box.Children.Should().BeEmpty();
+        FindBox(root, b => b is TextBox t && t.Text.Contains("Fallback", StringComparison.Ordinal)).Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    public void Audio_without_controls_generates_no_box_whatever_the_author_display()
+    {
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse("""<body style="margin:0"><audio style="display:block !important;width:100px;height:40px">Fallback</audio></body>"""),
+            new Size(800, 600));
+
+        FindBox(root, b => b.Element?.LocalName == "audio").Should().BeNull();
+        FindBox(root, b => b is TextBox t && t.Text.Contains("Fallback", StringComparison.Ordinal)).Should().BeNull();
+    }
+
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
     [DataRow("""<video poster="p.png"></video>""", 200d, 100d)]
