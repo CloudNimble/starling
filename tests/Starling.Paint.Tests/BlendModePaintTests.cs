@@ -27,11 +27,14 @@ public sealed class BlendModePaintTests
     private const string Source = "#c86432";
 
     private static RenderedBitmap Paint(string body)
+        => Paint(body, new LayoutRect(0, 0, 200, 100), 1f);
+
+    private static RenderedBitmap Paint(string body, LayoutRect viewport, float scale)
     {
         var document = HtmlParser.Parse($"<body style='margin:0;background:#fff'>{body}</body>");
         var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
-            .LayoutDocument(document, new LayoutSize(200, 100));
-        return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), 1f);
+            .LayoutDocument(document, new LayoutSize(200, 200));
+        return new Painter().PaintCpuViewport(root, viewport, scale);
     }
 
     private static DisplayList.DisplayList Build(string body)
@@ -132,6 +135,33 @@ public sealed class BlendModePaintTests
 
         ShouldBeNear(bmp, 120, 20, 100, 50, 150, "the translated group blends at its new position");
         ShouldBeNear(bmp, 20, 20, 100, 150, 200, "nothing blends at the untransformed position");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", MixBlendModeUrl)]
+    public void A_rotated_group_blends_only_where_it_covers()
+    {
+        using var bmp = Paint(Blended("difference", "margin-left:60px;margin-top:10px;transform:rotate(45deg)"));
+
+        ShouldBeNear(bmp, 80, 30, 100, 50, 150, "the centre of the rotated square blends");
+        ShouldBeNear(bmp, 61, 11, 100, 150, 200, "the corner the rotation uncovers keeps the backdrop");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", MixBlendModeUrl)]
+    public void A_scrolled_viewport_at_device_scale_blends_in_place()
+    {
+        // The child covers page rows 40 to 80. Painting from page row 30 at
+        // scale 2 puts it on device rows 20 to 100 and columns 0 to 80.
+        using var bmp = Paint(
+            $"<div style='height:100px;padding-top:40px;background:{Backdrop}'>"
+            + $"<div style='width:40px;height:40px;background:{Source};mix-blend-mode:difference'></div></div>",
+            new LayoutRect(0, 30, 200, 100), 2f);
+
+        ShouldBeNear(bmp, 40, 60, 100, 50, 150, "the child blends at its device position");
+        ShouldBeNear(bmp, 79, 99, 100, 50, 150, "the child's last device pixel blends");
+        ShouldBeNear(bmp, 81, 60, 100, 150, 200, "the backdrop beside the child is unchanged");
+        ShouldBeNear(bmp, 40, 101, 100, 150, 200, "the backdrop below the child is unchanged");
     }
 
     [TestMethod]

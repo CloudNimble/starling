@@ -222,6 +222,17 @@ public sealed class BackgroundImagePaintTests
 
     [TestMethod]
     [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
+    public void The_body_background_color_promoted_to_the_canvas_still_blends()
+    {
+        using var bmp = PaintPage(
+            $"<body style='margin:0;height:20px;background:{TopLayer} #6496c8;background-blend-mode:multiply'></body>");
+
+        PixelShouldBeNear(bmp, 20, 10, 78, 59, 39, "the body's layer multiplies with the body's color");
+        PixelShouldBeNear(bmp, 20, 50, 100, 150, 200, "the canvas below the body shows the body's color");
+    }
+
+    [TestMethod]
+    [Spec("compositing-1", BackgroundBlendModeUrl, section: "3.4.3")]
     public void Background_blend_mode_from_a_custom_property_paints()
     {
         using var bmp = PaintPage(

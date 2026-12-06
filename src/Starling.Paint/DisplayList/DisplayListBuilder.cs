@@ -645,10 +645,12 @@ public sealed class DisplayListBuilder
             {
                 // Compositing 1 §3.4.3 — blended background layers blend only
                 // with the layers and color below them, as an isolated group.
+                // A canvas donor repaints its color inside that group, since
+                // the canvas copy lies outside it.
                 var backgroundStart = activeList.Items.Count;
                 var blendsBackground = HasBlendedLayer(style.Get(PropertyId.BackgroundBlendMode));
                 var bg = style.GetColor(PropertyId.BackgroundColor);
-                if (bg is { A: > 0 } && !ReferenceEquals(box, _canvasDonor))
+                if (bg is { A: > 0 } && (blendsBackground || !ReferenceEquals(box, _canvasDonor)))
                 {
                     // CSS Backgrounds 3 §2.4 — background-color is clipped by the
                     // bottom (last) layer's background-clip box, with the corner
