@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Css.Values;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -40,14 +41,14 @@ public sealed class BackgroundClipTextPaintTests
             </body>
             """, new LayoutSize(800, 200));
 
-        // The glyph-clipped fill replaces the normal full-box gradient.
-        var clips = dl.Items.OfType<FillBackgroundTextClip>().ToList();
-        clips.Should().ContainSingle("background-clip: text must emit a glyph-clipped fill");
-        clips[0].Gradient.Should().NotBeNull("the background is a gradient");
-        clips[0].Glyphs.Should().NotBeEmpty("the clip must carry the element's glyph runs");
-
-        dl.Items.OfType<DrawBackgroundLayer>()
-            .Should().BeEmpty("the gradient must not also fill the whole box (the bar bug)");
+        // The gradient layer paints only inside a mask of the element's glyphs.
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        push.Should().BeGreaterThanOrEqualTo(0, "background-clip: text must mask the background by the glyphs");
+        ((MaskSource.Glyphs)((PushMask)items[push]).Source).Runs.Should().NotBeEmpty("the mask must carry the element's glyph runs");
+        var pop = items.FindIndex(push, i => i is PopMask);
+        items.FindIndex(i => i is DrawBackgroundLayer).Should().BeInRange(push + 1, pop - 1,
+            "the gradient must not also fill the whole box outside the glyph mask");
     }
 
     [TestMethod]
@@ -61,11 +62,11 @@ public sealed class BackgroundClipTextPaintTests
             </body>
             """, new LayoutSize(800, 200));
 
-        var clips = dl.Items.OfType<FillBackgroundTextClip>().ToList();
-        clips.Should().ContainSingle("a solid color background-clip: text must emit a glyph-clipped fill");
-        clips[0].Gradient.Should().BeNull();
-        clips[0].Color.R.Should().Be(255);
-        clips[0].Color.B.Should().Be(255);
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        push.Should().BeGreaterThanOrEqualTo(0, "a solid color background-clip: text must be masked by the glyphs");
+        items[push + 1].Should().BeOfType<FillRect>().Which.Color.Should().Be(new CssColor(255, 0, 255));
+        items[push + 2].Should().BeOfType<PopMask>();
     }
 
     [TestMethod]
