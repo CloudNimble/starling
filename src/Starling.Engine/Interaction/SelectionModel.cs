@@ -278,14 +278,13 @@ public static class SelectionModel
             return [0];
         }
 
-        var bounds = new List<int>(text.Length + 1);
-        var e = StringInfo.GetTextElementEnumerator(text);
-        while (e.MoveNext())
+        var bounds = new List<int>(text.Length + 1) { 0 };
+        for (var boundary = 0; boundary < text.Length;)
         {
-            bounds.Add(e.ElementIndex);
+            boundary = Starling.Common.Text.GraphemeBreaks.Next(text, boundary);
+            bounds.Add(boundary);
         }
 
-        bounds.Add(text.Length);
         return [.. bounds];
     }
 

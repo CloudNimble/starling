@@ -36,6 +36,10 @@ internal enum AlignItems : byte
     FlexStart,
     FlexEnd,
     Center,
+    // The top or left edge, which wrap-reverse does not move, unlike the
+    // flex-relative values.
+    Start,
+    End,
     // First-baseline alignment. Row containers align items on their first
     // text baseline (synthesizing one from the margin-box bottom edge when an
     // item has no text); column containers fall back to flex-start —
@@ -55,6 +59,9 @@ internal enum AlignContent : byte
     FlexStart,
     FlexEnd,
     Center,
+    // The top or left edge, which wrap-reverse does not move.
+    Start,
+    End,
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,

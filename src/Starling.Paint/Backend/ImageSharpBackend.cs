@@ -990,30 +990,78 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private static void ApplyPushClipPath(DrawingCanvas canvas, PushClipPath pushClipPath, Matrix2D composed, float scale)
     {
         canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
-        var shapePath = BuildBasicShapePath(pushClipPath.ClipPath, pushClipPath.ReferenceBox);
-        // An unsupported shape keeps the saved state balanced without a clip.
-        if (shapePath is not null)
-        {
-            canvas.Clip(ClipOperation.Intersection, shapePath);
-        }
+        canvas.Clip(ClipOperation.Intersection, ToPath(pushClipPath.Shape));
     }
 
     /// <summary>
-    /// CSS Masking 1 §7: <paramref name="clip"/> as an ImageSharp path in CSS
-    /// px, from the shape hit testing also uses. A shape with no area is an
-    /// empty path, which clips everything. Null for <c>none</c> and <c>url()</c>.
+    /// CSS Masking 1 §7: <paramref name="shape"/> as an ImageSharp path in CSS
+    /// px, built from the region hit testing also uses. A shape with no area
+    /// is an empty path, which clips everything.
     /// </summary>
-    private static IPath? BuildBasicShapePath(CssClipPath clip, LayoutRect refBox)
-        => ClipShape.Resolve(clip, refBox) switch
+    private static IPath ToPath(ClipShape shape) => shape switch
+    {
+        ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
+        ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
+        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+        ClipShape.Polygon polygon => ToPath(polygon),
+        ClipShape.Union union => Combine(union.Parts, BooleanOperation.Union),
+        ClipShape.Intersection both => Combine([both.First, both.Second], BooleanOperation.Intersection),
+        _ => EmptyPath.ClosedPath,
+    };
+
+    // Empty parts add nothing to a union and empty an intersection; the
+    // boolean operations are not given them.
+    private static IPath Combine(IReadOnlyList<ClipShape> parts, BooleanOperation operation)
+    {
+        IPath? region = null;
+        foreach (var part in parts)
         {
-            null => null,
-            ClipShape.Empty => EmptyPath.ClosedPath,
-            ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
-            ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
-            ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
-            ClipShape.Polygon polygon => new Polygon(ToPoints(polygon.Points)),
-            _ => null,
-        };
+            if (part is ClipShape.Empty)
+            {
+                if (operation == BooleanOperation.Intersection)
+                {
+                    return EmptyPath.ClosedPath;
+                }
+
+                continue;
+            }
+
+            var path = ToPath(part);
+            region = region is null ? path : region.Clip(operation, path);
+        }
+
+        return region ?? EmptyPath.ClosedPath;
+    }
+
+    // The canvas clips by the nonzero rule. An even-odd region is first
+    // resolved into contours that nonzero fills the same way.
+    private static IPath ToPath(ClipShape.Polygon polygon)
+    {
+        IPath region;
+        if (polygon.Contours.Count == 1)
+        {
+            region = new Polygon(ToPoints(polygon.Contours[0]));
+        }
+        else
+        {
+            var pieces = new IPath[polygon.Contours.Count];
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                pieces[i] = new Polygon(ToPoints(polygon.Contours[i]));
+            }
+
+            region = new ComplexPolygon(pieces);
+        }
+
+        if (!polygon.EvenOdd)
+        {
+            return region;
+        }
+
+        var b = polygon.BoundingBox;
+        var bounds = new RectanglePolygon((float)b.X - 1, (float)b.Y - 1, (float)b.Width + 2, (float)b.Height + 2);
+        return region.Clip(BooleanOperation.Intersection, IntersectionRule.EvenOdd, bounds);
+    }
 
     private static PointF[] ToPoints(IReadOnlyList<(double X, double Y)> points)
     {
@@ -1412,8 +1460,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        var width = (int)layerWidth;
-        var height = (int)layerHeight;
+        // A wide blur low-passes the glyphs so far that drawing them at a
+        // reduced size and scaling the blurred layer back up loses nothing
+        // visible, and both the glyph fill and the blur cost shrink with the
+        // square of the reduction.
+        var reduction = Math.Clamp((int)MathF.Floor((float)s.Blur / ShadowSigmaPerReducedPixel), 1, MaxShadowReduction);
+        var width = ((int)layerWidth + reduction - 1) / reduction;
+        var height = ((int)layerHeight + reduction - 1) / reduction;
 
         var glyphLayer = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
         // canvas.DrawImage records a command and rasterizes lazily when the
@@ -1421,17 +1474,19 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // Stage it in the bag that is disposed after readback (mirrors DrawImage).
         pendingImageSources.Add(glyphLayer);
 
-        // This offscreen glyph render + Gaussian blur is a full nested
-        // rasterization that the lazy outer command_record span never sees;
-        // its own span makes shadow-heavy pages attributable.
         // The layer's top is the ascent above the baseline, plus the padding.
         glyphLayer.Mutate(ctx => ctx.Paint(c =>
-            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null)));
-        glyphLayer.Mutate(ctx => ctx.GaussianBlur((float)s.Blur));
+        {
+            c.Save(new DrawingOptions { Transform = Matrix4x4.CreateScale(1f / reduction) });
+            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null);
+            c.Restore();
+        }));
+        LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
 
-        // Composite at the offset origin minus the padding we added.
-        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width, height);
-        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, _resampler);
+        // Composite at the offset origin minus the padding we added. A reduced
+        // layer holds no detail a bilinear upscale could lose.
+        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width * reduction, height * reduction);
+        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, reduction > 1 ? KnownResamplers.Triangle : _resampler);
     }
 
     private void DrawImage(DrawingCanvas canvas, DrawImage item, float scale, Matrix2D current, LayoutRect target,
@@ -1930,6 +1985,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     // upscale of an inherently low-passed image is visually exact.
     private const float MaxShadowSigmaPerRaster = 4f;
 
+    // A blurred text shadow draws its glyphs with at least this deviation, in
+    // layer pixels, left after the reduction.
+    private const float ShadowSigmaPerReducedPixel = 4f;
+
+    private const int MaxShadowReduction = 16;
+
     private Image<Rgba32> RasterizeBoxShadow(DrawBoxShadow shadow, BoxShadowRasterGeometry geometry)
     {
         // Grow each corner radius by the spread so the silhouette stays a
@@ -2064,7 +2125,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         if (shadow.Blur > 0)
         {
-            shadowImage.Mutate(ctx => ctx.GaussianBlur((float)(Math.Max(0, shadow.Blur) / 2d)));
+            LayerBlur.Blur(shadowImage, (float)(Math.Max(0, shadow.Blur) / 2d), BlurEdge.Clamp);
         }
 
         // Clip to the (rounded) padding box — this also clears the bleed

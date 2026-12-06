@@ -107,14 +107,14 @@ internal sealed class CaptureAnalysis
         // The current function's lexical scope owns its params + declared
         // names; we don't seed those into `captured` here — the caller
         // intersects with its actual declarations to find which slots to box.
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             WalkStatementInOuter(s, captured);
         }
         // Parameter destructuring defaults can themselves contain nested
         // functions whose free names should capture this function's other
         // parameters; walk those too.
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             WalkExpressionInOuter(p, captured);
         }
@@ -130,12 +130,12 @@ internal sealed class CaptureAnalysis
         IReadOnlyList<Statement> body)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             AddBindingNames(p, names);
         }
 
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             CollectVarHoistedBindings(s, names);
             switch (s)
@@ -147,7 +147,7 @@ internal sealed class CaptureAnalysis
                     names.Add(cd.Name.Name);
                     break;
                 case VariableDeclaration vd:
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         AddBindingNames(d.Id, names);
                     }
@@ -172,7 +172,7 @@ internal sealed class CaptureAnalysis
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body)
     {
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             if (RefExpr(name, p))
             {
@@ -180,7 +180,7 @@ internal sealed class CaptureAnalysis
             }
         }
 
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             if (RefStmt(name, s))
             {
@@ -211,7 +211,7 @@ internal sealed class CaptureAnalysis
     /// eval-inside-initializer early error in PerformEval.</summary>
     public static bool ContainsArgumentsInEvalBody(IReadOnlyList<Statement> statements)
     {
-        foreach (var s in statements)
+        foreach (var s in NodeLists.Each(statements))
         {
             if (EvalCAStmt(s))
             {
@@ -282,7 +282,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (EvalCAExpr(c.Test))
                     {
@@ -320,7 +320,7 @@ internal sealed class CaptureAnalysis
             case WithStatement ws: return EvalCAExpr(ws.Object) || EvalCAStmt(ws.Body);
             case VariableDeclaration vd:
                 // BindingIdentifiers in the declaration list count.
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     if (EvalCABindingTarget(d.Id))
                     {
@@ -396,7 +396,7 @@ internal sealed class CaptureAnalysis
                 return EvalCAExpr(ne.Callee) || ne.Arguments.Any(EvalCAExpr);
             case ArrayExpression aex: return aex.Elements.Any(EvalCAExpr);
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     // Only a COMPUTED key is an expression that might reference
                     // `arguments`; a non-computed key is a PropertyName, not a
@@ -419,7 +419,7 @@ internal sealed class CaptureAnalysis
             // Arrows inherit `arguments` lexically — descend through them. Their
             // params can also introduce BindingIdentifiers named `arguments`.
             case ArrowFunctionExpression arrow:
-                foreach (var p in arrow.Params)
+                foreach (var p in NodeLists.Each(arrow.Params))
                 {
                     if (EvalCABindingTarget(p) || EvalCAExpr(p))
                     {
@@ -450,7 +450,7 @@ internal sealed class CaptureAnalysis
             // assignment targets) — descend through both targets (which may be
             // BindingIdentifiers) and defaults.
             case ArrayPattern arrp:
-                foreach (var el in arrp.Elements)
+                foreach (var el in NodeLists.Each(arrp.Elements))
                 {
                     switch (el)
                     {
@@ -487,7 +487,7 @@ internal sealed class CaptureAnalysis
                 }
                 return false;
             case ObjectPattern op:
-                foreach (var prop in op.Properties)
+                foreach (var prop in NodeLists.Each(op.Properties))
                 {
                     if (prop.Computed && EvalCAExpr(prop.Key))
                     {
@@ -546,7 +546,7 @@ internal sealed class CaptureAnalysis
             case RestElement re: return EvalCABindingTarget(re.Argument);
             case SpreadElement sp: return EvalCABindingTarget(sp.Argument);
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -568,7 +568,7 @@ internal sealed class CaptureAnalysis
                 }
                 return false;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (EvalCABindingTarget(prop.Target))
                     {
@@ -597,7 +597,7 @@ internal sealed class CaptureAnalysis
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body)
     {
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             if (FindArrowThisExpr(p))
             {
@@ -605,7 +605,7 @@ internal sealed class CaptureAnalysis
             }
         }
 
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             if (FindArrowThisStmt(s))
             {
@@ -680,7 +680,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (FindArrowThisExpr(c.Test))
                     {
@@ -756,7 +756,7 @@ internal sealed class CaptureAnalysis
                 return FindArrowThisExpr(ne.Callee) || ne.Arguments.Any(FindArrowThisExpr);
             case ArrayExpression aex: return aex.Elements.Any(FindArrowThisExpr);
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     if (prop.Computed && FindArrowThisExpr(prop.Key))
                     {
@@ -850,7 +850,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (ThisRefExpr(c.Test))
                     {
@@ -914,7 +914,7 @@ internal sealed class CaptureAnalysis
                 return ThisRefExpr(ne.Callee) || ne.Arguments.Any(ThisRefExpr);
             case ArrayExpression aex: return aex.Elements.Any(ThisRefExpr);
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     if (prop.Computed && ThisRefExpr(prop.Key))
                     {
@@ -1020,7 +1020,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (RefExpr(name, c.Test))
                     {
@@ -1048,7 +1048,7 @@ internal sealed class CaptureAnalysis
             case LabeledStatement ls: return RefStmt(name, ls.Body);
             case WithStatement ws: return RefExpr(name, ws.Object) || RefStmt(name, ws.Body);
             case VariableDeclaration vd:
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     if (RefExpr(name, d.Init))
                     {
@@ -1093,7 +1093,7 @@ internal sealed class CaptureAnalysis
                 return RefExpr(name, ne.Callee) || RefAny(name, ne.Arguments);
             case ArrayExpression aex: return RefAny(name, aex.Elements);
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     if (prop.Computed && RefExpr(name, prop.Key))
                     {
@@ -1127,7 +1127,7 @@ internal sealed class CaptureAnalysis
             case FunctionExpression: return false;
             case ClassExpression cls: return RefAnyClassOuter(name, cls.BaseClass, cls.Decorators, cls.Body);
             case ArrayPattern arrp:
-                foreach (var el in arrp.Elements)
+                foreach (var el in NodeLists.Each(arrp.Elements))
                 {
                     switch (el)
                     {
@@ -1149,7 +1149,7 @@ internal sealed class CaptureAnalysis
                 }
                 return false;
             case ObjectPattern op:
-                foreach (var prop in op.Properties)
+                foreach (var prop in NodeLists.Each(op.Properties))
                 {
                     if (prop.Computed && RefExpr(name, prop.Key))
                     {
@@ -1296,14 +1296,14 @@ internal sealed class CaptureAnalysis
                 return;
             case SwitchStatement sw:
                 WalkExpressionInOuter(sw.Discriminant, captured);
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (c.Test is not null)
                     {
                         WalkExpressionInOuter(c.Test, captured);
                     }
 
-                    foreach (var s2 in c.Consequent)
+                    foreach (var s2 in NodeLists.Each(c.Consequent))
                     {
                         WalkStatementInOuter(s2, captured);
                     }
@@ -1317,7 +1317,7 @@ internal sealed class CaptureAnalysis
                     // not in a nested function, so we don't need to remove it
                     // from the outer's captured set. Just walk the body.
                     WalkExpressionInOuter(tr.Handler.Param, captured);
-                    foreach (var s2 in tr.Handler.Body.Body)
+                    foreach (var s2 in NodeLists.Each(tr.Handler.Body.Body))
                     {
                         WalkStatementInOuter(s2, captured);
                     }
@@ -1334,7 +1334,7 @@ internal sealed class CaptureAnalysis
                 WalkStatementInOuter(ws.Body, captured);
                 return;
             case VariableDeclaration vd:
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     // A pattern's defaults and computed keys are expressions.
                     WalkExpressionInOuter(d.Id, captured);
@@ -1403,7 +1403,7 @@ internal sealed class CaptureAnalysis
             case MemberExpression m: WalkExpressionInOuter(m.Object, captured); if (m.Computed) { WalkExpressionInOuter(m.Property, captured); } return;
             case CallExpression call:
                 WalkExpressionInOuter(call.Callee, captured);
-                foreach (var arg in call.Arguments)
+                foreach (var arg in NodeLists.Each(call.Arguments))
                 {
                     WalkExpressionInOuter(arg, captured);
                 }
@@ -1411,14 +1411,14 @@ internal sealed class CaptureAnalysis
                 return;
             case NewExpression ne:
                 WalkExpressionInOuter(ne.Callee, captured);
-                foreach (var arg in ne.Arguments)
+                foreach (var arg in NodeLists.Each(ne.Arguments))
                 {
                     WalkExpressionInOuter(arg, captured);
                 }
 
                 return;
             case ArrayPattern ap:
-                foreach (var el in ap.Elements)
+                foreach (var el in NodeLists.Each(ap.Elements))
                 {
                     switch (el)
                     {
@@ -1433,7 +1433,7 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case ObjectPattern op:
-                foreach (var prop in op.Properties)
+                foreach (var prop in NodeLists.Each(op.Properties))
                 {
                     if (prop.Computed)
                     {
@@ -1450,14 +1450,14 @@ internal sealed class CaptureAnalysis
 
                 return;
             case ArrayExpression ae:
-                foreach (var el in ae.Elements)
+                foreach (var el in NodeLists.Each(ae.Elements))
                 {
                     WalkExpressionInOuter(el, captured);
                 }
 
                 return;
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     if (prop.Computed)
                     {
@@ -1468,14 +1468,14 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case SequenceExpression seq:
-                foreach (var x in seq.Expressions)
+                foreach (var x in NodeLists.Each(seq.Expressions))
                 {
                     WalkExpressionInOuter(x, captured);
                 }
 
                 return;
             case TemplateLiteral tpl:
-                foreach (var x in tpl.Expressions)
+                foreach (var x in NodeLists.Each(tpl.Expressions))
                 {
                     WalkExpressionInOuter(x, captured);
                 }
@@ -1520,7 +1520,7 @@ internal sealed class CaptureAnalysis
 
                 return;
             case SuperCallExpression sc:
-                foreach (var arg in sc.Arguments)
+                foreach (var arg in NodeLists.Each(sc.Arguments))
                 {
                     WalkExpressionInOuter(arg, captured);
                 }
@@ -1566,12 +1566,12 @@ internal sealed class CaptureAnalysis
         scopes.Push(new HashSet<string>(StringComparer.Ordinal));
         // Declare parameter bindings + hoisted function decls + var decls at
         // function-top scope. let/const get added per-block.
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             AddBindingNames(p, scopes.Peek());
         }
         // Hoisted function declarations are bound at function-top scope per §14.1.18.
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
             {
@@ -1579,19 +1579,19 @@ internal sealed class CaptureAnalysis
             }
         }
         // var-hoisting: visit body and collect var names into function-top scope.
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             CollectVarHoistedBindings(s, scopes.Peek());
         }
 
         // Walk inner body: any free identifier whose name isn't covered by
         // any active scope frame is free in this function.
-        foreach (var s in body)
+        foreach (var s in NodeLists.Each(body))
         {
             InnerStatement(s, scopes, free);
         }
 
-        foreach (var p in parameters)
+        foreach (var p in NodeLists.Each(parameters))
         {
             // Walk default-value expressions for params (the param identifier
             // itself is bound; defaults can reference earlier params).
@@ -1621,7 +1621,7 @@ internal sealed class CaptureAnalysis
             yield return e;
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             if (m.Computed)
             {
@@ -1629,7 +1629,7 @@ internal sealed class CaptureAnalysis
             }
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.Computed)
             {
@@ -1645,7 +1645,7 @@ internal sealed class CaptureAnalysis
         switch (pattern)
         {
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -1661,7 +1661,7 @@ internal sealed class CaptureAnalysis
 
                 break;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Computed)
                     {
@@ -1688,22 +1688,22 @@ internal sealed class CaptureAnalysis
             yield return baseClass;
         }
 
-        foreach (var d in decorators)
+        foreach (var d in NodeLists.Each(decorators))
         {
             yield return d;
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
-            foreach (var d in m.Decorators)
+            foreach (var d in NodeLists.Each(m.Decorators))
             {
                 yield return d;
             }
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
-            foreach (var d in f.Decorators)
+            foreach (var d in NodeLists.Each(f.Decorators))
             {
                 yield return d;
             }
@@ -1717,7 +1717,7 @@ internal sealed class CaptureAnalysis
             AddFreeNames(body.Constructor.Params, body.Constructor.Body.Body, outerCaptured);
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             if (m.Computed)
             {
@@ -1727,7 +1727,7 @@ internal sealed class CaptureAnalysis
             AddFreeNames(m.Params, m.Body.Body, outerCaptured);
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.Computed)
             {
@@ -1742,7 +1742,7 @@ internal sealed class CaptureAnalysis
                 AddFreeNames(Array.Empty<Expression>(), fakeBody, outerCaptured);
             }
         }
-        foreach (var sb in body.StaticBlocks)
+        foreach (var sb in NodeLists.Each(body.StaticBlocks))
         {
             AddFreeNames(Array.Empty<Expression>(), sb.Body, outerCaptured);
         }
@@ -1766,7 +1766,7 @@ internal sealed class CaptureAnalysis
                 // actually is in a stricter sense), so we restrict to "var".
                 if (vd.Kind == "var")
                 {
-                    foreach (var d in vd.Declarations)
+                    foreach (var d in NodeLists.Each(vd.Declarations))
                     {
                         AddBindingNames(d.Id, scope);
                     }
@@ -1783,7 +1783,7 @@ internal sealed class CaptureAnalysis
             case ForStatement f:
                 if (f.Init is VariableDeclaration fvd && fvd.Kind == "var")
                 {
-                    foreach (var d in fvd.Declarations)
+                    foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
                         AddBindingNames(d.Id, scope);
                     }
@@ -1794,7 +1794,7 @@ internal sealed class CaptureAnalysis
             case ForInStatement fi:
                 if (fi.Left is VariableDeclaration vdi && vdi.Kind == "var")
                 {
-                    foreach (var d in vdi.Declarations)
+                    foreach (var d in NodeLists.Each(vdi.Declarations))
                     {
                         AddBindingNames(d.Id, scope);
                     }
@@ -1805,7 +1805,7 @@ internal sealed class CaptureAnalysis
             case ForOfStatement fo:
                 if (fo.Left is VariableDeclaration vdo && vdo.Kind == "var")
                 {
-                    foreach (var d in vdo.Declarations)
+                    foreach (var d in NodeLists.Each(vdo.Declarations))
                     {
                         AddBindingNames(d.Id, scope);
                     }
@@ -1814,9 +1814,9 @@ internal sealed class CaptureAnalysis
                 CollectVarHoistedBindings(fo.Body, scope);
                 return;
             case SwitchStatement sw:
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
-                    foreach (var s2 in c.Consequent)
+                    foreach (var s2 in NodeLists.Each(c.Consequent))
                     {
                         CollectVarHoistedBindings(s2, scope);
                     }
@@ -1827,7 +1827,7 @@ internal sealed class CaptureAnalysis
                 CollectVarHoistedBindings(tr.Block, scope);
                 if (tr.Handler is not null)
                 {
-                    foreach (var s2 in tr.Handler.Body.Body)
+                    foreach (var s2 in NodeLists.Each(tr.Handler.Body.Body))
                     {
                         CollectVarHoistedBindings(s2, scope);
                     }
@@ -1860,7 +1860,7 @@ internal sealed class CaptureAnalysis
             case AssignmentExpression a when a.Op == JsTokenKind.Eq: AddBindingNames(a.Target, scope); return;
             case AssignmentPattern a: AddBindingNames(a.Target, scope); return;
             case ArrayPattern arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     switch (el)
                     {
@@ -1870,7 +1870,7 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case ObjectPattern obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     AddBindingNames(prop.Target, scope);
                 }
@@ -1882,7 +1882,7 @@ internal sealed class CaptureAnalysis
 
                 return;
             case ArrayExpression arr:
-                foreach (var el in arr.Elements)
+                foreach (var el in NodeLists.Each(arr.Elements))
                 {
                     if (el is null)
                     {
@@ -1893,7 +1893,7 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case ObjectExpression obj:
-                foreach (var prop in obj.Properties)
+                foreach (var prop in NodeLists.Each(obj.Properties))
                 {
                     if (prop.Value is SpreadElement sp)
                     {
@@ -1922,11 +1922,11 @@ internal sealed class CaptureAnalysis
             case BlockStatement b:
                 scopes.Push(new HashSet<string>(StringComparer.Ordinal));
                 // Hoist let/const + function decls at this block scope.
-                foreach (var s2 in b.Body)
+                foreach (var s2 in NodeLists.Each(b.Body))
                 {
                     if (s2 is VariableDeclaration vd && (vd.Kind == "let" || vd.Kind == "const"))
                     {
-                        foreach (var d in vd.Declarations)
+                        foreach (var d in NodeLists.Each(vd.Declarations))
                         {
                             AddBindingNames(d.Id, scopes.Peek());
                         }
@@ -1940,7 +1940,7 @@ internal sealed class CaptureAnalysis
                         scopes.Peek().Add(cd2.Name.Name);
                     }
                 }
-                foreach (var x in b.Body)
+                foreach (var x in NodeLists.Each(b.Body))
                 {
                     InnerStatement(x, scopes, outerCaptured);
                 }
@@ -1967,12 +1967,12 @@ internal sealed class CaptureAnalysis
                 scopes.Push(new HashSet<string>(StringComparer.Ordinal));
                 if (f.Init is VariableDeclaration fvd)
                 {
-                    foreach (var d in fvd.Declarations)
+                    foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
                         AddBindingNames(d.Id, scopes.Peek());
                     }
 
-                    foreach (var d in fvd.Declarations)
+                    foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
                         InnerPatternExpressions(d.Id, scopes, outerCaptured);
                         if (d.Init is not null)
@@ -2008,7 +2008,7 @@ internal sealed class CaptureAnalysis
                 scopes.Push(new HashSet<string>(StringComparer.Ordinal));
                 if (fi.Left is VariableDeclaration vdfi)
                 {
-                    foreach (var d in vdfi.Declarations)
+                    foreach (var d in NodeLists.Each(vdfi.Declarations))
                     {
                         AddBindingNames(d.Id, scopes.Peek());
                         InnerPatternExpressions(d.Id, scopes, outerCaptured);
@@ -2027,7 +2027,7 @@ internal sealed class CaptureAnalysis
                 scopes.Push(new HashSet<string>(StringComparer.Ordinal));
                 if (fo.Left is VariableDeclaration vdfo)
                 {
-                    foreach (var d in vdfo.Declarations)
+                    foreach (var d in NodeLists.Each(vdfo.Declarations))
                     {
                         AddBindingNames(d.Id, scopes.Peek());
                         InnerPatternExpressions(d.Id, scopes, outerCaptured);
@@ -2047,14 +2047,14 @@ internal sealed class CaptureAnalysis
                 // §14.12.4 — the case block is one scope. Without a frame, a
                 // declaration in a case would stay bound after the switch.
                 scopes.Push(new HashSet<string>(StringComparer.Ordinal));
-                foreach (var c in sw.Cases)
+                foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (c.Test is not null)
                     {
                         InnerExpression(c.Test, scopes, outerCaptured);
                     }
 
-                    foreach (var s2 in c.Consequent)
+                    foreach (var s2 in NodeLists.Each(c.Consequent))
                     {
                         InnerStatement(s2, scopes, outerCaptured);
                     }
@@ -2073,7 +2073,7 @@ internal sealed class CaptureAnalysis
                         InnerPatternExpressions(tr.Handler.Param, scopes, outerCaptured);
                     }
 
-                    foreach (var s2 in tr.Handler.Body.Body)
+                    foreach (var s2 in NodeLists.Each(tr.Handler.Body.Body))
                     {
                         InnerStatement(s2, scopes, outerCaptured);
                     }
@@ -2095,7 +2095,7 @@ internal sealed class CaptureAnalysis
                 // For let/const, declare into the topmost scope frame (block);
                 // for var, into the function-top (already collected by
                 // hoisting); either way the name is now in scope.
-                foreach (var d in vd.Declarations)
+                foreach (var d in NodeLists.Each(vd.Declarations))
                 {
                     AddBindingNames(d.Id, scopes.Peek());
                     InnerPatternExpressions(d.Id, scopes, outerCaptured);
@@ -2173,7 +2173,7 @@ internal sealed class CaptureAnalysis
             case CallExpression call:
                 _sawEvalCall |= call.Callee is Identifier { Name: "eval" };
                 InnerExpression(call.Callee, scopes, outerCaptured);
-                foreach (var arg in call.Arguments)
+                foreach (var arg in NodeLists.Each(call.Arguments))
                 {
                     InnerExpression(arg, scopes, outerCaptured);
                 }
@@ -2181,14 +2181,14 @@ internal sealed class CaptureAnalysis
                 return;
             case NewExpression ne:
                 InnerExpression(ne.Callee, scopes, outerCaptured);
-                foreach (var arg in ne.Arguments)
+                foreach (var arg in NodeLists.Each(ne.Arguments))
                 {
                     InnerExpression(arg, scopes, outerCaptured);
                 }
 
                 return;
             case ArrayPattern ap:
-                foreach (var el in ap.Elements)
+                foreach (var el in NodeLists.Each(ap.Elements))
                 {
                     switch (el)
                     {
@@ -2203,7 +2203,7 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case ObjectPattern op:
-                foreach (var prop in op.Properties)
+                foreach (var prop in NodeLists.Each(op.Properties))
                 {
                     if (prop.Computed)
                     {
@@ -2227,14 +2227,14 @@ internal sealed class CaptureAnalysis
                 InnerExpression(rest.Argument, scopes, outerCaptured);
                 return;
             case ArrayExpression ae:
-                foreach (var el in ae.Elements)
+                foreach (var el in NodeLists.Each(ae.Elements))
                 {
                     InnerExpression(el, scopes, outerCaptured);
                 }
 
                 return;
             case ObjectExpression oe:
-                foreach (var prop in oe.Properties)
+                foreach (var prop in NodeLists.Each(oe.Properties))
                 {
                     if (prop.Computed)
                     {
@@ -2245,14 +2245,14 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case SequenceExpression seq:
-                foreach (var x in seq.Expressions)
+                foreach (var x in NodeLists.Each(seq.Expressions))
                 {
                     InnerExpression(x, scopes, outerCaptured);
                 }
 
                 return;
             case TemplateLiteral tpl:
-                foreach (var x in tpl.Expressions)
+                foreach (var x in NodeLists.Each(tpl.Expressions))
                 {
                     InnerExpression(x, scopes, outerCaptured);
                 }
@@ -2301,7 +2301,7 @@ internal sealed class CaptureAnalysis
 
                 return;
             case SuperCallExpression sc:
-                foreach (var arg in sc.Arguments)
+                foreach (var arg in NodeLists.Each(sc.Arguments))
                 {
                     InnerExpression(arg, scopes, outerCaptured);
                 }
@@ -2353,7 +2353,7 @@ internal sealed class CaptureAnalysis
             InnerNestedFunctionFreeNames(body.Constructor.Params, body.Constructor.Body.Body, scopes, outerCaptured);
         }
 
-        foreach (var m in body.Methods)
+        foreach (var m in NodeLists.Each(body.Methods))
         {
             if (m.Computed)
             {
@@ -2363,7 +2363,7 @@ internal sealed class CaptureAnalysis
             InnerNestedFunctionFreeNames(m.Params, m.Body.Body, scopes, outerCaptured);
         }
 
-        foreach (var f in body.Fields)
+        foreach (var f in NodeLists.Each(body.Fields))
         {
             if (f.Computed)
             {
@@ -2376,7 +2376,7 @@ internal sealed class CaptureAnalysis
                 InnerNestedFunctionFreeNames(Array.Empty<Expression>(), fakeBody, scopes, outerCaptured);
             }
         }
-        foreach (var sb in body.StaticBlocks)
+        foreach (var sb in NodeLists.Each(body.StaticBlocks))
         {
             InnerNestedFunctionFreeNames(Array.Empty<Expression>(), sb.Body, scopes, outerCaptured);
         }

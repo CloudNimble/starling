@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Bindings;
 using Starling.Dom;
+using Starling.Dom.Editing;
+using Starling.Js.Hosting;
 using Starling.Dom.Events;
 using Starling.Layout.Box;
 
@@ -50,7 +53,8 @@ public sealed partial class PageSession
     /// <c>ArrowLeft</c>, with the given modifiers held. <c>keydown</c> and <c>keyup</c> target the focused element,
     /// or the body when none has focus. They carry the <c>code</c>, <c>keyCode</c> and <c>location</c> of the US
     /// keyboard key. Unless the page cancels them, the key runs the browser default actions that
-    /// <see cref="HtmlKeyboard"/> lists.
+    /// <see cref="HtmlKeyboard"/> lists. Control or Meta with C, X or V copies, cuts or pastes through
+    /// <see cref="Clipboard"/>.
     /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
@@ -73,12 +77,43 @@ public sealed partial class PageSession
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
-        HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
+        var caret = TextControlCaretState(document);
+        if (!down.DefaultPrevented && ClipboardShortcut(down) is { } clipboard)
+        {
+            EditingClipboard.Run(document, clipboard, _engine.Clipboard, EditOrigin.User, Dispatch);
+        }
+        else
+        {
+            HtmlKeyboard.KeyDown(document, downTarget, down, CurrentCaretLayout, Dispatch);
+        }
+
+        RevealTextControlCaretAfter(caret);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);
         HtmlKeyboard.KeyUp(document, upTarget, up);
         return receiver;
+    }
+
+    /// <summary>The session's clipboard, which copy, cut, paste and <c>navigator.clipboard</c> use. It lives in
+    /// memory and is never the operating system clipboard. A host may seed or read it.</summary>
+    public SessionClipboard Clipboard => _engine.Clipboard;
+
+    // Control or Meta with C, X or V copies, cuts or pastes.
+    private static ClipboardAction? ClipboardShortcut(KeyboardEvent keydown)
+    {
+        if (!(keydown.CtrlKey || keydown.MetaKey) || keydown.AltKey || keydown.ShiftKey)
+        {
+            return null;
+        }
+
+        return keydown.Key switch
+        {
+            "c" or "C" => ClipboardAction.Copy,
+            "x" or "X" => ClipboardAction.Cut,
+            "v" or "V" => ClipboardAction.Paste,
+            _ => null,
+        };
     }
 
     private static NoTextControlFocusedException? NoTextControl(Document document, Element? focused) => focused switch

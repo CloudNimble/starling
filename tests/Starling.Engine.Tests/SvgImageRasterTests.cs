@@ -156,4 +156,39 @@ public sealed class SvgImageRasterTests
         widest.Should().Be(20, "the marker is 1em, 40 device pixels, wide and red on its left half");
         blended.Should().Be(0, "every edge of the marker falls on a device pixel");
     }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-naturalwidth", "4.8.4.3")]
+    [DataRow("viewBox='0 0 600 200'", "300x100")]
+    [DataRow("width='60' viewBox='0 0 600 200'", "60x20")]
+    [DataRow("height='60' viewBox='0 0 600 200'", "180x60")]
+    [DataRow("width='60'", "60x150")]
+    [DataRow("", "300x150")]
+    [DataRow("viewBox='0 0 10 0'", "300x150")]
+    [DataRow("width='0'", "0x150")]
+    [DataRow("width='0' viewBox='0 0 600 200'", "0x0")]
+    [DataRow("width='-5' viewBox='0 0 600 200'", "300x100")]
+    public async Task Natural_size_of_an_svg_follows_the_default_sizing_rules(string attributes, string expected)
+    {
+        // The cases and values of the WPT test
+        // html/semantics/embedded-content/the-img-element/naturalWidth-naturalHeight-width-height.html.
+        using var server = await ImageRouteServer.StartAsync();
+        var svg = $"<svg xmlns='http://www.w3.org/2000/svg' {attributes}></svg>";
+        server.Raw("/natural.svg", () => ImageRouteServer.Response(200, "image/svg+xml", System.Text.Encoding.UTF8.GetBytes(svg)));
+        server.Page("/page", """
+            <img id=i src="/natural.svg">
+            <p id=out>-</p>
+            <script>
+              var img = document.getElementById('i');
+              img.onload = function () {
+                document.getElementById('out').textContent = img.naturalWidth + 'x' + img.naturalHeight;
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await session.QueryAsync("#out")).Single().Text.Should().Be(expected);
+    }
 }

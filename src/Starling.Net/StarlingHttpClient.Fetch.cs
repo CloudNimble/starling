@@ -149,8 +149,14 @@ public sealed partial class StarlingHttpClient
                 buffer.Write(chunk, 0, read);
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
         {
+            // The caller's token, not the linked deadline's, so the caller can tell its own cancellation apart.
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
             RecordError(NetworkError.RequestTimeout);
             return Result<byte[], FetchFailure>.Err(
                 new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
@@ -307,11 +313,13 @@ public sealed partial class StarlingHttpClient
         {
             if (request.Mode == RequestMode.Navigate)
             {
-                // A navigation keeps basic tainting: the document takes the origin of its own URL. Only the host
-                // navigates to a data: URL, which gives the document an opaque origin.
+                // A navigation keeps basic tainting: the document takes the origin of its own URL. A data: URL
+                // gives the document an opaque origin. Only the host puts one in the top-level document; a page
+                // may show one in a frame.
                 return !navigation ? "A script cannot make a navigation request."
                     : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
-                    : Current.IsData && request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation ? null
+                    : Current.IsData && (request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation
+                        || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame) ? null
                     : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 

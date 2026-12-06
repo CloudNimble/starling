@@ -124,6 +124,21 @@ public sealed class SchemeNavigationTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#fallback-base-url", "2.4.1")]
+    public async Task About_blank_followed_from_a_browser_session_page_takes_its_base_element_url()
+    {
+        using var site = await RecordingSite.StartAsync();
+        site.Html("/dir/a", "<title>A</title><base href=/base/>");
+        using var session = new BrowserSession();
+        var options = new RenderOptions(new ViewportSize(320, 180), 16f);
+        var page = (await session.NavigateInteractiveAsync(site.Url("/dir/a"), options)).Value;
+
+        var blank = await session.FollowInteractiveAsync("about:blank", page.InitiatorFor(null), options, null, CancellationToken.None);
+
+        blank.Value.Document.BaseUrl.ToString().Should().Be(site.Url("/base/"));
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url", "7.4.2.3.2")]
     public async Task A_javascript_url_string_result_replaces_the_document_at_its_url_after_unloading_it()
     {

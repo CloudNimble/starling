@@ -27,6 +27,29 @@ public static partial class HtmlFormControls
         _ => false,
     };
 
+    /// <summary>The visual line a collapsed caret is drawn on where a soft wrap makes its offset
+    /// both the end of one line and the start of the next.</summary>
+    public static Editing.CaretAffinity SelectionAffinity(Element element)
+        => element.FormStateIfAny?.CaretAffinity ?? Editing.CaretAffinity.Downstream;
+
+    /// <summary>Collapses the selection of text control <paramref name="element"/> at
+    /// <paramref name="offset"/> on the visual line <paramref name="affinity"/> picks, as a click
+    /// does.</summary>
+    public static void CollapseSelectionFromUser(Element element, int offset, Editing.CaretAffinity affinity)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        SetSelectionRange(element, offset, offset, "none");
+        SetSelectionAffinity(element, affinity);
+    }
+
+    internal static void SetSelectionAffinity(Element element, Editing.CaretAffinity affinity)
+    {
+        if (affinity != Editing.CaretAffinity.Downstream || element.FormStateIfAny is not null)
+        {
+            element.FormState.CaretAffinity = affinity;
+        }
+    }
+
     private static void RequireSelectionApi(Element element)
     {
         if (!SupportsSelectionApi(element))
@@ -58,6 +81,11 @@ public static partial class HtmlFormControls
     // Returns true when the selection or its direction changed.
     private static bool ApplySelection(Element element, int start, int end, string direction)
     {
+        if (element.FormStateIfAny is { } state)
+        {
+            state.CaretAffinity = Editing.CaretAffinity.Downstream;
+        }
+
         var length = EditText(element).Length;
         var e = Math.Clamp(end, 0, length);
         var s = Math.Clamp(start, 0, length);
