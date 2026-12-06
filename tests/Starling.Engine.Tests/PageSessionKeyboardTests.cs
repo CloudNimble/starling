@@ -232,7 +232,7 @@ public sealed class PageSessionKeyboardTests
 
     [SpecFact]
     [Spec("input-events", "https://w3c.github.io/input-events/#interface-InputEvent-Attributes")]
-    public async Task Editing_keys_report_input_type_and_data_and_skip_events_when_nothing_changes()
+    public async Task Editing_keys_report_input_type_and_data_and_skip_input_when_nothing_changes()
     {
         using var files = new Pages();
         var url = files.Write("types.html", "<textarea id=t></textarea>"
@@ -250,10 +250,12 @@ public sealed class PageSessionKeyboardTests
         await session.PressKeyAsync("Delete");
 
         (await Log(session)).Should().Be(
-            "beforeinput:insertText/a@t input:insertText/a@t beforeinput:insertText/b@t input:insertText/b@t "
+            "beforeinput:deleteContentBackward/null@t "
+            + "beforeinput:insertText/a@t input:insertText/a@t beforeinput:insertText/b@t input:insertText/b@t "
             + "beforeinput:insertLineBreak/null@t input:insertLineBreak/null@t "
             + "beforeinput:deleteContentBackward/null@t input:deleteContentBackward/null@t "
-            + "beforeinput:deleteContentForward/null@t input:deleteContentForward/null@t");
+            + "beforeinput:deleteContentForward/null@t input:deleteContentForward/null@t "
+            + "beforeinput:deleteContentForward/null@t");
         (await Value(session, "#t")).Should().Be("a");
     }
 
@@ -286,7 +288,7 @@ public sealed class PageSessionKeyboardTests
     {
         using var files = new Pages();
         var url = files.Write("caret.html", """
-            <input id=q value=""><p id=sel></p>
+            <input id=q value=""><input id=e type=email value="a@b.c"><p id=sel></p>
             <script>
             var q = document.getElementById('q');
             document.addEventListener('keyup', function () {
@@ -315,6 +317,11 @@ public sealed class PageSessionKeyboardTests
             "1-1:none 2-2:none 3-3:none 4-4:none 3-3:none 2-3:backward 0-3:backward 3-3:none 0-0:none 0-4:forward "
             + "0-0:none 4-4:none 0-4:none 1-1:none ");
         (await Value(session, "#q")).Should().Be("Z");
+
+        await session.FocusAsync("#e");
+        await session.PressKeyAsync("a", meta: true);
+        await session.TypeTextAsync("x");
+        (await Value(session, "#e")).Should().Be("x");
     }
 
     [SpecFact]
@@ -326,27 +333,29 @@ public sealed class PageSessionKeyboardTests
             <input id=q value=hello>
             <input type=radio name=g id=r1><input type=radio name=g id=r2 checked><input type=radio name=g id=r3>
             <input type=radio name=h id=h1><input type=radio name=h id=h2>
-            <button id=end>end</button><p id=out></p>
+            <button id=end>end</button><textarea id=t>abc</textarea><p id=out></p>
             <script>
             var q = document.getElementById('q');
             document.addEventListener('keyup', function () {
-              document.getElementById('out').textContent += document.activeElement.id
-                + (document.activeElement === q ? ':' + q.selectionStart + '-' + q.selectionEnd : '') + ' ';
+              var a = document.activeElement;
+              document.getElementById('out').textContent += a.id
+                + (a.localName === 'textarea' || a.type === 'text' ? ':' + a.selectionStart + '-' + a.selectionEnd : '') + ' ';
             });
             </script>
             """);
         await using var session = new PageSession();
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
 
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 6; i++)
         {
             await session.PressKeyAsync("Tab");
         }
 
         await session.PressKeyAsync("Tab", shift: true);
         await session.PressKeyAsync("Tab", shift: true);
+        await session.PressKeyAsync("Tab", shift: true);
 
-        (await session.QueryAsync("#out")).Single().Text.Should().Be("q:0-5 r2 h1 end q:0-5 end h2 ");
+        (await session.QueryAsync("#out")).Single().Text.Should().Be("q:0-5 r2 h1 end t:3-3 q:0-5 t:3-3 end h2 ");
     }
 
     [SpecFact]
@@ -369,6 +378,25 @@ public sealed class PageSessionKeyboardTests
         (await Value(session, "#a")).Should().BeEmpty();
         (await Value(session, "#b")).Should().Be("x");
         (await Log(session)).Should().Be("keydown:keydown@a keypress:keypress@b input:input@b keyup:keyup@b");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-keyboard-event-order")]
+    public async Task Typing_into_a_field_that_keydown_focuses_does_not_throw()
+    {
+        using var files = new Pages();
+        var url = files.Write("shortcut-focus.html", """
+            <input id=search>
+            <script>
+            document.addEventListener('keydown', function () { document.getElementById('search').focus(); });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.TypeTextAsync("k");
+
+        (await Value(session, "#search")).Should().Be("k");
     }
 
     private sealed class Pages : IDisposable

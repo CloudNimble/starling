@@ -254,9 +254,9 @@ public sealed partial class PageSession
                 var length = char.IsSurrogatePair(text, index) ? 2 : 1;
                 var character = text.Substring(index, length);
                 index += length;
-                missing ??= NoTextControl(document.FocusedElement);
                 var shift = KeyboardKeys.Physical(character).Shifted ? EventModifiers.Shift : EventModifiers.None;
-                PressKey(document, character, shift);
+                var receiver = PressKey(document, character, shift);
+                missing ??= NoTextControl(receiver);
             }
             // Key handlers may have changed the page, so lay out before reporting the failure.
             Relayout();
@@ -277,23 +277,26 @@ public sealed partial class PageSession
             ArgumentException.ThrowIfNullOrEmpty(key);
             var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
                 | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
-            PressKey(RequirePage().Document, key, modifiers);
+            _ = PressKey(RequirePage().Document, key, modifiers);
             Relayout();
             return State();
         }, ct);
 
     // keydown and keyup go through the page's scripting so keydown grants user activation. Each targets the
-    // element focused when it fires, since the keydown's defaults can move focus.
-    private void PressKey(Document document, string key, EventModifiers modifiers)
+    // element focused when it fires, since keydown listeners and defaults can move focus. Returns the element
+    // focused after keydown's listeners, which receives a typed character.
+    private Element? PressKey(Document document, string key, EventModifiers modifiers)
     {
         var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
+        var receiver = document.FocusedElement;
         HtmlKeyboard.KeyDown(document, downTarget, down);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);
         HtmlKeyboard.KeyUp(document, upTarget, up);
+        return receiver;
     }
 
     // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The

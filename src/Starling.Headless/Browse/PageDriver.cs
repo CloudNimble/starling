@@ -544,12 +544,7 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element);
-        HtmlFormControls.SetValueFromUser(field.Element, text);
-        Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
-        {
-            Data = text,
-            InputType = "insertReplacementText",
-        });
+        HtmlTextEditing.ReplaceValueFromUser(field.Element, text);
         HtmlTextEditing.CommitChange(field.Element);
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }

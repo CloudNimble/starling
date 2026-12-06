@@ -82,7 +82,7 @@ public static class HtmlFocus
         if (HtmlFormControls.IsTextControl(target))
         {
             var end = HtmlFormControls.Value(target).Length;
-            HtmlFormControls.SetSelectionRange(target, selectAll ? 0 : end, end, "none");
+            HtmlFormControls.SetSelectionRange(target, selectAll && target.LocalName == "input" ? 0 : end, end, "none");
         }
 
         target.DispatchEvent(FocusEvent("focus", bubbles: false, old, document));
@@ -100,8 +100,8 @@ public static class HtmlFocus
 
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
     /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
-    /// group is one stop: its checked button, or the first button reached when none is checked. A text field
-    /// reached this way has its text selected. The ends wrap because there is no browser chrome to move to.</summary>
+    /// group is one stop: its checked button, or the first button reached when none is checked. A text
+    /// input reached this way has its text selected. The ends wrap because there is no browser chrome to move to.</summary>
     public static void NavigateSequentially(Document document, bool backward)
     {
         ArgumentNullException.ThrowIfNull(document);

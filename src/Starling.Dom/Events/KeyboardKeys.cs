@@ -40,7 +40,7 @@ public static class KeyboardKeys
         ["Pause"] = new("Pause", 19, 0, false),
         ["PrintScreen"] = new("PrintScreen", 44, 0, false),
         ["ScrollLock"] = new("ScrollLock", 145, 0, false),
-        ["NumLock"] = new("NumLock", 144, 3, false),
+        ["NumLock"] = new("NumLock", 144, 0, false),
         ["F1"] = new("F1", 112, 0, false),
         ["F2"] = new("F2", 113, 0, false),
         ["F3"] = new("F3", 114, 0, false),

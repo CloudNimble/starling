@@ -11,6 +11,7 @@ internal enum TextEdit
     InsertLineBreak,
     DeleteContentBackward,
     DeleteContentForward,
+    InsertReplacementText,
 }
 
 /// <summary>User editing of text controls: insertion and deletion with <c>beforeinput</c> and <c>input</c>, caret
@@ -19,17 +20,17 @@ public static class HtmlTextEditing
 {
     /// <summary>The one entry point for a user edit of <paramref name="target"/>. A text control that is not
     /// disabled or read-only fires a cancelable <c>beforeinput</c>, then changes its value and fires
-    /// <c>input</c>. An edit that would change nothing, such as Backspace at the start, fires neither.
+    /// <c>input</c>. An edit that changes nothing, such as Backspace at the start, fires no <c>input</c>.
     /// Inserted text is cut to fit <c>maxlength</c> without splitting a surrogate pair. Other targets ignore
     /// the edit.</summary>
     internal static void Edit(Element target, TextEdit edit, string text)
     {
-        if (!HtmlFormControls.IsTextControl(target) || !IsEditable(target) || EditRange(target, edit, text) is null)
+        if (!HtmlFormControls.IsTextControl(target) || !IsEditable(target))
         {
             return;
         }
 
-        var data = edit is TextEdit.InsertText ? text : null;
+        var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText ? text : null;
         var before = InputEvent("beforeinput", edit, data, target, cancelable: true);
         target.DispatchEvent(before);
         if (before.DefaultPrevented || !IsEditable(target) || EditRange(target, edit, text) is not { } range)
@@ -42,6 +43,15 @@ public static class HtmlTextEditing
         var caret = range.Start + range.Text.Length;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
         target.DispatchEvent(InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false));
+    }
+
+    /// <summary>Replaces the whole value of a text control as autofill does, with <c>beforeinput</c> and
+    /// <c>input</c> of type <c>insertReplacementText</c>. A disabled or read-only control keeps its value.</summary>
+    public static void ReplaceValueFromUser(Element control, string value)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        ArgumentNullException.ThrowIfNull(value);
+        Edit(control, TextEdit.InsertReplacementText, value);
     }
 
     /// <summary>Fires <c>change</c> at <paramref name="control"/> when the user edited its value since the last
@@ -121,6 +131,9 @@ public static class HtmlTextEditing
             case TextEdit.InsertText or TextEdit.InsertLineBreak:
                 text = FitMaxLength(control, value.Length - (end - start), text);
                 break;
+            case TextEdit.InsertReplacementText:
+                text = FitMaxLength(control, 0, text);
+                return text == value ? null : new EditSpan(0, value.Length, text);
         }
 
         return start == end && text.Length == 0 ? null : new EditSpan(start, end, text);
@@ -177,6 +190,7 @@ public static class HtmlTextEditing
                 TextEdit.InsertLineBreak => "insertLineBreak",
                 TextEdit.DeleteContentBackward => "deleteContentBackward",
                 TextEdit.DeleteContentForward => "deleteContentForward",
+                TextEdit.InsertReplacementText => "insertReplacementText",
                 _ => throw new ArgumentOutOfRangeException(nameof(edit), edit, "Unknown edit."),
             },
             View = target.OwnerDocument?.WindowTarget,

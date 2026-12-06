@@ -54,7 +54,7 @@ After `ResizeAsync` the page gets `resize` on the window and on `visualViewport`
 
 Key events are trusted, bubble, can be cancelled and are composed. `view` is the window and `repeat` is false. `code`, `keyCode`, `which` and `location` come from the US keyboard key that produces `key`, as the UI Events legacy tables give them. A key that no US key produces, such as `é`, has an empty `code` and `keyCode` 0. Modifier keys report the left key.
 
-Unless the page cancels `keydown`, the key runs these default actions, as Chrome and Firefox do:
+Unless the page cancels `keydown`, the key runs these default actions:
 
 | Key | Focused element | Default action |
 |---|---|---|
@@ -73,9 +73,9 @@ Unless the page cancels `keydown`, the key runs these default actions, as Chrome
 | Escape | any | Close request for the top popover or modal dialog |
 | Alt+Shift and a key | any | The element with that access key |
 
-`beforeinput` is cancelable and `input` is not. Both are composed. An edit that changes nothing, such as Backspace at the start, fires neither. A `readonly` or disabled control gets key events and caret moves but no edits. Typed text is cut to fit `maxlength`, and a surrogate pair is never split. Implicit submission clicks the form's first submit button, and does nothing when that button is disabled. A form without a submit button submits itself when it has at most one text-like field. A click from Enter or Space is trusted, so a link or form it follows counts as user navigation.
+`beforeinput` is cancelable and `input` is not. Both are composed. An edit that changes nothing, such as Backspace at the start or typing at `maxlength`, fires `beforeinput` but not `input`. A `readonly` or disabled control gets key events and caret moves but no edits. Typed text is cut to fit `maxlength`, and a surrogate pair is never split. Implicit submission clicks the form's first submit button, and does nothing when that button is disabled. A form without a submit button submits itself when it has at most one text-like field. A click from Enter or Space is trusted, so a link or form it follows counts as user navigation.
 
-`FocusAsync`, clicks and Tab run the HTML focus update steps. A text control that the user edited fires `change` before `blur` if its value now differs from the value at the last commit. Enter commits a text `input` the same way. Then the old element gets `blur` and `focusout`, and the new one gets `focus` and `focusin`. All four are composed and carry `relatedTarget`. A text control gets its caret at the end, but Tab selects its whole value. Tab visits positive `tabindex` values first, then tree order, and wraps at the ends. It skips disabled controls, hidden inputs and inert elements. A radio group is one stop: its checked button, or the first button reached when none is checked.
+`FocusAsync`, clicks and Tab run the HTML focus update steps. A text control that the user edited fires `change` before `blur` if its value now differs from the value at the last commit. Enter commits a text `input` the same way. Then the old element gets `blur` and `focusout`, and the new one gets `focus` and `focusin`. All four are composed and carry `relatedTarget`. A text control gets its caret at the end, but Tab selects the whole value of an `input`. Tab visits positive `tabindex` values first, then tree order, and wraps at the ends. It skips disabled controls, hidden inputs and inert elements. A radio group is one stop: its checked button, or the first button reached when none is checked.
 
 With no text control focused, the page still gets `keydown` and `keyup`, and `TypeTextAsync` then throws.
 
