@@ -172,6 +172,9 @@ public sealed class Painter
         return backend.Render(list, viewport, scale);
     }
 
+    // Device pixels a region repaint draws past the region's right and bottom edges and discards.
+    private const int RegionGuardPixels = 16;
+
     /// <summary>
     /// <see cref="PaintCpuViewport(Starling.Layout.Box.BlockBox, LayoutRect, float, IImageResolver?, FontFaceRegistry?, Starling.Layout.Scroll.ScrollStateStore?, Func{Starling.Layout.Box.Box, ComputedStyle?}?, EditingPaint?)"/>
     /// for an animation frame whose display list <paramref name="displayList"/>
@@ -224,10 +227,14 @@ public sealed class Painter
         }
 
         // The rasterizer's antialiasing shifts by a level when the canvas origin moves, even by whole
-        // device pixels, so the canvas keeps the frame's origin and ends at the region instead.
-        var canvas = new LayoutRect(viewport.X, viewport.Y, right / (double)scale, bottom / (double)scale);
+        // device pixels, so the canvas keeps the frame's origin. A shape cut by the canvas's far edges
+        // shades pixels several rows and columns from the cut differently, so the canvas ends a guard
+        // band past the region.
+        var canvasRight = Math.Min(width, right + RegionGuardPixels);
+        var canvasBottom = Math.Min(height, bottom + RegionGuardPixels);
+        var canvas = new LayoutRect(viewport.X, viewport.Y, canvasRight / (double)scale, canvasBottom / (double)scale);
         var cull = new LayoutRect(viewport.X + (left / (double)scale), viewport.Y + (top / (double)scale),
-            (right - left) / (double)scale, (bottom - top) / (double)scale);
+            (canvasRight - left) / (double)scale, (canvasBottom - top) / (double)scale);
         var list = new DisplayListBuilder { Editing = editing }.Build(
             root, cull, styleOverride, images,
             scrollOffsets: scrollState is null ? null : scrollState.GetOffset,

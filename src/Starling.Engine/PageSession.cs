@@ -348,6 +348,8 @@ public sealed partial class PageSession : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             var old = _page;
             _page = loaded;
+            _animationTree = false;
+            _displayList.Clear();
             loaded = null;
             _history = pending;
             _activeDocument = document;
@@ -419,14 +421,6 @@ public sealed partial class PageSession : IAsyncDisposable
             return;
         }
 
-        if (_styledInputs is { } previous && current.AnimationTimeMs is null
-            && current == (previous with { Hovered = current.Hovered })
-            && TryRepaintHover(page, previous.Hovered) && TryRepaintHover(page, current.Hovered))
-        {
-            _styledInputs = current;
-            return;
-        }
-
         // A frame of running animations lays out again only what they move.
         if (_styledInputs is { AnimationTimeMs: not null } animating && current.AnimationTimeMs is not null
             && current == (animating with { AnimationTimeMs = current.AnimationTimeMs }))
@@ -459,7 +453,6 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private void Relayout()
     {
-        _relayouts++;
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
@@ -468,6 +461,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);
         _animationTree = false;
+        _displayList.Clear();
         AdoptScriptLayout();
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
@@ -499,7 +493,6 @@ public sealed partial class PageSession : IAsyncDisposable
     private void AdoptScriptLayout()
     {
         var page = RequirePage();
-        _hoverPaintStyles.Clear();
         page.Document.TrackControlValueWrites();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
@@ -629,6 +622,7 @@ public sealed partial class PageSession : IAsyncDisposable
             finally
             {
                 _page = null;
+                _displayList.Clear();
                 _http.Dispose();
                 _diagnostics.Dispose();
             }
