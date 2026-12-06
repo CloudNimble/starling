@@ -23,8 +23,8 @@ public sealed class StarlingHtmlBackend : IHtmlParserBackend
         => HtmlTreeBuilder.ParseFragment(markup, context, ownerDocument, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
     /// <inheritdoc/>
-    public Document ParseWithDeclarativeShadowRoots(string html)
-        => HtmlTreeBuilder.Parse(html, scriptingEnabled: false, allowDeclarativeShadowRoots: true);
+    public Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled)
+        => HtmlTreeBuilder.Parse(html, scriptingEnabled, allowDeclarativeShadowRoots: true);
 
     /// <inheritdoc/>
     public DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument)
