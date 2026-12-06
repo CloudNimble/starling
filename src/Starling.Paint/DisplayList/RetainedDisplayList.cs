@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Layout.Tree;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
@@ -9,18 +10,71 @@ namespace Starling.Paint.DisplayList;
 
 /// <summary>
 /// The display list of the last frame, which the next frame takes with new
-/// transforms, opacities and filters when only those change on known elements.
+/// transforms, opacities and filters when only those change on known elements,
+/// and the paint order of the last whole frame painted at the boxes' own styles,
+/// which a region repaint replays.
 /// </summary>
 public sealed class RetainedDisplayList
 {
     private DisplayListBuilder.Patchable? _patchable;
     private object? _builtFor;
 
-    /// <summary>Drops the last list and the boxes it was built from, so the next frame builds again.</summary>
+    internal DisplayListBuilder.RetainedPaintOrder PaintOrder { get; } = new();
+
+    /// <summary>Drops the last list, the paint order and the boxes they were built from, so the next frame builds again.</summary>
     public void Clear()
     {
         _patchable = null;
         _builtFor = null;
+        PaintOrder.Clear();
+    }
+
+    /// <summary>Drops the paint order, for a frame that paints from anything but the boxes it recorded.</summary>
+    public void ForgetPaintOrder() => PaintOrder.Clear();
+
+    /// <summary>
+    /// Records that <paramref name="box"/>, in the tree the paint order was recorded from,
+    /// took its current style in place of <paramref name="before"/> with its geometry kept.
+    /// A change to how it forms or paints its stacking context drops the paint order.
+    /// </summary>
+    public void Restyled(Box box, ComputedStyle before)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(before);
+        if (PaintOrder.IsEmpty)
+        {
+            return;
+        }
+
+        if (box.Style is not { } after || ChangesStacking(before, after))
+        {
+            PaintOrder.Clear();
+            return;
+        }
+
+        PaintOrder.Restyled(box);
+    }
+
+    private static readonly PropertyId[] s_stacking =
+    [
+        PropertyId.ZIndex, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
+        PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
+        PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
+        PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
+        PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
+    ];
+
+    private static bool ChangesStacking(ComputedStyle before, ComputedStyle after)
+    {
+        foreach (var property in s_stacking)
+        {
+            if (!before.SameValue(property, after))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -50,6 +104,7 @@ public sealed class RetainedDisplayList
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(styleOf);
+        PaintOrder.Clear();
         if (changing is not null && _patchable is { } patchable && Equals(_builtFor, inputs)
             && patchable.TryPatch(changing, styleOf))
         {

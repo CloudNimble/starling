@@ -97,13 +97,14 @@ public sealed partial class PageSession
         byte[]? pixels = null;
 
         if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage) is { } regions
-            && RepaintRegions(retained.Pixels))
+            && KeepPaintOrder(retained, inputs, damage!) && RepaintRegions(retained.Pixels))
         {
             pixels = retained.Pixels;
             frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
         }
         else if (_animationTree && editing is null)
         {
+            _displayList.ForgetPaintOrder();
             // A frame whose animations change only transforms, opacities, filters, clip paths and
             // masks repaints where those elements painted and now paint. Its display list patches the
             // last frame's when only transforms, opacities and filters change.
@@ -127,7 +128,7 @@ public sealed partial class PageSession
         {
             _animatedInk.Clear();
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing);
+                paintStyle, editing, _displayList);
         }
 
         if (pixels is null)
@@ -145,7 +146,6 @@ public sealed partial class PageSession
 
         // A region the painter cannot repaint alone leaves the pixels partly repainted, and the full
         // paint that follows replaces them all.
-        // Each repaint walks the whole box tree, so the regions repaint as their bounding rect.
         bool RepaintRegions(byte[] target)
         {
             if (regions.Count == 0)
@@ -157,8 +157,27 @@ public sealed partial class PageSession
             var top = regions.Min(r => r.Y);
             var bounds = new Starling.Layout.Rect(left, top, regions.Max(r => r.X + r.Width) - left, regions.Max(r => r.Y + r.Height) - top);
             return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, target, bounds);
+                paintStyle, editing, _displayList, target, bounds);
         }
+    }
+
+    // Marks in the paint order each box that took a new style since the retained frame, and drops the
+    // order when a scroll moved the boxes it recorded or a control's text changed. True, so it runs inside the region path's test.
+    private bool KeepPaintOrder(RetainedFrame retained, FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
+    {
+        // A control's text changes without a restyle.
+        if (inputs.ScrollVersion != retained.Inputs.ScrollVersion || inputs.Editing != retained.Inputs.Editing || _repaintControls.Count > 0)
+        {
+            _displayList.ForgetPaintOrder();
+            return true;
+        }
+
+        foreach (var (box, before) in damage)
+        {
+            _displayList.Restyled(box, before);
+        }
+
+        return true;
     }
 
     // The page rects covering every pixel that changed since the retained frame, when only text

@@ -194,6 +194,14 @@ public sealed class ComputedStyle
 
     public CssValue Get(PropertyId property) => _frame is null ? _values[(int)property] : FrameGet(property);
 
+    /// <summary>True when <paramref name="other"/> computes <paramref name="property"/> to an equal value.
+    /// A value kind that has no deep comparison can report a false difference.</summary>
+    public bool SameValue(PropertyId property, ComputedStyle other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return CssValueEquality.DeepEquals(Get(property), other.Get(property));
+    }
+
     private CssValue FrameGet(PropertyId property)
     {
         foreach (var entry in _frame!)

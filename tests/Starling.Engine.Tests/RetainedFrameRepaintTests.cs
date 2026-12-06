@@ -100,6 +100,69 @@ public sealed class RetainedFrameRepaintTests
         }
     }
 
+    [TestMethod]
+    [DataRow("li:hover { background-color: rgb(230, 230, 250) }")]
+    [DataRow("ul { border-radius: 30px; overflow: hidden; background-color: rgb(220, 220, 255) } li:hover { background-color: rgb(250, 200, 0) }")]
+    [DataRow("ul { height: 120px; overflow: auto } li:hover { background-color: rgb(250, 200, 0) }", "scroll")]
+    [DataRow("li:nth-child(2n) { transform: rotate(3deg) translateX(10px) } li:hover { background-color: rgb(0, 200, 200) }")]
+    [DataRow("li:nth-child(4) { position: fixed; top: 100px; left: 120px; background-color: rgb(0, 0, 200) } li:hover { color: rgb(255, 0, 0) }", "page")]
+    [DataRow("li:hover { z-index: 3; position: relative; opacity: 0.5; background-color: rgb(250, 0, 0) }")]
+    [DataRow("li { -webkit-background-clip: text; background-clip: text; background-image: linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)); color: transparent } li:hover { color: rgb(0, 0, 0) }")]
+    [DataRow("li:nth-child(5) { mask-image: linear-gradient(black, transparent); background-color: rgb(0, 100, 0) } li:hover { background-color: rgb(250, 200, 0) }")]
+    [DataRow("li:hover { background-color: rgb(230, 230, 250) }", "dialog")]
+    public async Task Hover_moves_painted_in_a_row_match_full_paints(string rule, string twist = "")
+    {
+        var html = new StringBuilder("<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif; height: 900px } ul { margin: 0; padding: 8px }")
+            .Append(rule).Append("</style>").Append(twist == "dialog" ? "<dialog id=top>" : "").Append("<ul>");
+        for (var i = 0; i < 16; i++)
+        {
+            html.Append("<li>item number ").Append(i).Append(" <span>tail</span></li>");
+        }
+
+        html.Append("</ul><p>after</p>").Append(twist == "dialog" ? "</dialog><script>document.getElementById('top').showModal()</script>" : "");
+        var path = Path.Combine(Path.GetTempPath(), "starling-retained-sequence-" + Guid.NewGuid() + ".html");
+        await File.WriteAllTextAsync(path, html.ToString());
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        await using var reference = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        try
+        {
+            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await reference.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        using (await session.RenderAsync())
+        {
+        }
+
+        var step = 0;
+        foreach (var y in new double[] { 30, 250, 50, 290, 70, 130, 30, 210 })
+        {
+            if (step++ == 4)
+            {
+                await Scroll(session);
+                await Scroll(reference);
+            }
+
+            await session.MoveAsync(20, y);
+            await reference.MoveAsync(20, y);
+            using var frame = await session.RenderAsync();
+            await reference.SetDeviceScaleAsync(1);
+            using var full = await reference.RenderAsync();
+            frame.Rgba.Should().Equal(full.Rgba, $"the frame after hovering at y {y}, move {step}, matches a full paint");
+        }
+
+        Task Scroll(PageSession target) => twist switch
+        {
+            "scroll" => target.ScrollAsync(20, 40, 0, 30),
+            "page" => target.ScrollToAsync(0, 60),
+            _ => Task.CompletedTask,
+        };
+    }
+
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#body-background", "2.11.2")]
     [TestMethod]
     public async Task A_hovered_body_background_paints_the_whole_canvas()

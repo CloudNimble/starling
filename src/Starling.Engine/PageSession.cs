@@ -512,7 +512,13 @@ public sealed partial class PageSession : IAsyncDisposable
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);
         _animationTree = false;
-        _displayList.Clear();
+
+        // A relayout that keeps the box tree keeps the paint order recorded from it; the frame marks what changed.
+        if (!ReferenceEquals(root, old.Root))
+        {
+            _displayList.Clear();
+        }
+
         AdoptScriptLayout();
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
