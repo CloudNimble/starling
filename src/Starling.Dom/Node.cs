@@ -1008,7 +1008,7 @@ public abstract class Node : EventTarget
         // fragment parser is building) connects nothing.
         var customElementHost = document?.CustomElementHost is { HasDefinitions: true } h ? h : null;
         if (document is null
-            || (document.NodeConnected is null && customElementHost is null)
+            || (document.NodeConnected is null && customElementHost is null && document.FrameSteps is null && document.MetaRefreshInserted is null)
             || !inserted.IsConnectedToDocument)
         {
             return;
@@ -1032,15 +1032,32 @@ public abstract class Node : EventTarget
             }
         }
 
-        if (document.NodeConnected is null)
+        if (document.NodeConnected is not null)
         {
-            return;
+            document.NotifyNodeConnected(inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                document.NotifyNodeConnected(descendant);
+            }
         }
 
-        document.NotifyNodeConnected(inserted);
-        foreach (var descendant in inserted.ShadowIncludingDescendants())
+        // A connection hook can start the realm that attaches these steps, so they are read afterwards.
+        if (document.MetaRefreshInserted is { } refresh)
         {
-            document.NotifyNodeConnected(descendant);
+            HtmlMetaElements.Connected(refresh, inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                HtmlMetaElements.Connected(refresh, descendant);
+            }
+        }
+
+        if (document.FrameSteps is { } frames)
+        {
+            HtmlIFrameElements.Connected(frames, inserted);
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                HtmlIFrameElements.Connected(frames, descendant);
+            }
         }
     }
 

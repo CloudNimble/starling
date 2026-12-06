@@ -292,7 +292,7 @@ public sealed class NavigationRetentionTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         for (var i = 0; i < 10; i++)
         {
-            page.Scripting?.PumpFrame(clock.ElapsedMilliseconds);
+            page.Scripting?.PumpFrame(clock.ElapsedMilliseconds, page.Viewport.Height);
             await Task.Delay(20);
         }
     }

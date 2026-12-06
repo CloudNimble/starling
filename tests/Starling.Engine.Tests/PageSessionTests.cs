@@ -781,25 +781,48 @@ public sealed class PageSessionTests
         (await session.GetComputedStyleAsync("#intro", Starling.Css.Properties.PropertyId.Opacity)).Should().Be("1");
     }
 
-    [TestMethod]
-    public async Task Repeating_timer_clock_tracks_real_time_while_a_fetch_is_in_flight()
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers", "8.6")]
+    public async Task A_repeating_timer_follows_the_session_clock_whether_or_not_a_fetch_is_in_flight()
     {
-        var routes = new Dictionary<string, Route> { ["/data"] = new("text/plain", "loaded", 1_500) };
-        using var server = new ConcurrencyTrackingServer(routes);
-        var origin = $"http://127.0.0.1:{server.Port}";
-        routes["/page"] = new("text/html", "<!doctype html><body>" + ElapsedClockScript + $$"""
-            <p id=data>pending</p>
-            <script>fetch('{{origin}}/data').then(r => r.text()).then(t => { document.getElementById('data').textContent = t; });</script>
-            </body>
-            """, 0);
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/data", () => ImageRouteServer.Response(200, "text/plain", "loaded"u8.ToArray()));
+        server.Hold("/data");
+        server.Page("/page", """
+            <!doctype html><p id=ticks>0</p><p id=data>pending</p>
+            <script>
+            var ticks = 0;
+            setInterval(() => document.getElementById('ticks').textContent = ++ticks, 100);
+            fetch('/data').then(r => r.text()).then(t => document.getElementById('data').textContent = t);
+            </script>
+            """);
         await using var session = new PageSession();
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await server.Requested("/data");
+        // Far past the session's real clock, so each advance below moves the page clock by exactly its step.
+        const long Base = 10_000_000;
+        await session.AdvanceAsync(Base);
 
-        var wall = System.Diagnostics.Stopwatch.StartNew();
-        (await session.NavigateAsync(origin + "/page")).IsOk.Should().BeTrue();
-        var loadSeconds = wall.Elapsed.TotalSeconds;
+        var whileHeld = await TicksOverAsync(session, Base, 10);
+        server.Release("/data");
+        await session.WaitForResourceFetchesAsync();
+        var afterResponse = await TicksOverAsync(session, Base + 1000, 10);
 
+        whileHeld.Should().Be(10);
+        afterResponse.Should().Be(10);
         (await session.QueryAsync("#data")).Single().Text.Should().Be("loaded");
-        (await PageSecondsAsync(session)).Should().BeLessThanOrEqualTo(loadSeconds + 2.5);
+    }
+
+    // The interval ticks over steps 100 ms advances of the session clock from fromMs.
+    private static async Task<int> TicksOverAsync(PageSession session, long fromMs, int steps)
+    {
+        var before = int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
+        for (var i = 1; i <= steps; i++)
+        {
+            await session.AdvanceAsync(fromMs + i * 100);
+        }
+
+        return int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture) - before;
     }
 
     [TestMethod]

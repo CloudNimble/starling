@@ -266,7 +266,7 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 
                 return JsValue.Number(Math.Truncate(name == "width" ? metrics.ClientWidth : metrics.ClientHeight));
             },
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), 0)));
+            (e, v) => Translating(() => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), 0)));
 
     public void Autocomplete(string name, string attr) =>
         Define(name, e => JsValue.String(ReflectedAttributes.GetAutocomplete(e)), (e, v) => Write(e, attr, ToDomString(v)));
@@ -324,11 +324,11 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 
     public void Long(string name, string attr, double defaultValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetLong(e, attr, defaultValue)),
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
+            (e, v) => Translating(() => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
 
     public void TabIndex(string name, string attr) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetTabIndex(e)),
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
+            (e, v) => Translating(() => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
 
     // (boolean or unrestricted double or DOMString)? hidden: a value that is not
     // null, a boolean or a number converts to a string. False, 0, NaN, null and
@@ -354,15 +354,15 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 
     public void NonNegativeLong(string name, string attr, double defaultValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetNonNegativeLong(e, attr, defaultValue)),
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetNonNegativeLong(e, attr, ToLong(v))));
+            (e, v) => Translating(() => ReflectedAttributes.SetNonNegativeLong(e, attr, ToLong(v))));
 
     public void UnsignedLong(string name, string attr, double defaultValue, double min = 0, double max = int.MaxValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetUnsignedLong(e, attr, defaultValue, min, max)),
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), defaultValue)));
+            (e, v) => Translating(() => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), defaultValue)));
 
     public void PositiveUnsignedLong(string name, string attr, double defaultValue, bool fallback) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetPositiveUnsignedLong(e, attr, defaultValue)),
-            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetPositiveUnsignedLong(e, attr, (uint)ToLong(v), defaultValue, fallback)));
+            (e, v) => Translating(() => ReflectedAttributes.SetPositiveUnsignedLong(e, attr, (uint)ToLong(v), defaultValue, fallback)));
 
     public void Double(string name, string attr, double defaultValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetDouble(e, attr, defaultValue)),
@@ -599,13 +599,9 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         DomWrappers.UnwrapElement(thisV)
         ?? throw new JsThrow(realm.NewTypeError($"Failed to access '{name}': Illegal invocation"));
 
-    private void Write(Element e, string attr, string value)
-    {
-        e.SetAttribute(attr, value);
-        NodeBindings.AfterReflectedAttributeSet(realm, e, attr);
-    }
+    private static void Write(Element e, string attr, string value) => e.SetAttribute(attr, value);
 
-    private void Changed(Element e, string attr, Action set)
+    private void Translating(Action set)
     {
         try
         {
@@ -615,8 +611,6 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         {
             throw IdlMarshal.Translate(realm, ex);
         }
-
-        NodeBindings.AfterReflectedAttributeSet(realm, e, attr);
     }
 
     private static bool SameItems(JsObject previous, List<JsValue> items)

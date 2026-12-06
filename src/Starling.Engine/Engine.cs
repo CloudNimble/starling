@@ -1134,11 +1134,12 @@ public sealed partial class StarlingEngine
                             await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
                             doc.UpdateReadiness(DocumentReadyState.Complete);
                             var livePage = BuildPage();
+                            var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
                             var scripting = PageScripting.WithoutRealm(
                                 environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages),
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
-                                liveImages, doc, scrollState, layoutHost, windowState.History, PendingRefresh(livePage, windowState.History),
-                                windowState.RequestNavigation);
+                                liveImages, doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
+                                (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs), windowState.RequestNavigation);
                             livePage.AttachScripting(scripting);
                             httpHandedToPage = ownsHttp;
                             resourcesHandedToPage = true;
@@ -1676,17 +1677,24 @@ public sealed partial class StarlingEngine
 
     // HTML "shared declarative refresh steps" for a live page without a realm: due on the host's frame clock, which
     // starts at zero when the page is shown.
-    private static PendingRefresh? PendingRefresh(LaidOutPage page, SessionHistory history)
+    private static PendingRefresh? InitialRefresh(Document document, NavigationInitiator initiator, SessionHistory history) =>
+        DeclarativeRefresh.Of(document) is { } refresh && PendingRefresh(document, initiator, history, refresh, nowMs: 0) is { } pending
+            && HtmlMetaElements.TryBeginRefresh(document)
+            ? pending
+            : null;
+
+    // Due nowMs plus the refresh's delay on the host's frame clock.
+    private static PendingRefresh? PendingRefresh(
+        Document document, NavigationInitiator initiator, SessionHistory history, DeclarativeRefresh refresh, long nowMs)
     {
-        if (DeclarativeRefresh.Of(page.Document) is not { } refresh || refresh.Seconds > long.MaxValue / 1000
-            || (refresh.Url is null ? history.Reload() : page.Document.ResolveUrl(refresh.Url)?.ToString()) is not { } url
+        if (refresh.Seconds > (long.MaxValue - nowMs) / 1000
+            || (refresh.Url is null ? history.Reload() : document.ResolveUrl(refresh.Url)?.ToString()) is not { } url
             || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        var request = new DocumentNavigationRequest.Load(url, Replace: true) { Initiator = page.InitiatorFor(null) with { UserActivation = false } };
-        return new PendingRefresh(refresh.Seconds * 1000, request);
+        return new PendingRefresh(nowMs + refresh.Seconds * 1000, new DocumentNavigationRequest.Load(url, Replace: true) { Initiator = initiator });
     }
 
     private static Func<Element, bool>? NearInitialViewport(ScriptSession s)

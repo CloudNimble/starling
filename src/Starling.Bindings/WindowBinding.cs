@@ -85,7 +85,8 @@ public static class WindowBinding
         document.SetUrlSource(() =>
             (ActiveRealms.TryGetValue(document, out var active) && ReferenceEquals(active, realm) ? address.ParsedCurrentUrl : address.ParsedInitialUrl)
             ?? AboutBlankUrl);
-        HtmlIFrameElements.Attach(document, frame => IFrameBinding.OnSrcdocChanged(realm, frame), IFrameBinding.OnNameChanged);
+        HtmlIFrameElements.Attach(document, (frame, change) => IFrameBinding.ProcessAttributes(realm, frame, change), IFrameBinding.OnNameChanged);
+        HtmlMetaElements.AttachRefreshSteps(document, meta => NavigationBindings.For(document)?.StartInsertedRefresh(meta));
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
@@ -784,12 +785,8 @@ public static class WindowBinding
         // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
 
-        // HTML §iframe "process the iframe attributes": iframes that carry a src
-        // straight from the parser never ran the attribute setter, so kick off
-        // their subframe loads now. The fetch is asynchronous and settles through
-        // the parent's microtask queue during the post-DOMContentLoaded pump, so
-        // contentDocument is populated before the window 'load' event that tests
-        // wait on. (Setting src from script still loads via OnSrcSet directly.)
+        // HTML "process the iframe attributes" for frames that were connected before this window attached its
+        // frame steps. A frame that has processed them already is skipped.
         if (doc.DocumentElement is { } root)
         {
             foreach (var el in root.DescendantElements().ToList())

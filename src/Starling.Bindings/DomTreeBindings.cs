@@ -30,7 +30,6 @@ internal static partial class DomTreeBindings
             self.Attributes.SetNamedItem(new AttrNode(qualifiedName, value));
         }
 
-        NodeBindings.AfterReflectedAttributeSet(realm, self, qualifiedName);
         return JsValue.Undefined;
     }
 

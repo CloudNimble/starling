@@ -132,6 +132,13 @@ internal sealed class PageDriver : IDisposable
             var target = Math.Clamp(ScrollTarget(open.Outline, scroll, root.OffsetY, page.Viewport.Height), 0, root.MaxOffsetY);
             page.ScrollState.WriteRoot(root.OffsetX, target);
 
+            // A picture is a rendering opportunity: the page runs a frame for the scroll, and takes up finished loads.
+            if (await PumpAsync(page, settleFrames: 0, ct).ConfigureAwait(false)
+                || page.Document.LayoutInvalidationVersion != open.LaidOutVersion || page.ResourcesChangedSinceLayout)
+            {
+                page = (await SettleAsync(open, domChanged: true, settleFrames: 0, ct).ConfigureAwait(false)).Page;
+            }
+
             var frame = _frame;
             using var bitmap = _session.RenderViewport(page, (float)frame.Scale);
             var width = Math.Min(frame.PictureWidth, bitmap.Width);
@@ -575,7 +582,7 @@ internal sealed class PageDriver : IDisposable
             domChanged = false;
         }
 
-        if (domChanged || page.Document.LayoutInvalidationVersion != laidOutVersion)
+        if (domChanged || page.Document.LayoutInvalidationVersion != laidOutVersion || page.ResourcesChangedSinceLayout)
         {
             var successor = _session.RelayoutCurrent(page, _options);
             page.Dispose();
@@ -615,11 +622,11 @@ internal sealed class PageDriver : IDisposable
             _scriptClock.Start();
             try
             {
-                domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds);
+                domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds, page.Viewport.Height);
                 for (var i = 0; i < settleFrames; i++)
                 {
                     await Task.Delay(FrameMs, ct).ConfigureAwait(false);
-                    domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds);
+                    domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds, page.Viewport.Height);
                 }
             }
             catch (OperationCanceledException)
