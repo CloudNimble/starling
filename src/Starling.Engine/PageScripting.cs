@@ -174,13 +174,11 @@ public sealed class PageScripting : IDisposable
     }
 
     /// <summary>
-    /// Runs the IntersectionObserver "update intersection observations" step
-    /// against the given viewport (the visible region in document CSS px: scroll
-    /// offset as origin, viewport size as extent). The shell calls this on
-    /// scroll/resize so reveal-on-scroll content fires as it enters the viewport.
-    /// Returns true when an observer callback mutated the DOM (re-render).
+    /// Starts lazy image loads near the viewport and runs the
+    /// IntersectionObserver "update intersection observations" step of a
+    /// rendering update. Returns true when an observer callback mutated the DOM.
     /// </summary>
-    public bool UpdateIntersectionObservations(double viewportX, double viewportY, double viewportWidth, double viewportHeight)
+    public bool UpdateIntersectionObservations(double viewportWidth, double viewportHeight)
     {
         if (_disposed)
         {
@@ -192,10 +190,10 @@ public sealed class PageScripting : IDisposable
         {
             // HTML §2.5.7: a lazy image loads once it nears the viewport.
             mutated = _images.Pump(FireImageEvent, image => layout.TryGetBoundingClientRect(image, out var rect)
-                && ImageFetcher.LiveImages.IsNear(rect.Y, rect.Y + rect.Height, viewportY, viewportHeight));
+                && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, viewportHeight));
         }
 
-        return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight) | mutated;
+        return _session.UpdateIntersectionObservations(viewportWidth, viewportHeight) | mutated;
     }
 
     internal int FrameWindowCount => _disposed ? 0 : _session.FrameWindowCount;
