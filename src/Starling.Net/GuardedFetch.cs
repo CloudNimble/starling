@@ -152,7 +152,8 @@ public static class GuardedFetch
         }
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include, metadata) with { BlobUrlEntry = blobEntry };
+            RequestMode.Navigate, RequestCredentials.Include, metadata) with
+        { BlobUrlEntry = blobEntry };
         if (post is not null && (url.IsHttp || url.IsHttps))
         {
             request.Headers.Set("Content-Type", post.ContentType);

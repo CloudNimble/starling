@@ -920,8 +920,11 @@ public sealed class Selectors4Tests
         body.AppendChild(host);
         var root = host.AttachShadow(new ShadowRootInit
         {
-            Mode = ShadowRootMode.Closed, DelegatesFocus = false, SlotAssignment = SlotAssignmentMode.Named,
-            Clonable = false, Serializable = false,
+            Mode = ShadowRootMode.Closed,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
         });
         var wrapper = doc.CreateElement("p");
         root.AppendChild(wrapper);

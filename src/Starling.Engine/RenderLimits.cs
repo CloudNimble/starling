@@ -102,7 +102,7 @@ internal sealed class RozRuntime(RenderRozOptions options, ILoggerFactory logger
         }
 
         var allocated = _allocations.AllocatedBytes;
-        Activity.Current?.SetTag("roz.allocated_bytes", allocated);        if (options.MaxAllocatedBytes is long maxAllocated && maxAllocated > 0 && allocated > maxAllocated)
+        Activity.Current?.SetTag("roz.allocated_bytes", allocated); if (options.MaxAllocatedBytes is long maxAllocated && maxAllocated > 0 && allocated > maxAllocated)
         {
             return Exceeded(new RenderLimitExceeded(RenderLimit.AllocatedBytes, stage, allocated, maxAllocated), "engine.roz.allocated_limit");
         }

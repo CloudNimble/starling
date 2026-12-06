@@ -251,43 +251,43 @@ public sealed partial class StarlingEngine
         switch (source)
         {
             case DocumentSource.Html html:
-            {
-                // The engine runs page JavaScript, so HTML parsing uses the scripting
-                // flag (HTML §13.2): <noscript> contents parse as inert raw text.
-                var document = Html.HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled: true);
-                document.CharacterSet = html.Body.EncodingName;
-                return document;
-            }
+                {
+                    // The engine runs page JavaScript, so HTML parsing uses the scripting
+                    // flag (HTML §13.2): <noscript> contents parse as inert raw text.
+                    var document = Html.HtmlParser.ParseNavigatedDocument(html.Body.Text, scriptingEnabled: true);
+                    document.CharacterSet = html.Body.EncodingName;
+                    return document;
+                }
 
             case DocumentSource.Xml xml:
-            {
-                var document = Html.FrameDocumentParser.ParseXml(xml.Body.Text);
-                document.ContentType = xml.ContentType;
-                document.CharacterSet = xml.Body.EncodingName;
-                return document;
-            }
+                {
+                    var document = Html.FrameDocumentParser.ParseXml(xml.Body.Text);
+                    document.ContentType = xml.ContentType;
+                    document.CharacterSet = xml.Body.EncodingName;
+                    return document;
+                }
 
             case DocumentSource.Text text:
-            {
-                // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
-                var document = Html.HtmlParser.Parse("<pre>", scriptingEnabled: true);
-                document.ContentType = text.ContentType;
-                document.CharacterSet = text.Body.EncodingName;
-                var pre = document.Body!.FirstElementChild!;
-                pre.AppendChild(document.CreateTextNode(text.Body.Text));
-                return document;
-            }
+                {
+                    // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
+                    var document = Html.HtmlParser.Parse("<pre>", scriptingEnabled: true);
+                    document.ContentType = text.ContentType;
+                    document.CharacterSet = text.Body.EncodingName;
+                    var pre = document.Body!.FirstElementChild!;
+                    pre.AppendChild(document.CreateTextNode(text.Body.Text));
+                    return document;
+                }
 
             case DocumentSource.Image image:
-            {
-                // HTML §7.5.4: a body with one img whose src is the document's URL.
-                var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
-                document.ContentType = image.ContentType;
-                var img = document.CreateElement("img");
-                img.SetAttribute("src", url.ToString());
-                document.Body!.AppendChild(img);
-                return document;
-            }
+                {
+                    // HTML §7.5.4: a body with one img whose src is the document's URL.
+                    var document = Html.HtmlParser.Parse("", scriptingEnabled: true);
+                    document.ContentType = image.ContentType;
+                    var img = document.CreateElement("img");
+                    img.SetAttribute("src", url.ToString());
+                    document.Body!.AppendChild(img);
+                    return document;
+                }
 
             default:
                 throw new InvalidOperationException($"Unknown document source {source}.");

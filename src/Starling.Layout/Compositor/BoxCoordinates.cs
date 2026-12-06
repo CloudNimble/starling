@@ -80,7 +80,7 @@ public static class BoxCoordinates
     {
         var x = 0d;
         var y = 0d;
-        for (var current = box; ; )
+        for (var current = box; ;)
         {
             x += current.Frame.X;
             y += current.Frame.Y;

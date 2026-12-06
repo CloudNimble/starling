@@ -100,7 +100,8 @@ public sealed class RegisteredComputedValueTests
         var engine = new StyleEngine(new CustomPropertyRegistry());
         engine.AddStyleSheet(CssParser.ParseStyleSheet(
             "@property --x { syntax: \"<url>\"; inherits: true; initial-value: url(\"data:,\"); } div { --x: url(img/a.png) }")
-            with { BaseUrl = Url.UrlParser.Parse("https://cdn.example.test/css/site.css").Value });
+            with
+        { BaseUrl = Url.UrlParser.Parse("https://cdn.example.test/css/site.css").Value });
 
         engine.Compute(div).GetPropertyValue("--x").Should().Be("url(\"https://cdn.example.test/css/img/a.png\")");
         engine.Compute(p).GetPropertyValue("--x").Should().Be("url(\"https://cdn.example.test/css/img/a.png\")");

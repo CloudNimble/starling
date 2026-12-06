@@ -416,7 +416,7 @@ internal sealed class EditOperations(Element host, EditTransaction transaction)
         }
 
         for (Node? empty = endBlock; empty is Element element && !ReferenceEquals(element, Host) && !element.Contains(startBlock)
-            && !HasVisibleContent(element); )
+            && !HasVisibleContent(element);)
         {
             var parent = element.ParentNode;
             transaction.Remove(element);
