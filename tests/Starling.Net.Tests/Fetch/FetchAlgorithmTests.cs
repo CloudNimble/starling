@@ -623,4 +623,30 @@ public sealed class FetchAlgorithmTests
         result.IsErr.Should().BeTrue();
         result.Error.Kind.Should().Be(FetchFailureKind.Transport);
     }
+
+    [SpecFact]
+    [Spec(Spec, MainFetch, MainFetchSection)]
+    public async Task A_subresource_fetch_cancelled_while_its_response_stalls_throws_with_the_callers_token()
+    {
+        using var release = new CancellationTokenSource();
+        var responseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = FetchServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = 100;
+            await ctx.Response.OutputStream.WriteAsync("partial"u8.ToArray());
+            await ctx.Response.OutputStream.FlushAsync();
+            responseStarted.TrySetResult();
+            await Task.Delay(Timeout.Infinite, release.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+        });
+        using var client = new StarlingHttpClient();
+        using var cancel = new CancellationTokenSource();
+
+        var fetch = client.FetchSubresourceAsync(Request(server.Origin + "/slow", server.Origin), 1 << 20, cancel.Token);
+        await responseStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cancel.CancelAsync();
+        var outcome = await FluentActions.Awaiting(() => fetch).Should().ThrowAsync<OperationCanceledException>();
+        await release.CancelAsync();
+
+        outcome.Which.CancellationToken.Should().Be(cancel.Token);
+    }
 }
