@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
+using AwesomeAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Bindings.Backend;
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Net;
+using Starling.Net.Fetch;
+using Starling.Spec;
+using Starling.Url;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Bindings.Tests;
+
+/// <summary>
+/// Scripts that page script inserts after load. Their fetches finish on other
+/// threads, but each script runs as a task of the page's event loop, on the
+/// thread that pumps the session. The fetcher holds every script until the
+/// test releases it.
+/// </summary>
+[TestClass]
+public sealed class InsertedScriptTaskTests
+{
+    private const string Prepare = "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element";
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
+    public void A_script_whose_fetch_finishes_inside_another_task_runs_later_on_the_pumping_thread()
+    {
+        using var page = new Page();
+        var pumpThread = Environment.CurrentManagedThreadId;
+        page.OnConsole = message =>
+        {
+            // Finish the fetch from another thread while page script is mid-task.
+            if (message == "release")
+            {
+                Task.Run(() => page.Release("chunk.js", "log('chunk:' + phase); console.log('chunk-thread');")).Wait();
+            }
+        };
+        page.Run("window.phase = 'before'; insert('chunk.js');");
+        page.Session.PumpFrame(0);
+
+        page.Run("phase = 'middle'; console.log('release'); phase = 'end';");
+        page.Session.PumpFrame(16);
+
+        page.Log.Should().Equal("chunk:end", "load:chunk.js");
+        page.ConsoleThreads("chunk-thread").Should().Equal(pumpThread);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#set-of-scripts-that-will-execute-as-soon-as-possible", "4.12.1.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-in-order-as-soon-as-possible", "4.12.1.1")]
+    public void Async_scripts_run_when_ready_and_ordered_scripts_wait_for_earlier_ones()
+    {
+        using var page = new Page();
+        page.Run("""
+            insert('async-1.js');
+            insert('async-2.js');
+            insert('ordered-1.js', false);
+            insert('ordered-2.js', false);
+            """);
+        page.Session.PumpFrame(0);
+
+        page.Release("async-2.js", "log('async-2');");
+        page.Release("ordered-2.js", "log('ordered-2');");
+        page.Session.PumpFrame(16);
+        page.Log.Should().Equal("async-2", "load:async-2.js");
+
+        page.Release("ordered-1.js", "log('ordered-1');");
+        page.Session.PumpFrame(32);
+        page.Log.Should().Equal("async-2", "load:async-2.js", "ordered-1", "load:ordered-1.js", "ordered-2", "load:ordered-2.js");
+
+        page.Release("async-1.js", "log('async-1');");
+        page.Session.PumpFrame(48);
+        page.Log.Should().Equal(
+            "async-2", "load:async-2.js", "ordered-1", "load:ordered-1.js", "ordered-2", "load:ordered-2.js", "async-1", "load:async-1.js");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
+    public async Task A_fetched_script_counts_as_settled_and_runs_at_the_next_pump()
+    {
+        using var page = new Page();
+        page.Run("insert('chunk.js');");
+        var settled = page.Session.WhenInsertedScriptsSettle();
+        settled.IsCompleted.Should().BeFalse();
+
+        await Task.Run(() => page.Release("chunk.js", "log('chunk');"));
+        await settled.WaitAsync(TimeSpan.FromSeconds(10));
+        page.Log.Should().BeEmpty();
+
+        page.Session.PumpFrame(16);
+        page.Log.Should().Equal("chunk", "load:chunk.js");
+    }
+
+    [SpecFact]
+    [Spec("html", Prepare, "4.12.1.1")]
+    public void A_load_time_pump_waits_for_the_fetch_and_runs_the_script_on_its_own_thread()
+    {
+        using var page = new Page();
+        var pumpThread = Environment.CurrentManagedThreadId;
+        page.Run("insert('chunk.js');");
+        _ = Task.Run(() => page.Release("chunk.js", "log('chunk'); console.log('chunk-thread');"));
+
+        page.Session.PumpOnce();
+
+        page.Log.Should().Equal("chunk", "load:chunk.js");
+        page.ConsoleThreads("chunk-thread").Should().Equal(pumpThread);
+    }
+
+    private sealed class Page : IDisposable
+    {
+        private const string Base = "https://example.test/app/";
+
+        private readonly StarlingHttpClient _http = new();
+        private readonly Element _html;
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<ScriptSource?>> _fetches = new(StringComparer.Ordinal);
+        private readonly ConcurrentQueue<(string Message, int Thread)> _console = new();
+
+        public Page()
+        {
+            var document = new Document();
+            _html = document.CreateElement("html");
+            document.AppendChild(_html);
+            _html.AppendChild(document.CreateElement("head"));
+            _html.AppendChild(document.CreateElement("body"));
+
+            Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+                Document: document,
+                BaseUrl: UrlParser.Parse(Base + "index.html").Value,
+                Fetcher: Fetch,
+                Http: _http,
+                LayoutHost: null,
+                LoggerFactory: NullLoggerFactory.Instance)
+            {
+                CanvasHost = null,
+                WindowState = WindowState.Create(Base + "index.html"),
+                DevicePixelRatio = 1,
+            });
+            Session.ConsoleSink = (_, message) =>
+            {
+                _console.Enqueue((message, Environment.CurrentManagedThreadId));
+                OnConsole?.Invoke(message);
+            };
+            Session.RunClassicScript("""
+                globalThis.log = function (value) {
+                    var root = document.documentElement, previous = root.getAttribute('data-log');
+                    root.setAttribute('data-log', previous === null ? String(value) : previous + ';' + value);
+                };
+                globalThis.insert = function (name, async) {
+                    var s = document.createElement('script');
+                    if (async === false) { s.async = false; }
+                    s.onload = function () { log('load:' + name); };
+                    s.onerror = function () { log('error:' + name); };
+                    s.src = name;
+                    document.head.appendChild(s);
+                };
+                """, "<setup>");
+        }
+
+        public IScriptSession Session { get; }
+
+        public Action<string>? OnConsole { get; set; }
+
+        public string[] Log => _html.GetAttribute("data-log")?.Split(';') ?? [];
+
+        public void Run(string source) => Session.RunClassicScript(source, Base + "test.js");
+
+        public int[] ConsoleThreads(string message) =>
+            [.. _console.Where(entry => entry.Message == message).Select(static entry => entry.Thread)];
+
+        /// <summary>Completes the fetch of <paramref name="name"/> on the calling thread.</summary>
+        public void Release(string name, string source) => Gate(Base + name).SetResult(new ScriptSource(source, false));
+
+        private TaskCompletionSource<ScriptSource?> Gate(string url) => _fetches.GetOrAdd(url, static _ => new());
+
+        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata,
+            Starling.Net.Csp.CspList csp, LocalFileGuard localFiles, CancellationToken ct) => Gate(url.ToString()).Task;
+
+        public void Dispose()
+        {
+            Session.Dispose();
+            _http.Dispose();
+        }
+    }
+}
