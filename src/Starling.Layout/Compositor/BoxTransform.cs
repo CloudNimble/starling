@@ -133,7 +133,8 @@ public static class BoxTransform
     /// preserve-3d only when no grouping property forces the box flat. The
     /// grouping properties are overflow other than visible, opacity
     /// below 1, filter, clip-path, mask-image, isolation: isolate,
-    /// mix-blend-mode other than normal, and paint containment.
+    /// mix-blend-mode other than normal, and paint containment, including
+    /// the containment <c>content-visibility</c> applies.
     /// </summary>
     public static bool UsesPreserveThreeD(ComputedStyle style)
     {
@@ -214,7 +215,8 @@ public static class BoxTransform
             || style.Get(PropertyId.MaskImage) is not (null or CssKeyword { Name: "none" })
             || style.Get(PropertyId.Isolation) is CssKeyword { Name: "isolate" }
             || style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: not "normal" }
-            || ContainsPaint(style.Get(PropertyId.Contain));
+            || ContainsPaint(style.Get(PropertyId.Contain))
+            || style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" };
 
     private static bool IsVisible(CssValue? value)
         => value is null or CssKeyword { Name: "visible" };
