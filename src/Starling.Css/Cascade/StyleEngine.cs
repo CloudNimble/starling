@@ -1972,6 +1972,14 @@ public sealed class StyleEngine
             values[(int)property] = value;
         }
 
+        // CSS Fonts 4 §2.2: bolder and lighter compute against the parent's
+        // weight, so descendants inherit a number.
+        var inheritedWeight = parentStyle?.Get(PropertyId.FontWeight) is CssNumber parentWeight ? parentWeight.Value : FontWeightValue.Normal;
+        if (FontWeightValue.Compute(values[(int)PropertyId.FontWeight], inheritedWeight) is { } weight)
+        {
+            values[(int)PropertyId.FontWeight] = new CssNumber(weight);
+        }
+
         var fontSizeInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.FontSize], parentStyle.Get(PropertyId.FontSize));
         var lineHeightInherited = parentStyle is not null && ReferenceEquals(values[(int)PropertyId.LineHeight], parentStyle.Get(PropertyId.LineHeight));
         var fontDependents = CollectFontDependents(values, parentStyle is null, fontSizeInherited, lineHeightInherited, inheritedDependents);
@@ -2280,15 +2288,7 @@ public sealed class StyleEngine
         => values[(int)PropertyId.FontStyle] is CssKeyword k ? k.Name : "normal";
 
     private static double ExtractFontWeight(CssValue[] values)
-        => values[(int)PropertyId.FontWeight] switch
-        {
-            CssNumber n => n.Value,
-            CssKeyword { Name: "bold" } => 700,
-            CssKeyword { Name: "normal" } => 400,
-            CssKeyword { Name: "lighter" } => 300,
-            CssKeyword { Name: "bolder" } => 700,
-            _ => 400,
-        };
+        => values[(int)PropertyId.FontWeight] is CssNumber n ? n.Value : FontWeightValue.Normal;
 
     // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the font size;
     // an opsz in font-variation-settings wins. Mirrors FontSpec.FromStyle.

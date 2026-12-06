@@ -5,21 +5,28 @@ using SixLabors.Fonts.WellKnownIds;
 using System.Runtime.CompilerServices;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
+using Starling.Layout.Text;
 using CssFontFace = Starling.Css.FontLoading.FontFace;
 
 namespace Starling.Paint;
 
 /// <summary>
+/// The descriptors a web font face is registered and matched with: its
+/// family, <c>font-weight</c>, <c>font-stretch</c> and <c>font-style</c>
+/// ranges, <c>unicode-range</c> (null covers every code point) and
+/// <c>font-display</c>. An <c>auto</c> range is read from the font data.
+/// </summary>
+public sealed record WebFontFace(string Family, DeclaredFontFaceTraits Traits, UnicodeRangeSet? UnicodeRange, FontDisplay Display);
+
+/// <summary>
 /// Per-document registry of <c>@font-face</c>-declared typefaces. The
 /// <c>FontFaceFetcher</c> in <c>Starling.Engine</c> populates this once
 /// stylesheets have landed and their <c>url()</c> sources are fetched and
-/// loaded.
+/// loaded. Every face of a family is kept with its descriptors, so faces
+/// declared at weights 300, 400 and 500 stay three faces.
 /// <para>
-/// The engine paints through ImageSharp.Drawing, which owns its own
-/// font collection. <see cref="ImageSharpFontLookup.LoadCollection(FontFaceRegistry?)"/>
-/// snapshots this registry at backend construction time, so any face
-/// registered before <c>Painter.RenderDocument</c> participates in
-/// font-family resolution alongside the bundled and system fonts.
+/// Text measurement and paint resolve fonts through <see cref="Selector"/>,
+/// which snapshots the registered faces and is rebuilt after each change.
 /// </para>
 /// </summary>
 /// <remarks>
@@ -35,8 +42,11 @@ public sealed class FontFaceRegistry : IDisposable
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
     private readonly ConditionalWeakTable<byte[], StrongBoxedBytes> _decoded = new();
-    private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<FontSpec> _requested = [];
     private readonly Lock _requestedLock = new();
+    private readonly Lock _selectorLock = new();
+    private FontSelector? _selector;
+    private int _selectorVersion = -1;
     private FontFaceSet? _tracked;
     private Func<byte[], bool>? _accepts;
     private bool _disposed;
@@ -48,41 +58,34 @@ public sealed class FontFaceRegistry : IDisposable
     public int Version { get; private set; }
 
     /// <summary>
-    /// Loads <paramref name="fontBytes"/> as a face and registers it for
-    /// <paramref name="family"/>. <paramref name="unicodeRange"/> (optional)
-    /// restricts which codepoints the face applies to; when null the face
-    /// covers everything. Returns <c>false</c> if the font cannot be decoded;
-    /// fail-soft to match the stylesheet/image fetchers.
+    /// Loads <paramref name="fontBytes"/> as a face and registers it with the
+    /// descriptors of <paramref name="face"/>. Returns <c>false</c> if the
+    /// font cannot be decoded; fail-soft to match the stylesheet/image
+    /// fetchers.
     /// </summary>
-    public bool TryAdd(
-        string family,
-        bool bold,
-        bool italic,
-        ReadOnlySpan<byte> fontBytes,
-        UnicodeRangeSet? unicodeRange = null)
+    public bool TryAdd(WebFontFace face, ReadOnlySpan<byte> fontBytes)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentException.ThrowIfNullOrEmpty(family);
+        ArgumentNullException.ThrowIfNull(face);
+        ArgumentException.ThrowIfNullOrEmpty(face.Family);
+
         // Key on the canonical family name: surrounding quotes/whitespace are
         // CSS syntax, not part of the name, and must not split the key space.
-        family = FontFamilyKey.Normalize(family);
-        if (family.Length == 0)
+        var family = FontFamilyKey.Normalize(face.Family);
+        if (family.Length == 0 || fontBytes.Length == 0 || !TryDecode(fontBytes, out var bytes))
         {
             return false;
         }
 
-        if (fontBytes.Length == 0)
-        {
-            return false;
-        }
-
-        if (!TryDecode(fontBytes, out var bytes))
-        {
-            return false;
-        }
-
-        Register(family, new RegisteredFace(bold, italic, unicodeRange, new FetchedFont(bytes), Owner: null));
+        Register(family, new RegisteredFace(face, new FetchedFont(bytes, FontFaceHandle.FromBytes(face.Traits.Resolve(OwnTraits(bytes)), face.UnicodeRange, bytes)), Owner: null));
         return true;
+    }
+
+    // The traits the font data declares, for the descriptors left auto.
+    private static FontFaceTraits OwnTraits(byte[] font)
+    {
+        using var stream = new MemoryStream(font, writable: false);
+        return SfntFaces.ReadTraits(stream) is [var first, ..] ? first : FontFaceTraits.Default;
     }
 
     // Registration is the boundary where bad src entries must fail so CSS
@@ -153,28 +156,86 @@ public sealed class FontFaceRegistry : IDisposable
     private StrongBoxedBytes Decoded(byte[] data) =>
         _decoded.GetValue(data, static d => new StrongBoxedBytes(TryDecode(d, out var bytes) ? bytes : null));
 
-    /// <summary>Records font families that text layout asked for. Safe to
-    /// call from any thread.</summary>
-    internal void NoteRequested(IReadOnlyList<string> families)
+    /// <summary>Records a font request that text layout made. Safe to call
+    /// from any thread.</summary>
+    internal void NoteRequested(FontSpec spec)
     {
         lock (_requestedLock)
         {
-            foreach (var family in families)
+            _requested.Add(spec);
+        }
+    }
+
+    /// <summary>The font requests text layout made since this registry was
+    /// created. Safe to call from any thread.</summary>
+    public IReadOnlyList<FontSpec> RequestedFonts()
+    {
+        lock (_requestedLock)
+        {
+            return [.. _requested];
+        }
+    }
+
+    /// <summary>True when <paramref name="family"/> names an installed font
+    /// family or a CSS generic family.</summary>
+    public static bool IsInstalledFamily(string family)
+    {
+        ArgumentNullException.ThrowIfNull(family);
+        var name = FontFamilyKey.Normalize(family);
+        if (InstalledFonts.TryGetFaces(name, out _))
+        {
+            return true;
+        }
+
+        foreach (var substitute in ImageSharpFontLookup.ExpandGeneric(name))
+        {
+            if (InstalledFonts.TryGetFaces(substitute, out _))
             {
-                _requested.Add(FontFamilyKey.Normalize(family));
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The font selector over the faces registered now.</summary>
+    internal FontSelector Selector
+    {
+        get
+        {
+            lock (_selectorLock)
+            {
+                if (_selector is null || _selectorVersion != Version)
+                {
+                    _selector = new FontSelector(this, SnapshotFaces());
+                    _selectorVersion = Version;
+                }
+
+                return _selector;
             }
         }
     }
 
-    /// <summary>True when text layout asked for <paramref name="family"/>
-    /// since this registry was created.</summary>
-    public bool WasRequested(string family)
+    private Dictionary<string, FontFaceHandle[]> SnapshotFaces()
     {
-        ArgumentNullException.ThrowIfNull(family);
-        lock (_requestedLock)
+        var faces = new Dictionary<string, FontFaceHandle[]>(StringComparer.OrdinalIgnoreCase);
+        if (_disposed)
         {
-            return _requested.Contains(FontFamilyKey.Normalize(family));
+            return faces;
         }
+
+        foreach (var (family, registered) in _byFamily)
+        {
+            var handles = new FontFaceHandle[registered.Count];
+            for (var i = 0; i < registered.Count; i++)
+            {
+                handles[i] = registered[i].Data.Handle;
+            }
+
+            faces[family] = handles;
+        }
+
+        return faces;
     }
 
     private void OnFacesChanged(FontFaceSet fonts)
@@ -196,16 +257,24 @@ public sealed class FontFaceRegistry : IDisposable
                 continue;
             }
 
-            if (Decoded(data).Bytes is { } fontBytes)
+            if (Decoded(data).Bytes is not { } fontBytes)
             {
-                wanted[face] = new ScriptFace(family, new RegisteredFace(face.IsBold, face.IsItalic, face.UnicodeRanges, new FetchedFont(fontBytes), face));
+                continue;
             }
+
+            var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
+            wanted[face] = _scriptFaces.TryGetValue(face, out var current)
+                && current.Face.Descriptors == descriptors
+                && current.Face.Data is FetchedFont { Bytes: var currentBytes }
+                && currentBytes == fontBytes
+                ? current
+                : new ScriptFace(family, new RegisteredFace(descriptors, new FetchedFont(fontBytes, FontFaceHandle.FromBytes(descriptors.Traits.Resolve(OwnTraits(fontBytes)), descriptors.UnicodeRange, fontBytes)), face));
         }
 
         var changed = false;
         foreach (var (face, registered) in _scriptFaces.ToArray())
         {
-            if (!wanted.TryGetValue(face, out var next) || !SameRegistration(next, registered))
+            if (!wanted.TryGetValue(face, out var next) || !ReferenceEquals(next, registered))
             {
                 Unregister(registered);
                 _scriptFaces.Remove(face);
@@ -229,16 +298,6 @@ public sealed class FontFaceRegistry : IDisposable
         }
     }
 
-    private static bool SameRegistration(ScriptFace a, ScriptFace b) =>
-        a.Family == b.Family
-        && a.Face.Bold == b.Face.Bold
-        && a.Face.Italic == b.Face.Italic
-        && a.Face.Data == b.Face.Data
-        && SameRanges(a.Face.UnicodeRange, b.Face.UnicodeRange);
-
-    private static bool SameRanges(UnicodeRangeSet? a, UnicodeRangeSet? b) =>
-        ReferenceEquals(a, b) || (a is not null && b is not null && a.Ranges.SequenceEqual(b.Ranges));
-
     private void Unregister(ScriptFace registered)
     {
         if (_byFamily.TryGetValue(registered.Family, out var faces))
@@ -257,28 +316,24 @@ public sealed class FontFaceRegistry : IDisposable
 
     /// <summary>
     /// Registers the installed font face that <c>local(<paramref name="faceName"/>)</c>
-    /// names for <paramref name="family"/>. Per CSS Fonts 4 §4.3.3.1 the name
-    /// matches one face by its full font name or PostScript name, never a
-    /// family. Returns <c>false</c> when no installed face has that name.
-    /// Faces inside font collection files (<c>.ttc</c>, <c>.otc</c>) are not
-    /// matched.
+    /// names with the descriptors of <paramref name="face"/>. Per CSS Fonts 4
+    /// §4.3.3.1 the name matches one face by its full font name or PostScript
+    /// name, never a family. Returns <c>false</c> when no installed face has
+    /// that name. Faces inside font collection files (<c>.ttc</c>,
+    /// <c>.otc</c>) are not matched.
     /// </summary>
-    public bool TryAddLocal(
-        string family,
-        bool bold,
-        bool italic,
-        string faceName,
-        UnicodeRangeSet? unicodeRange)
+    public bool TryAddLocal(WebFontFace face, string faceName)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentException.ThrowIfNullOrEmpty(family);
-        family = FontFamilyKey.Normalize(family);
+        ArgumentNullException.ThrowIfNull(face);
+        ArgumentException.ThrowIfNullOrEmpty(face.Family);
+        var family = FontFamilyKey.Normalize(face.Family);
         if (family.Length == 0 || !s_installedFaces.Value.TryGetValue(faceName.Trim(), out var path))
         {
             return false;
         }
 
-        Register(family, new RegisteredFace(bold, italic, unicodeRange, new InstalledFont(path), Owner: null));
+        Register(family, new RegisteredFace(face, new InstalledFont(path, FontFaceHandle.FromFile(face.Traits.Resolve(OwnTraits(File.ReadAllBytes(path))), face.UnicodeRange, path)), Owner: null));
         return true;
     }
 
@@ -345,143 +400,6 @@ public sealed class FontFaceRegistry : IDisposable
     }
 
     /// <summary>
-    /// Adds every registered face to <paramref name="collection"/> and returns
-    /// an alias map from each declared <c>@font-face</c> <c>font-family</c> to
-    /// the <see cref="FontFamily"/> handles SixLabors created for it. Used by
-    /// the paint backend (<see cref="ImageSharpFontLookup.LoadCollection(FontFaceRegistry?)"/>)
-    /// to fold web fonts into the per-render <c>FontCollection</c> snapshot.
-    /// <para>
-    /// SixLabors.Fonts names each family from the font's own <c>name</c> table
-    /// on <c>FontCollection.Add</c>, ignoring the declared family. Google Fonts'
-    /// per-weight instances mangle that name (the 500-weight Inter Tight file
-    /// reports "Inter Tight Medium", the 600 reports "Inter Tight SemiBold"), so
-    /// the collection can't be looked up by the name the CSS uses. The returned
-    /// alias map restores the CSS contract: the declared family resolves to the
-    /// faces registered for it, whatever the font files call themselves.
-    /// </para>
-    /// </summary>
-    internal IReadOnlyDictionary<string, IReadOnlyList<FontFamily>> AddTo(FontCollection collection)
-    {
-        var aliases = new Dictionary<string, IReadOnlyList<FontFamily>>(StringComparer.OrdinalIgnoreCase);
-        if (_disposed)
-        {
-            return aliases;
-        }
-
-        foreach (var (declaredFamily, faces) in _byFamily)
-        {
-            List<FontFamily>? loaded = null;
-            foreach (var face in SelectRepresentativeFaces(faces))
-            {
-                switch (face.Data)
-                {
-                    case InstalledFont installed:
-                        // A local() face is one face. Loading it into its own
-                        // collection keeps the alias from also reaching the
-                        // other styles of the installed family.
-                        (loaded ??= []).Add(new FontCollection().Add(installed.Path));
-                        break;
-                    case FetchedFont fetched:
-                        using (var stream = new MemoryStream(fetched.Bytes, writable: false))
-                        {
-                            (loaded ??= []).Add(collection.Add(stream));
-                        }
-
-                        break;
-                }
-            }
-            if (loaded is { Count: > 0 })
-            {
-                aliases[declaredFamily] = loaded;
-            }
-        }
-        return aliases;
-    }
-
-    // SixLabors' FontCollection keys faces by the font's own (family, style)
-    // name from its `name` table and has no unicode-range awareness: adding
-    // several same-named subset faces — exactly what Google Fonts' unicode-range
-    // splitting produces (one @font-face per script: latin, latin-ext, cyrillic,
-    // greek, …) — leaves a later resolve picking an arbitrary subset, frequently
-    // a non-Latin one that lacks ASCII glyphs, so ordinary text rasterises as
-    // .notdef tofu. Fold in at most one face per (bold, italic): the one whose
-    // unicode-range covers Basic Latin (or that carries no range at all), so a
-    // registered family always resolves to a face that actually holds its glyphs.
-    // A (bold, italic) bucket containing only non-Latin subsets is dropped, which
-    // lets the cascade's font-family fallback take over (e.g. → monospace) rather
-    // than rendering tofu. Non-Latin codepoints fall back through the system font
-    // stack the same way.
-    private static IEnumerable<RegisteredFace> SelectRepresentativeFaces(List<RegisteredFace> faces)
-    {
-        // 'A' (U+0041) is a stable Basic-Latin probe: Google's "latin" subset
-        // (U+0000–00FF) covers it; every other script subset excludes it.
-        const int LatinProbe = 'A';
-
-        foreach (var group in faces.GroupBy(f => (f.Bold, f.Italic)))
-        {
-            RegisteredFace? unrestricted = null;
-            RegisteredFace? latin = null;
-            foreach (var f in group)
-            {
-                if (f.UnicodeRange is null) { unrestricted = f; break; }
-                if (latin is null && f.UnicodeRange.Contains(LatinProbe))
-                {
-                    latin = f;
-                }
-            }
-
-            if ((unrestricted ?? latin) is { } pick)
-            {
-                yield return pick;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Returns the registered font bytes for the given family / weight / style,
-    /// honouring <c>unicode-range</c> when <paramref name="probeCodepoint"/>
-    /// is provided. Exact bold/italic match wins; otherwise the first
-    /// covering face wins. A face registered from <c>local()</c> has no bytes
-    /// and is not returned. Used by tests that exercise the registry directly;
-    /// the paint backend consumes the registry via
-    /// <see cref="AddTo"/>.
-    /// </summary>
-    internal bool TryGet(string family, bool bold, bool italic, int? probeCodepoint, out byte[] fontBytes)
-    {
-        if (_disposed || !_byFamily.TryGetValue(FontFamilyKey.Normalize(family), out var faces) || faces.Count == 0)
-        {
-            fontBytes = [];
-            return false;
-        }
-
-        byte[]? firstCovering = null;
-        foreach (var f in faces)
-        {
-            if (f.Data is not FetchedFont { Bytes: var bytes }
-                || (probeCodepoint is int cp && f.UnicodeRange is { } range && !range.Contains(cp)))
-            {
-                continue;
-            }
-
-            firstCovering ??= bytes;
-            if (f.Bold == bold && f.Italic == italic)
-            {
-                fontBytes = bytes;
-                return true;
-            }
-        }
-
-        if (firstCovering is not null)
-        {
-            fontBytes = firstCovering;
-            return true;
-        }
-
-        fontBytes = [];
-        return false;
-    }
-
-    /// <summary>
     /// Disposes the registry; subsequent registrations throw and no registered
     /// faces are exposed to paint backends.
     /// </summary>
@@ -506,22 +424,20 @@ public sealed class FontFaceRegistry : IDisposable
 
         _byFamily.Clear();
         _scriptFaces.Clear();
+        Version++;
     }
 
-    private abstract record FaceData;
+    /// <summary>Where a registered face's data comes from, with the face
+    /// handle font matching draws it through.</summary>
+    private abstract record FaceData(FontFaceHandle Handle);
 
     /// <summary>The bytes of a fetched <c>url()</c> source.</summary>
-    private sealed record FetchedFont(byte[] Bytes) : FaceData;
+    private sealed record FetchedFont(byte[] Bytes, FontFaceHandle Handle) : FaceData(Handle);
 
     /// <summary>The file of the installed face a <c>local()</c> source matched.</summary>
-    private sealed record InstalledFont(string Path) : FaceData;
+    private sealed record InstalledFont(string Path, FontFaceHandle Handle) : FaceData(Handle);
 
     /// <summary><paramref name="Owner"/> is the script <c>FontFace</c> the
     /// face came from, or null for an <c>@font-face</c> rule's face.</summary>
-    private readonly record struct RegisteredFace(
-        bool Bold,
-        bool Italic,
-        UnicodeRangeSet? UnicodeRange,
-        FaceData Data,
-        CssFontFace? Owner);
+    private sealed record RegisteredFace(WebFontFace Descriptors, FaceData Data, CssFontFace? Owner);
 }

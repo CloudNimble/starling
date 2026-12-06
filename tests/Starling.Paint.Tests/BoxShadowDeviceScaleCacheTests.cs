@@ -150,4 +150,29 @@ public sealed class BoxShadowDeviceScaleCacheTests
         var p = bmp.GetPixel(330, 200);
         IsWhite(p).Should().BeFalse("the blur bleeds past the box edge");
     }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#box-shadow", section: "6")]
+    public void A_repeat_frame_on_a_new_backend_reuses_the_shadow_and_a_changed_shadow_does_not()
+    {
+        var caches = new PaintCaches();
+        var size = new LayoutSize(220, 200);
+        using (var first = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches })
+        {
+            first.Render(OuterShadowList(), size, 2f).Dispose();
+        }
+
+        using var repeat = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches };
+        using var bmp = repeat.Render(OuterShadowList(), size, 2f);
+        repeat.BoxShadowRasterizationsForTest.Should().Be(0, "the next frame's backend takes the painter's cache");
+        IsDark(bmp.GetPixel(200, 180)).Should().BeTrue("the reused raster still paints the shadow");
+
+        var changed = new PaintList();
+        changed.Add(new DrawBoxShadow(new LayoutRect(40, 40, 80, 60), CornerRadii.None,
+            OffsetX: 10, OffsetY: 10, Blur: 4, Spread: 0, Black, Inset: false));
+        using var next = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches };
+        next.Render(changed, size, 2f).Dispose();
+        next.BoxShadowRasterizationsForTest.Should().Be(1, "a different blur is a different raster");
+        caches.BoxShadows.Count.Should().Be(2);
+    }
 }

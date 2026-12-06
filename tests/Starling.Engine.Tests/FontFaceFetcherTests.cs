@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Media;
@@ -207,7 +209,7 @@ public sealed class FontFaceFetcherTests
             () => throw new InvalidOperationException("file: sources must not reach the HTTP client"),
             TestFetchClients.Create(sheetUrl, Origin.Of(sheetUrl)));
 
-        await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], MediaContext.Default, registry, CancellationToken.None);
+        await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], MediaContext.Default, registry, () => [new FontUse(FaceSpec, CodePoints: null)], CancellationToken.None);
         return registry;
     }
 
@@ -234,7 +236,7 @@ public sealed class FontFaceFetcherTests
     private double MeasureFont(string fontFile)
     {
         using var registry = new FontFaceRegistry();
-        registry.TryAdd("Face", bold: false, italic: false, File.ReadAllBytes(Path.Combine(_directory, fontFile)))
+        registry.TryAdd(new WebFontFace("Face", default, UnicodeRange: null, FontDisplay.Auto), File.ReadAllBytes(Path.Combine(_directory, fontFile)))
             .Should().BeTrue();
 
         return MeasureFace(registry);
@@ -249,8 +251,10 @@ public sealed class FontFaceFetcherTests
     private static double MeasureFace(FontFaceRegistry registry)
     {
         using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
-        return measurer.MeasureWidth(Probe, 32, new FontSpec(["Face"], bold: false, italic: false));
+        return measurer.MeasureWidth(Probe, 32, FaceSpec);
     }
+
+    private static readonly FontSpec FaceSpec = new(["Face"], FontSelection.Default, []);
 
     private static byte[] BundledFontBytes(string suffix)
     {

@@ -1431,10 +1431,7 @@ public sealed partial class DisplayListBuilder
                     frameX + frag.X,
                     frameY + frag.Y + frag.Baseline,
                     fontSize,
-                    spec.Families,
-                    spec.Bold,
-                    spec.Italic,
-                    spec.Variations,
+                    spec,
                     frag.Shaped));
             }
             return; // Text boxes have no children.
@@ -2547,11 +2544,16 @@ public sealed partial class DisplayListBuilder
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
-        var scrolled = Editing?.ControlScroll is { } controlScroll && ReferenceEquals(controlScroll.Value, text) ? controlScroll : null;
-        if (scrolled is not null)
+        var holder = text.IsControlValue ? text.Parent : null;
+        if (holder is not null)
         {
-            list.Add(new PushClip(new Rect(x + scrolled.Clip.X, y + scrolled.Clip.Y, scrolled.Clip.Width, scrolled.Clip.Height)));
-            x -= scrolled.ScrollX;
+            list.Add(new PushClip(new Rect(x - text.Frame.X, y - text.Frame.Y,
+                Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
+                Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
+            if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))
+            {
+                x -= scrolled.ScrollX;
+            }
         }
 
         for (var index = 0; index < text.Fragments.Count; index++)
@@ -2626,7 +2628,7 @@ public sealed partial class DisplayListBuilder
             EmitCaret(caret, x, y, list, current, cull);
         }
 
-        if (scrolled is not null)
+        if (holder is not null)
         {
             list.Add(PopClip.Instance);
         }
