@@ -131,12 +131,39 @@ Hosts have no platform, so both the Windows or Linux keys and the macOS keys wor
 | Control or Meta with A | Select the host |
 | Control or Meta with Z; with Shift+Z, or Control+Y | Undo; redo |
 | Control or Meta with B, I or U | Bold, italic, underline |
+| Control or Meta with C, X or V | Copy, cut, paste |
 
 `Selection.modify()` shares this caret movement. It supports `character`, `word`, `sentence`, `sentenceboundary`, `line`, `lineboundary`, `paragraph`, `paragraphboundary` and `documentboundary`. Sentences follow the UAX #29 sentence boundaries within a paragraph. A forward sentence move stops at the end of the next sentence, before its trailing spaces, and a backward one at the start of the previous sentence. Where a soft wrap makes one position both the end of a line and the start of the next, the caret keeps the line it reached. End, a line move or a click at the line end leaves it on the earlier line, so a second End stays put and Home goes to that line's start. Any other selection change puts it back on the later line. `document.execCommand` supports `insertText`, `insertHTML`, `insertParagraph`, `insertLineBreak`, `delete`, `forwardDelete`, `selectAll`, `bold`, `italic`, `underline`, `undo` and `redo`. It returns false for other commands, and for a disabled command such as `undo` with no history. A command fires `input` but no `beforeinput`, as browsers do. While a text control has focus, `insertText`, `delete`, `forwardDelete` and `selectAll` act on its value and selection instead, and the other editing commands are disabled. Undo and redo use one history per document, shared by editing hosts and text controls, so undo reverts the latest edit wherever it happened and fires `input` there. Typing coalesces into one step, and a committed composition is one step. In a text control, Control or Meta with Z fires `beforeinput` with `historyUndo` and undoes; with Shift+Z, or Control+Y, it redoes.
 
 Frames paint the selection and the caret. Selected text gets the `background-color`, `color`, `text-shadow` and `text-decoration` of the nearest `::selection` rule that matches its element or an ancestor. Without one, it gets a translucent blue highlight and keeps its color. A selection can cross blocks, and a selected image gets a tint. The caret is 1 CSS pixel wide and as tall as its line, and it paints in `caret-color`, which defaults to the text color. It shows only in the editing host or text control that takes input, and only while the selection is collapsed. It blinks every 500 ms on the session frame clock that `AdvanceAsync` moves, and `NeedsRenderAsync` turns true at each blink. A selection change or an edit shows it again at once. An active composition is underlined in the text color. A focused text control paints its own selection and caret, and hides its selection once it loses focus. Its value keeps every space on one line, and it scrolls sideways so the caret or the selection's moving end stays inside the content box. Every text control clips its value to its content box, and an unfocused one shows the value from its start. A password field paints one `•` per value character and places its caret and selection on them, while `value` keeps the real text. A press in a focused text control puts the caret at the character boundary nearest the pointer. A press in an editing host puts the caret at the character under the pointer, and `ClickAsync(selector)` does the same at the point it presses.
 
 A primary press selects by its click count, in documents, editing hosts and focused text controls. One click puts the caret at the boundary nearest the pointer, two select the UAX #29 word or the run of spaces or punctuation there, and three select the paragraph, which in a text control is its line between line breaks. Moving the pointer with the button held extends the selection by the same unit, and Shift+click extends the existing selection to the point. A press that starts a new selection outside a text control first fires a cancelable `selectstart` at the node under the pointer; cancelling it keeps the old selection. `user-select: none` leaves the selection alone, `user-select: all` selects the outermost such element whole, and `auto` takes `none` or `all` from the parent and acts as `contain` in editable content. A press on a form control other than a text control does not select.
+
+#### Copy, cut and paste
+
+`PageSession.Clipboard` is the session's clipboard. It lives in memory and is never the operating system clipboard. A host can seed it with `WriteText` or `Write` and read it back with `ReadText` or `Items`. `navigator.clipboard` reads and writes the same store, during a user gesture.
+
+| Trigger | Copy and cut | Paste |
+|---|---|---|
+| Control or Meta with C, X or V, in documents, hosts and text controls | Run | Run |
+| `execCommand` | Run with transient activation, else return false | Return false, as in Chrome and Firefox |
+
+Each action fires a trusted, cancelable `copy`, `cut` or `paste` `ClipboardEvent` at the focused text control or editing host, else at the element where the selection starts, else at the body. `clipboardData` is read/write for copy and cut and read-only for paste. It is empty once the event has dispatched.
+
+| Event outcome | Copy | Cut | Paste |
+|---|---|---|---|
+| Not cancelled | The selection as `text/plain` and `text/html`; nothing from a password field | Copy, then delete the selection with `deleteByCut` | Insert with `insertFromPaste` |
+| Cancelled | What listeners put in `clipboardData`, when they put anything | Same as copy; nothing is deleted | Nothing |
+
+Paste inserts by target:
+
+| Target | Inserts |
+|---|---|
+| Rich editing host | `text/html`, sanitized, else `text/plain` with a `<br>` per line break |
+| `plaintext-only` host | `text/plain` |
+| Text control | `text/plain`. A single-line control turns each line break into a space |
+
+The sanitizer keeps text, list, table, heading and image elements with presentational attributes. It drops `script`, `style`, frames, plugins, form controls, SVG and MathML with their content, unwraps other elements, removes every `on*` attribute, and keeps only `http`, `https`, `mailto` and relative URLs, plus `data:` raster images. A paste runs no script.
 
 The composition methods report an input method's text. Each update fires `keydown` with `key` `Process` and `keyCode` 229, then `compositionupdate`, then `beforeinput` and `input` with `insertCompositionText` and `isComposing` true, then `keyup`. This `beforeinput` cannot be cancelled. `UpdateCompositionAsync` starts a composition when none is in progress and fires `compositionstart` first. `CommitCompositionAsync` fires `compositionend` before `keyup`. `CancelCompositionAsync` removes the composed text and fires `compositionend` with empty data. Compositions work in text controls and editing hosts. A composition ends when its element leaves the document or the page navigates.
 

@@ -53,6 +53,25 @@ public abstract record EditAction
         public override string InputType => "insertHTML";
     }
 
+    /// <summary>Replaces the selection with pasted text. Its input events carry the text in
+    /// <c>dataTransfer</c>, not <c>data</c>.</summary>
+    public sealed record PasteText(string Text) : EditAction
+    {
+        public override string InputType => "insertFromPaste";
+    }
+
+    /// <summary>Replaces the selection with pasted markup, already sanitized.</summary>
+    public sealed record PasteFragment(DocumentFragment Fragment) : EditAction
+    {
+        public override string InputType => "insertFromPaste";
+    }
+
+    /// <summary>Deletes the selection that a cut put on the clipboard.</summary>
+    public sealed record Cut : EditAction
+    {
+        public override string InputType => "deleteByCut";
+    }
+
     /// <summary>Applies an inline format to the selection, or removes it when the whole selection
     /// already has it. A collapsed selection sets the format of the next inserted text.</summary>
     public sealed record ToggleFormat(InlineFormat Format) : EditAction
