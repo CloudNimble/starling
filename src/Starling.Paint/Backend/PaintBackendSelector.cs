@@ -82,10 +82,10 @@ internal static class PaintBackendSelector
         };
     }
 
-    internal static IPaintBackend Create(FontResolver fonts, FontFaceRegistry? webFonts)
+    internal static IPaintBackend Create(FontResolver fonts, FontFaceRegistry? webFonts, BackgroundTileCache backgroundTiles)
     {
         ArgumentNullException.ThrowIfNull(fonts);
-        return Factory.CreateBackend(fonts, webFonts);
+        return Factory.CreateBackend(fonts, webFonts, backgroundTiles);
     }
 
     internal static ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)

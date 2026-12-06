@@ -2,7 +2,6 @@
 using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Paint;
-using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
 
@@ -11,7 +10,7 @@ namespace Starling.Engine;
 /// font fetch: faces of <c>@font-face</c> rules that script added.
 /// </summary>
 internal sealed class UsedFontFaceLoads(
-    FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, StarlingUrl baseUrl, BoxLayoutHost layout)
+    FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout)
 {
     /// <summary>Lays the page out when an unloaded connected face exists,
     /// then loads the ones its text asked for.</summary>
@@ -35,6 +34,6 @@ internal sealed class UsedFontFaceLoads(
         }
 
         layout.EnsureLaidOut();
-        return await fetcher.LoadRequestedFacesAsync(document, registry, baseUrl, ct).ConfigureAwait(false);
+        return await fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, ct).ConfigureAwait(false);
     }
 }

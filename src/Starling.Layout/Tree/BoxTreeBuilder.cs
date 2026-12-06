@@ -624,10 +624,22 @@ internal sealed class BoxTreeBuilder
             }
         }
 
-        // The marker is generated, not built from a DOM child, so it carries over.
+        // Generated boxes do not come from DOM children, so they carry over
+        // in build order: marker, ::before, children, ::after. A recount
+        // corrects any counter text they show.
+        if (FindGenerated(parentBox, PseudoElement.Before) is { } before)
+        {
+            newChildren.Insert(0, before);
+        }
+
         if (ExistingMarker(parentBox) is { } marker)
         {
             newChildren.Insert(0, marker);
+        }
+
+        if (FindGenerated(parentBox, PseudoElement.After) is { } after)
+        {
+            newChildren.Add(after);
         }
 
         parentBox.Children.Clear();

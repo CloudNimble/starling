@@ -582,10 +582,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // A navigation this document starts from its own links, forms, refresh or navigation API has its origin as initiator.
     private Url.Origin OwnOrigin => WindowProxies.OriginOf(Realm);
 
-    public string? Resolve(string url) =>
-        UrlParser.Parse(History.Reload()) is { IsOk: true } current && UrlParser.Parse(url, current.Value) is { IsOk: true } resolved
-            ? resolved.Value.ToString()
-            : null;
+    // Links, refresh and the navigation API all parse against the document base URL.
+    public string? Resolve(string url) => Document.ResolveUrl(url)?.ToString();
 
     // ---- Entry points ------------------------------------------------------------
 
@@ -786,7 +784,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
-        if (FormNavigation.Build(form, submitter, History.Reload()) is not { } target)
+        if (FormNavigation.Build(form, submitter) is not { } target)
         {
             return false;
         }

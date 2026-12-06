@@ -71,9 +71,8 @@ public sealed class CssGradientParserTests
         var g = Parse("linear-gradient(red 10%, blue 90%)");
         g.Stops.Should().HaveCount(2);
         g.Stops[0].Position.Should().NotBeNull();
-        g.Stops[0].Position!.Value.IsPercent.Should().BeTrue();
-        g.Stops[0].Position!.Value.Value.Should().Be(10);
-        g.Stops[1].Position!.Value.Value.Should().Be(90);
+        g.Stops[0].Position.Should().Be(CssGradientStopPosition.Percent(10));
+        g.Stops[1].Position.Should().Be(CssGradientStopPosition.Percent(90));
     }
 
     [TestMethod]
@@ -88,8 +87,7 @@ public sealed class CssGradientParserTests
     public void Length_stop_position_resolves_to_px()
     {
         var g = Parse("linear-gradient(red 20px, blue)");
-        g.Stops[0].Position!.Value.IsPercent.Should().BeFalse();
-        g.Stops[0].Position!.Value.Value.Should().Be(20);
+        g.Stops[0].Position.Should().Be(CssGradientStopPosition.Px(20));
     }
 
     [TestMethod]
@@ -250,7 +248,7 @@ public sealed class CssGradientParserTests
         g.Stops[0].IsHint.Should().BeFalse("first is a real stop");
         g.Stops[1].IsHint.Should().BeTrue("middle entry is a transition hint");
         g.Stops[1].Position.Should().NotBeNull("hint must carry its position");
-        g.Stops[1].Position!.Value.Value.Should().Be(30, "hint position is 30%");
+        g.Stops[1].Position.Should().Be(CssGradientStopPosition.Percent(30), "hint position is 30%");
         g.Stops[2].IsHint.Should().BeFalse("last is a real stop");
     }
 
@@ -260,8 +258,7 @@ public sealed class CssGradientParserTests
         var g = Parse("linear-gradient(red 0px, 40px, blue 100px)");
         g.Stops.Should().HaveCount(3);
         g.Stops[1].IsHint.Should().BeTrue("40px between stops is a hint");
-        g.Stops[1].Position!.Value.IsPercent.Should().BeFalse("px hint is not a percent");
-        g.Stops[1].Position!.Value.Value.Should().Be(40);
+        g.Stops[1].Position.Should().Be(CssGradientStopPosition.Px(40));
     }
 
     [TestMethod]

@@ -161,7 +161,8 @@ public sealed class StyleEnginePunctedResolutionTests
                 XHeightPx: 9,
                 CapHeightPx: 14,
                 ZeroAdvancePx: 11,
-                IcAdvancePx: 20);
+                IcAdvancePx: 20,
+                NormalLineHeightPx: 23);
         }
     }
 
@@ -210,7 +211,15 @@ public sealed class StyleEnginePunctedResolutionTests
     private sealed class OpticalSizeMetrics : IFontMetricsProvider
     {
         public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
-            => new(XHeightPx: 9, CapHeightPx: 14, ZeroAdvancePx: opticalSizePx == 20 ? 8 : 10, IcAdvancePx: 20);
+            => new(XHeightPx: 9, CapHeightPx: 14, ZeroAdvancePx: opticalSizePx == 20 ? 8 : 10, IcAdvancePx: 20, NormalLineHeightPx: 23);
+    }
+
+    [TestMethod]
+    public void Lh_resolves_normal_line_height_from_the_provider()
+    {
+        var (el, engine) = Setup("div { line-height: normal; padding-top: 2lh; }");
+        engine.FontMetrics = new FakeFontMetrics();
+        engine.Compute(el).GetLength(PropertyId.PaddingTop).Value.Should().Be(46);
     }
 
     [TestMethod]
