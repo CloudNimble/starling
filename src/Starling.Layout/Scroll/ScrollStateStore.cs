@@ -101,6 +101,7 @@ public sealed class ScrollStateStore
         public ScrollRange RangeX, RangeY;
         public bool Pending;            // scroll event owed to this target
         public int Generation;          // last layout pass that measured this entry
+        public int MovedAt;             // OffsetVersion after the offset last moved
     }
 
     private struct StickyEntry
@@ -312,7 +313,7 @@ public sealed class ScrollStateStore
         var moved = WriteEntry(ref e, x, y);
         if (moved)
         {
-            OffsetVersion++;
+            e.MovedAt = ++OffsetVersion;
         }
 
         if (moved || existed)
@@ -328,7 +329,7 @@ public sealed class ScrollStateStore
         AssertNotInLayoutPass();
         if (WriteEntry(ref _root, x, y))
         {
-            OffsetVersion++;
+            _root.MovedAt = ++OffsetVersion;
         }
     }
 
@@ -338,6 +339,36 @@ public sealed class ScrollStateStore
     /// derived from scroll offsets compare it to detect a stale cache.
     /// </summary>
     public int OffsetVersion { get; private set; }
+
+    // OffsetVersion after an entry with an offset was last dropped.
+    private int _droppedAt;
+
+    /// <summary>Whether, since <see cref="OffsetVersion"/> was <paramref name="version"/>, only the
+    /// scroll containers in <paramref name="elements"/> moved: the document did not scroll, and no
+    /// other container moved or lost its offset.</summary>
+    public bool MovedOnlyWithin(int version, IReadOnlySet<Element> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        if (OffsetVersion == version)
+        {
+            return true;
+        }
+
+        if (_root.MovedAt > version || _droppedAt > version)
+        {
+            return false;
+        }
+
+        foreach (var (element, entry) in _entries)
+        {
+            if (entry.MovedAt > version && !elements.Contains(element))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // ---- Layout-side surface (internal: the layout engine only) -------------
 
@@ -442,7 +473,7 @@ public sealed class ScrollStateStore
         SweepStickyEntries();
         if (ClampEntry(ref _root))
         {
-            OffsetVersion++;
+            _root.MovedAt = ++OffsetVersion;
         }
 
         if (_entries.Count == 0)
@@ -464,15 +495,15 @@ public sealed class ScrollStateStore
                 _entries.Remove(el);
                 if (e.X != 0 || e.Y != 0)
                 {
-                    OffsetVersion++;
+                    _droppedAt = ++OffsetVersion;
                 }
 
                 continue;
             }
             if (ClampEntry(ref e))
             {
+                e.MovedAt = ++OffsetVersion;
                 _entries[el] = e;
-                OffsetVersion++;
             }
         }
         _scratch.Clear();
@@ -491,7 +522,7 @@ public sealed class ScrollStateStore
         SweepStickyEntries();
         if (ClampEntry(ref _root))
         {
-            OffsetVersion++;
+            _root.MovedAt = ++OffsetVersion;
         }
 
         if (_entries.Count == 0)
@@ -510,8 +541,8 @@ public sealed class ScrollStateStore
             var e = _entries[el];
             if (ClampEntry(ref e))
             {
+                e.MovedAt = ++OffsetVersion;
                 _entries[el] = e;
-                OffsetVersion++;
             }
         }
         _scratch.Clear();
@@ -535,7 +566,7 @@ public sealed class ScrollStateStore
     {
         if (_entries.Remove(element, out var e) && (e.X != 0 || e.Y != 0))
         {
-            OffsetVersion++; // a dropped entry reads as offset (0,0) from now on
+            _droppedAt = ++OffsetVersion; // a dropped entry reads as offset (0,0) from now on
         }
     }
 
@@ -583,8 +614,8 @@ public sealed class ScrollStateStore
     {
         if (_entries.TryGetValue(element, out var e) && ClampEntry(ref e))
         {
+            e.MovedAt = ++OffsetVersion;
             _entries[element] = e;
-            OffsetVersion++;
         }
     }
 

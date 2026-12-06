@@ -90,6 +90,69 @@ public sealed class TextControlRelayoutTests
     }
 
     [TestMethod]
+    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea>", "type", 1d)]
+    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea>", "caret", 2d)]
+    [DataRow("<textarea id=c rows=3 cols=12>one\ntwo</textarea>", "select", 1.5d)]
+    [DataRow("<input id=c value=one style='border: 0; padding: 0'>", "type", 1.5d)]
+    [DataRow("<input id=c value=one style='border-radius: 6px; box-shadow: 0 0 6px red'>", "select", 1d)]
+    [DataRow("<input id=c type=password value=one>", "caret", 2d)]
+    [DataRow("<div style='transform: rotate(3deg); margin: 10px'><input id=c value=one></div>", "type", 1d)]
+    [DataRow("<textarea id=c rows=3 cols=12 style='margin: 45px 0 0 77.3px'>one\ntwo</textarea>", "caret", 2d)]
+    [DataRow("<textarea id=c rows=3 cols=12 style='margin: 45px 0 0 77.3px'>one\ntwo</textarea>", "type", 1.5d)]
+    [DataRow("<input id=c value=one style='margin: 41.6px 0 0 93.7px'>", "type", 1d)]
+    [DataRow("<div style='transform: rotate(3deg); margin: 50px 0 0 90px'><input id=c value=one></div>", "type", 1d)]
+    [DataRow("<div style='transform: rotate(3deg); margin: 50px 0 0 90px'><input id=c value=one></div>", "select", 2d)]
+    [DataRow("<textarea id=c rows=5 cols=12 style='line-height: 0.6'>a\nbb\nccc\ndd\ne</textarea>", "up", 1.5d)]
+    [DataRow("<textarea id=c rows=5 cols=12 style='line-height: 3'>a\nbb\nccc\ndd\ne</textarea>", "select up", 1d)]
+    [DataRow("<textarea id=c rows=6 cols=12>a\nbb\nccc\ndd\ne</textarea>", "start", 2d)]
+    [DataRow("<input id=c value=one oninput=\"document.getElementById('o').textContent = this.value\"><i id=o></i>", "type", 1d)]
+    [DataRow("<div style='filter: blur(1px)'><input id=c value=one></div>", "type", 1d)]
+    [DataRow("<input id=c value=one style='box-shadow: 0 0 0 40px rgba(0, 0, 255, 0.3)'><input value=two>", "select", 1d)]
+    public async Task A_frame_after_typing_or_moving_the_caret_matches_a_full_paint(string control, string action, double scale)
+    {
+        await using var session = await Open(
+            "<style>body { background: linear-gradient(90deg, #fff, #9cf) } input, textarea { caret-color: auto; outline: 2px solid blue }</style>"
+            + "<p>before</p>" + control + "<p>after</p><div style='height: 400px'></div>",
+            "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
+        await session.SetDeviceScaleAsync(scale);
+        await session.ScrollToAsync(0, 7);
+        using var before = await session.RenderAsync();
+
+        switch (action)
+        {
+            case "type":
+                await session.TypeTextAsync("ab");
+                break;
+            case "caret":
+                await session.PressKeyAsync("ArrowLeft");
+                break;
+            case "up":
+                await session.PressKeyAsync("ArrowUp");
+                break;
+            case "select up":
+                await session.PressKeyAsync("ArrowUp", shift: true);
+                break;
+            case "start":
+                for (var line = 0; line < 4; line++)
+                {
+                    await session.PressKeyAsync("ArrowUp");
+                }
+
+                break;
+            default:
+                await session.PressKeyAsync("ArrowLeft", shift: true);
+                break;
+        }
+
+        using var after = await session.RenderAsync();
+        await session.SetDeviceScaleAsync(scale);
+        using var full = await session.RenderAsync();
+
+        after.Rgba.Should().NotEqual(before.Rgba, "the change shows");
+        after.Rgba.Should().Equal(full.Rgba, "the frame matches a full paint of the same state");
+    }
+
+    [TestMethod]
     public async Task A_script_reading_geometry_on_input_sees_the_typed_value_laid_out()
     {
         await using var session = await Open("""
