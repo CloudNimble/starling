@@ -410,6 +410,15 @@ public sealed class VarSubstitutionTests
         style.Get(PropertyId.MixBlendMode).Should().Be(new CssKeyword("multiply"));
     }
 
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#serialize-a-css-value", section: "6.7.2")]
+    [SpecFact]
+    public void Value_awaiting_substitution_serializes_as_written()
+    {
+        var declaration = PropertyRegistry.Parse(new CssDeclaration("margin", new CssParser("var(--m, 1px) 2px").ParseComponentValueList()))
+            .First(d => d.Id == PropertyId.MarginTop);
+        ComputedStyle.ToCssText(declaration.Value).Should().Be("var(--m, 1px) 2px");
+    }
+
     [Spec("css-values-5", "https://drafts.csswg.org/css-values-5/#attr-substitution", section: "8.7.1")]
     [SpecFact]
     public void Attr_substitutes_a_string_or_the_empty_string_when_missing()

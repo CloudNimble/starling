@@ -83,6 +83,22 @@ public sealed class RegisteredPropertyEngineTests
         engine.RegisteredProperties.Should().NotContainKey("--x");
     }
 
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#initial-value-descriptor", section: "2.3")]
+    [SpecFact]
+    public void Initial_values_with_delimiters_and_urls_are_collected_and_applied()
+    {
+        const string Css =
+            "@property --c { syntax: \"<color>\"; inherits: false; initial-value: rgb(0 0 255 / 50%); }"
+            + "@property --u { syntax: \"<url>\"; inherits: false; initial-value: url(a.png); }"
+            + "@property --s { syntax: \"*\"; inherits: false; initial-value: 1 / 2; }"
+            + "div { color: var(--c); }";
+        EngineWith(Css).RegisteredProperties.Keys.Should().BeEquivalentTo(["--c", "--u", "--s"]);
+        EngineWith(Css).RegisteredProperties["--s"].InitialValue.Should().Be("1 / 2");
+        var (_, child) = ComputePair(Css);
+        child.GetColor(PropertyId.Color).Should().Match<Starling.Css.Values.CssColor>(c => c.R == 0 && c.G == 0 && c.B == 255 && c.AlphaF == 0.5);
+        child.GetPropertyValue("--s").Should().Be("1 / 2");
+    }
+
     private static (ComputedStyle Parent, ComputedStyle Child) ComputePair(string css)
     {
         var doc = new Document();
@@ -139,7 +155,7 @@ public sealed class RegisteredPropertyEngineTests
     {
         const string Registrations =
             "@property --a { syntax: \"<length> | auto\"; inherits: false; initial-value: 5px; }"
-            + "@property --l { syntax: \"<length>+\"; inherits: false; initial-value: 0px; }"
+            + "@property --l { syntax: \"<length>+\"; inherits: false; initial-value: 0px 1px; }"
             + "@property --c { syntax: \"<color>#\"; inherits: false; initial-value: red; }";
         var (_, accepted) = ComputePair(Registrations
             + "div { --a: auto; --l: 1px 2px; --c: blue, rgb(1, 2, 3); width: var(--a); margin: var(--l); background-color: var(--c); }");
@@ -151,6 +167,7 @@ public sealed class RegisteredPropertyEngineTests
             + "div { --a: none; --l: 1px, 2px; --c: blue 3px; width: var(--a); margin: var(--l); outline-color: var(--c); }");
         rejected.Get(PropertyId.Width).Should().Be(Px(5));
         rejected.Get(PropertyId.MarginTop).Should().Be(Px(0));
+        rejected.Get(PropertyId.MarginRight).Should().Be(Px(1));
         rejected.GetColor(PropertyId.OutlineColor).Should().Be(new Starling.Css.Values.CssColor(255, 0, 0));
     }
 }
