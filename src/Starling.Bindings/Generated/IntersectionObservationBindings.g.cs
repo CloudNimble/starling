@@ -30,6 +30,8 @@ internal static partial class IntersectionObservationBindings
             IntersectionObserverRoot(realm, IdlMarshal.Receiver<IntersectionObserver>(realm, thisValue, "IntersectionObserver", "root"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "rootMargin", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<IntersectionObserver>(realm, thisValue, "IntersectionObserver", "rootMargin").RootMargin));
+        IdlInterfaces.Getter(realm, prototype, "scrollMargin", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<IntersectionObserver>(realm, thisValue, "IntersectionObserver", "scrollMargin").ScrollMargin));
         IdlInterfaces.Getter(realm, prototype, "thresholds", thisValue =>
             IntersectionObserverThresholds(realm, IdlMarshal.Receiver<IntersectionObserver>(realm, thisValue, "IntersectionObserver", "thresholds"), thisValue.AsObject));
         IdlInterfaces.Operation(realm, prototype, "observe", 1, (thisValue, args) =>

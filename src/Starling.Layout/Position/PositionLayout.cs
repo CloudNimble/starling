@@ -276,20 +276,22 @@ internal sealed class PositionLayout
         // is the top-of-stack ancestor for absolute. For fixed it is the
         // nearest ancestor that contains fixed descendants, else the viewport.
         box.FixedToViewport = false;
+        box.SetContainingBlock(outOfFlow: false, containingBlock: null);
         if (props.IsOutOfFlow)
         {
-            Rect? found = null;
+            ContainingBlock? found = null;
             foreach (var ancestor in ancestorStack)
             {
                 if (props.Kind != PositionKind.Fixed || ancestor.ContainsFixed)
                 {
-                    found = ancestor.PaddingBox;
+                    found = ancestor;
                     break;
                 }
             }
 
             box.FixedToViewport = props.Kind == PositionKind.Fixed && found is null;
-            var cb = found ?? _initialContainingBlock;
+            box.SetContainingBlock(outOfFlow: true, found?.Box);
+            var cb = found?.PaddingBox ?? _initialContainingBlock;
 
             PlaceAbsoluteOrFixed(box, props, cb, parentContentOriginX, parentContentOriginY,
                 staticDocX: parentContentOriginX + box.StaticX,
@@ -322,7 +324,7 @@ internal sealed class PositionLayout
         var pushed = props.IsContainingBlockForAbsolute || containsFixed;
         if (pushed)
         {
-            ancestorStack.Push(new ContainingBlock(paddingBoxRect, containsFixed));
+            ancestorStack.Push(new ContainingBlock(box, paddingBoxRect, containsFixed));
         }
 
         // A scroll container rebinds sticky descendants to itself: they stick
@@ -557,7 +559,7 @@ internal sealed class PositionLayout
 
     /// <summary>An ancestor's padding box that positioned descendants resolve
     /// against, and whether fixed descendants use it too.</summary>
-    private readonly record struct ContainingBlock(Rect PaddingBox, bool ContainsFixed);
+    private readonly record struct ContainingBlock(Box.Box Box, Rect PaddingBox, bool ContainsFixed);
 
     /// <summary>
     /// A text box shares the style of the element box that holds it, and that
