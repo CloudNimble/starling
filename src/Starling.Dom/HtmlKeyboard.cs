@@ -27,7 +27,7 @@ public static class HtmlKeyboard
 
     /// <summary>Runs the default action of <paramref name="keydown"/> after the host dispatched it at
     /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
-    /// page for caret moves by line in an editing host, and is called only for them. <paramref name="dispatch"/>
+    /// page for caret moves by line in an editing host or a textarea, and is called only for them. <paramref name="dispatch"/>
     /// fires <c>keypress</c> and the input events, so that the host can run a microtask checkpoint after
     /// each.</summary>
     public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
@@ -73,7 +73,7 @@ public static class HtmlKeyboard
             return;
         }
 
-        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, dispatch))
+        if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, caretLayout, dispatch))
         {
             return;
         }
@@ -128,7 +128,8 @@ public static class HtmlKeyboard
     // Editing and caret keys of a focused text control. Returns true when the key needs no further default.
     // The engine has no platform, so word keys follow the modifier: Control moves and deletes as on Windows
     // and Linux, and Alt as on macOS.
-    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Action<EventTarget, Event> dispatch)
+    private static bool RunTextControlKey(Element control, KeyboardEvent keydown, bool command, Func<ICaretLayout?> caretLayout,
+        Action<EventTarget, Event> dispatch)
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
@@ -175,7 +176,7 @@ public static class HtmlKeyboard
         {
             case "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown":
                 HtmlTextEditing.MoveCaretVertically(control, forward: keydown.Key is "ArrowDown" or "PageDown",
-                    page: keydown.Key is "PageUp" or "PageDown", extend);
+                    page: keydown.Key is "PageUp" or "PageDown", extend, TextControlView(control, caretLayout));
                 return true;
             case "Backspace":
                 HtmlTextEditing.Edit(control, TextEdit.DeleteContentBackward, string.Empty, EditOrigin.User, dispatch);
@@ -190,15 +191,19 @@ public static class HtmlKeyboard
                 HtmlTextEditing.MoveCaret(control, CaretMove.Right, extend);
                 return true;
             case "Home":
-                HtmlTextEditing.MoveCaret(control, CaretMove.LineStart, extend);
+                HtmlTextEditing.MoveCaretToLineEdge(control, end: false, extend, TextControlView(control, caretLayout));
                 return true;
             case "End":
-                HtmlTextEditing.MoveCaret(control, CaretMove.LineEnd, extend);
+                HtmlTextEditing.MoveCaretToLineEdge(control, end: true, extend, TextControlView(control, caretLayout));
                 return true;
             default:
                 return false;
         }
     }
+
+    // Only a textarea has more than one line to move between.
+    private static TextControlView? TextControlView(Element control, Func<ICaretLayout?> caretLayout)
+        => control.LocalName == "textarea" ? caretLayout()?.GetTextControlView(control) : null;
 
     // Caret, deletion and shortcut keys of an editing host. Typed characters and Enter wait for keypress.
     // Returns true when the key needs no further default.

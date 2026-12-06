@@ -648,6 +648,65 @@ public static partial class HtmlFormControls
 
     // ---- entry list and reset -----------------------------------------------------------
 
+    // [Spec] HTML §4.10.11 textarea wrapping transformation: with wrap=hard, line feeds go into the
+    // value so that no line is longer than cols characters. The spec leaves where to break to the
+    // user agent. This breaks after the last space that fits, as soft wrapping does in a monospace
+    // font, or at cols characters when a word is longer than the line.
+    private static string TextareaWrappedValue(Element control)
+    {
+        var value = Value(control);
+        if (!string.Equals(control.GetAttribute("wrap"), "hard", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+
+        var cols = (int)ReflectedAttributes.GetUnsignedLong(control, "cols", 20);
+        if (cols <= 0)
+        {
+            cols = 20;
+        }
+
+        var wrapped = new System.Text.StringBuilder(value.Length + (value.Length / cols));
+        var lineStart = 0;
+        var width = 0;
+        var lastBreak = -1;
+        for (var index = 0; index < value.Length;)
+        {
+            var c = value[index];
+            if (c == '\n')
+            {
+                index++;
+                wrapped.Append(value, lineStart, index - lineStart);
+                lineStart = index;
+                width = 0;
+                lastBreak = -1;
+                continue;
+            }
+
+            // Spaces at the end of a full line hang past it, as pre-wrap lets them.
+            if (width == cols && c != ' ')
+            {
+                var breakAt = lastBreak > lineStart ? lastBreak : index;
+                wrapped.Append(value, lineStart, breakAt - lineStart).Append('\n');
+                lineStart = breakAt;
+                index = breakAt;
+                width = 0;
+                lastBreak = -1;
+                continue;
+            }
+
+            if (c == ' ')
+            {
+                lastBreak = index + 1;
+            }
+
+            width = Math.Min(width + 1, cols);
+            index += char.IsSurrogatePair(value, index) ? 2 : 1;
+        }
+
+        return wrapped.Append(value, lineStart, value.Length - lineStart).ToString();
+    }
+
     /// <summary>The entry list of <paramref name="form"/> with string values. A
     /// file value becomes its file name, as the URL-encoded and plain text
     /// encodings send it. Null while the form is already constructing its
@@ -906,7 +965,7 @@ public static partial class HtmlFormControls
                 entries.Add(new FormDataEntry.Text(name, Value(control)));
                 return;
             case "textarea":
-                entries.Add(new FormDataEntry.Text(name, Value(control)));
+                entries.Add(new FormDataEntry.Text(name, TextareaWrappedValue(control)));
                 return;
             case "select":
                 foreach (var option in SelectedOptions(control))
