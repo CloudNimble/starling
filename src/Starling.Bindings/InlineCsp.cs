@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Runtime;
 using Starling.Net.Csp;
 
 namespace Starling.Bindings;
@@ -78,9 +79,10 @@ public static class InlineCsp
         Allows(element, InlineCheckType.ScriptAttribute, InlineElement.None, body);
 
     /// <summary>Whether <paramref name="document"/> may run a <c>javascript:</c> URL.</summary>
-    internal static bool AllowsJavaScriptUrl(Document document, string url)
+    internal static bool AllowsJavaScriptUrl(JsRealm realm, Document document, string url)
     {
-        if (DocumentCsp.For(document) is not { IsEmpty: false } list)
+        // An about:blank document checks the copy of its creator's policies it inherits.
+        if (EnvironmentPolicies.Of(realm, document) is not { IsEmpty: false } list)
         {
             return true;
         }

@@ -69,7 +69,7 @@ public sealed class ClipPathPaintTests
     }
 
     [TestMethod]
-    public void ClipPath_push_clip_path_carries_reference_box()
+    public void ClipPath_push_clip_path_carries_the_resolved_region()
     {
         var dl = BuildList(
             "<body style='margin:0'>" +
@@ -78,8 +78,7 @@ public sealed class ClipPathPaintTests
 
         var push = dl.Items.OfType<PushClipPath>().FirstOrDefault();
         push.Should().NotBeNull("inset() clip-path must emit a PushClipPath");
-        push!.ReferenceBox.Width.Should().BeGreaterThan(0, "the reference box must have a positive width");
-        push.ReferenceBox.Height.Should().BeGreaterThan(0, "the reference box must have a positive height");
+        push!.Shape.BoundingBox.Should().Be(new Rect(10, 10, 60, 40), "inset(10px) of the 80x60 border box");
     }
 
     // -----------------------------------------------------------------------
@@ -110,7 +109,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -152,7 +151,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Blue, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -185,7 +184,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -227,7 +226,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Blue, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -265,7 +264,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -306,7 +305,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -354,7 +353,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromShape(shape);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(refBox, Blue, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -389,7 +388,7 @@ public sealed class ClipPathPaintTests
         var clip = CssClipPath.FromBox(CssGeometryBox.BorderBox);
 
         var list = new PaintList();
-        list.Add(new PushClipPath(refBox, clip));
+        list.Add(new PushClipPath(ClipShape.Resolve(clip, refBox)!));
         list.Add(new FillRect(new LayoutRect(0, 0, 200, 200), Red, FillRectPixelAlignment.Preserve));
         list.Add(PopClipPath.Instance);
 
@@ -620,23 +619,22 @@ public sealed class ClipPathPaintTests
         bmp.GetPixel(150, 10).Should().Be(white, $"clip-path:{shape} also clips the child's overflow");
     }
 
-    // ---- url() clip — deferred (clean no-op) --------------------------------
+    // ---- url() clip to a missing element -------------------------------------
 
     /// <summary>
-    /// clip-path:url(#foo) must paint unclipped (the SVG clipPath reference is
-    /// deferred). Verify by checking that no PushClipPath is emitted.
+    /// CSS Masking 1 §6.1: a url() that names no clipPath element is as if
+    /// clip-path were not specified, so no PushClipPath is emitted.
     /// </summary>
     [TestMethod]
-    public void ClipPath_url_is_deferred_and_paints_unclipped()
+    public void ClipPath_url_to_a_missing_element_paints_unclipped()
     {
         var dl = BuildList(
             "<body style='margin:0'>" +
             "<div style='width:100px;height:100px;background:red;clip-path:url(#myClip)'></div>" +
             "</body>");
 
-        // url() references are deferred — no PushClipPath should be emitted.
         dl.Items.OfType<PushClipPath>().Should().BeEmpty(
-            "clip-path:url() is deferred and must not emit a PushClipPath");
+            "#myClip names no element");
     }
 
     // The rows of column x that hold dark pixels.

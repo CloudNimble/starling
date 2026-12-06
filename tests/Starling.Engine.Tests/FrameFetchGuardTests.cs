@@ -314,7 +314,7 @@ public sealed class FrameFetchGuardTests
                 var child = document.getElementById('child');
                 try { child.contentWindow.location.href = '{{Leak(8)}}'; } catch (e) { }
                 setTimeout(function () {
-                  document.getElementById('out').textContent = [child.contentWindow.location.pathname, frames(blob), frames(js)].join(' ');
+                  document.getElementById('out').textContent = [frames(child), frames(blob), frames(js)].join(' ');
                 }, 50);
               };
             </script>
@@ -322,8 +322,9 @@ public sealed class FrameFetchGuardTests
         await using (var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16)))
         {
             (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
-            // The blob: frame loads and holds the file frame. The javascript: frame does not load.
-            (await SettleAsync(session)).Should().Be("/child 1 0");
+            // The child's file navigation shows an opaque error document. The blob: frame and
+            // the javascript: frame's string result each hold the file frame.
+            (await SettleAsync(session)).Should().Be("error 1 1");
             await session.WaitForResourceFetchesAsync();
         }
 

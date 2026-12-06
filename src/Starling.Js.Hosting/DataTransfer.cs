@@ -42,10 +42,24 @@ internal static class AsciiCase
 /// <summary>The image and hot spot that <c>setDragImage</c> recorded.</summary>
 public sealed record DragImage(Element Image, int X, int Y);
 
+/// <summary>HTML drag data store mode. A store that script creates is read/write.</summary>
+public enum DataTransferMode
+{
+    /// <summary>Items may be read and changed.</summary>
+    ReadWrite = 0,
+
+    /// <summary>Items may be read, not changed: a paste event's store.</summary>
+    ReadOnly = 1,
+
+    /// <summary>The store has no associated data any more: its event has finished dispatching. Reads
+    /// find nothing and changes do nothing.</summary>
+    Disabled = 2,
+}
+
 /// <summary>HTML <c>DataTransfer</c> (<see href="https://html.spec.whatwg.org/multipage/dnd.html#the-datatransfer-interface"/>)
-/// over its drag data store. Starling runs no drag-and-drop or clipboard
-/// operation of its own, so every store is one that script created and is
-/// in read/write mode.</summary>
+/// over its drag data store. Starling runs no drag-and-drop operation of its own. A clipboard event's
+/// store is read/write for copy and cut, and read-only for paste, until the event finishes
+/// dispatching.</summary>
 public sealed class DataTransfer
 {
     private static readonly string[] DropEffects = ["none", "copy", "link", "move"];
@@ -58,6 +72,47 @@ public sealed class DataTransfer
         Items = new DataTransferItemList(this);
         Files = WebFileList.Live(FileEntries);
     }
+
+    /// <summary>A read-only store that holds <paramref name="items"/>, as a paste event carries.</summary>
+    public static DataTransfer ReadOnly(IEnumerable<(string Format, string Data)> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var transfer = new DataTransfer();
+        foreach (var (format, data) in items)
+        {
+            transfer.Append(new DragDataItem.Text(format, data));
+        }
+
+        transfer.Mode = DataTransferMode.ReadOnly;
+        return transfer;
+    }
+
+    public DataTransferMode Mode { get; private set; }
+
+    /// <summary>Ends access to the store once its event has dispatched.</summary>
+    public void Disable() => Mode = DataTransferMode.Disabled;
+
+    /// <summary>The string items, in order, while the store is not disabled.</summary>
+    public IReadOnlyList<(string Format, string Data)> TextItems()
+    {
+        var texts = new List<(string, string)>();
+        if (Mode == DataTransferMode.Disabled)
+        {
+            return texts;
+        }
+
+        foreach (var item in _items)
+        {
+            if (item.Data is DragDataItem.Text text)
+            {
+                texts.Add((text.Format, text.Data));
+            }
+        }
+
+        return texts;
+    }
+
+    internal bool IsWritable => Mode == DataTransferMode.ReadWrite;
 
     /// <summary>On setting, values other than none, copy, link and move are ignored.</summary>
     public string DropEffect
@@ -105,6 +160,11 @@ public sealed class DataTransfer
         get
         {
             var types = new List<string>();
+            if (Mode == DataTransferMode.Disabled)
+            {
+                return types;
+            }
+
             bool hasFile = false;
             foreach (var item in _items)
             {
@@ -142,7 +202,7 @@ public sealed class DataTransfer
             convertToUrl = true;
         }
 
-        if (FindText(format) is not { } item)
+        if (Mode == DataTransferMode.Disabled || FindText(format) is not { } item)
         {
             return "";
         }
@@ -154,6 +214,11 @@ public sealed class DataTransfer
     {
         ArgumentNullException.ThrowIfNull(format);
         ArgumentNullException.ThrowIfNull(data);
+        if (!IsWritable)
+        {
+            return;
+        }
+
         format = NormalizeFormat(format);
         if (FindText(format) is { } existing)
         {
@@ -166,6 +231,11 @@ public sealed class DataTransfer
     /// <summary>With no format, removes every string item. Files stay.</summary>
     public void ClearData(string? format)
     {
+        if (!IsWritable)
+        {
+            return;
+        }
+
         if (format is null)
         {
             for (int i = _items.Count - 1; i >= 0; i--)
@@ -277,7 +347,8 @@ public sealed class DataTransferItemList
         _owner = owner;
     }
 
-    public int Length => _owner.ItemList.Count;
+    /// <summary>0 once the store is disabled.</summary>
+    public int Length => _owner.Mode == DataTransferMode.Disabled ? 0 : _owner.ItemList.Count;
 
     /// <summary>The item at <paramref name="index"/>, the same object each time.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The index is not below <see cref="Length"/>.</exception>
@@ -285,10 +356,15 @@ public sealed class DataTransferItemList
 
     /// <summary>Adds a string item. The type is ASCII lowercased.</summary>
     /// <exception cref="DomException">NotSupportedError when a string item of that type exists.</exception>
-    public DataTransferItem Add(string data, string type)
+    public DataTransferItem? Add(string data, string type)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
+        if (!_owner.IsWritable)
+        {
+            return null;
+        }
+
         type = type.AsciiLowercase();
         if (_owner.FindText(type) is not null)
         {
@@ -298,15 +374,25 @@ public sealed class DataTransferItemList
         return _owner.Append(new DragDataItem.Text(type, data));
     }
 
-    public DataTransferItem Add(WebFile data)
+    public DataTransferItem? Add(WebFile data)
     {
         ArgumentNullException.ThrowIfNull(data);
+        if (!_owner.IsWritable)
+        {
+            return null;
+        }
+
         return _owner.Append(new DragDataItem.FileData(data));
     }
 
     /// <summary>Ignores an index past the end.</summary>
     public void Remove(int index)
     {
+        if (!_owner.IsWritable)
+        {
+            throw DomException.Create("InvalidStateError", "The data store is not in read/write mode.");
+        }
+
         if ((uint)index < (uint)_owner.ItemList.Count)
         {
             _owner.RemoveAt(index);
@@ -315,6 +401,11 @@ public sealed class DataTransferItemList
 
     public void Clear()
     {
+        if (!_owner.IsWritable)
+        {
+            return;
+        }
+
         for (int i = _owner.ItemList.Count - 1; i >= 0; i--)
         {
             _owner.RemoveAt(i);
