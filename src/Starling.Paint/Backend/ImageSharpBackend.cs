@@ -990,30 +990,78 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private static void ApplyPushClipPath(DrawingCanvas canvas, PushClipPath pushClipPath, Matrix2D composed, float scale)
     {
         canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
-        var shapePath = BuildBasicShapePath(pushClipPath.ClipPath, pushClipPath.ReferenceBox);
-        // An unsupported shape keeps the saved state balanced without a clip.
-        if (shapePath is not null)
-        {
-            canvas.Clip(ClipOperation.Intersection, shapePath);
-        }
+        canvas.Clip(ClipOperation.Intersection, ToPath(pushClipPath.Shape));
     }
 
     /// <summary>
-    /// CSS Masking 1 §7: <paramref name="clip"/> as an ImageSharp path in CSS
-    /// px, from the shape hit testing also uses. A shape with no area is an
-    /// empty path, which clips everything. Null for <c>none</c> and <c>url()</c>.
+    /// CSS Masking 1 §7: <paramref name="shape"/> as an ImageSharp path in CSS
+    /// px, built from the region hit testing also uses. A shape with no area
+    /// is an empty path, which clips everything.
     /// </summary>
-    private static IPath? BuildBasicShapePath(CssClipPath clip, LayoutRect refBox)
-        => ClipShape.Resolve(clip, refBox) switch
+    private static IPath ToPath(ClipShape shape) => shape switch
+    {
+        ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
+        ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
+        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+        ClipShape.Polygon polygon => ToPath(polygon),
+        ClipShape.Union union => Combine(union.Parts, BooleanOperation.Union),
+        ClipShape.Intersection both => Combine([both.First, both.Second], BooleanOperation.Intersection),
+        _ => EmptyPath.ClosedPath,
+    };
+
+    // Empty parts add nothing to a union and empty an intersection; the
+    // boolean operations are not given them.
+    private static IPath Combine(IReadOnlyList<ClipShape> parts, BooleanOperation operation)
+    {
+        IPath? region = null;
+        foreach (var part in parts)
         {
-            null => null,
-            ClipShape.Empty => EmptyPath.ClosedPath,
-            ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
-            ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
-            ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
-            ClipShape.Polygon polygon => new Polygon(ToPoints(polygon.Points)),
-            _ => null,
-        };
+            if (part is ClipShape.Empty)
+            {
+                if (operation == BooleanOperation.Intersection)
+                {
+                    return EmptyPath.ClosedPath;
+                }
+
+                continue;
+            }
+
+            var path = ToPath(part);
+            region = region is null ? path : region.Clip(operation, path);
+        }
+
+        return region ?? EmptyPath.ClosedPath;
+    }
+
+    // The canvas clips by the nonzero rule. An even-odd region is first
+    // resolved into contours that nonzero fills the same way.
+    private static IPath ToPath(ClipShape.Polygon polygon)
+    {
+        IPath region;
+        if (polygon.Contours.Count == 1)
+        {
+            region = new Polygon(ToPoints(polygon.Contours[0]));
+        }
+        else
+        {
+            var pieces = new IPath[polygon.Contours.Count];
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                pieces[i] = new Polygon(ToPoints(polygon.Contours[i]));
+            }
+
+            region = new ComplexPolygon(pieces);
+        }
+
+        if (!polygon.EvenOdd)
+        {
+            return region;
+        }
+
+        var b = polygon.BoundingBox;
+        var bounds = new RectanglePolygon((float)b.X - 1, (float)b.Y - 1, (float)b.Width + 2, (float)b.Height + 2);
+        return region.Clip(BooleanOperation.Intersection, IntersectionRule.EvenOdd, bounds);
+    }
 
     private static PointF[] ToPoints(IReadOnlyList<(double X, double Y)> points)
     {

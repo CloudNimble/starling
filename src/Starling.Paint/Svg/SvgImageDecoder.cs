@@ -52,7 +52,7 @@ namespace Starling.Paint.Svg;
 /// <c>patternUnits="objectBoundingBox"</c>.
 /// </para>
 /// </remarks>
-public static class SvgImageDecoder
+public static partial class SvgImageDecoder
 {
     /// <summary>The largest pattern tile edge in device pixels.</summary>
     private const int MaxTileDimension = 4096;

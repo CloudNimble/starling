@@ -555,20 +555,11 @@ public sealed record PopMask : DisplayItem
 // ---------------------------------------------------------------------------
 
 /// <summary>
-/// Pushes a CSS basic-shape clip onto the backend clip stack. All display
-/// items between this push and the matching <see cref="PopClipPath"/> are
-/// clipped to the resolved shape. Unlike <see cref="PushClip"/> (which is
-/// always a rect/rounded-rect), this item carries a typed
-/// <see cref="CssClipPath"/> value whose shape is resolved at paint time
-/// against the element's reference box
-/// (<see cref="ReferenceBox"/> = the border-box in page coordinates).
-/// <para>
-/// <c>clip-path: url(#id)</c> is deferred — callers emit this item only for
-/// the basic-shape and geometry-box cases. A url reference is a clean no-op
-/// (no item emitted).
-/// </para>
+/// Pushes a <c>clip-path</c> region, in page px, onto the backend clip
+/// stack. Every item until the matching <see cref="PopClipPath"/> is clipped
+/// to <see cref="Shape"/>, the same region hit testing uses.
 /// </summary>
-public sealed record PushClipPath(Rect ReferenceBox, CssClipPath ClipPath) : DisplayItem;
+public sealed record PushClipPath(ClipShape Shape) : DisplayItem;
 
 /// <summary>Pops the most recent <see cref="PushClipPath"/> off the clip stack.</summary>
 public sealed record PopClipPath : DisplayItem
