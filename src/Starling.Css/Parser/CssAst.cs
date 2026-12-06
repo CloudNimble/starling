@@ -55,11 +55,39 @@ public sealed record CssDeclaration(
 /// §4.1): a custom property value or an <c>@property</c> initial value.
 /// <see cref="Text"/> is the author's text between the colon and the end of the
 /// value, comments included, with leading and trailing white space removed.
+/// A value built by <c>var()</c> substitution builds its text on first read.
 /// </summary>
-public sealed class SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
-    : IReadOnlyList<CssComponentValue>
+public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
 {
-    public string Text { get; } = text;
+    private readonly IReadOnlyList<CssComponentValue> values;
+    private Func<string>? _build;
+    private string? _text;
+
+    public SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
+    {
+        this.values = values;
+        _text = text;
+    }
+
+    internal SourcedComponentValues(IReadOnlyList<CssComponentValue> values, Func<string> text)
+    {
+        this.values = values;
+        _build = text;
+    }
+
+    public string Text
+    {
+        get
+        {
+            if (_text is null)
+            {
+                _text = _build!();
+                _build = null;
+            }
+
+            return _text;
+        }
+    }
 
     public int Count => values.Count;
 

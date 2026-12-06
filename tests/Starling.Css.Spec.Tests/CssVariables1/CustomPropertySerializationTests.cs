@@ -39,6 +39,17 @@ public sealed class CustomPropertySerializationTests
 
     [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#serializing-custom-props", section: "4.1")]
     [SpecFact]
+    [DataRow("--a: 1px /* c */ 2px; --b: var(--a)", "1px /* c */ 2px")]
+    [DataRow("--b: a /* x */ var(--missing, 1 /* y */  2) c", "a /* x */ 1 /* y */  2 c")]
+    [DataRow("--a: foo; --b: var(--a)bar", "foo/**/bar")]
+    [DataRow("--a: 1; --b: var(--a)px", "1/**/px")]
+    [DataRow("--a: -; --b: var(--a)var(--a)", "-/**/-")]
+    [DataRow("--a: 2 /* two */; --b: calc(var(--a) * 3) /* six */", "calc(2 /* two */ * 3) /* six */")]
+    public void Substituted_custom_property_keeps_comments_and_separates_merging_tokens(string declarations, string expected)
+        => Compute($"div {{ {declarations} }}").GetPropertyValue("--b").Should().Be(expected);
+
+    [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#serializing-custom-props", section: "4.1")]
+    [SpecFact]
     [DataRow("--a", "1px   2px /* c */  3px")]
     [DataRow("--s", "\"a  b\"")]
     [DataRow("content", "\"a  b\"")]
